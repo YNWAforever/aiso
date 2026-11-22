@@ -16,8 +16,10 @@ export function Hero({ lang }: { lang: string }) {
       <div aria-hidden="true" className="absolute inset-x-0 top-0 -z-10 h-[32rem] bg-gradient-to-b from-primary/10 to-transparent" />
       <div className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)] items-center gap-10 px-4 pb-14 pt-12 sm:px-6 sm:pb-20 sm:pt-16 lg:grid-cols-[1.05fr_0.95fr] lg:gap-14">
         <div>
-          <p className="inline-flex items-center rounded-full border border-primary/25 bg-accent px-3 py-1 text-xs font-semibold text-accent-foreground">{t('eyebrow')}</p>
-          <h1 id="hero-title" className="mt-4 max-w-2xl text-balance text-4xl font-black leading-[1.08] tracking-tight text-foreground sm:text-5xl lg:text-display">
+          {t('eyebrow') ? (
+            <p className="inline-flex items-center rounded-full border border-primary/25 bg-accent px-3 py-1 text-xs font-semibold text-accent-foreground">{t('eyebrow')}</p>
+          ) : null}
+          <h1 id="hero-title" className="max-w-2xl text-balance text-4xl font-black leading-[1.08] tracking-tight text-foreground sm:text-5xl lg:text-display">
             {t('title')}
           </h1>
           <p className="mt-4 max-w-xl text-pretty text-lg text-muted-foreground">{t('subtitle')}</p>

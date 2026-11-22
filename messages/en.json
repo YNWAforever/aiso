@@ -807,7 +807,7 @@
   "seo": {
     "home": {
       "title": "Fimmick AISO | Website Readiness for AI Search",
-      "description": "Review technical and content readiness, prioritise website improvements, and inspect sampled AI answers in your workspace."
+      "description": "Free scan, no sign-up. Review technical and content readiness, prioritise website improvements, and inspect sampled AI answers in your workspace."
     },
     "pricing": {
       "title": "Plans and Pricing | Fimmick AISO",
@@ -964,7 +964,7 @@
       "contact": "Contact"
     },
     "menu": "Menu",
-    "footer_blurb": "Readiness checks, fix packs and ongoing monitoring that help AI answer engines find, understand and cite your website."
+    "footer_blurb": "Readiness checks, fix packs and sampled-answer review, so you can decide whether your site needs to change — and why."
   },
   "auth": {
     "signing_out": "Signing out…",
@@ -4559,14 +4559,13 @@
       "notRun": "Not checked"
     },
     "heroDemo": {
-      "description": "Animation: a website is scanned, scores {score} out of 100, and AI assistants can cite it.",
+      "description": "Animation: an illustrative scan of a sample site.",
       "domain": "yourbusiness.com",
       "scoreLabel": "AI score",
-      "canCite": "Can cite you",
+      "canCite": "Illustrative",
       "platforms": {
         "chatgpt": "ChatGPT",
         "perplexity": "Perplexity",
-        "googleAi": "Google AI",
         "gemini": "Gemini",
         "claude": "Claude"
       },
@@ -4659,9 +4658,9 @@
   },
   "landing": {
     "hero": {
-      "eyebrow": "Free AI visibility check",
-      "title": "Can AI recommend your business?",
-      "subtitle": "See if ChatGPT, Perplexity and Google AI can read and quote your site.",
+      "eyebrow": "",
+      "title": "See whether your site is ready for AI assistants",
+      "subtitle": "A free scan of 20 signals, so you can decide what to change and why. It checks readiness for ChatGPT, Perplexity, Claude and Gemini.",
       "no_signup": "No sign-up",
       "no_card": "No credit card",
       "sample_link": "See a sample result"
@@ -4676,18 +4675,18 @@
     },
     "how": {
       "eyebrow": "How it works",
-      "title": "Three steps to getting cited",
+      "title": "Scan, fix, then check again",
       "scan_title": "Scan",
       "scan_body": "Check 20 signals in under a minute.",
       "fix_title": "Fix",
       "fix_body": "Copy the fixes worth the most points.",
       "track_title": "Track",
-      "track_body": "Re-scan and watch your score climb."
+      "track_body": "Re-scan after you change something, and see what moved."
     },
     "checks": {
       "eyebrow": "What we check",
       "title": "20 checks in three areas",
-      "subtitle": "How AI finds, reads and trusts your site.",
+      "subtitle": "How assistants can find, read and interpret your site.",
       "points": "{points} pts",
       "checks_in": "{pillar}: {count} checks",
       "core_title": "Core",
@@ -4695,7 +4694,7 @@
       "extended_title": "Extended",
       "extended_body": "Is your site easy to understand?",
       "geo_title": "GEO",
-      "geo_body": "Is your content worth quoting?",
+      "geo_body": "Is your content structured so assistants can use it?",
       "sources_label": "Our checks are based on public standards and crawler documentation:",
       "sources": {
         "rfc9309": "RFC 9309: Robots Exclusion Protocol",
@@ -4708,7 +4707,7 @@
     },
     "compare": {
       "eyebrow": "Why it matters",
-      "title": "Get named in AI answers",
+      "title": "What being named in an answer can look like",
       "subtitle": "Same question, two different websites.",
       "question": "Who's the best dentist in Kowloon?",
       "before_label": "Not cited",
@@ -4750,10 +4749,10 @@
       "table_label": "Plan comparison"
     },
     "faq": {
-      "eyebrow": "FAQ",
+      "eyebrow": "",
       "title": "Common questions",
       "what_q": "What does Fimmick AISO do?",
-      "what_a": "It checks whether AI assistants can find, read and quote your website, and shows what to fix first.",
+      "what_a": "It checks whether your site is ready for AI assistants to find, read and use, and shows what to fix first.",
       "signup_q": "Do I need to sign up?",
       "signup_a": "No. Scanning is free and needs no account. Create a free account to save your result and get your Fix Pack.",
       "score_q": "How is the score worked out?",
@@ -4764,7 +4763,7 @@
       "fixpack_a": "Ready-to-use files: an llms.txt, a robots.txt patch and FAQ markup. It needs a free account."
     },
     "final": {
-      "title": "See your AI visibility score",
+      "title": "Check your site's readiness",
       "subtitle": "Free, no sign-up, results in under a minute."
     }
   },

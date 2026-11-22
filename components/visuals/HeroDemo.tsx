@@ -5,7 +5,7 @@ import { HeroLoopToggle } from '@/components/visuals/HeroLoopToggle'
 
 /**
  * The landing-page loop (7.2 s): a URL types itself, a beam sweeps a mock page,
- * the score ring fills, and the AI platforms light up as able to cite you.
+ * the score ring fills, and assistant names light up. The scene is illustrative.
  *
  * Pure CSS (app/globals.css, "Hero loop"): it sits above the fold on the
  * landing page, where a motion-driven version cost about 165 KB of script and
@@ -18,7 +18,7 @@ import { HeroLoopToggle } from '@/components/visuals/HeroLoopToggle'
  * readers.
  */
 
-const PLATFORMS = ['chatgpt', 'perplexity', 'googleAi', 'gemini', 'claude'] as const
+const PLATFORMS = ['chatgpt', 'perplexity', 'claude', 'gemini'] as const
 const RING = { box: 88, stroke: 8 }
 const R = (RING.box - RING.stroke) / 2
 const CIRC = 2 * Math.PI * R

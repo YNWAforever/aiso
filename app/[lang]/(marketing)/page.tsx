@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { getTranslations } from 'next-intl/server'
 import { PRODUCT_FACTS } from '@/lib/product-facts'
+import { getMarketingAssistantList } from '@/lib/marketing/platforms'
 import { buildLocalizedMetadata, buildSoftwareApplicationJsonLd } from '@/lib/seo'
 import { Hero } from '@/components/marketing/landing/Hero'
 import { ProofStrip } from '@/components/marketing/landing/ProofStrip'
@@ -37,7 +38,7 @@ export async function generateMetadata({ params }: HomePageProps): Promise<Metad
 export default async function HomePage({ params }: HomePageProps) {
   const { lang } = await params
   const t = await getTranslations({ locale: lang, namespace: 'landing.faq' })
-  const platformList = new Intl.ListFormat(lang === 'zh-HK' ? 'zh-HK' : 'en', { style: 'long', type: 'conjunction' }).format(PRODUCT_FACTS.platforms)
+  const platformList = getMarketingAssistantList(lang)
   const faqs = FAQ_KEYS.map(key => ({
     q: t(`${key}_q`),
     a: t(`${key}_a`, { count: PRODUCT_FACTS.checkCount, platforms: platformList }),

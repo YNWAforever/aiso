@@ -60,6 +60,13 @@ describe('marketing honesty', () => {
     expect(zh.pricing.row_monitoring).toMatch(/每週監測/)
   })
 
+  it('keeps the FAQ readiness qualifier and avoids quote or recommend claims in the hero subtitle', () => {
+    expect(en.landing.faq.platforms_a).toMatch(/not live mentions/)
+    expect(zh.landing.faq.platforms_a).toMatch(/而非實際提及/)
+    expect(en.landing.hero.subtitle).not.toMatch(/quote|recommend/i)
+    expect(zh.landing.hero.subtitle).not.toMatch(/引用|推薦/)
+  })
+
   it('keeps EN and zh-HK marketing home meta equally informative about the free scan', () => {
     const enHas = /sign-?up|credit card|free scan/i.test(en.seo.home.description)
     const zhHas = /毋須註冊|免費掃描/.test(zh.seo.home.description)

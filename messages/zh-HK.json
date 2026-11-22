@@ -964,7 +964,7 @@
       "contact": "聯絡我們"
     },
     "menu": "選單",
-    "footer_blurb": "透過就緒檢查、修正包及持續監測，協助 AI 答案引擎找到、理解並引用您的網站。"
+    "footer_blurb": "提供就緒檢查、修復包及回答樣本覆核，協助你判斷網站是否需要改動，以及為何要改。"
   },
   "auth": {
     "signing_out": "登出中…",
@@ -4559,14 +4559,13 @@
       "notRun": "未檢查"
     },
     "heroDemo": {
-      "description": "動畫：網站完成掃描，得分 {score}／100，AI 助理可以引用它。",
+      "description": "動畫：示意掃描一個樣本網站。",
       "domain": "yourbusiness.com",
       "scoreLabel": "AI 分數",
-      "canCite": "可引用你",
+      "canCite": "示意",
       "platforms": {
         "chatgpt": "ChatGPT",
         "perplexity": "Perplexity",
-        "googleAi": "Google AI",
         "gemini": "Gemini",
         "claude": "Claude"
       },
@@ -4659,9 +4658,9 @@
   },
   "landing": {
     "hero": {
-      "eyebrow": "免費 AI 能見度檢查",
-      "title": "AI 會推薦你的生意嗎？",
-      "subtitle": "看看 ChatGPT、Perplexity 和 Google AI 能否讀懂並引用你的網站。",
+      "eyebrow": "",
+      "title": "看看你的網站，是否已為 AI 助理做好準備",
+      "subtitle": "免費掃描 20 項訊號，協助你判斷該改什麼、為何要改。檢查範圍涵蓋 ChatGPT、Perplexity、Claude 及 Gemini 的就緒程度。",
       "no_signup": "毋須註冊",
       "no_card": "毋須信用卡",
       "sample_link": "查看範例結果"
@@ -4676,18 +4675,18 @@
     },
     "how": {
       "eyebrow": "運作方式",
-      "title": "三步讓 AI 引用你",
+      "title": "掃描、修正，再檢查一次",
       "scan_title": "掃描",
       "scan_body": "一分鐘內檢查 20 項訊號。",
       "fix_title": "修正",
       "fix_body": "先做分數最高的修正。",
       "track_title": "追蹤",
-      "track_body": "重新掃描，看分數上升。"
+      "track_body": "改動後再掃描一次，看看哪些項目有變化。"
     },
     "checks": {
       "eyebrow": "檢查內容",
       "title": "三大範疇・20 項檢查",
-      "subtitle": "AI 如何找到、讀懂和信任你的網站。",
+      "subtitle": "AI 助理如何找到、讀取並理解你的網站。",
       "points": "{points} 分",
       "checks_in": "{pillar}：{count} 項檢查",
       "core_title": "核心",
@@ -4695,7 +4694,7 @@
       "extended_title": "延伸",
       "extended_body": "你的網站是否容易理解？",
       "geo_title": "GEO",
-      "geo_body": "你的內容是否值得引用？",
+      "geo_body": "內容的結構，是否方便助理使用？",
       "sources_label": "我們的檢查依據以下公開標準及爬蟲文件：",
       "sources": {
         "rfc9309": "RFC 9309：機械人排除協定（robots.txt）",
@@ -4708,7 +4707,7 @@
     },
     "compare": {
       "eyebrow": "為何重要",
-      "title": "讓 AI 在答案中提到你",
+      "title": "在回答中被提及，可能是什麼樣子",
       "subtitle": "同一條問題，兩個不同網站。",
       "question": "九龍邊間牙醫最好？",
       "before_label": "未被引用",
@@ -4750,10 +4749,10 @@
       "table_label": "方案比較"
     },
     "faq": {
-      "eyebrow": "常見問題",
+      "eyebrow": "",
       "title": "常見問題",
       "what_q": "Fimmick AISO 有甚麼用？",
-      "what_a": "它會檢查 AI 助理能否找到、讀懂並引用你的網站，並告訴你應先修正甚麼。",
+      "what_a": "檢查你的網站是否已準備好讓 AI 助理找到、讀取及使用，並指出應優先修復的項目。",
       "signup_q": "需要註冊嗎？",
       "signup_a": "不需要。掃描免費，毋須帳戶。註冊免費帳戶即可儲存結果並獲取修復包。",
       "score_q": "分數如何計算？",
@@ -4764,7 +4763,7 @@
       "fixpack_a": "即用檔案：llms.txt、robots.txt 修補檔和 FAQ 標記。需要免費帳戶。"
     },
     "final": {
-      "title": "立即查看你的 AI 能見度分數",
+      "title": "檢查你網站的就緒程度",
       "subtitle": "免費、毋須註冊，一分鐘內有結果。"
     }
   },
