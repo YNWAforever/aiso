@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { MARKETING_ASSISTANTS, getMarketingAssistantList } from '@/lib/marketing/platforms'
+import { GET as getLlmsTxt } from '@/app/llms.txt/route'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
@@ -73,6 +74,14 @@ describe('marketing honesty', () => {
     expect(enHas).toBe(zhHas)
   })
 })
+
+
+  it('does not advertise Google AI on llms.txt', async () => {
+    const res = getLlmsTxt()
+    const body = await res.text()
+    expect(body).not.toMatch(/Google AI/)
+    expect(body).toMatch(/ChatGPT/)
+  })
 
 describe('marketing share image', () => {
   it('registers an open graph image for marketing pages', () => {
