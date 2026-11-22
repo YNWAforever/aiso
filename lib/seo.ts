@@ -15,7 +15,7 @@ export const ORGANIZATION = { name: BRAND.company, url: 'https://www.fimmick.com
  * dateModified. A real date kept by hand, not the build or request time,
  * which would claim every deploy rewrote the page. Update it with the copy.
  */
-export const SITE_CONTENT_UPDATED = '2026-10-23'
+export const SITE_CONTENT_UPDATED = '2026-11-23'
 
 export function buildOrganizationJsonLd() {
   return { '@context': 'https://schema.org', '@type': 'Organization', name: ORGANIZATION.name, url: ORGANIZATION.url }
@@ -66,8 +66,21 @@ export function buildLocalizedMetadata(locale: string, path = ''): Metadata {
       locale: isZh ? 'zh_HK' : 'en_US',
       title,
       description,
+      images: [
+        {
+          url: new URL('/marketing/og-share.png', SITE_URL).toString(),
+          width: 1200,
+          height: 630,
+          alt: `${PRODUCT_NAME} — website readiness for AI assistants (illustrative)`,
+        },
+      ],
     },
-    twitter: { card: 'summary_large_image', title, description },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+      images: [new URL('/marketing/og-share.png', SITE_URL).toString()],
+    },
   }
 }
 

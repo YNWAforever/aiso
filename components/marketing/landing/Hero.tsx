@@ -34,7 +34,17 @@ export function Hero({ lang }: { lang: string }) {
             {t('sample_link')}<ArrowRight aria-hidden="true" className="size-4" />
           </Link>
         </div>
-        <HeroDemo score={72} className="mx-auto lg:ml-auto" />
+        <div className="mx-auto flex w-full max-w-md flex-col gap-4 lg:ml-auto">
+          <HeroDemo score={72} />
+          {/* Static reduced-motion frame of the same motif used on the share card. */}
+          <img
+            src="/marketing/hero-explainer.svg"
+            alt="Illustrative diagram of scan, evidence and decision. Not a real customer result."
+            width={800}
+            height={220}
+            className="w-full"
+          />
+        </div>
       </div>
     </section>
   )
