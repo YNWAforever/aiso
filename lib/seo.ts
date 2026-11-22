@@ -71,7 +71,7 @@ export function buildLocalizedMetadata(locale: string, path = ''): Metadata {
           url: new URL('/marketing/og-share.png', SITE_URL).toString(),
           width: 1200,
           height: 630,
-          alt: `${PRODUCT_NAME} — website readiness for AI assistants (illustrative)`,
+          alt: metadataMessage(catalog, 'seo.share_image_alt', locale),
         },
       ],
     },

@@ -908,7 +908,8 @@
     "root": {
       "title": "Fimmick AISO — AI 搜尋就緒度檢查",
       "description": "免費檢查你的網站能否被 ChatGPT、Perplexity 等 AI 搜尋引擎看見及讀取，並免費獲得列出優先修復事項的修正包。"
-    }
+    },
+    "share_image_alt": "Fimmick AISO — 網站對 AI 助理的就緒檢查（示意）"
   },
   "nav": {
     "title": "Fimmick AISO",
@@ -4559,7 +4560,7 @@
       "notRun": "未檢查"
     },
     "heroDemo": {
-      "description": "動畫：示意掃描一個樣本網站。",
+      "description": "動畫：示意掃描一個樣本網站，得分 {score}／100。",
       "domain": "yourbusiness.com",
       "scoreLabel": "AI 分數",
       "canCite": "示意",
@@ -4658,12 +4659,12 @@
   },
   "landing": {
     "hero": {
-      "eyebrow": "",
-      "title": "看看你的網站，是否已為 AI 助理做好準備",
+      "title": "網站是否已為 AI 助理做好準備",
       "subtitle": "免費掃描 20 項訊號，協助你判斷該改什麼、為何要改。檢查範圍涵蓋 ChatGPT、Perplexity、Claude 及 Gemini 的就緒程度。",
       "no_signup": "毋須註冊",
       "no_card": "毋須信用卡",
-      "sample_link": "查看範例結果"
+      "sample_link": "查看範例結果",
+      "explainer_alt": "掃描、證據與決定的示意圖。並非真實客戶結果。"
     },
     "proof": {
       "label": "產品資料",
@@ -4749,7 +4750,6 @@
       "table_label": "方案比較"
     },
     "faq": {
-      "eyebrow": "",
       "title": "常見問題",
       "what_q": "Fimmick AISO 有甚麼用？",
       "what_a": "檢查你的網站是否已準備好讓 AI 助理找到、讀取及使用，並指出應優先修復的項目。",

@@ -59,12 +59,11 @@ const CHECKS: readonly { key: string; bucket: Pillar; status: CheckStatus }[] = 
 
 const PLATFORMS = [
   { id: 'chatgpt', key: 'chatgpt' }, { id: 'perplexity', key: 'perplexity' },
-  { id: 'google', key: 'googleAi' }, { id: 'gemini', key: 'gemini' },
+  { id: 'gemini', key: 'gemini' },
 ] as const
 const CELLS: Record<string, PlatformCell[]> = {
   chatgpt: ['absent', 'mentioned', 'mentioned', 'cited', 'cited', 'cited'],
   perplexity: ['mentioned', 'cited', 'cited', 'cited', 'mentioned', 'cited'],
-  google: ['notRun', 'absent', 'absent', 'mentioned', 'mentioned', 'cited'],
   gemini: ['absent', 'absent', 'notRun', 'absent', 'mentioned', 'mentioned'],
 }
 

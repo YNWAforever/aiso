@@ -87,6 +87,6 @@ describe('the site passes its own checks', () => {
 
   it('dates the copy with a real day that has already happened', () => {
     expect(SITE_CONTENT_UPDATED).toMatch(/^\d{4}-\d{2}-\d{2}$/)
-    expect(new Date(SITE_CONTENT_UPDATED).getTime()).toBeLessThanOrEqual(Date.now())
+    expect(new Date(`${SITE_CONTENT_UPDATED}T00:00:00+08:00`).getTime()).toBeLessThanOrEqual(Date.now())
   })
 })

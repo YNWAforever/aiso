@@ -67,7 +67,7 @@ export default async function HomePage({ params }: HomePageProps) {
       <CompareSection />
       <SampleReportPreview lang={lang} />
       <PricingTable lang={lang} />
-      <Faq eyebrow={t('eyebrow')} title={t('title')} items={faqs} />
+      <Faq title={t('title')} items={faqs} />
       <FinalCta lang={lang} />
       <RevealObserver />
     </div>

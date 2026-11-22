@@ -908,7 +908,8 @@
     "root": {
       "title": "Fimmick AISO — AI Search Readiness Check",
       "description": "Check if your website is visible to AI search engines. Free Fix Pack included."
-    }
+    },
+    "share_image_alt": "Fimmick AISO — website readiness for AI assistants (illustrative)"
   },
   "nav": {
     "title": "Fimmick AISO",
@@ -4559,7 +4560,7 @@
       "notRun": "Not checked"
     },
     "heroDemo": {
-      "description": "Animation: an illustrative scan of a sample site.",
+      "description": "Animation: an illustrative scan of a sample site that scores {score} out of 100.",
       "domain": "yourbusiness.com",
       "scoreLabel": "AI score",
       "canCite": "Illustrative",
@@ -4658,12 +4659,12 @@
   },
   "landing": {
     "hero": {
-      "eyebrow": "",
-      "title": "See whether your site is ready for AI assistants",
+      "title": "Is your site ready for AI assistants?",
       "subtitle": "A free scan of 20 signals, so you can decide what to change and why. It checks readiness for ChatGPT, Perplexity, Claude and Gemini.",
       "no_signup": "No sign-up",
       "no_card": "No credit card",
-      "sample_link": "See a sample result"
+      "sample_link": "See a sample result",
+      "explainer_alt": "Illustrative diagram of scan, evidence and decision. Not a real customer result."
     },
     "proof": {
       "label": "Product facts",
@@ -4707,7 +4708,7 @@
     },
     "compare": {
       "eyebrow": "Why it matters",
-      "title": "What being named in an answer can look like",
+      "title": "An example of being named",
       "subtitle": "Same question, two different websites.",
       "question": "Who's the best dentist in Kowloon?",
       "before_label": "Not cited",
@@ -4749,7 +4750,6 @@
       "table_label": "Plan comparison"
     },
     "faq": {
-      "eyebrow": "",
       "title": "Common questions",
       "what_q": "What does Fimmick AISO do?",
       "what_a": "It checks whether your site is ready for AI assistants to find, read and use, and shows what to fix first.",

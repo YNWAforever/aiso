@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { PRODUCT_NAME } from '@/lib/brand'
+import en from '@/messages/en.json'
 
 /**
  * Marketing share card. Serves the hand-authored still in
  * public/marketing/og-share.png. No database, no live customer result.
  */
-export const alt = `${PRODUCT_NAME} — website readiness for AI assistants (illustrative)`
+export const alt = en.seo.share_image_alt
 export const size = { width: 1200, height: 630 }
 export const contentType = 'image/png'
 
