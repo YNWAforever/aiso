@@ -8,6 +8,8 @@ import enMessages from '@/messages/en.json'
 import zhMessages from '@/messages/zh-HK.json'
 
 describe('PRODUCT_FACTS', () => {
+  // "Everywhere" here means in-app product facts, dashboard, and upsell copy.
+  // Public marketing surfaces use MARKETING_ASSISTANTS in lib/marketing/platforms.ts instead.
   it('uses the approved five-platform claim everywhere', () => {
     expect(PRODUCT_FACTS.platforms).toEqual([
       'ChatGPT',

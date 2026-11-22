@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { MARKETING_ASSISTANTS, getMarketingAssistantList } from '@/lib/marketing/platforms'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
@@ -25,6 +26,16 @@ const marketingZh = JSON.stringify({
   sampleReport: zh.sampleReport,
   navFooter: zh.nav.footer_blurb,
   heroDemo: zh.visuals.heroDemo,
+})
+
+
+describe('marketing assistant list', () => {
+  it('lists only assistants that weekly Pulse already budgets, without Google AI or AIO', () => {
+    expect([...MARKETING_ASSISTANTS]).toEqual(['ChatGPT', 'Perplexity', 'Claude', 'Gemini'])
+    expect(MARKETING_ASSISTANTS).not.toContain('Google AI')
+    expect(getMarketingAssistantList('en')).toMatch(/ChatGPT/)
+    expect(getMarketingAssistantList('zh-HK')).toMatch(/ChatGPT/)
+  })
 })
 
 describe('marketing honesty', () => {
