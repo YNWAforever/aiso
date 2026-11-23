@@ -104,6 +104,16 @@ function openRouterHeaders(apiKey: string) {
   }
 }
 
+export class OpenRouterRateLimit extends Error {
+  readonly retryAt: Date
+  constructor(header: string | null) {
+    super('OpenRouter request failed (HTTP 429)')
+    const now = Date.now()
+    const retry = header && /^\d+$/.test(header) ? now + Number(header) * 1000 : Date.parse(header ?? '')
+    this.retryAt = new Date(Number.isFinite(retry) && retry > now && retry <= 8.64e15 ? retry : now + 60_000)
+  }
+}
+
 export async function callOpenRouterWithEvidence({ label, model, messages, maxTokens = 2000, signal, responseFormat, webSearch, temperature }: CallOptions): Promise<import('@/lib/pulse/runs/schema').ProviderEvidence> {
   const fail = (fields: Record<string, unknown>) => console.error({ event: 'openrouter_failed', label, model, ...fields })
 
@@ -137,6 +147,7 @@ export async function callOpenRouterWithEvidence({ label, model, messages, maxTo
     // retain as a cause, or log any error body.
     await res.body?.cancel().catch(() => {})
     fail({ reason: 'http_error', status: res.status })
+    if (res.status === 429) throw new OpenRouterRateLimit(res.headers.get('retry-after'))
     throw new Error(`OpenRouter request failed (HTTP ${res.status})`)
   }
 

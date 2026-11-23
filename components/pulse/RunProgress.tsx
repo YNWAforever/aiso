@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState} from 'react'
 import Link from 'next/link'
 import { monitoringHref, observationsHref } from '@/lib/observations/links'
+import { QuestionProgress } from '@/components/pulse/QuestionProgress'
 import {GuidedRunProgress} from '@/components/pulse/GuidedRunProgress'
 import {derivePulseAvailability} from '@/lib/pulse/runs/availability'
 import type {UserPulseRun} from '@/lib/pulse/runs/user-dispatch'
@@ -121,6 +122,7 @@ function Progress({clientId,lang,smeCopilot=false,brandName,requestedRun,onCanon
    {!options.enabled&&<p>{copy.disabled}</p>}
    {options.legacyCurrentWeek&&!run&&<p>{copy.legacy} <Link className="underline" href={`${base}/observations?result=incomplete`}>{copy.legacyLink}</Link></p>}
    {run&&<div aria-live="polite"><p>{run.purpose==='retest'?copy.retestScope:copy.canonicalScope} · {run.week}</p><p className="font-semibold">{copy.states[run.coverage.status]}</p><p>{fill(copy.collected,{collected:run.coverage.succeeded,expected:run.coverage.expected})}</p><p>{fill(copy.classified,{classified:run.coverage.classified,collected:run.coverage.succeeded})}</p>{run.reasons.map(reason=><p key={reason}>{copy.reasons[reason as keyof typeof copy.reasons]??copy.unavailable}</p>)}<Link className="inline-flex min-h-11 items-center underline" href={observationsHref(lang, clientId, { run: run.id, week: run.week })}>{copy.results}</Link></div>}
+   {run && <QuestionProgress lang={lang} clientId={clientId} run={run} />}
    <div className="flex flex-wrap gap-3">
     {!!options.legacyObservationIds.length&&<button className={button} disabled={busy||!!error||!options.enabled} onClick={()=>repairLegacy()}>{copy.repairLegacy}</button>}
     {!!run?.classificationRepairIds?.length&&<><p className="text-sm">{copy.repairSavedNotice}</p><button className={button} disabled={busy||!!error} onClick={()=>repairLegacy(run.id)}>{copy.repairSaved}</button></>}

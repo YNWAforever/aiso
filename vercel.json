@@ -9,6 +9,10 @@
     "app/api/fix/cluster-map/route.ts": {"maxDuration": 60},
     "app/api/fix/content-brief/route.ts": {"maxDuration": 60},
     "app/api/pulse/run/route.ts": {"maxDuration": 60},
+    "app/api/queues/pulse-run/route.ts": {
+      "maxDuration": 60,
+      "experimentalTriggers": [{"type": "queue/v2beta", "topic": "pulse-run-continuation", "maxDeliveries": 5}]
+    },
     "app/api/cron/pulse/route.ts": {"maxDuration": 60},
     "app/api/cron/evaluate-alerts/route.ts": {"maxDuration": 60},
     "app/api/cron/trial-emails/route.ts": {"maxDuration": 60},

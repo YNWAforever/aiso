@@ -44,6 +44,7 @@ const mockSql = vi.fn((strings: TemplateStringsArray, ...params: unknown[]) => {
 })
 Object.assign(mockSql,{transaction:(queries:Promise<unknown>[])=>Promise.all(queries)})
 
+vi.mock('server-only', () => ({}))
 vi.mock('@/lib/db', () => ({ db: () => mockSql }))
 
 // PLATFORM_KEYS stays real — lib/pulse/platforms.ts validates against it, and a

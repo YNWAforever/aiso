@@ -4188,6 +4188,14 @@
   },
   "runProgress": {
     "title": "監測品牌",
+    "questions": {
+      "title": "各問題的監測進度",
+      "saved": "已保存 {saved}／{total} 份回答",
+      "assessed": "已評估 {assessed} 份回答，其中 {mentioned} 份提及品牌",
+      "updated": "最近更新（香港時間）",
+      "open": "查看回答及來源",
+      "states": { "queued": "已排隊", "running": "收集中", "retry_wait": "等待重試", "failed": "收集失敗", "blocked": "受阻", "assessing": "正在核對有否提及品牌", "mentioned": "提及品牌", "absent": "未提及品牌", "unknown": "未能確定有否提及品牌" }
+    },
     "loading": "正在讀取監測狀態…",
     "unavailable": "暫時無法讀取監測狀態。重新載入可恢復已保存的請求。",
     "start": "開始首次監測",
@@ -4215,6 +4223,7 @@
     },
     "reasons": {
       "outcome_unknown": "供應商結果不確定。為免重複收費，已阻止自動重採集。",
+      "provider_rate_limited": "模型供應商已限制請求。等候期過後可繼續收集回答。",
       "provider_not_configured": "模型供應商暫不可用。",
       "entitlement_changed": "目前方案不允許這個模型。",
       "collection_failed": "採集失敗。",

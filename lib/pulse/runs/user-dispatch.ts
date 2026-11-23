@@ -13,7 +13,8 @@ import {derivePulseAvailability} from './availability'
 import { collectionReason } from './collection-reason'
 import {createOrResumeRun} from './store'
 import {coverageFromCounts,type PulseScope,type PulseIntent,type RunCoverage} from './schema'
-import {runPulseChunk} from './service'
+import {wakeAcceptedPulse} from './continuation'
+import {groupQuestionModels,type StoredQuestionModel,type MonitoringQuestion} from './question-progress'
 import {ANALYSIS_VERSION} from '@/lib/pulse/analysis-fallback'
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 export function parsePulseIntent(raw:unknown):PulseIntent {
@@ -28,10 +29,17 @@ export function userPulseBudget(maxBrands:number,variants:number):number {
  if(raw!==undefined){if(!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw)))throw new Error('PULSE_BUDGET_UNAVAILABLE');return Number(raw)}
  return Math.max(1,maxBrands)*MAX_PROMPTS*variants*2
 }
-export type UserPulseRun={id:string;week:string;purpose:'canonical'|'retest';sourceRunId:string|null;coverage:RunCoverage;reasons:string[];retryable:boolean;observedAt:string|null;classificationRepairIds?:string[]}
+export type UserPulseRun={id:string;week:string;purpose:'canonical'|'retest';sourceRunId:string|null;coverage:RunCoverage;reasons:string[];retryable:boolean;observedAt:string|null;classificationRepairIds?:string[];questions?:MonitoringQuestion[]}
 export type PulseStartResult={run:UserPulseRun;coverage:RunCoverage}
 export async function readUserPulseRun(scope:PulseScope,runId:string):Promise<UserPulseRun|null>{
- const [row]=await db()`select r.id,r.scan_week,r.purpose,r.source_run_id,r.updated_at,jsonb_array_length(r.manifest->'items') as manifest_expected,
+ const [row]=await db()`select r.id,r.scan_week,r.purpose,r.source_run_id,greatest(r.updated_at,max(i.updated_at)) as updated_at,jsonb_array_length(r.manifest->'items') as manifest_expected,
+   coalesce(jsonb_agg(jsonb_build_object('id',i.prompt_snapshot_id,'question',i.snapshot->>'question','model',i.model_id,
+     'state',case when i.status='queued' and i.next_attempt_at>now() then 'retry_wait' when i.status<>'succeeded' then i.status
+       when i.classification_status<>'classified' and i.classification_attempt_count>=3 and (i.classification_lease_until is null or i.classification_lease_until<now()) then 'unknown'
+       when i.classification_status<>'classified' then 'assessing'
+       when a.classification->>'brandMentioned'='true' then 'mentioned' when a.classification->>'brandMentioned'='false' then 'absent' else 'unknown' end,
+     'observationId',m.id,'errorCode',case when i.status in ('failed','blocked','retry_wait') then a.error_code end)
+     order by i.prompt_snapshot_id,i.model_id) filter(where i.id is not null),'[]'::jsonb) as question_models,
   count(i.id)::int as expected,count(i.id) filter(where i.status='running')::int as running,count(i.id) filter(where i.status='succeeded')::int as succeeded,
   count(i.id) filter(where i.status='failed')::int as failed,count(i.id) filter(where i.status in ('queued','running','retry_wait'))::int as pending,
   count(i.id) filter(where i.status='blocked')::int as blocked,count(i.id) filter(where i.status='succeeded' and i.classification_status='classified')::int as classified,
@@ -41,7 +49,8 @@ export async function readUserPulseRun(scope:PulseScope,runId:string):Promise<Us
    or (i.status='blocked' and i.attempt_count<3 and a.error_code in ('PROVIDER_NOT_CONFIGURED','PLAN_HAS_NO_PLATFORMS'))) as retryable
   from pulse_runs r join clients c on c.id=r.client_id and c.account_id=r.account_id
   left join pulse_run_items i on i.run_id=r.id and i.account_id=r.account_id and i.client_id=r.client_id
-  left join pulse_item_attempts a on a.item_id=i.id and a.account_id=r.account_id and a.attempt_number=i.attempt_count
+  left join pulse_item_attempts a on a.item_id=i.id and a.account_id=r.account_id and a.client_id=r.client_id and a.attempt_number=i.attempt_count
+  left join pulse_metrics m on m.run_item_id=i.id and m.client_id=r.client_id and m.scan_week=r.scan_week
   where r.id=${runId}::uuid and r.account_id=${scope.accountId} and r.client_id=${scope.clientId}::uuid group by r.id`
  if(!row)return null
  const repairRows=await db()`select m.id from pulse_metrics m
@@ -60,7 +69,7 @@ export async function readUserPulseRun(scope:PulseScope,runId:string):Promise<Us
  const codes=row.errors as string[]
   const reasons: string[] = [...new Set(codes.map(collectionReason))]
  if(coverage.classified<coverage.succeeded)reasons.push('classification_pending')
- return{id:String(row.id),week:isoDate(row.scan_week as string|Date,''),purpose:row.purpose as 'canonical'|'retest',sourceRunId:row.source_run_id as string|null,coverage,reasons,retryable:row.retryable===true,classificationRepairIds:repairRows.map(r=>String(r.id)),observedAt:row.updated_at instanceof Date?row.updated_at.toISOString():typeof row.updated_at==='string'?row.updated_at:null}
+ return{id:String(row.id),week:isoDate(row.scan_week as string|Date,''),purpose:row.purpose as 'canonical'|'retest',sourceRunId:row.source_run_id as string|null,coverage,reasons,questions:groupQuestionModels(row.question_models as StoredQuestionModel[]),retryable:row.retryable===true,classificationRepairIds:repairRows.map(r=>String(r.id)),observedAt:row.updated_at instanceof Date?row.updated_at.toISOString():typeof row.updated_at==='string'?row.updated_at:null}
 }
 export async function readUserPulseOptions(scope:PulseScope){
  const sql=db();const [client]=await sql`select a.plan,a.status,a.stripe_subscription_id,a.trial_ends_at,a.override_plan,a.override_expires_at from clients c join accounts a on a.id=c.account_id where c.id=${scope.clientId}::uuid and c.account_id=${scope.accountId} and c.status='active'`
@@ -100,7 +109,5 @@ export async function startOrResumeUserPulse(scope:PulseScope,intent:PulseIntent
 }
 /** Wake only. The persisted run is independently discoverable by the existing repair inventory. */
 export async function wakeUserPulse(scope:PulseScope,result:PulseStartResult){
- const target=await readUserPulseOptions(scope)
- if(!target.enabled||!target.variants||result.coverage.status==='completed')return
- try{await runPulseChunk(scope,{runId:result.run.id,scanWeek:result.run.week,platforms:target.models.map(v=>v.platform),limit:5,deadlineAt:Date.now()+45000})}catch{console.error('[pulse/user] wake failed; durable run retained for repair')}
+ if(result.coverage.status!=='completed') await wakeAcceptedPulse({...scope,runId:result.run.id})
 }

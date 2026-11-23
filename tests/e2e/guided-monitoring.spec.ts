@@ -15,6 +15,35 @@ async function fixture(page: Page, lang: string, dark = false) {
   await page.route('**/*', route => route.abort())
   await page.route(`https://guided.fixture/${lang}*`, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html lang="${lang}"${dark ? ' class="dark"' : ''}><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Monitoring fixture</title><style>${css}</style></head><body><main><h1>${c.title}</h1><div id="root"></div></main><script>${js}</script></body></html>` }))
 }
+for (const [lang, width] of [['en', 1440], ['zh-HK', 390]] as const) {
+  test(`saved question progress at fifteen of fifty ${lang}`, async ({ page }) => {
+    const copy = (lang === 'en' ? en : zh).runProgress.questions
+    const uuid = (n: number) => `33333333-3333-4333-8333-${String(n).padStart(12,'0')}`
+    const questions = Array.from({length:10}, (_,q) => ({id:uuid(q+1),question:`${lang === 'en' ? 'Question' : '問題'} ${q+1}`,
+      models:Array.from({length:5}, (_,m) => ({model:`fixture/model-${m+1}`,state:q>=3?'queued':m===0?'mentioned':'absent',reason:null,observationId:q<3?uuid(100+q*5+m):null}))}))
+    const latest = { id:runId,week:'2026-11-23',purpose:'canonical',sourceRunId:null,retryable:true,reasons:[],observedAt:'2026-11-23T07:48:00Z',questions,
+      coverage:{expected:50,succeeded:15,classified:15,mentioned:3,pending:35,blocked:0,failed:0,status:'partial'} }
+    await page.setViewportSize({width,height:860}); await fixture(page, lang)
+    let writes = 0
+    await page.route(`**${endpoint}/${runId}`,route => route.fulfill({json:latest}))
+    await page.route(`**${endpoint}`,route => {
+      if(route.request().method() !== 'GET') { writes++;return route.abort() }
+      return route.fulfill({json:{prompts:10,variants:5,expected:50,remaining:0,contextConfirmed:true,enabled:true,week:latest.week,currentCanonicalId:runId,latest,legacyObservationIds:[],search:{requested:'off'}}})
+    })
+    await page.goto(`https://guided.fixture/${lang}?sme=1`)
+    const region = page.getByRole('region',{name:copy.title})
+    await expect(region.locator('summary')).toHaveCount(10)
+    await region.locator('summary').first().click()
+    await expect(region.getByRole('link',{name:copy.open}).first()).toHaveAttribute('href', `/${lang}/dashboard/${clientId}/observations?run=${runId}&week=${latest.week}&observation=${uuid(100)}`)
+    await expect(region.getByText(copy.assessed.replace('{mentioned}','1').replace('{assessed}','5')).first()).toBeVisible()
+    const waiting=region.locator('details').last()
+    await waiting.locator('summary').click()
+    await expect(waiting.getByText(copy.states.queued,{exact:false})).toHaveCount(5)
+    await expect(waiting.getByRole('link')).toHaveCount(0)
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    await page.reload();await expect(region.locator('summary')).toHaveCount(10);expect(writes).toBe(0)
+  })
+}
 for (const lang of ['en', 'zh-HK']) for (const width of [320, 390, 768, 1440]) for (const dark of [false, true]) {
   test(`guided monitoring confirms spend and recovers saved progress ${lang} ${width} ${dark ? 'dark' : 'light'}`, async ({ page }) => {
     const copy = (lang === 'en' ? en : zh).runProgress, c = copy.sme

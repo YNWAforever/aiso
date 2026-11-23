@@ -29,6 +29,10 @@ const SCANNED_DIRS = ['lib/checks', 'lib/authority', 'lib/pulse/runs', 'app/api'
  * safe. Counts are exact, so a new bare fetch inside one of these files fails too.
  */
 const ALLOWED: Record<string, { count: number; reason: string }> = {
+  'lib/pulse/runs/continuation.ts': {
+    count: 1,
+    reason: 'Local development posts to the fixed Pulse route on a loopback origin with redirects disabled. Hosted continuation uses the deployment queue.',
+  },
   'lib/pulse/runs/cron.ts':{
     count:1,
     reason:'Optional acceleration always targets appOrigin; validated mode/hop/run cursor only change the query. Durable recovery is in the database.',
