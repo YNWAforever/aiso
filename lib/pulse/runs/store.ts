@@ -132,6 +132,7 @@ export async function claimDueItems(scope: PulseScope, runId: string, options: {
 /** Raw provider outcome and projection commit together, before classification. */
 export async function commitAttempt(lease: LeasedItem, output: AttemptOutput): Promise<'committed' | 'stale-lease' | 'already-recorded'> {
   const sql = db(), evidence = output.kind === 'succeeded' ? output.evidence : null
+  const retryAt = output.kind === 'failed' && output.httpStatus === 429 ? output.retryAt?.toISOString() ?? null : null
   if (evidence && !evidence.answer.trim()) throw new Error('Empty provider answer')
   const [, , rows] = await sql.transaction([
     sql`select id from pulse_runs where id = ${lease.runId}::uuid and account_id = ${lease.accountId}
@@ -155,10 +156,15 @@ export async function commitAttempt(lease: LeasedItem, output: AttemptOutput): P
     ), accepted as (
       update pulse_run_items i set status = case when ${output.kind} = 'succeeded' then 'succeeded'
         when ${output.kind} = 'blocked' or ${output.kind!=='succeeded'?output.errorCode.includes('OUTCOME_UNKNOWN'):false} then 'blocked' when attempt_count >= 3 then 'failed' else 'retry_wait' end,
-        next_attempt_at = now() + case attempt_count when 1 then interval '60 seconds' when 2 then interval '300 seconds' else interval '1800 seconds' end,
+        next_attempt_at = greatest(${retryAt}::timestamptz, now() + case attempt_count when 1 then interval '60 seconds' when 2 then interval '300 seconds' else interval '1800 seconds' end),
         accepted_attempt_id = case when ${output.kind} = 'succeeded' then (select id from attempt) else null end,
         lease_token = null,lease_until = null,lease_owner = null,updated_at = now()
       where i.id in (select id from current) and exists(select 1 from attempt) returning i.*
+    ), deferred as (
+      update pulse_run_items i set next_attempt_at = greatest(i.next_attempt_at, (select next_attempt_at from accepted)), updated_at = now()
+      where ${retryAt}::timestamptz is not null and exists(select 1 from accepted)
+        and i.run_id = ${lease.runId}::uuid and i.account_id = ${lease.accountId} and i.client_id = ${lease.clientId}::uuid
+        and i.status in ('queued','retry_wait') and i.next_attempt_at < (select next_attempt_at from accepted)
     ), projection as (
       insert into pulse_metrics(client_id,prompt_id,platform,question,raw_answer,scan_week,run_item_id,provider_citations,grounding,search_evidence)
       select i.client_id,(select p.id from prompt_bank p where p.id = i.prompt_snapshot_id and p.client_id = i.client_id),

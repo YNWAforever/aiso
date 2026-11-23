@@ -8,7 +8,7 @@ export type ProviderEvidence = { answer: string; actualModel: string | null; req
   providerCitations?: import('@/lib/pulse/provider-citations').ProviderCitation[] | null; providerFinishReason?: string | null
   /** 062: how the answer was produced. Absent for collectors that do not say. */
   grounding?: import('@/lib/pulse/grounding').Grounding | null; searchEvidence?:import('@/lib/pulse/grounding').SearchEvidence|null }
-export type AttemptOutput = { kind: 'succeeded'; evidence: ProviderEvidence } | { kind: 'failed' | 'blocked'; errorCode: string; httpStatus?: number | null }
+export type AttemptOutput = { kind: 'succeeded'; evidence: ProviderEvidence } | { kind: 'failed' | 'blocked'; errorCode: string; httpStatus?: number | null; retryAt?: Date }
 export function coverageFromCounts(counts: Omit<RunCoverage, 'status' | 'coverage' | 'mentionRate'>): RunCoverage {
   const { expected, succeeded, failed, pending, blocked, classified, mentioned } = counts
   if ([expected,succeeded,failed,pending,blocked,classified,mentioned].some(n => !Number.isSafeInteger(n) || n < 0)

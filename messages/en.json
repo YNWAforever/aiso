@@ -4188,6 +4188,14 @@
   },
   "runProgress": {
     "title": "Monitor your brand",
+    "questions": {
+      "title": "Progress by question",
+      "saved": "{saved} of {total} answers saved",
+      "assessed": "Brand mentioned in {mentioned} of {assessed} assessed answers",
+      "updated": "Last activity (UTC+8)",
+      "open": "Open answer and sources",
+      "states": { "queued": "Queued", "running": "Collecting", "retry_wait": "Waiting to retry", "failed": "Failed", "blocked": "Blocked", "assessing": "Checking for a mention", "mentioned": "Brand mentioned", "absent": "Brand absent", "unknown": "Mention unclear" }
+    },
     "loading": "Reading monitoring status…",
     "unavailable": "Monitoring status is unavailable. Reload to recover the saved request.",
     "start": "Start first monitoring",
@@ -4215,6 +4223,7 @@
     },
     "reasons": {
       "outcome_unknown": "The provider outcome is unknown. Automatic recollection is blocked to avoid another charge.",
+      "provider_rate_limited": "The model provider has limited requests. Collection can resume after its waiting period.",
       "provider_not_configured": "The model provider is unavailable.",
       "entitlement_changed": "The plan no longer allows this model.",
       "collection_failed": "Collection failed.",

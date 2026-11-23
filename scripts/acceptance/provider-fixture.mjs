@@ -55,6 +55,12 @@ export function fixtureFetch(env, realFetch) {
             console.info({ event: 'acceptance_provider_fixture', kind: format?.name ?? 'answer', model: b.model, paidCalls: 0 });
             return new Response(JSON.stringify({ id: 'synthetic-' + crypto.randomUUID(), model: 'synthetic/' + b.model, choices: [{ message: { content, annotations: [{ type: 'url_citation', url_citation: { url: 'https://source01.example/article', title: 'Synthetic source' } }] }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 100, cost: 0 } }), { status: 200, headers: { 'content-type': 'application/json', 'x-aiso-fixture': 'synthetic' } });
         }
+        if (/^[a-z0-9-]+\.vercel\.app$/.test(env.VERCEL_URL ?? '') && u.href === `https://${env.VERCEL_URL}/api/pulse/run`) {
+            const headers = new Headers(init.headers);
+            if (init.method !== 'POST' || !env.CRON_SECRET || headers.get('x-cron-secret') !== env.CRON_SECRET || JSON.parse(init.body ?? '{}').mode !== 'continue')
+                throw new Error('Acceptance continuation denied');
+            return realFetch(u, { ...init, redirect: 'error' });
+        }
         if (u.hostname === dbHost.replace(/^ep-[^.]+\./, 'api.') && u.pathname === '/sql') {
             const headers = new Headers(init.headers);
             if (init.method !== 'POST' || headers.get('Neon-Connection-String') !== env.DATABASE_URL)

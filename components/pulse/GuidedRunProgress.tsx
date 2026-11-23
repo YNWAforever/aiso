@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
+import { QuestionProgress } from '@/components/pulse/QuestionProgress'
 import { formatDisplayDate } from '@/lib/format/date'
 import { observationsHref, monitoringHref } from '@/lib/observations/links'
 import { derivePulseAvailability } from '@/lib/pulse/runs/availability'
@@ -110,6 +111,7 @@ export function GuidedRunProgress({ lang, clientId, brandName, options, run, err
         {run && run.coverage.succeeded > 0 && run.coverage.status !== 'completed' &&
           <Link className={button} href={runStatus}>{c.viewRunStatus}</Link>}
       </div>
+      {run && <QuestionProgress lang={lang} clientId={clientId} run={run} />}
       {confirmation && <section ref={panel} tabIndex={-1} onKeyDown={event => { if (event.key === 'Escape' && !busy) { event.preventDefault(); cancel() } }} aria-labelledby="monitor-confirm-heading" className="space-y-3 rounded-xl border border-primary p-4 focus-visible:outline-2 focus-visible:outline-offset-2">
         <h3 id="monitor-confirm-heading" className="font-semibold">{c.confirmTitle}</h3>
         {brandName && <p>{brandName}</p>}

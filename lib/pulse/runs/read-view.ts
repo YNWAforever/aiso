@@ -1,4 +1,5 @@
 import { coverageFromCounts } from './schema'
+import { modelStates, type MonitoringQuestion } from './question-progress'
 import type { readUserPulseOptions, UserPulseRun } from './user-dispatch'
 
 type ServerOptions = Awaited<ReturnType<typeof readUserPulseOptions>>
@@ -9,6 +10,27 @@ const count = (value: unknown): value is number => typeof value === 'number' && 
 const week = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
 const ids = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 50 && value.every(id => typeof id === 'string' && uuid.test(id))
 function unavailable(): never { throw new Error('PULSE_STATUS_UNAVAILABLE') }
+
+function readQuestions(value: unknown, expected: number): MonitoringQuestion[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.length > expected) return unavailable()
+  const questions = new Set<string>()
+  let total = 0
+  for (const q of value) {
+    if (!record(q) || typeof q.id !== 'string' || !uuid.test(q.id) || questions.has(q.id) || typeof q.question !== 'string' || !Array.isArray(q.models) || !q.models.length) return unavailable()
+    questions.add(q.id)
+    const models = new Set<string>()
+    for (const model of q.models) {
+      if (!record(model) || typeof model.model !== 'string' || models.has(model.model) || !modelStates.some(s => s === model.state)
+        || model.observationId !== null && (typeof model.observationId !== 'string' || !uuid.test(model.observationId))
+        || model.reason !== null && !['provider_rate_limited','outcome_unknown','provider_not_configured','entitlement_changed','collection_failed'].includes(String(model.reason))) return unavailable()
+      models.add(model.model)
+    }
+    total += q.models.length
+  }
+  if (total !== expected) return unavailable()
+  return value as MonitoringQuestion[]
+}
 
 /** Validate remote counts before displaying or deriving an executable action. Unknown never becomes zero. */
 export function readMonitoringRun(value: unknown): UserPulseRun {
@@ -23,7 +45,7 @@ export function readMonitoringRun(value: unknown): UserPulseRun {
   const coverage = coverageFromCounts(c as unknown as Parameters<typeof coverageFromCounts>[0])
   if (c.status !== coverage.status && !(c.status === 'running' && coverage.status === 'queued')) return unavailable()
   if (c.status === 'running') coverage.status = 'running'
-  return { id: value.id, week: value.week, purpose: value.purpose as UserPulseRun['purpose'], sourceRunId: (value.sourceRunId ?? null) as string | null, coverage, reasons: value.reasons as string[], retryable: value.retryable, observedAt: typeof value.observedAt === 'string' ? value.observedAt : null, classificationRepairIds: value.classificationRepairIds as string[] | undefined }
+  return { id: value.id, week: value.week, purpose: value.purpose as UserPulseRun['purpose'], sourceRunId: (value.sourceRunId ?? null) as string | null, coverage, questions: readQuestions(value.questions, coverage.expected), reasons: value.reasons as string[], retryable: value.retryable, observedAt: typeof value.observedAt === 'string' ? value.observedAt : null, classificationRepairIds: value.classificationRepairIds as string[] | undefined }
 }
 
 export function readMonitoringOptions(value: unknown): MonitoringOptions {

@@ -1,5 +1,5 @@
 import 'server-only'
-import { callOpenRouterWithEvidence, modelVariantsFor } from '@/lib/openrouter'
+import { callOpenRouterWithEvidence, modelVariantsFor, OpenRouterRateLimit } from '@/lib/openrouter'
 import { computeWeeklySummary } from '@/lib/pulse/summary'
 import { db } from '@/lib/db'
 import { claimDueItems, commitAttempt, createOrResumeRun, readRunCoverage } from './store'
@@ -42,6 +42,7 @@ export async function processLeasedItem(item: LeasedItem, deadlineAt: number, co
     const cancelled=new Promise<never>((_,reject)=>{abort=()=>reject(controller.signal.reason);controller.signal.addEventListener('abort',abort,{once:true})})
     evidence = await Promise.race([collector(item,controller.signal),cancelled])
   } catch (error) {
+    if (error instanceof OpenRouterRateLimit) return commitAttempt(item, { kind: 'failed', errorCode: 'PROVIDER_RATE_LIMITED', httpStatus: 429, retryAt: error.retryAt })
     const timeout = error instanceof Error && /timeout|abort/i.test(error.name)
     return await commitAttempt(item,{kind:'failed',errorCode:timeout ? 'PROVIDER_TIMEOUT_OUTCOME_UNKNOWN' : 'PROVIDER_FAILED_OUTCOME_UNKNOWN'})
   } finally {

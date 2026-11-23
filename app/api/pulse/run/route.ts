@@ -1,5 +1,6 @@
 import {promptCollectionMessages} from '@/lib/prompts/context'
-import { NextRequest, NextResponse } from 'next/server'
+import { after, NextRequest, NextResponse } from 'next/server'
+import { MAX_CONTINUATION_BATCHES, wakeAcceptedPulse } from '@/lib/pulse/runs/continuation'
 import { db } from '@/lib/db'
 import { callMultiPlatform } from '@/lib/openrouter'
 import { analyseAnswer } from '@/lib/pulse/analysis'
@@ -91,6 +92,20 @@ export async function POST(req: NextRequest) {
   const clientId = body.clientId
   if (typeof clientId !== 'string' || !clientId) {
     return NextResponse.json({ error: 'Invalid clientId' }, { status: 400 })
+  }
+  if ('mode' in body || 'batchNumber' in body || 'runId' in body || 'accountId' in body) {
+    const batchNumber = body.batchNumber
+    if (body.mode !== 'continue' || typeof batchNumber !== 'number' || !Number.isInteger(batchNumber) || batchNumber < 2 || batchNumber > MAX_CONTINUATION_BATCHES) {
+      return NextResponse.json({ error: 'Invalid continuation' }, { status: 400 })
+    }
+    const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+    const { accountId, runId } = body
+    if (!uuid.test(clientId) || typeof accountId !== 'string' || !uuid.test(accountId) || typeof runId !== 'string' || !uuid.test(runId)) {
+      return NextResponse.json({ error: 'Invalid run scope' }, { status: 400 })
+    }
+    if (!isFeatureEnabled('pulse_attempts')) return NextResponse.json({ error: 'Collection paused' }, { status: 503 })
+    after(() => wakeAcceptedPulse({ accountId, clientId, runId }, batchNumber))
+    return NextResponse.json({ accepted: true }, { status: 202 })
   }
   const cursor = positiveInt(body.cursor, 0, MAX_PROMPTS)
   const chunk = positiveInt(body.limit, DEFAULT_CHUNK, MAX_CHUNK) || DEFAULT_CHUNK
