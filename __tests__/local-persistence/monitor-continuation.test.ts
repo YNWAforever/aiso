@@ -4,12 +4,15 @@ import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { GET as readOptions, POST as start } from '@/app/api/dashboard/clients/[clientId]/pulse-runs/route'
 import { POST as machine } from '@/app/api/pulse/run/route'
+import { advanceAcceptedPulse } from '@/lib/pulse/runs/continuation'
+import { CONTINUATION_TOPIC, verifyPulseBatch } from '@/lib/pulse/runs/continuation-message'
 import { readMonitoringOptions } from '@/lib/pulse/runs/read-view'
 import { listPendingRunPage } from '@/lib/pulse/runs/queue'
 import { consumeDuePulseWork } from '@/lib/pulse/runs/worker'
 import { loadObservationDetail } from '@/lib/observations/store'
 
-const h = vi.hoisted(() => ({ profile: vi.fn(), jobs: [] as (() => Promise<void>)[] }))
+const h = vi.hoisted(() => ({ profile: vi.fn(), send: vi.fn(), jobs: [] as (() => Promise<void>)[] }))
+vi.mock('@vercel/queue', () => ({ send: h.send }))
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/auth', () => ({ getProfile: h.profile }))
 vi.mock('next/server', async original => ({ ...await original<typeof import('next/server')>(), after: (job: () => Promise<void>) => h.jobs.push(job) }))
@@ -46,20 +49,22 @@ beforeEach(async () => {
   vi.stubEnv('OPENROUTER_API_KEY', 'synthetic-no-paid-provider-key')
   vi.stubEnv('VERCEL_ENV', 'preview'); vi.stubEnv('VERCEL_URL', host); vi.stubEnv('CRON_SECRET', secret)
   vi.stubEnv('FEATURE_PULSE_ATTEMPTS','1'); vi.stubEnv('PULSE_USER_ANSWERS_PER_WEEK','50')
-  vi.stubEnv('VERCEL_AUTOMATION_BYPASS_SECRET', secret)
+  vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_monitor_test')
+  h.send.mockImplementation(async (topic, message) => {
+    expect(topic).toBe(CONTINUATION_TOPIC)
+    expect(verifyPulseBatch({ ...message, accountId: randomUUID() })).toBeNull()
+    const batch = verifyPulseBatch(message)
+    if (!batch) throw new Error('Invalid test batch')
+    lastCallback = { mode: 'continue', ...batch }
+    if (dropNext) { dropNext = false; throw new Error('Fixture lost a wake') }
+    h.jobs.push(() => advanceAcceptedPulse(batch, batch.batchNumber))
+  })
   h.profile.mockResolvedValue({account_id:accountId, accounts:{plan:'pro',status:'active',stripe_subscription_id:'fixture'}})
   await sql`insert into accounts(id,plan,status,stripe_subscription_id) values(${accountId},'pro','active','fixture')`
   await sql`insert into clients(id,account_id,brand_name) values(${clientId},${accountId},'Northwind Test')`
   await sql`insert into prompt_bank(client_id,question,language,market) select ${clientId},case when n%2=0 then '測試問題 ' else 'Frozen question ' end||n,case when n%2=0 then 'zh-HK' else 'en' end,'HK' from generate_series(1,10) n`
   vi.stubGlobal('fetch', async (input: URL | string, init: RequestInit) => {
     const url = String(input), body = JSON.parse(String(init.body))
-    if (url === `https://${host}/api/pulse/run`) {
-      expect(init.redirect).toBe('error')
-      expect(new Headers(init.headers).get('x-vercel-protection-bypass')).toBe(secret)
-      lastCallback = body
-      if (dropNext) { dropNext = false; throw new Error('Fixture lost a wake') }
-      return receive(body, new Headers(init.headers).get('x-cron-secret') ?? '')
-    }
     if (url !== 'https://openrouter.ai/api/v1/chat/completions') throw new Error('External traffic disabled')
     let content: string
     if (body.response_format) {

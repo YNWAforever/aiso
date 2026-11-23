@@ -4,14 +4,14 @@ import { isFeatureEnabled } from '@/lib/flags'
 import { isoDate } from '@/lib/iso-date'
 import { hasDueItems, readPulseTarget, unblockConfiguredItems } from './queue'
 import { runPulseChunk } from './service'
-import type { PulseScope } from './schema'
+import { send } from '@vercel/queue'
+import { CONTINUATION_TOPIC, MAX_CONTINUATION_BATCHES, signPulseBatch, type AcceptedPulse } from './continuation-message'
 
-export type AcceptedPulse = PulseScope & { runId: string }
-// A reservation contains at most 250 items. Allow one collection and one classification pass per five.
-export const MAX_CONTINUATION_BATCHES = 100
+export { MAX_CONTINUATION_BATCHES }
+export type { AcceptedPulse }
 
 /** Only the original, reserved workload can be advanced by this callback. */
-async function advanceAcceptedPulse(work: AcceptedPulse, batchNumber: number) {
+export async function advanceAcceptedPulse(work: AcceptedPulse, batchNumber: number) {
   if (!isFeatureEnabled('pulse_attempts')) return
   const deadlineAt = Date.now() + 40_000
   const [reservation] = await db()`select r.scan_week from pulse_runs r
@@ -31,22 +31,17 @@ async function advanceAcceptedPulse(work: AcceptedPulse, batchNumber: number) {
 }
 
 async function requestNextBatch(work: AcceptedPulse, batchNumber: number) {
+  if (process.env.VERCEL === '1' || process.env.VERCEL_ENV === 'preview' || process.env.VERCEL_ENV === 'production') {
+    if (!process.env.VERCEL_DEPLOYMENT_ID) throw new Error('Pulse deployment ID unavailable')
+    await send(CONTINUATION_TOPIC, signPulseBatch({ ...work, batchNumber }), { retentionSeconds: 3600 })
+    return
+  }
   const secret = process.env.CRON_SECRET
   if (!secret || secret.length < 16) throw new Error('Pulse continuation authentication unavailable')
-  const headers: Record<string, string> = { 'content-type': 'application/json', 'x-cron-secret': secret }
-  let origin: string
-  if (process.env.VERCEL === '1' || process.env.VERCEL_ENV) {
-    const host = process.env.VERCEL_URL
-    if (!host || !/^[a-z0-9-]+\.vercel\.app$/.test(host)) throw new Error('Pulse deployment origin unavailable')
-    origin = `https://${host}`
-    if (process.env.VERCEL_AUTOMATION_BYPASS_SECRET) headers['x-vercel-protection-bypass'] = process.env.VERCEL_AUTOMATION_BYPASS_SECRET
-  } else {
-    if (!process.env.NEXT_PUBLIC_APP_URL) throw new Error('Local pulse origin unavailable')
-    const local = new URL(process.env.NEXT_PUBLIC_APP_URL)
-    if (!['localhost','127.0.0.1','[::1]'].includes(local.hostname) || !['http:','https:'].includes(local.protocol)) throw new Error('Local pulse origin unavailable')
-    origin = local.origin
-  }
-  const response = await fetch(new URL('/api/pulse/run', origin), {
+  const headers = { 'content-type': 'application/json', 'x-cron-secret': secret }
+  const local = new URL(process.env.NEXT_PUBLIC_APP_URL ?? 'about:blank')
+  if (!['localhost','127.0.0.1','[::1]'].includes(local.hostname) || !['http:','https:'].includes(local.protocol)) throw new Error('Local pulse origin unavailable')
+  const response = await fetch(new URL('/api/pulse/run', local.origin), {
     method: 'POST', headers, body: JSON.stringify({ mode: 'continue', ...work, batchNumber }),
     redirect: 'error', signal: AbortSignal.timeout(5_000), cache: 'no-store',
   })

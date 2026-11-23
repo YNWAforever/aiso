@@ -31,7 +31,7 @@ const SCANNED_DIRS = ['lib/checks', 'lib/authority', 'lib/pulse/runs', 'app/api'
 const ALLOWED: Record<string, { count: number; reason: string }> = {
   'lib/pulse/runs/continuation.ts': {
     count: 1,
-    reason: 'Posts to the fixed Pulse route on the deployment hostname from VERCEL_URL or a local loopback origin. Redirects are disabled and caller data stays in the body.',
+    reason: 'Local development posts to the fixed Pulse route on a loopback origin with redirects disabled. Hosted continuation uses the deployment queue.',
   },
   'lib/pulse/runs/cron.ts':{
     count:1,
