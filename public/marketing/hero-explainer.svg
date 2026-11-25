@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="220" viewBox="0 0 800 220" role="img" aria-labelledby="heroTitle heroDesc">
+  <title id="heroTitle">Scan, evidence, decision</title>
+  <desc id="heroDesc">Illustrative product diagram. Not a real customer result.</desc>
+  <rect width="800" height="220" rx="28" fill="#F8FAFC"/>
+  <path d="M140 110 H660" fill="none" stroke="#93C5FD" stroke-width="5" stroke-linecap="round"/>
+  <g>
+    <rect x="36" y="36" width="208" height="148" rx="24" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+    <circle cx="140" cy="96" r="24" fill="none" stroke="#2563EB" stroke-width="5"/>
+    <circle cx="140" cy="96" r="7" fill="#2563EB"/>
+    <text x="140" y="148" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="18" font-weight="800" fill="#0F172A">Scan</text>
+  </g>
+  <g>
+    <rect x="296" y="36" width="208" height="148" rx="24" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+    <rect x="360" y="74" width="20" height="40" rx="4" fill="#93C5FD"/>
+    <rect x="388" y="62" width="20" height="52" rx="4" fill="#2563EB"/>
+    <rect x="416" y="82" width="20" height="32" rx="4" fill="#1D4ED8"/>
+    <text x="400" y="148" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="18" font-weight="800" fill="#0F172A">Evidence</text>
+  </g>
+  <g>
+    <rect x="556" y="36" width="208" height="148" rx="24" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+    <path d="M644 70 V88 L620 112" fill="none" stroke="#2563EB" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M644 88 L668 112" fill="none" stroke="#93C5FD" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="660" y="148" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="18" font-weight="800" fill="#0F172A">Decision</text>
+  </g>
+  <text x="400" y="208" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700" fill="#475569">Illustrative · 示意</text>
+</svg>

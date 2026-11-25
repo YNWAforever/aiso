@@ -8,6 +8,8 @@ import enMessages from '@/messages/en.json'
 import zhMessages from '@/messages/zh-HK.json'
 
 describe('PRODUCT_FACTS', () => {
+  // "Everywhere" here means in-app product facts, dashboard, and upsell copy.
+  // Public marketing surfaces use MARKETING_ASSISTANTS in lib/marketing/platforms.ts instead.
   it('uses the approved five-platform claim everywhere', () => {
     expect(PRODUCT_FACTS.platforms).toEqual([
       'ChatGPT',
@@ -44,15 +46,15 @@ describe('PRODUCT_FACTS', () => {
     )
   })
 
-  it('describes the released report as an agency-branded online report in both locales', () => {
+  it('describes the released report as an unbranded online client report in both locales', () => {
     expect(enMessages.pricing.row_client_report).toBe(
-      'Online client report with your agency branding',
+      'Online client report',
     )
     expect(zhMessages.pricing.row_client_report).toBe(
-      '具備你嘅 Agency 品牌設定嘅網上客戶報告',
+      '網上客戶報告',
     )
-    expect(enMessages.pricing.row_client_report).not.toMatch(/pdf|white[- ]label|AISO/i)
-    expect(zhMessages.pricing.row_client_report).not.toMatch(/PDF|白標|AISO/i)
+    expect(enMessages.pricing.row_client_report).not.toMatch(/pdf|white[- ]label|AISO|agency branding/i)
+    expect(zhMessages.pricing.row_client_report).not.toMatch(/PDF|白標|AISO|Agency 品牌/i)
   })
 
   it('uses the approved platform list in conversion and dashboard copy', () => {

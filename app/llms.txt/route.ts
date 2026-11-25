@@ -1,6 +1,7 @@
 import en from '@/messages/en.json'
 import sitemap from '@/app/sitemap'
 import { PRODUCT_FACTS } from '@/lib/product-facts'
+import { MARKETING_ASSISTANTS } from '@/lib/marketing/platforms'
 import { SITE_URL, seoMessageKey } from '@/lib/seo'
 import { PRODUCT_NAME } from '@/lib/brand'
 
@@ -21,8 +22,9 @@ export function GET() {
 
 > ${PRODUCT_NAME} runs ${PRODUCT_FACTS.checkCount} AI readiness checks and scores website evidence out of ${PRODUCT_FACTS.scoreMaximum} points.
 
-## Supported AI platforms
-${PRODUCT_FACTS.platforms.map((platform) => `- ${platform}`).join('\n')}
+## AI assistants
+A scan measures readiness for these assistants, not live mentions.
+${MARKETING_ASSISTANTS.map((platform) => `- ${platform}`).join('\n')}
 
 ## Fix Pack outputs
 ${PRODUCT_FACTS.fixPack.map((output) => `- ${output}`).join('\n')}

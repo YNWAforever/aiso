@@ -1,5 +1,6 @@
 import { useTranslations } from 'next-intl'
 import { PRODUCT_FACTS } from '@/lib/product-facts'
+import { MARKETING_ASSISTANTS } from '@/lib/marketing/platforms'
 
 /**
  * Product facts, not traffic numbers: every figure here is a property of the
@@ -12,7 +13,7 @@ export function ProofStrip() {
     { value: String(PRODUCT_FACTS.checkCount), label: t('checks') },
     { value: '3', label: t('areas') },
     { value: String(PRODUCT_FACTS.scoreMaximum), label: t('points') },
-    { value: String(PRODUCT_FACTS.platforms.length), label: t('platforms') },
+    { value: String(MARKETING_ASSISTANTS.length), label: t('platforms') },
   ]
   return (
     <section aria-label={t('label')} className="border-b border-border bg-card py-8">
@@ -26,7 +27,7 @@ export function ProofStrip() {
           ))}
         </dl>
         <ul aria-label={t('platforms_list')} className="flex flex-wrap gap-2">
-          {PRODUCT_FACTS.platforms.map(platform => (
+          {MARKETING_ASSISTANTS.map(platform => (
             <li key={platform} className="inline-flex items-center gap-2 rounded-full border border-border bg-background px-3 py-1.5 text-sm font-semibold text-foreground">
               <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />{platform}
             </li>

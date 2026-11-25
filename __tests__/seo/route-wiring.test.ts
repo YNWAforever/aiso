@@ -62,9 +62,8 @@ describe('llms.txt discovery contract', () => {
     expect(response.headers.get('content-type')).toBe('text/plain; charset=utf-8')
     expect(response.headers.get('cache-control')).toBe('public, max-age=3600')
     expect(body).toContain('100 points')
-    expect(bulletsBetween(body, '## Supported AI platforms', '## Fix Pack outputs')).toEqual([
+    expect(bulletsBetween(body, '## AI assistants', '## Fix Pack outputs')).toEqual([
       '- ChatGPT',
-      '- Google AI',
       '- Perplexity',
       '- Claude',
       '- Gemini',

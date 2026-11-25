@@ -4,7 +4,7 @@ import { SectionHeading } from '@/components/marketing/landing/SectionHeading'
 export interface FaqItem { q: string; a: string }
 
 /** Native <details>: keyboard and screen-reader behaviour for free, no JS. */
-export function Faq({ eyebrow, title, items }: { eyebrow: string; title: string; items: readonly FaqItem[] }) {
+export function Faq({ eyebrow, title, items }: { eyebrow?: string; title: string; items: readonly FaqItem[] }) {
   return (
     <section aria-labelledby="faq-title" className="border-t border-border bg-neutral-2 py-16 sm:py-24">
       <div className="mx-auto grid max-w-6xl gap-10 px-4 sm:px-6 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">

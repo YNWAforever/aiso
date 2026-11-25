@@ -1,5 +1,6 @@
 import sitemap from '@/app/sitemap'
 import { PRODUCT_FACTS } from '@/lib/product-facts'
+import { MARKETING_ASSISTANTS } from '@/lib/marketing/platforms'
 import { ORGANIZATION, SITE_URL } from '@/lib/seo'
 import { PRODUCT_NAME } from '@/lib/brand'
 
@@ -13,9 +14,10 @@ export function GET() {
   const body = {
     schema_version: '1',
     name: PRODUCT_NAME,
-    description: `Runs ${PRODUCT_FACTS.checkCount} AI search readiness checks on a website and returns an evidence score out of ${PRODUCT_FACTS.scoreMaximum} with prioritised fixes.`,
+    description: `Runs ${PRODUCT_FACTS.checkCount} AI search readiness checks on a website and returns an evidence score out of ${PRODUCT_FACTS.scoreMaximum} with prioritised fixes. A scan measures readiness, not live mentions.`,
     url: new URL('/', SITE_URL).toString(),
     languages: ['en', 'zh-HK'],
+    assistants: [...MARKETING_ASSISTANTS],
     publisher: { name: ORGANIZATION.name, url: ORGANIZATION.url },
     llms_txt: new URL('/llms.txt', SITE_URL).toString(),
     sitemap: new URL('/sitemap.xml', SITE_URL).toString(),
