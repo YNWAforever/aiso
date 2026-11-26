@@ -58,11 +58,18 @@ describe('metadata catalog coverage', () => {
           'x-default': new URL('/', SITE_URL).toString(),
         },
       })
+      const shareImage = {
+        url: new URL('/marketing/og-share.png', SITE_URL).toString(),
+        width: 1200,
+        height: 630,
+        alt: catalogs[locale].seo.share_image_alt,
+      }
       expect(metadata.openGraph).toEqual({
         type: 'website', url: localizedUrl(locale, path), siteName: 'Fimmick AISO',
         locale: locale === 'zh-HK' ? 'zh_HK' : 'en_US', title, description,
+        images: [shareImage],
       })
-      expect(metadata.twitter).toEqual({ card: 'summary_large_image', title, description })
+      expect(metadata.twitter).toEqual({ card: 'summary_large_image', title, description, images: [shareImage.url] })
     }
   })
 

@@ -105,6 +105,16 @@ import graph by naming the collector instead of the pure key constants
 
 # Phase 3 — coverage honesty (built 2026-11-26)
 
+> **Supersedes the sentinel-answer version merged as PR #311.** That build recorded
+> a declined overview by writing `No Google AI Overview was shown for this search.`
+> into `raw_answer`, gated behind `PULSE_GOOGLE_AIO`, and collected the lookup inside
+> `callMultiPlatform`. A non-blank answer is a *sentence* to every reader in the
+> pipeline: `observed_queries` counts it, the classifier grades it, `total_queries`
+> includes it, and the weekly rollup reports an answer that does not exist. It also
+> entered the model fan-out, so the one platform with no model became a special case
+> inside the loop that fans models out. This phase replaces it with a declined
+> observation row and keeps the lookup outside the fan-out.
+
 The swap turned a scored platform into one that frequently answers nothing, and the
 product counted "answered nothing" as "not yet collected". A brand with 10 questions
 and 6 overviews read `partial` every week, the weekly producer re-billed declines on

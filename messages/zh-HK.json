@@ -811,7 +811,7 @@
     },
     "pricing": {
       "title": "方案及收費｜Fimmick AISO",
-      "description": "比較 Fimmick AISO 各個方案：網站就緒檢查、AI 搜尋能見度監察及可直接執行的改善建議，按團隊需要選擇合適方案。"
+      "description": "比較 Fimmick AISO 各個方案：網站就緒檢查、回答樣本覆核及可執行的改善建議，按團隊需要選擇合適方案。"
     },
     "platform": {
       "title": "了解網站，選擇值得改善的地方。 | Fimmick AISO",
@@ -908,7 +908,8 @@
     "root": {
       "title": "Fimmick AISO — AI 搜尋就緒度檢查",
       "description": "免費檢查你的網站能否被 ChatGPT、Perplexity 等 AI 搜尋引擎看見及讀取，並免費獲得列出優先修復事項的修正包。"
-    }
+    },
+    "share_image_alt": "Fimmick AISO — 網站對 AI 助理的就緒檢查（示意）"
   },
   "nav": {
     "title": "Fimmick AISO",
@@ -964,7 +965,7 @@
       "contact": "聯絡我們"
     },
     "menu": "選單",
-    "footer_blurb": "透過就緒檢查、修正包及持續監測，協助 AI 答案引擎找到、理解並引用您的網站。"
+    "footer_blurb": "提供就緒檢查、修復包及回答樣本覆核，協助你判斷網站是否需要改動，以及為何要改。"
   },
   "auth": {
     "signing_out": "登出中…",
@@ -1298,7 +1299,7 @@
   "pricing": {
     "badge": "AISO 平台方案",
     "headline": "選擇最適合你的方案",
-    "subheadline": "從免費掃描開始，升級後可持續掃描，並使用工具改善品牌在 ChatGPT、Google AI、Perplexity、Claude 及 Gemini 的能見度。",
+    "subheadline": "從免費掃描開始，升級後可持續掃描，並使用就緒檢查及回答樣本覆核，檢視網站對 ChatGPT、Perplexity、Claude 及 Gemini 的就緒程度。",
     "free_account_title": "先掃描，再免費保留報告",
     "free_account_body": "先進行首次掃描，然後建立免費帳戶以儲存掃描並繼續查看你的專屬報告，無需信用卡。下方基本版、專業版及企業版均為付費訂閱。",
     "free_account_cta": "立即免費掃描 →",
@@ -1322,7 +1323,7 @@
     "starter_name": "入門版",
     "starter_tag": "適合個人及小型業務試用",
     "pro_name": "專業版",
-    "pro_tag": "適合認真管理 AI 搜尋能見度的品牌",
+    "pro_tag": "適合需要定期檢視 AI 搜尋就緒程度的團隊",
     "enterprise_name": "企業版",
     "enterprise_tag": "適合代理商及多品牌企業",
     "section_whats_included": "各方案功能對比",
@@ -1345,11 +1346,11 @@
     "row_prompts": "自訂提示語庫",
     "row_alerts": "品牌聲量警報",
     "row_competitor": "競品引用分析",
-    "row_client_report": "具備你嘅 Agency 品牌設定嘅網上客戶報告",
-    "row_authority": "5 層權威引擎",
-    "row_authority_s": "基本版",
-    "row_authority_p": "完整版（13 行業 × 11 地區）",
-    "row_authority_e": "完整版 + 自訂覆蓋",
+    "row_client_report": "網上客戶報告",
+    "row_authority": "權威評分（13 個行業 × 11 個地區）",
+    "row_authority_s": "包括",
+    "row_authority_p": "包括",
+    "row_authority_e": "包括",
     "row_csv": "CSV 數據導出",
     "row_pdf": "白標 PDF 報告",
     "row_api": "API 存取",
@@ -4202,7 +4203,17 @@
       "assessed": "已評估 {assessed} 份回答，其中 {mentioned} 份提及品牌",
       "updated": "最近更新（香港時間）",
       "open": "查看回答及來源",
-      "states": { "queued": "已排隊", "running": "收集中", "retry_wait": "等待重試", "failed": "收集失敗", "blocked": "受阻", "assessing": "正在核對有否提及品牌", "mentioned": "提及品牌", "absent": "未提及品牌", "unknown": "未能確定有否提及品牌" }
+      "states": {
+        "queued": "已排隊",
+        "running": "收集中",
+        "retry_wait": "等待重試",
+        "failed": "收集失敗",
+        "blocked": "受阻",
+        "assessing": "正在核對有否提及品牌",
+        "mentioned": "提及品牌",
+        "absent": "未提及品牌",
+        "unknown": "未能確定有否提及品牌"
+      }
     },
     "loading": "正在讀取監測狀態…",
     "unavailable": "暫時無法讀取監測狀態。重新載入可恢復已保存的請求。",
@@ -4577,14 +4588,13 @@
       "notRun": "未檢查"
     },
     "heroDemo": {
-      "description": "動畫：網站完成掃描，得分 {score}／100，AI 助理可以引用它。",
+      "description": "動畫：示意掃描一個樣本網站，得分 {score}／100。",
       "domain": "yourbusiness.com",
       "scoreLabel": "AI 分數",
-      "canCite": "可引用你",
+      "canCite": "示意",
       "platforms": {
         "chatgpt": "ChatGPT",
         "perplexity": "Perplexity",
-        "googleAi": "Google AI",
         "gemini": "Gemini",
         "claude": "Claude"
       },
@@ -4677,12 +4687,12 @@
   },
   "landing": {
     "hero": {
-      "eyebrow": "免費 AI 能見度檢查",
-      "title": "AI 會推薦你的生意嗎？",
-      "subtitle": "看看 ChatGPT、Perplexity 和 Google AI 能否讀懂並引用你的網站。",
+      "title": "網站是否已為 AI 助理做好準備",
+      "subtitle": "免費掃描 20 項訊號，協助你判斷該改什麼、為何要改。檢查範圍涵蓋 ChatGPT、Perplexity、Claude 及 Gemini 的就緒程度。",
       "no_signup": "毋須註冊",
       "no_card": "毋須信用卡",
-      "sample_link": "查看範例結果"
+      "sample_link": "查看範例結果",
+      "explainer_alt": "掃描、證據與決定的示意圖。並非真實客戶結果。"
     },
     "proof": {
       "label": "產品資料",
@@ -4694,18 +4704,18 @@
     },
     "how": {
       "eyebrow": "運作方式",
-      "title": "三步讓 AI 引用你",
+      "title": "掃描、修正，再檢查一次",
       "scan_title": "掃描",
       "scan_body": "一分鐘內檢查 20 項訊號。",
       "fix_title": "修正",
       "fix_body": "先做分數最高的修正。",
       "track_title": "追蹤",
-      "track_body": "重新掃描，看分數上升。"
+      "track_body": "改動後再掃描一次，看看哪些項目有變化。"
     },
     "checks": {
       "eyebrow": "檢查內容",
       "title": "三大範疇・20 項檢查",
-      "subtitle": "AI 如何找到、讀懂和信任你的網站。",
+      "subtitle": "AI 助理如何找到、讀取並理解你的網站。",
       "points": "{points} 分",
       "checks_in": "{pillar}：{count} 項檢查",
       "core_title": "核心",
@@ -4713,7 +4723,7 @@
       "extended_title": "延伸",
       "extended_body": "你的網站是否容易理解？",
       "geo_title": "GEO",
-      "geo_body": "你的內容是否值得引用？",
+      "geo_body": "內容的結構，是否方便助理使用？",
       "sources_label": "我們的檢查依據以下公開標準及爬蟲文件：",
       "sources": {
         "rfc9309": "RFC 9309：機械人排除協定（robots.txt）",
@@ -4726,7 +4736,7 @@
     },
     "compare": {
       "eyebrow": "為何重要",
-      "title": "讓 AI 在答案中提到你",
+      "title": "在回答中被提及，可能是什麼樣子",
       "subtitle": "同一條問題，兩個不同網站。",
       "question": "九龍邊間牙醫最好？",
       "before_label": "未被引用",
@@ -4768,10 +4778,9 @@
       "table_label": "方案比較"
     },
     "faq": {
-      "eyebrow": "常見問題",
       "title": "常見問題",
       "what_q": "Fimmick AISO 有甚麼用？",
-      "what_a": "它會檢查 AI 助理能否找到、讀懂並引用你的網站，並告訴你應先修正甚麼。",
+      "what_a": "檢查你的網站是否已準備好讓 AI 助理找到、讀取及使用，並指出應優先修復的項目。",
       "signup_q": "需要註冊嗎？",
       "signup_a": "不需要。掃描免費，毋須帳戶。註冊免費帳戶即可儲存結果並獲取修復包。",
       "score_q": "分數如何計算？",
@@ -4782,7 +4791,7 @@
       "fixpack_a": "即用檔案：llms.txt、robots.txt 修補檔和 FAQ 標記。需要免費帳戶。"
     },
     "final": {
-      "title": "立即查看你的 AI 能見度分數",
+      "title": "檢查你網站的就緒程度",
       "subtitle": "免費、毋須註冊，一分鐘內有結果。"
     }
   },
