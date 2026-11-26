@@ -9,7 +9,7 @@ import { CopyButton } from '@/components/ui/copy-button'
  */
 export function MonthlyReviewStatus({ copy, reviewUrl, statusLine, comment }: {
   copy: { title: string; intro: string; copyLink: string; commentHeading: string }
-  reviewUrl: string
+  reviewUrl: string | null
   statusLine: string
   comment: string | null
 }) {
@@ -20,7 +20,7 @@ export function MonthlyReviewStatus({ copy, reviewUrl, statusLine, comment }: {
           <h2 className="text-base font-semibold">{copy.title}</h2>
           <p className="mt-1 text-sm text-muted-foreground">{copy.intro}</p>
         </div>
-        <CopyButton value={reviewUrl} label={copy.copyLink} />
+        {reviewUrl ? <CopyButton key={reviewUrl} value={reviewUrl} label={copy.copyLink} /> : null}
       </div>
       <p className="text-sm font-medium" role="status">{statusLine}</p>
       {comment ? <div className="space-y-1">

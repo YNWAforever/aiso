@@ -8,7 +8,7 @@ vi.mock('@/lib/monthly-report/store', async () => {
   const actual = await vi.importActual<typeof import('@/lib/monthly-report/store')>('@/lib/monthly-report/store')
   return { ...actual, loadMonthlyReport: m.load, publishMonthlyReport: m.publish, revokeMonthlyReport: m.revoke }
 })
-vi.mock('@/lib/db', () => ({ db: () => async () => m.rows }))
+vi.mock('@/lib/db', () => ({ db: () => Object.assign(async () => m.rows, { transaction: async () => [[], m.rows] }) }))
 
 import { POST as PUBLISH } from '@/app/api/clients/[clientId]/months/[month]/report/publish/route'
 import { POST as REVOKE } from '@/app/api/clients/[clientId]/months/[month]/report/revoke/route'
@@ -59,13 +59,14 @@ describe('publishing a monthly report', () => {
 
   it('stops sharing only a published report', async () => {
     expect((await REVOKE(new Request('http://localhost', { method: 'POST' }), ctx)).status).toBe(404)
-    m.load.mockResolvedValue(draft({ status: 'published' }))
+    m.load.mockResolvedValue(draft({ status: 'published', publishedVersionId: VERSION }))
     expect((await REVOKE(new Request('http://localhost', { method: 'POST' }), ctx)).status).toBe(200)
-    expect(m.revoke.mock.calls[0][0]).toEqual({ accountId: 'acc-1', clientId: CLIENT, reportId: 'r1' })
+    expect(m.revoke.mock.calls[0][0]).toEqual({ accountId: 'acc-1', clientId: CLIENT, reportId: 'r1',
+      target: { publishedVersionId: VERSION, shareVersion: 1 } })
   })
 
   it('lets the owner stop sharing a report older than the month view\'s lookback, but never a future month', async () => {
-    m.load.mockResolvedValue(draft({ status: 'published' }))
+    m.load.mockResolvedValue(draft({ status: 'published', publishedVersionId: VERSION }))
     const old = { params: Promise.resolve({ clientId: CLIENT, month: '2024-03' }) }
     expect((await REVOKE(new Request('http://localhost', { method: 'POST' }), old)).status).toBe(200)
     expect(m.load.mock.calls.at(-1)?.[2]).toBe('2024-03-01')

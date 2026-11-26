@@ -120,7 +120,12 @@ export default async function ClientReportsPage({
     unavailable = true
   }
 
-  const tabHref = (next: ListKind) => `/${locale}/dashboard/${clientId}/reports${next === 'scan' ? '' : `?kind=${next}`}`
+  function tabHref(next: ListKind) {
+    const params = new URLSearchParams()
+    if (next === 'monthly') params.set('kind', next)
+    if (scanId) params.set('scanId', scanId)
+    return `/${locale}/dashboard/${clientId}/reports${params.size ? `?${params}` : ''}`
+  }
 
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
@@ -195,6 +200,7 @@ export default async function ClientReportsPage({
           clientId={clientId}
           clientName={client.name}
           domain={client.domain}
+          scanId={scanId}
           reports={reports}
         />
       )}

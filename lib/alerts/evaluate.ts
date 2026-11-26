@@ -1,4 +1,5 @@
 import type { AlertConfig, Notification } from '@/lib/types'
+import { crossesAioCutover } from '@/lib/pulse/cutover'
 
 export type AlertType = 'sov_threshold' | 'sov_wow_drop' | 'sov_recovery'
 
@@ -16,6 +17,8 @@ export interface AlertWeekSnapshot {
   scan_week: string
   sov_score: number | null
   coverageComplete?:boolean
+  /** First week this brand was measured on Google AI Overviews (lib/pulse/cutover.ts). */
+  aio_first_week?: string | null
 }
 
 export interface AlertSnapshot {
@@ -115,12 +118,15 @@ export async function runAlertEvaluation(
   emailFailures: number
   notificationFailures: number
   incomplete?:number
+  /** Clients whose comparison was skipped because the platform set changed that week. */
+  platformChanged?:number
 }> {
   const snapshot = await ports.loadSnapshot()
   const actions: AlertAction[] = []
   let stale = 0
   let evaluated = 0
   let incomplete = 0
+  let platformChanged = 0
 
   for (const config of snapshot.configs) {
     const weeks = snapshot.weeksByClient[config.client_id] ?? []
@@ -163,6 +169,16 @@ export async function runAlertEvaluation(
 
     const latestScore = latest.sov_score
     if (latestScore === null) continue
+
+    // A platform change re-baselines the sample: Google AI Overviews answers a
+    // different set of questions than Perplexity Pro did, so the two weeks are not
+    // comparable and a "drop" here is the swap, not the brand. Skipped loudly, and
+    // counted, so a run summary can say why nothing fired.
+    if (crossesAioCutover(latest.aio_first_week ?? null, latest.scan_week, previous?.scan_week)) {
+      console.info(`[alerts] client ${config.client_id}: platform set changed in ${latest.aio_first_week} — comparison skipped.`)
+      platformChanged++
+      continue
+    }
 
     // Every skip condition above this line has been checked: this client has
     // rollup rows, its latest row is the current week, and that row's score
@@ -289,6 +305,7 @@ export async function runAlertEvaluation(
 
   return {
     ...(incomplete?{incomplete}:{}),
+    ...(platformChanged?{platformChanged}:{}),
     processed: snapshot.configs.length,
     stale,
     evaluated,

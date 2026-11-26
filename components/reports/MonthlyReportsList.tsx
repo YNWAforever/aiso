@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { startTransition, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { CalendarRange, ExternalLink } from 'lucide-react'
 
@@ -14,12 +14,12 @@ import type { MonthlyReportListItem } from '@/lib/monthly-report/store'
 type MonthlyRow = MonthlyReportListItem & { signedUrl: string | null; canPublish: boolean }
 
 /** The share actions this row offers: publish the latest draft, or withdraw a live share. */
-export function monthlyRowActions(row: Pick<MonthlyRow, 'status' | 'versionNumber' | 'publishedVersionNumber'>, canPublish: boolean): ('publish' | 'revoke')[] {
+export function monthlyRowActions(row: Pick<MonthlyRow, 'status' | 'versionNumber' | 'publishedVersionId' | 'publishedVersionNumber'>, canPublish: boolean): ('publish' | 'revoke')[] {
   const latestIsPublished = row.status === 'published' && row.publishedVersionNumber === row.versionNumber
   return [
     ...(canPublish && !latestIsPublished ? ['publish' as const] : []),
     // A past month still offers withdraw: a live link has no age limit and must stay revocable.
-    ...(row.status === 'published' ? ['revoke' as const] : []),
+    ...(row.status === 'published' && row.publishedVersionId ? ['revoke' as const] : []),
   ]
 }
 
@@ -37,30 +37,35 @@ export function MonthlyReportsList({ lang, clientId, rows }: {
 }) {
   const t = useTranslations('reports')
   const router = useRouter()
-  const [busyReportId, setBusyReportId] = useState<string | null>(null)
-  const [failed, setFailed] = useState(false)
+  const [pending, setPending] = useState<{ reportId: string; action: 'publish' | 'revoke' } | null>(null)
+  const [error, setError] = useState<'monthly_action_failed' | 'monthly_sharing_changed' | 'review_stale' | null>(null)
   const month = (key: string) => new Intl.DateTimeFormat(lang, { year: 'numeric', month: 'long', timeZone: 'UTC' })
     .format(new Date(`${key}-01T00:00:00Z`))
   const reportHref = (key: string) => `/${lang}/dashboard/${clientId}/month/report?m=${encodeURIComponent(key)}`
 
   const run = async (row: MonthlyRow, action: 'publish' | 'revoke') => {
-    setBusyReportId(row.reportId)
-    setFailed(false)
+    if (pending || (action === 'revoke' && !row.publishedVersionId)) return
+    const body = action === 'publish' ? { versionId: row.versionId, shareVersion: row.shareVersion }
+      : { publishedVersionId: row.publishedVersionId, shareVersion: row.shareVersion }
+    setPending({ reportId: row.reportId, action })
+    setError(null)
     try {
       const res = await fetch(`/api/clients/${clientId}/months/${row.month}/report/${action}`, {
-        method: 'POST',
-        ...(action === 'publish'
-          ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ versionId: row.versionId }) }
-          : {}),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       })
-      if (!res.ok) throw new Error('monthly report action failed')
-      // The row's status and share link are server-rendered, so re-read them
-      // rather than claiming a state the page cannot show.
-      router.refresh()
+      if (!res.ok) {
+        const problem = res.status === 409 ? await res.json().catch(() => null) : null
+        setError(problem?.error === 'SHARING_CHANGED' ? 'monthly_sharing_changed'
+          : res.status === 409 && action === 'publish' ? 'review_stale' : 'monthly_action_failed')
+      }
     } catch {
-      setFailed(true)
+      setError('monthly_action_failed')
     } finally {
-      setBusyReportId(null)
+      // Keep sharing controls locked until the server's rows arrive.
+      startTransition(() => {
+        router.refresh()
+        setPending(null)
+      })
     }
   }
 
@@ -73,10 +78,10 @@ export function MonthlyReportsList({ lang, clientId, rows }: {
   }
 
   return <>
-    {failed ? <p role="alert" className="mb-3 text-sm text-tone-danger-fg">{t('monthly_action_failed')}</p> : null}
+    {error ? <p role="alert" className="mb-3 text-sm text-tone-danger-fg">{t(error)}</p> : null}
     <ul className="space-y-3">
       {rows.map(row => {
-        const busy = busyReportId === row.reportId
+        const rowPending = pending?.reportId === row.reportId ? pending.action : null
         const actions = monthlyRowActions(row, row.canPublish)
         return <li key={row.reportId}>
           <Card><CardContent className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -93,19 +98,19 @@ export function MonthlyReportsList({ lang, clientId, rows }: {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {/* Signed server-side; the list never builds a share URL it cannot sign. */}
-              {row.signedUrl ? <CopyButton value={row.signedUrl} label={t('copy_link')} /> : null}
+              {row.signedUrl && !rowPending ? <CopyButton value={row.signedUrl} label={t('copy_link')} /> : null}
               {actions.map(action => (
                 <button
                   key={action}
                   type="button"
-                  disabled={busyReportId !== null}
-                  aria-busy={busy || undefined}
+                  disabled={pending !== null}
+                  aria-busy={rowPending === action || undefined}
                   onClick={() => void run(row, action)}
                   className={`inline-flex min-h-11 items-center rounded-md px-3 text-sm font-semibold disabled:opacity-60 ${action === 'publish'
                     ? 'bg-primary text-primary-foreground hover:bg-primary/90'
                     : 'border border-border hover:bg-muted'}`}
                 >
-                  {busy
+                  {rowPending === action
                     ? (action === 'publish' ? t('monthly_publishing') : t('monthly_revoking'))
                     : (action === 'publish' ? t('monthly_publish') : t('monthly_revoke'))}
                 </button>

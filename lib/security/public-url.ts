@@ -25,6 +25,8 @@ type PublicUrlFetcherOptions = {
   maxResponseBytes?: number
   timeoutMs?: number
   allowedProtocols?: ReadonlyArray<'http:' | 'https:'>
+  /** Opt in to same-origin document redirects using the shared redirect budget. */
+  readHtmlRedirect?: (html: string, page: URL) => URL | null
 }
 
 export class PublicUrlError extends Error {
@@ -270,8 +272,14 @@ export function createPublicUrlFetcher(options: PublicUrlFetcherOptions = {}): P
           maxResponseBytes,
           timeoutMs,
         )
-        const location = response.headers.get('location')
-        if (!REDIRECT_STATUSES.has(response.status) || !location) {
+        let location = REDIRECT_STATUSES.has(response.status) ? response.headers.get('location') : null
+        if (!location && options.readHtmlRedirect && response.status === 200
+          && (currentInit.method ?? 'GET').toUpperCase() === 'GET'
+          && /^text\/html(?:;|$)/i.test(response.headers.get('content-type') ?? '')) {
+          const destination = options.readHtmlRedirect(await response.clone().text(), currentUrl)
+          if (destination?.origin === currentUrl.origin) location = destination.href
+        }
+        if (!location) {
           emitFetchEvidence({ observedAt: new Date().toISOString(), provenance: 'validated-fetch', target: describeEvidenceUrl(currentUrl.href), collection: response.ok || response.status === 404 || response.status === 410 ? 'complete' : 'failed', httpStatus: response.status, signals: parsedHeaderSignals(response.headers) })
           return response
         }

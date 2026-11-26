@@ -1,6 +1,7 @@
 'use client'
 
-import { useState } from 'react'
+import { startTransition, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { EmptyState } from '@/components/ui/empty-state'
 import Link from 'next/link'
@@ -32,25 +33,23 @@ export interface ReportsListItem {
   signedUrl?: string
 }
 
-function updateItem(items: ReportsListItem[], next: ReportsListItem): ReportsListItem[] {
-  return items.map(item => item.id === next.id ? { ...item, ...next } : item)
-}
-
 export function ReportsList({
   lang,
   clientId,
   clientName,
   domain,
-  reports: initialReports,
+  scanId,
+  reports,
 }: {
   lang: string
   clientId: string
   clientName: string
   domain: string
+  scanId?: string | null
   reports: ReportsListItem[]
 }) {
   const t = useTranslations('reports')
-  const [reports, setReports] = useState(initialReports)
+  const router = useRouter()
   const [notice, setNotice] = useState('')
   const [pending, setPending] = useState<string | null>(null)
   const dateFormatter = new Intl.DateTimeFormat(lang, {
@@ -72,7 +71,7 @@ export function ReportsList({
       ? window.confirm(t('confirm_rotate'))
       : window.confirm(t('confirm_revoke'))
     if (!confirmed) return
-    setPending(`${report.id}:${action}`)
+    setPending(report.id)
     setNotice(action === 'rotate-link' ? t('rotating') : t('revoking'))
     try {
       const response = await fetch(`/api/client-reports/${encodeURIComponent(report.id)}/${action}`, {
@@ -84,17 +83,18 @@ export function ReportsList({
         await response.json().catch(() => null),
         action === 'rotate-link',
       )
-      if (!response.ok || !body) throw new Error('Invalid lifecycle response')
-      setReports(current => updateItem(current, {
-        ...report,
-        ...body.report,
-        signedUrl: action === 'rotate-link' ? body.signedUrl : undefined,
-      }))
+      if (!response.ok || body?.report.id !== report.id || body.report.status !== (action === 'rotate-link' ? 'published' : 'revoked')) {
+        throw new Error('Invalid lifecycle response')
+      }
       setNotice(action === 'rotate-link' ? t('rotated_success') : t('revoked_success'))
     } catch {
       setNotice(action === 'rotate-link' ? t('rotate_error') : t('revoke_error'))
     } finally {
-      setPending(null)
+      // Another member may have changed the link while this request was in flight.
+      startTransition(() => {
+        router.refresh()
+        setPending(null)
+      })
     }
   }
 
@@ -104,7 +104,7 @@ export function ReportsList({
         illustration="reports"
         title={t('empty_title')}
         description={t('empty_body')}
-        action={<Link href={`/${lang}/dashboard/${clientId}?step=results`} className="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary-accessible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{t('empty_action')}</Link>}
+        action={<Link href={`/${lang}/dashboard/${clientId}?step=results${scanId ? `&scanId=${encodeURIComponent(scanId)}` : ''}`} className="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary-accessible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{t('empty_action')}</Link>}
       />
     )
   }
@@ -132,7 +132,7 @@ export function ReportsList({
                   </div>
 
                   <div className="flex flex-wrap gap-2">
-                    {report.signedUrl && (
+                    {report.status === 'published' && report.signedUrl && pending !== report.id && (
                       <>
                         <Button type="button" variant="outline" className="min-h-11" onClick={() => openReport(report)}>
                           <ExternalLink aria-hidden="true" />

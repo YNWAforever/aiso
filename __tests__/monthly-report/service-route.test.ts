@@ -10,7 +10,8 @@ vi.mock('@/lib/brand-month/store', () => ({ readBrandMonth: vi.fn(async () => m.
 vi.mock('@/lib/reports/store', () => ({ loadReportBranding: vi.fn(async () => m.branding) }))
 vi.mock('@/lib/monthly-report/store', async () => {
   class MonthlyReportExistsError extends Error {}
-  return { MonthlyReportExistsError, loadMonthlyReport: m.load, createMonthlyReport: m.create, appendMonthlyReport: m.append,
+  class MonthlyReportStaleError extends Error {}
+  return { MonthlyReportExistsError, MonthlyReportStaleError, loadMonthlyReport: m.load, createMonthlyReport: m.create, appendMonthlyReport: m.append,
     loadOpenWorkItems: vi.fn(async () => [{ title: 'Open item' }]) }
 })
 vi.mock('@/lib/auth', () => ({ getProfile: vi.fn(async () => m.profile) }))

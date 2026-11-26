@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { OnePageReport } from '@/components/reports/OnePageReport'
 import { PrintButton, PrintThemeGuard } from '@/components/reports/PrintButton'
 import { resolvePublishedClientReport } from '@/lib/reports/public'
@@ -37,7 +37,7 @@ export default async function PublicReportPage({
   params,
   searchParams,
 }: PublicReportPageProps) {
-  const [{ slug }, query] = await Promise.all([params, searchParams])
+  const [{ lang, slug }, query] = await Promise.all([params, searchParams])
   const reviewParam = Array.isArray(query.review) ? query.review[0] : query.review
   if (typeof reviewParam === 'string' && reviewParam.length > 0) {
     // Phase 3: a review link resolves the LATEST version (draft or published) by
@@ -53,14 +53,16 @@ export default async function PublicReportPage({
           <div className="mx-auto mb-4 flex w-full max-w-3xl justify-end print:hidden">
             <PrintButton />
           </div>
-          <div className="mx-auto mb-6 w-full max-w-3xl print:hidden">
-            <MonthlyReviewForm slug={slug} token={reviewParam} locale={review.locale} existing={review.existing}
-              copy={{ title: rc.title, intro: rc.intro, approve: rc.approve, requestChanges: rc.request_changes,
-                nameLabel: rc.name_label, namePlaceholder: rc.name_placeholder, commentLabel: rc.comment_label,
-                commentPlaceholder: rc.comment_placeholder, commentRequired: rc.comment_required,
-                submit: rc.submit, submitting: rc.submitting, recordedApproved: rc.recorded_approved,
-                recordedByApproved: rc.recorded_by_approved, recordedChanges: rc.recorded_changes,
-                recordedByChanges: rc.recorded_by_changes, failed: rc.failed, already: rc.already }} />
+          <div lang={review.locale} className="mx-auto mb-6 w-full max-w-3xl print:hidden">
+            {review.existing === 'unavailable' ? <p role="alert">{rc.status_unavailable}</p> : (
+              <MonthlyReviewForm key={`${slug}/${review.versionId}/${reviewParam}`} slug={slug} token={reviewParam} locale={review.locale} existing={review.existing}
+                copy={{ title: rc.title, intro: rc.intro, approve: rc.approve, requestChanges: rc.request_changes,
+                  nameLabel: rc.name_label, namePlaceholder: rc.name_placeholder, commentLabel: rc.comment_label,
+                  commentPlaceholder: rc.comment_placeholder, commentRequired: rc.comment_required,
+                  submit: rc.submit, submitting: rc.submitting, recordedApproved: rc.recorded_approved,
+                  recordedByApproved: rc.recorded_by_approved, recordedChanges: rc.recorded_changes,
+                  recordedByChanges: rc.recorded_by_changes, failed: rc.failed, linkUnavailable: rc.link_unavailable, already: rc.already }} />
+            )}
           </div>
           <PublicMonthlyReport report={review.report} publishedAt={review.publishedAt} title={m.title} publishedLabel={m.published}
             logoProxyUrl={review.logoProxyUrl} contactProxyUrl={review.contactProxyUrl}
@@ -70,7 +72,7 @@ export default async function PublicReportPage({
               visibilityChange: m.visibility_change, visibilityVerdict: m.visibility_verdict,
               visibilityRising: m.visibility_rising, visibilityFalling: m.visibility_falling,
               visibilityPlatform: m.visibility_platform, visibilityRuleNote: m.visibility_rule_note,
-              search: m.search, before: m.before,
+              search: m.search, before: m.before, searchCoverage: m.search_coverage,
               endOfMonth: m.end_of_month, clicks: m.clicks, impressions: m.impressions, notConnected: m.not_connected,
               notRecorded: m.not_recorded, nextMonth: m.next_month }} />
         </main>
@@ -108,11 +110,17 @@ export default async function PublicReportPage({
             visibilityChange: m.visibility_change, visibilityVerdict: m.visibility_verdict,
             visibilityRising: m.visibility_rising, visibilityFalling: m.visibility_falling,
             visibilityPlatform: m.visibility_platform, visibilityRuleNote: m.visibility_rule_note,
-            search: m.search, before: m.before,
+            search: m.search, before: m.before, searchCoverage: m.search_coverage,
             endOfMonth: m.end_of_month, clicks: m.clicks, impressions: m.impressions, notConnected: m.not_connected,
             notRecorded: m.not_recorded, nextMonth: m.next_month }} />
       </main>
     )
+  }
+
+  const { report, publishedAt, logoProxyUrl, contactProxyUrl } = resolved.dto
+  if (lang !== report.locale) {
+    const signedQuery = new URLSearchParams({ v: String(query.v), s: String(query.s) })
+    redirect(`/${report.locale}/r/${encodeURIComponent(slug)}?${signedQuery}`)
   }
 
   try {
@@ -123,8 +131,6 @@ export default async function PublicReportPage({
   } catch {
     // Aggregate engagement is best-effort and must never block a valid report.
   }
-
-  const { report, publishedAt, logoProxyUrl, contactProxyUrl } = resolved.dto
 
   return (
     <main className="min-h-dvh w-full overflow-x-clip bg-background px-4 py-6 text-foreground sm:px-6 sm:py-10 print:min-h-0 print:bg-white print:p-0">

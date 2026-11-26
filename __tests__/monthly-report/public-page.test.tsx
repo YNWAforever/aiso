@@ -8,7 +8,7 @@ const h = vi.hoisted(() => ({ scan: vi.fn(), monthly: vi.fn(), review: vi.fn(), 
 vi.mock('@/lib/reports/public', () => ({ resolvePublishedClientReport: h.scan }))
 vi.mock('@/lib/monthly-report/public', () => ({ resolvePublishedMonthlyReport: h.monthly, resolveReviewMonthlyReport: h.review }))
 vi.mock('@/lib/reports/store', () => ({ incrementClientReportView: h.view }))
-vi.mock('next/navigation', () => ({ notFound: h.notFound }))
+vi.mock('next/navigation', () => ({ notFound: h.notFound, useRouter: () => ({ refresh: vi.fn() }) }))
 
 import PublicReportPage from '@/app/[lang]/r/[slug]/page'
 
@@ -19,7 +19,7 @@ const props = (lang = 'en', extra: Record<string, string> = {}) => ({
 })
 /** The monthly branch renders a client-side print control, so it needs an intl provider. */
 const render = async (lang = 'en', extra: Record<string, string> = {}) => renderToStaticMarkup(
-  <NextIntlClientProvider locale={lang} messages={en}>{await PublicReportPage(props(lang, extra))}</NextIntlClientProvider>,
+  <NextIntlClientProvider locale={lang} messages={en} timeZone="UTC">{await PublicReportPage(props(lang, extra))}</NextIntlClientProvider>,
 )
 const report = {
   snapshotSchemaVersion: 2, kind: 'monthly', locale: 'en', month: '2026-11', period: { start: 'a', end: 'b' },
@@ -50,6 +50,14 @@ describe('public report page: review links (Phase 3, advisory)', () => {
       expect(html).toContain(text)
     }
     expect(html).not.toContain(' · Published')
+  })
+
+  it('keeps the report readable when its decision cannot be loaded', async () => {
+    h.review.mockResolvedValue({ ...reviewPayload, existing: 'unavailable' })
+    const html = await render('en', { review: 'token' })
+    expect(html).toContain(en.monthlyReview.status_unavailable)
+    expect(html).toContain(report.executiveSummary)
+    expect(html).not.toContain(en.monthlyReview.submit)
   })
 
   it('replaces the form with the recorded decision once one exists', async () => {

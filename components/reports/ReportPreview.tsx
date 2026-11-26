@@ -1,5 +1,6 @@
 'use client'
 
+import { NextIntlClientProvider, type AbstractIntlMessages } from 'next-intl'
 import type { ClientReportSnapshotV1 } from '@/lib/reports/types'
 import { OnePageReport } from './OnePageReport'
 
@@ -10,12 +11,14 @@ export function ReportPreview({
   snapshot,
   logoProxyUrl,
   contactProxyUrl,
+  messages,
 }: {
   snapshot: ClientReportSnapshotV1
   logoProxyUrl?: string | null
   contactProxyUrl?: string | null
+  messages?: AbstractIntlMessages
 }) {
-  return (
+  const preview = (
     <OnePageReport
       variant="embedded"
       snapshot={snapshot}
@@ -23,4 +26,7 @@ export function ReportPreview({
       contactProxyUrl={contactProxyUrl?.startsWith('/api/client-reports/') ? contactProxyUrl : null}
     />
   )
+  return messages
+    ? <NextIntlClientProvider locale={snapshot.locale} messages={messages}>{preview}</NextIntlClientProvider>
+    : preview
 }

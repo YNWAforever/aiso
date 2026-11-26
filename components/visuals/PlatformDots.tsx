@@ -1,7 +1,7 @@
 import { useTranslations } from 'next-intl'
 import { cn } from '@/lib/utils'
 
-export type PlatformCell = 'cited' | 'mentioned' | 'absent' | 'notRun' | 'pending' | 'collectionIssue' | 'unclassified' | 'unavailable'
+export type PlatformCell = 'cited' | 'mentioned' | 'absent' | 'notRun' | 'pending' | 'collectionIssue' | 'unclassified' | 'unavailable' | 'declined'
 
 export interface PlatformDotsProps {
   /** Platform names are product names and pass through untranslated. */
@@ -23,9 +23,11 @@ const DOT: Record<PlatformCell, string> = {
   collectionIssue: 'size-3 rounded-sm bg-tone-danger',
   unclassified: 'size-2.5 rounded-sm border-2 border-tone-warning',
   unavailable: 'size-2.5 border border-dashed border-neutral-8',
+  // Asked and answered with nothing: settled, but there is no answer to grade.
+  declined: 'size-2.5 rounded-full border-2 border-neutral-7 bg-neutral-3',
 }
 
-const LEGEND: readonly PlatformCell[] = ['cited', 'mentioned', 'absent', 'pending', 'collectionIssue', 'unclassified', 'unavailable', 'notRun']
+const LEGEND: readonly PlatformCell[] = ['cited', 'mentioned', 'absent', 'pending', 'collectionIssue', 'unclassified', 'unavailable', 'declined', 'notRun']
 
 /**
  * AI platform × week, one dot per sample. A real table underneath, so screen

@@ -98,24 +98,15 @@ describe('ReportBuilder', () => {
     expect(html).not.toContain('Write at least 40 characters')
   })
 
-  it('distinguishes unsaved summaries and first-publish/update confirmations', async () => {
-    const {
-      hasUnsavedReportChanges,
-      reportPublishConfirmation,
-    } = await import('@/components/reports/ReportBuilder')
-
+  it('distinguishes unsaved summaries', async () => {
+    const { hasUnsavedReportChanges } = await import('@/components/reports/ReportBuilder')
     expect(hasUnsavedReportChanges('Saved summary', 'Saved summary')).toBe(false)
     expect(hasUnsavedReportChanges('Saved summary', 'Edited summary')).toBe(true)
-    expect(reportPublishConfirmation(null)).toBe('first')
-    expect(reportPublishConfirmation({
-      latestVersionNumber: 2,
-      publishedVersionNumber: 1,
-    })).toBe('update')
   })
 
   it('omits an untouched generated summary from the first save', async () => {
     const { reportCreateBody } = await import('@/components/reports/ReportBuilder')
-    const generatedSummary = '這是目前分數 48 的基準報告，已記錄 0 項可報告檢查結果。'
+    const generatedSummary = '本次掃描的基準分數為 48 分，可供日後比較。'
     const editedSummary = '這份報告顯示目前分數為 48，並記錄了需要優先處理的檢查項目。'
 
     expect(generatedSummary.length).toBeLessThan(40)
@@ -153,8 +144,6 @@ describe('ReportBuilder', () => {
     expect(source).toContain('onNavigate')
     expect(source).toContain('<CopyButton value={shareUrl}')
     expect(source).toContain('window.open')
-    expect(source).toContain("confirm(t('confirm_first_publish'))")
-    expect(source).toContain("confirm(t('confirm_publish_update'))")
     expect(source).toContain("confirm(t('confirm_rotate'))")
     expect(source).toContain("confirm(t('confirm_revoke'))")
     expect(source).toContain("t('ai_fallback')")

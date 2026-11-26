@@ -76,6 +76,6 @@ it('does not connect null observations in the rendered chart',()=>{const tree=So
 afterAll(()=>{const dir=process.env.C8C_HTML_DIR;if(!dir)return;mkdirSync(dir,{recursive:true});for(const lang of ['en','zh-HK']){writeFileSync(join(dir,`${lang}-copy.json`),JSON.stringify((lang==='en'?en:zh).pulseView));for(const state of ['ready','empty','error'] as const)writeFileSync(join(dir,`${lang}-${state}.html`),render(state,lang,state==='ready'?savedDiscussion:null))}})
 
 it.each(['en','zh-HK'])('shows partial coverage and keeps sample charts in %s',lang=>{
- const v=fixture('ready');v.observations.state='partial';v.observations.coverage={expected:null,recorded:40,collected:40,classified:31,mentioned:3,collectionRate:null,classificationRate:31/40,mentionRate:3/31,provenance:'legacy'};v.observations.latestKpi={sovScore:300/31,brandMentions:3,totalQueries:31,platformCount:1,scanWeek:'2026-10-05'};
+ const v=fixture('ready');v.observations.state='partial';v.observations.coverage={expected:null,recorded:40,collected:40,declined:0,classified:31,mentioned:3,collectionRate:null,classificationRate:31/40,mentionRate:3/31,provenance:'legacy'};v.observations.latestKpi={sovScore:300/31,brandMentions:3,totalQueries:31,platformCount:1,scanWeek:'2026-10-05'};
  const html=renderToStaticMarkup(<PulseReportView view={v} lang={lang}/>);const c=(lang==='en'?en:zh).pulseView;expect(html).toContain(c.partial);expect(html).toContain(c.legacyCoverage);expect(html).toContain('result=incomplete');expect(html).toContain('9.7%');
 });

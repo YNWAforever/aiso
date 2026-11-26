@@ -33,6 +33,11 @@ export const ENTITLEMENT_TO_RUNTIME: Readonly<Record<string, string>> = {
   'claude': 'claude-haiku',
   'perplexity-s': 'perplexity-sonar',
   'perplexity-p': 'perplexity-sonar-pro',
+  // No OpenRouter model serves Google AI Overviews. The runtime key exists so the
+  // entitlement, the run ledger and the citation log can all name it; the answer
+  // comes from the DataForSEO SERP collector in lib/pulse/aio.ts, not from
+  // callMultiPlatform — `modelVariantsFor(['google-aio'])` is deliberately empty.
+  'google-aio': 'google-aio',
 }
 
 /** Runtime key (vocabulary 2) → citation-log key (vocabulary 3). */
@@ -42,12 +47,13 @@ export const RUNTIME_TO_CITATION: Readonly<Record<string, string>> = {
   'gpt-4o': 'chatgpt',
   'claude-haiku': 'claude',
   'gemini-flash': 'gemini',
+  'google-aio': 'google_aio',
 }
 
 /**
- * The full allowed set from the `ai_citation_log.platform` CHECK. `google_aio`
- * has no runtime producer — no OpenRouter model serves Google AI Overviews — so
- * it is reachable only by a future non-OpenRouter collector.
+ * The full allowed set from the `ai_citation_log.platform` CHECK. `google_aio` is
+ * emitted by the DataForSEO collector rather than an OpenRouter model, so it
+ * reaches the log through `lib/pulse/aio.ts`.
  */
 export const CITATION_PLATFORMS: readonly string[] = [
   'perplexity_sonar', 'perplexity_sonar_pro', 'chatgpt', 'claude', 'gemini', 'google_aio',
@@ -88,7 +94,7 @@ export function citationPlatformFor(runtimeKey: string): string | null {
  * approved set.
  */
 export const PULSE_PLATFORM_BUDGET: readonly string[] = [
-  'gemini', 'gpt4o', 'claude', 'perplexity-s', 'perplexity-p',
+  'gemini', 'gpt4o', 'claude', 'perplexity-s', 'google-aio',
 ]
 
 /**

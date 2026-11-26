@@ -2,7 +2,7 @@ import 'server-only'
 import { db } from '@/lib/db'
 import { resolveCommercialEntitlement,type CommercialAccount } from '@/lib/tier'
 import { pulsePlatformsFor } from '@/lib/pulse/platforms'
-import { modelVariantsFor } from '@/lib/openrouter'
+import { pulseManifestFor } from '@/lib/pulse/manifest'
 import { isoDate } from '@/lib/iso-date'
 import type { PulseScope } from './schema'
 export type DueRun=PulseScope & {id:string;scanWeek:string;allowedPlatforms:string[];purpose?:'canonical'|'retest'}
@@ -37,7 +37,7 @@ export async function listPendingRunPage(after:string|null){
 
 export async function unblockConfiguredItems(run:DueRun){
   if(!process.env.OPENROUTER_API_KEY)return
-  const allowed=modelVariantsFor(run.allowedPlatforms).map(v=>v.model)
+  const allowed=pulseManifestFor(run.allowedPlatforms).map(v=>v.model)
   if(!allowed.length)return
   await db()`update pulse_run_items i set status='queued',next_attempt_at=now(),updated_at=now()
     where i.account_id=${run.accountId} and i.client_id=${run.clientId}::uuid and i.run_id=${run.id}::uuid

@@ -14,7 +14,8 @@ export function PlatformBar({ data }: Props) {
         .replace('perplexity-sonar', 'Perplx')
         .replace('gpt-4o', 'GPT-4o')
         .replace('claude-haiku', 'Claude')
-        .replace('gemini-flash', 'Gemini'),
+        .replace('gemini-flash', 'Gemini')
+        .replace('google-aio', 'Google AIO'),
       sov: Number(d.sov_score),
     }))
 

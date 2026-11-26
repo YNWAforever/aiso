@@ -33,10 +33,19 @@ vi.mock('@/lib/pulse/analysis', () => ({ analyseAnswer: async () => ({ classific
   method: 'offline-fixture', version: 'fixture.v1', brandMentioned: false, sentiment: 'unknown',
   mentionPosition: null, competitorsMentioned: [], matchedText: [] }) }))
 vi.mock('@/lib/pulse/runs/classification', () => ({ classifySavedAnswers: async () => 0 }))
+// Google AI Overviews is collected outside the OpenRouter fan-out. Configured here
+// with no overview, so it is neither an answer nor a failure for these runs.
+vi.mock('@/lib/pulse/aio', async original => ({
+  ...await original<typeof import('@/lib/pulse/aio')>(),
+  aiOverviewCollectorConfig: () => ({ login: 'fixture', credential: 'fixture', locationCode: 2344, languageCode: 'zh-TW' }),
+  collectAiOverview: async () => ({ kind: 'absent' as const }),
+}))
 vi.mock('@/lib/workspace/maintenance', () => ({ loadMaintenanceSnapshot: async () => null }))
 
-import { createOrResumeRun,readRunCoverage } from '@/lib/pulse/runs/store'
-import { runPulseChunk } from '@/lib/pulse/runs/service'
+import { createOrResumeRun,readRunCoverage,claimDueItems } from '@/lib/pulse/runs/store'
+import { processLeasedItem,runPulseChunk } from '@/lib/pulse/runs/service'
+import { pulseManifestFor } from '@/lib/pulse/manifest'
+import { AIO_MODEL, AIO_PLATFORM } from '@/lib/pulse/aio-keys'
 import { consumeDuePulseWork, pulseWorkerPorts } from '@/lib/pulse/runs/worker'
 import { listPendingRunPage } from '@/lib/pulse/runs/queue'
 import { modelVariantsFor } from '@/lib/openrouter'
@@ -82,7 +91,7 @@ beforeAll(async () => {
     create table scans(id uuid primary key,client_id uuid references clients(id),account_id uuid references accounts(id),
       domain text,score numeric,grade text,created_at timestamptz,results jsonb,agent_status text);
   `)
-  for (const file of ['057_pulse_run_ledger.sql', '058_pulse_classification_repair.sql', '060_provider_citations.sql', '061_competitors.sql', '062_pulse_grounding.sql', '063_search_execution_evidence.sql','065_pulse_run_identity_and_repair.sql','066_pulse_attempt_grounding_grant.sql','067_user_pulse_intents.sql']) {
+  for (const file of ['057_pulse_run_ledger.sql', '058_pulse_classification_repair.sql', '060_provider_citations.sql', '061_competitors.sql', '062_pulse_grounding.sql', '063_search_execution_evidence.sql','065_pulse_run_identity_and_repair.sql','066_pulse_attempt_grounding_grant.sql','067_user_pulse_intents.sql','110_pulse_ai_overview_absent.sql','111_pulse_collection_outcome.sql']) {
     await state.pg.exec(readFileSync(`supabase/migrations/${file}`, 'utf8'))
   }
 })
@@ -231,5 +240,41 @@ describe('recoverable Pulse rollups', () => {
       .toEqual([{ brand_mentions: 1, sov_score: 100 }])
     expect((await listPendingRunPage(null)).runs).toEqual([])
     expect(state.provider).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a Google AI Overview with no overview', () => {
+  it('is recorded as its own terminal status, with no answer and no share of voice', async () => {
+    // The manifest gains an item that is not an OpenRouter model, so the ledger has to
+    // hold an outcome the provider path never produces.
+    const run = await createOrResumeRun(scope, { scanWeek: WEEK, manifest: pulseManifestFor(['gemini-flash', AIO_PLATFORM]) })
+    expect(run).not.toBeNull()
+    const leases = await claimDueItems(scope, run!.id, { owner: 'aio-absent-fixture', leaseUntil: new Date(Date.now() + 60_000), limit: 5 })
+    const aio = leases.find(lease => lease.model === AIO_MODEL)
+    expect(aio, 'the manifest created no AI Overview item').toBeDefined()
+
+    // The collector is mocked as absent above: Google showed nothing for this query.
+    expect(await processLeasedItem(aio!, Date.now() + 45_000)).toBe('committed')
+
+    expect((await state.pg!.query('select status,accepted_attempt_id from pulse_run_items where id=$1', [aio!.id])).rows)
+      .toEqual([{ status: 'absent', accepted_attempt_id: null }])
+    expect((await state.pg!.query('select collection_status,error_code from pulse_item_attempts where id=$1', [aio!.attemptId])).rows)
+      .toEqual([{ collection_status: 'absent', error_code: null }])
+    // One observation row records that Google was asked and showed nothing. It has
+    // no answer, so every score must ignore it — but coverage counts it.
+    expect((await state.pg!.query('select raw_answer,collection_outcome from pulse_metrics where platform=$1', [AIO_PLATFORM])).rows)
+      .toEqual([{ raw_answer: null, collection_outcome: 'declined' }])
+
+    const coverage = await readRunCoverage(scope, run!.id)
+    expect(coverage).toMatchObject({ absent: 1, succeeded: 0, failed: 0 })
+    // Settled but unanswered: the question is finished, not counted as coverage.
+    expect(coverage.status).toBe('partial')
+    expect(coverage.coverage).toBe(0)
+  })
+
+  it('does not retry the item, because Google will answer the same way this week', async () => {
+    const pending = await state.pg!.query(
+      "select id from pulse_run_items where platform=$1 and status in ('queued','running','retry_wait')", [AIO_PLATFORM])
+    expect(pending.rows).toEqual([])
   })
 })

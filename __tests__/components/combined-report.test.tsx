@@ -85,6 +85,25 @@ describe('CombinedReport', () => {
     expect(html).not.toMatch(/AISO/i)
   })
 
+  it.each(['en', 'zh-HK'] as const)('renders measured ratios and distinguishes unavailable GEO evidence in %s', locale => {
+    if (report.scan.state !== 'recorded') throw new Error('expected scan fixture')
+    const geo = {
+      c18: { qualityScore: 53, uniquenessScore: 50, numberDensity: 7 },
+      c19: { topicalCoverageScore: 0, totalClusters: 0 },
+      c19Check: { message: 'topical_authority_no_sitemap' },
+      c20: { optimalChunkRatio: 1 },
+    }
+    const html = render({ ...report, scan: { ...report.scan, geo } }, locale)
+    const labels = locale === 'en' ? en.geoDetail : zh.geoDetail
+    expect(html).toContain('>100%</dd>')
+    expect(html).toContain(labels.c18Legacy)
+    expect(html).toContain(labels.numberDensity)
+    expect(html).not.toMatch(/(?:50|53)\/100/)
+    expect(html).toContain(labels.c19Unavailable)
+    expect(html).not.toContain(labels.coverageScore)
+    expect(html).not.toContain((locale === 'en' ? en : zh).combinedReport.geo_clusters)
+  })
+
   it('shows explicit empty states instead of zeros when data is absent', () => {
     const html = render({
       ...report,

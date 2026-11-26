@@ -5,6 +5,8 @@ import { db } from '@/lib/db'
 import { callMultiPlatform } from '@/lib/openrouter'
 import { analyseAnswer } from '@/lib/pulse/analysis'
 import { citationPlatformFor, pulsePlatformsFor } from '@/lib/pulse/platforms'
+import { AIO_MODEL, AIO_PLATFORM, aiOverviewCollectorConfig, collectAiOverview } from '@/lib/pulse/aio'
+import type { PlatformAnswer } from '@/lib/openrouter'
 import { MAX_PROMPTS, pulseAnswerMaxTokens } from '@/lib/pulse/limits'
 import { computeWeeklySummary } from '@/lib/pulse/summary'
 import { resolveCommercialEntitlement, type CommercialAccount } from '@/lib/tier'
@@ -218,7 +220,10 @@ export async function POST(req: NextRequest) {
           select distinct m.platform from pulse_metrics m
           join clients c on c.id = m.client_id and c.account_id = ${client.account_id}
           where m.client_id = ${clientId} and m.prompt_id = ${prompt.id}
-            and m.scan_week = ${scanWeek}::date and m.raw_answer ~ '[^[:space:]]'
+            and m.scan_week = ${scanWeek}::date
+            -- 111: a declined overview is observed too, so the same question is not
+            -- re-billed on the next chunk just because Google had no answer.
+            and (m.raw_answer ~ '[^[:space:]]' or m.collection_outcome = 'declined')
             and (m.run_item_id is null or exists (
               select 1 from pulse_run_items i join pulse_runs r
                 on r.id = i.run_id and r.account_id = i.account_id and r.client_id = i.client_id
@@ -237,21 +242,72 @@ export async function POST(req: NextRequest) {
 
       // A platform outage must not abort the chunk — callMultiPlatform already
       // drops rejected platforms, and this catches a total failure.
-      const responses = await callMultiPlatform(
-        promptCollectionMessages({...prompt,contextVersion:'2026-10-03.v1'}),
-        pulseAnswerMaxTokens,
-        missingPlatforms,
-        undefined,
-        { webSearch },
-      ).catch(() => [])
+      //
+      // Google AI Overviews is not an OpenRouter model, so it is collected
+      // separately and its three outcomes are not interchangeable: a shown
+      // overview is written like any other answer, an absent one is not written at
+      // all (next week's run asks again, and Google may answer then) and is not a
+      // provider failure, and a refused request is one.
+      const aioRequested = missingPlatforms.includes(AIO_PLATFORM)
+      const chatPlatforms = missingPlatforms.filter(platform => platform !== AIO_PLATFORM)
+      const responses: PlatformAnswer[] = chatPlatforms.length
+        ? [...await callMultiPlatform(
+            promptCollectionMessages({...prompt,contextVersion:'2026-10-03.v1'}),
+            pulseAnswerMaxTokens,
+            chatPlatforms,
+            undefined,
+            { webSearch },
+          ).catch(() => [])]
+        : []
+      let aioObservedAbsent = false
+      // A granted platform that could not be collected at all: missing credentials
+      // or a refused request. Counted so a misconfigured environment cannot look
+      // healthy just because the chat platforms answered.
+      let aioUnavailable = false
+      if (aioRequested) {
+        const overviewConfig = aiOverviewCollectorConfig()
+        if (!overviewConfig) aioUnavailable = true
+        else {
+          const overview = await collectAiOverview(prompt.question, overviewConfig)
+          if (overview.kind === 'present') {
+            responses.push({
+              platform: AIO_PLATFORM,
+              answer: overview.evidence.answer,
+              providerCitations: overview.evidence.providerCitations ?? null,
+              grounding: 'native',
+              requestedModel: AIO_MODEL,
+              providerEvidence: overview.evidence,
+            })
+          } else if (overview.kind === 'absent') {
+            aioObservedAbsent = true
+            // Record that the question was asked and Google showed nothing. The row
+            // carries no answer, so no score counts it as a silent mention, but
+            // coverage can report it and this prompt is not re-billed this week.
+            await sql`
+              insert into pulse_metrics(client_id,prompt_id,platform,question,scan_week,raw_answer,collection_outcome)
+              select ${clientId}, ${prompt.id}, ${AIO_PLATFORM}, ${prompt.question}, ${scanWeek}::date, null, 'declined'
+              where exists(select 1 from clients where id = ${clientId} and account_id = ${client.account_id})
+                and not exists (
+                  select 1 from pulse_metrics saved where saved.client_id = ${clientId} and saved.prompt_id = ${prompt.id}
+                    and saved.scan_week = ${scanWeek}::date and saved.platform = ${AIO_PLATFORM}
+                    and saved.collection_outcome = 'declined'
+                )
+            `
+          }
+          else aioUnavailable = true
+        }
+      }
 
       // No platform answered: nothing to write, and stored rows stay as they
       // are. Counted, so a chunk where every prompt failed (a provider outage)
-      // is reported as a failure instead of a healthy 200.
+      // is reported as a failure instead of a healthy 200. The one exception is a
+      // prompt whose only requested platform was Google AI Overviews and which had
+      // none — that is the platform answering "no overview", not our outage.
       if (responses.length === 0) {
-        failedPrompts += 1
+        if (!(chatPlatforms.length === 0 && aioObservedAbsent)) failedPrompts += 1
         continue
       }
+      if (aioUnavailable) failedPrompts += 1
 
       // Concurrent across responses, not sequential. Each analysis is its own
       // LLM round trip; awaiting them one after another made a single prompt

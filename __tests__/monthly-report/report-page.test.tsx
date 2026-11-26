@@ -5,28 +5,36 @@ import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
 process.env.REPORT_SHARE_SECRET = 'test-report-share-secret-that-is-at-least-32-characters'
-const h = vi.hoisted(() => ({ report: null as unknown, recorded: [] as string[], review: { current: null, earlier: null } as unknown }))
+const h = vi.hoisted(() => ({ report: null as unknown, recorded: [] as string[] | Error,
+  review: { current: null, earlier: null } as unknown, locale: 'en' as 'en' | 'zh-HK' }))
 vi.mock('server-only', () => ({}))
-// getTranslations('ns') follows the request (dashboard) locale, here en; getTranslations({ locale, namespace }) follows the argument.
 vi.mock('next-intl/server', () => ({
-  getTranslations: async (arg: string | { locale: string; namespace: string }) => typeof arg === 'string'
-    ? createTranslator({ locale: 'en', messages: en, namespace: arg as never, onError(error) { throw error } })
-    : createTranslator({ locale: arg.locale, messages: arg.locale === 'zh-HK' ? zh : en, namespace: arg.namespace as never, onError(error) { throw error } }),
+  getTranslations: async (arg: string | { locale: string; namespace: string }) => {
+    const { locale, namespace } = typeof arg === 'string' ? { locale: h.locale, namespace: arg } : arg
+    return createTranslator({ locale, messages: locale === 'zh-HK' ? zh : en, namespace: namespace as never, onError(error) { throw error } })
+  },
 }))
 vi.mock('next/navigation', () => ({ notFound: () => { throw new Error('NEXT_NOT_FOUND') }, useRouter: () => ({ refresh: () => {} }) }))
 vi.mock('@/lib/auth', () => ({ requireAuth: async () => ({ account_id: 'acc', accounts: { plan: 'pro', status: 'active', stripe_subscription_id: 'sub_1' } }) }))
 vi.mock('@/lib/db', () => ({ db: () => async () => [{ brand_name: 'Bakery', domain: 'bakery.hk' }] }))
 vi.mock('@/lib/monthly-report/store', () => ({ loadMonthlyReport: async () => h.report }))
 vi.mock('@/lib/monthly-report/review', () => ({
-  readReviewState: async () => h.review,
-  monthlyReviewLink: () => `https://aiso.example/en/r/${'s'.repeat(32)}?review=token`,
+  readReviewState: async () => {
+    if (h.review instanceof Error) throw h.review
+    return h.review
+  },
+  monthlyReviewLink: vi.fn(({ locale }: { locale: string }) => `https://aiso.example/${locale}/r/${'s'.repeat(32)}?review=token`),
 }))
 vi.mock('@/lib/brand-month/store', async importOriginal => {
   const actual = await importOriginal<typeof import('@/lib/brand-month/store')>()
-  return { ...actual, readRecordedSnapshotKinds: async () => h.recorded }
+  return { ...actual, readRecordedSnapshotKinds: async () => {
+    if (h.recorded instanceof Error) throw h.recorded
+    return h.recorded
+  } }
 })
 
 import MonthlyReportPage from '@/app/[lang]/dashboard/[clientId]/month/report/page'
+import { monthlyReviewLink } from '@/lib/monthly-report/review'
 
 const CLIENT = '11111111-1111-4111-8111-111111111111'
 const snapshot = (locale: 'en' | 'zh-HK', summary: string) => ({
@@ -37,10 +45,13 @@ const snapshot = (locale: 'en' | 'zh-HK', summary: string) => ({
   search: { opening: { state: 'not_connected' }, closing: { state: 'not_recorded' } }, nextMonth: { openWorkItems: [] },
   executiveSummary: summary, builtAt: 'x',
 })
-const render = async (m = '2026-11') => renderToStaticMarkup(
-  <NextIntlClientProvider locale="en" messages={en} timeZone="UTC">{await MonthlyReportPage({ params: Promise.resolve({ lang: 'en', clientId: CLIENT }), searchParams: Promise.resolve({ m }) })}</NextIntlClientProvider>)
+const render = async (m = '2026-11', lang: 'en' | 'zh-HK' = 'en') => {
+  h.locale = lang
+  return renderToStaticMarkup(
+    <NextIntlClientProvider locale={lang} messages={lang === 'zh-HK' ? zh : en} timeZone="UTC">{await MonthlyReportPage({ params: Promise.resolve({ lang, clientId: CLIENT }), searchParams: Promise.resolve({ m }) })}</NextIntlClientProvider>)
+}
 
-beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-05T00:00:00Z')); h.report = null; h.recorded = ['opening', 'closing'] })
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-05T00:00:00Z')); h.report = null; h.review = { current: null, earlier: null }; h.recorded = ['opening', 'closing'] })
 
 describe('monthly report page', () => {
   it.each(['en','zh-HK'] as const)('renders the frozen visibility threshold in the report locale without an ICU fallback %s', async locale => {
@@ -69,11 +80,20 @@ describe('monthly report page', () => {
     expect(html).toMatch(/<textarea[^>]*>November 2026: 0 changes verified live and 0 self-reported\.<\/textarea>/)
   })
 
+  it('labels the latest draft correctly while a previous version is still published', async () => {
+    h.report = { reportId: 'r1', status: 'published', versionId: 'v2', versionNumber: 2, publicSlug: 'p'.repeat(32), shareVersion: 1,
+      publishedVersionId: 'v1', publishedLocale: 'en', snapshot: snapshot('en', 'Updated summary.') }
+    const html = await render()
+    expect(html).toContain('Draft · version 2')
+    expect(html).toContain('Publish this version')
+  })
+
   it('opens a month older than the lookback only to stop sharing its report, and 404s one with no report', async () => {
     h.report = { reportId: 'r1', status: 'published', versionId: 'v1', versionNumber: 1, publicSlug: 'p'.repeat(32), shareVersion: 1,
       publishedVersionId: 'v1', publishedLocale: 'en', snapshot: snapshot('en', 'Old month.') }
     const html = await render('2024-03')
     expect(html).toContain('Stop sharing')
+    expect(html).toContain('Published · version 1')
     expect(html).not.toContain('Save draft')
     expect(html).not.toContain('Publish this version')
     h.report = null
@@ -88,9 +108,68 @@ describe('monthly report page', () => {
     h.recorded = []
     const html = await render()
     expect(html).toContain('Record month figures')
-    expect(html).toContain('This month&#x27;s opening and closing figures have not been recorded yet')
+    expect(html).toContain(en.monthlyReport.figures_pending)
     h.recorded = ['opening', 'closing']
     expect(await render()).not.toContain('Record month figures')
+  })
+
+  it.each([
+    ['during the month with no figures', '2026-11-20T00:00:00Z', [], 'Opening figures are due to be recorded.'],
+    ['after closing with only opening recorded', '2026-12-05T00:00:00Z', ['opening'], 'Closing figures are due to be recorded.'],
+  ] as const)('identifies the missing figures %s', async (_case, time, recorded, expected) => {
+    vi.setSystemTime(new Date(time))
+    h.recorded = [...recorded]
+    const html = await render()
+    expect(html).toContain(expected)
+    expect(html).toContain('Record month figures')
+    expect(html).not.toContain('Opening and closing figures are due to be recorded.')
+  })
+
+  it('keeps the draft editor available when figure status cannot be read', async () => {
+    h.recorded = new Error('Temporary snapshot read failure')
+    const html = await render()
+    expect(html).toContain(en.monthlyReport.figures_unavailable)
+    expect(html).toContain(en.monthlyReport.save)
+    expect(html).not.toContain(en.monthlyReport.record_figures)
+  })
+
+  it('prompts a new draft when recorded figures are missing from the saved version', async () => {
+    h.report = { reportId: 'r1', status: 'draft', versionId: 'v1', versionNumber: 1, publicSlug: 's'.repeat(32), snapshot: snapshot('en', 'Saved report text.') }
+    const html = await render()
+    expect(html).toContain('Save a new draft to include the recorded figures missing from this version.')
+    expect(html).toContain('Not recorded')
+    expect(html).toContain('Saved report text.')
+    expect(html).not.toContain('Record month figures')
+  })
+
+  it('shows an unavailable status when the decision read fails and keeps publishing available', async () => {
+    h.report = { reportId: 'r1', status: 'draft', versionId: 'v2', versionNumber: 2, publicSlug: 's'.repeat(32), snapshot: snapshot('en', 'Reviewed version.') }
+    h.review = new Error('Review lookup unavailable')
+    const html = await render()
+    expect(html).toContain(en.monthlyReview.status_unavailable)
+    expect(html).toContain('Publish this version')
+    expect(html).not.toContain(en.monthlyReview.no_decision)
+  })
+
+  it('uses the dashboard language for review controls and the report language for its review link', async () => {
+    h.report = { reportId: 'r1', status: 'draft', versionId: 'v2', versionNumber: 2, publicSlug: 's'.repeat(32), snapshot: snapshot('zh-HK', '繁體中文報告') }
+    const html = await render()
+    expect(html).toContain(en.monthlyReview.copy_link)
+    expect(html).toContain('繁體中文報告')
+    expect(monthlyReviewLink).toHaveBeenLastCalledWith({ locale: 'zh-HK', publicSlug: 's'.repeat(32), reportId: 'r1', versionId: 'v2' })
+    expect(html).not.toContain(zh.monthlyReview.copy_link)
+  })
+
+  it.each(['en', 'zh-HK'] as const)('shows the recorded decision without a new link after withdrawal in %s', async locale => {
+    const messages = locale === 'zh-HK' ? zh : en
+    h.report = { reportId: 'r1', status: 'revoked', versionId: 'v2', versionNumber: 2, publicSlug: 's'.repeat(32), shareVersion: 2, snapshot: snapshot(locale, 'Withdrawn report.') }
+    h.review = { current: { versionId: 'v2', versionNumber: 2, decision: 'approved', reviewerName: 'Mei', comment: 'Looks good.', decidedAt: '2026-12-05T02:00:00.000Z' }, earlier: null }
+    const html = await render('2026-11', locale)
+    expect(html).toContain('Mei')
+    expect(html).toContain('Looks good.')
+    expect(html).toContain(messages.monthlyReview.withdrawn)
+    expect(html).not.toContain(messages.monthlyReview.copy_link)
+    expect(html).toContain(messages.monthlyReport.publish_latest)
   })
 
   it('shows the client review link and a recorded decision without gating publishing', async () => {
@@ -98,7 +177,8 @@ describe('monthly report page', () => {
     const html = await render()
     expect(html).toContain('Client review')
     expect(html).toContain('Copy review link')
-    expect(html).toContain('Sent for review. No decision recorded yet.')
+    expect(html).toContain(en.monthlyReview.no_decision)
+    expect(html).not.toContain('Sent for review')
     // Advisory: the publish control is still rendered.
     expect(html).toContain('Publish this version')
 

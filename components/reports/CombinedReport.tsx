@@ -4,6 +4,8 @@ import { Check, Gauge, HelpCircle, Minus, X } from 'lucide-react'
 import { RevealHeatmap } from '@/components/visuals/reveal/RevealHeatmap'
 import { TrustSignalsSection } from '@/components/result/TrustSignalsSection'
 import { PrintThemeGuard } from './PrintButton'
+import { factualDensityState } from '@/lib/factual-density-evidence'
+import { topicalAuthorityState } from '@/lib/topical-authority-evidence'
 import { formatScanScore } from '@/lib/score-display'
 import type { CombinedReportData, CombinedScan, CombinedPulse } from '@/lib/reports/combined'
 
@@ -204,6 +206,8 @@ function GeoFact({ label, value }: { label: string; value: string | number }) {
 function GeoSection({ geo }: { geo: NonNullable<Extract<CombinedScan, { state: 'recorded' }>['geo']> }) {
   const t = useTranslations('combinedReport')
   const geoLabels = useTranslations('geoDetail')
+  const factualState = factualDensityState(geo.c18)
+  const topicalState = topicalAuthorityState(geo.c19Check)
   const percent = (value: number) => `${Math.round(value)}%`
 
   return (
@@ -237,11 +241,14 @@ function GeoSection({ geo }: { geo: NonNullable<Extract<CombinedScan, { state: '
         {geo.c18 && (
           <article className="rounded-lg border border-border p-4 print:break-inside-avoid">
             <h4 className="text-sm font-semibold">{geoLabels('c18Title')}</h4>
+            {factualState !== 'observed' && (
+              <p className="mt-2 text-sm text-muted-foreground">{geoLabels(factualState === 'legacy' ? 'c18Legacy' : 'c18Unavailable')}</p>
+            )}
             <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
-              {typeof geo.c18.qualityScore === 'number' && <GeoFact label={geoLabels('overallQuality')} value={`${Math.round(geo.c18.qualityScore)}/100`} />}
+              {factualState === 'observed' && typeof geo.c18.qualityScore === 'number' && <GeoFact label={geoLabels('overallQuality')} value={`${Math.round(geo.c18.qualityScore)}/100`} />}
               {typeof geo.c18.numberDensity === 'number' && <GeoFact label={geoLabels('numberDensity')} value={Math.round(geo.c18.numberDensity)} />}
               {typeof geo.c18.namedEntityDensity === 'number' && <GeoFact label={geoLabels('entityDensity')} value={Math.round(geo.c18.namedEntityDensity)} />}
-              {typeof geo.c18.uniquenessScore === 'number' && <GeoFact label={geoLabels('uniqueness')} value={`${Math.round(geo.c18.uniquenessScore)}/100`} />}
+              {factualState === 'observed' && typeof geo.c18.uniquenessScore === 'number' && <GeoFact label={geoLabels('uniqueness')} value={`${Math.round(geo.c18.uniquenessScore)}/100`} />}
               {typeof geo.c18.dateReferences === 'number' && <GeoFact label={t('geo_date_refs')} value={geo.c18.dateReferences} />}
               {typeof geo.c18.hasComparativeData === 'boolean' && <GeoFact label={geoLabels('comparativeData')} value={geo.c18.hasComparativeData ? '✓' : '—'} />}
               {typeof geo.c18.hasTimeSeriesData === 'boolean' && <GeoFact label={geoLabels('timeSeriesData')} value={geo.c18.hasTimeSeriesData ? '✓' : '—'} />}
@@ -252,24 +259,30 @@ function GeoSection({ geo }: { geo: NonNullable<Extract<CombinedScan, { state: '
         {geo.c19 && (
           <article className="rounded-lg border border-border p-4 print:break-inside-avoid">
             <h4 className="text-sm font-semibold">{geoLabels('c19Title')}</h4>
-            <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
-              {typeof geo.c19.topicalCoverageScore === 'number' && <GeoFact label={geoLabels('coverageScore')} value={`${Math.round(geo.c19.topicalCoverageScore)}/100`} />}
-              {typeof geo.c19.totalClusters === 'number' && <GeoFact label={t('geo_clusters')} value={geo.c19.totalClusters} />}
-              {typeof geo.c19.hasOrphanPages === 'number' && geo.c19.hasOrphanPages > 0 && <GeoFact label={t('geo_orphan_pages')} value={geo.c19.hasOrphanPages} />}
-            </dl>
-            {geo.c19.detectedClusters?.length ? (
-              <div className="mt-3">
-                <p className="text-xs text-muted-foreground">{geoLabels('detectedClusters')}</p>
-                <ul className="mt-1 space-y-1 text-sm">
-                  {geo.c19.detectedClusters.slice(0, 5).map(cluster => (
-                    <li key={cluster.topic} className="flex justify-between gap-3">
-                      <span className="min-w-0 break-words">{cluster.topic}</span>
-                      <span className="shrink-0 tabular-nums text-muted-foreground">{percent(cluster.completenessScore)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
+            {topicalState === 'observed' ? (
+              <>
+                <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
+                  {typeof geo.c19.topicalCoverageScore === 'number' && <GeoFact label={geoLabels('coverageScore')} value={`${Math.round(geo.c19.topicalCoverageScore)}/100`} />}
+                  {typeof geo.c19.totalClusters === 'number' && <GeoFact label={t('geo_clusters')} value={geo.c19.totalClusters} />}
+                  {typeof geo.c19.hasOrphanPages === 'number' && geo.c19.hasOrphanPages > 0 && <GeoFact label={t('geo_orphan_pages')} value={geo.c19.hasOrphanPages} />}
+                </dl>
+                {geo.c19.detectedClusters?.length ? (
+                  <div className="mt-3">
+                    <p className="text-xs text-muted-foreground">{geoLabels('detectedClusters')}</p>
+                    <ul className="mt-1 space-y-1 text-sm">
+                      {geo.c19.detectedClusters.slice(0, 5).map(cluster => (
+                        <li key={cluster.topic} className="flex justify-between gap-3">
+                          <span className="min-w-0 break-words">{cluster.topic}</span>
+                          <span className="shrink-0 tabular-nums text-muted-foreground">{percent(cluster.completenessScore)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <p className="mt-2 text-sm text-muted-foreground">{geoLabels(topicalState === 'legacy' ? 'c19Legacy' : 'c19Unavailable')}</p>
+            )}
           </article>
         )}
 
@@ -277,7 +290,7 @@ function GeoSection({ geo }: { geo: NonNullable<Extract<CombinedScan, { state: '
           <article className="rounded-lg border border-border p-4 print:break-inside-avoid">
             <h4 className="text-sm font-semibold">{geoLabels('c20Title')}</h4>
             <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
-              {typeof geo.c20.optimalChunkRatio === 'number' && <GeoFact label={geoLabels('optimalChunkRatio')} value={percent(geo.c20.optimalChunkRatio)} />}
+              {typeof geo.c20.optimalChunkRatio === 'number' && <GeoFact label={geoLabels('optimalChunkRatio')} value={percent(geo.c20.optimalChunkRatio * 100)} />}
               {typeof geo.c20.totalChunks === 'number' && <GeoFact label={t('geo_chunks')} value={geo.c20.totalChunks} />}
               {typeof geo.c20.avgChunkLength === 'number' && <GeoFact label={t('geo_avg_words')} value={Math.round(geo.c20.avgChunkLength)} />}
               {geo.c20.hasFaqStyle === true && <GeoFact label={t('geo_faq_style')} value="✓" />}
@@ -298,6 +311,7 @@ function PulseSection({ pulse, activeQuestions, clientId, locale }: { pulse: Com
     'claude-haiku': t('platform_claude'),
     'perplexity-sonar': t('platform_perplexity'),
     'perplexity-sonar-pro': t('platform_perplexity_pro'),
+    'google-aio': t('platform_google_aio'),
   }
   const platformLabel = (key: string) => platformLabels[key] ?? key
   const rate = (value: number | null) => value === null ? t('mention_rate_none') : t('mention_rate', { value })

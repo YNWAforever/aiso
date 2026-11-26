@@ -1,7 +1,8 @@
 import 'server-only'
 
 import { db } from '@/lib/db'
-import { normalizeReportDomain, selectPreviousReportScan } from './comparison'
+import { normalizeReportDomain, selectEarlierReportScans, usableScan } from './comparison'
+import { REPORT_TREND_MAX } from './visuals'
 import type {
   ClientReportSnapshotV1,
   ReportBrandingInput,
@@ -241,52 +242,53 @@ export async function loadOwnedReportScan(input: {
   return scan
 }
 
-export async function loadPreviousReportScan(input: {
-  accountId: string
-  currentScan: ReportScanInput
-}): Promise<StoredReportScanInput | null> {
-  const normalizedDomain = normalizeReportDomain(input.currentScan.domain)
-  if (!normalizedDomain || input.currentScan.accountId !== input.accountId) return null
+type ReportHistoryInput = { accountId: string; currentScan: ReportScanInput }
+
+async function loadEarlierScans(input: ReportHistoryInput, purpose: 'comparison' | 'trend'): Promise<StoredReportScanInput[]> {
+  const { accountId, currentScan } = input
+  const domain = normalizeReportDomain(currentScan.domain)
+  if (!domain || currentScan.accountId !== accountId || !usableScan(currentScan)) return []
 
   const sql = db()
-  const rows = await runQuery(() => sql`
-    select id, account_id, domain, created_at, score::float8 as score, grade, results
-    from scans
-    where account_id = ${input.accountId}
-      and domain in (${normalizedDomain}, ${`www.${normalizedDomain}`})
-      and created_at < ${input.currentScan.createdAt}::timestamptz
-    order by created_at desc
-    limit 25
-  `)
-  const candidates = rows.map(mapScan).filter((scan): scan is StoredReportScanInput => scan !== null)
-  const selected = selectPreviousReportScan(input.currentScan, candidates)
-  return candidates.find(candidate => candidate === selected) ?? null
+  const count = purpose === 'comparison' ? 1 : REPORT_TREND_MAX - 1
+  const batchSize = 25
+  const byDate = new Map<string, StoredReportScanInput>()
+  let before = currentScan.createdAt
+  let beforeId: string | null = null
+  while (byDate.size < count) {
+    // The null initial id excludes the current instant. Subsequent cursors use
+    // the database timestamp at full precision, even for rows rejected below.
+    const rows = await runQuery(() => sql`
+      select id, account_id, domain, created_at, created_at::text as cursor_time, score::float8 as score, grade,
+        case when ${purpose === 'comparison'}::boolean then results else jsonb_build_object('evidence', results->'evidence') end as results
+      from scans
+      where account_id = ${accountId}
+        and domain in (${domain}, ${`www.${domain}`})
+        and (created_at, id) < (${before}::timestamptz, ${beforeId}::uuid)
+        and score is not null
+        and results->'evidence'->'completedPages' = '1'::jsonb
+      order by created_at desc, id desc
+      limit ${batchSize}
+    `)
+    const candidates = rows.map(mapScan).filter((scan): scan is StoredReportScanInput => scan !== null)
+    for (const scan of selectEarlierReportScans(currentScan, candidates)) {
+      if (!byDate.has(scan.createdAt)) byDate.set(scan.createdAt, scan)
+      if (byDate.size === count) break
+    }
+    if (rows.length < batchSize) break
+    const last = rows[rows.length - 1]
+    before = last.cursor_time
+    beforeId = last.id
+  }
+  return [...byDate.values()]
 }
 
-/**
- * Earlier scans for the report's score trend: the same account and domain,
- * newest first. Only the evidence envelope is read, which is all the trend's
- * scoring and comparability need.
- */
-export async function loadReportScoreHistory(input: {
-  accountId: string
-  currentScan: ReportScanInput
-}): Promise<StoredReportScanInput[]> {
-  const normalizedDomain = normalizeReportDomain(input.currentScan.domain)
-  if (!normalizedDomain || input.currentScan.accountId !== input.accountId) return []
+export async function loadPreviousReportScan(input: ReportHistoryInput): Promise<StoredReportScanInput | null> {
+  return (await loadEarlierScans(input, 'comparison'))[0] ?? null
+}
 
-  const sql = db()
-  const rows = await runQuery(() => sql`
-    select id, account_id, domain, created_at, score::float8 as score, grade,
-      jsonb_build_object('evidence', results->'evidence') as results
-    from scans
-    where account_id = ${input.accountId}
-      and domain in (${normalizedDomain}, ${`www.${normalizedDomain}`})
-      and created_at < ${input.currentScan.createdAt}::timestamptz
-    order by created_at desc
-    limit 25
-  `)
-  return rows.map(mapScan).filter((scan): scan is StoredReportScanInput => scan !== null && scan.accountId === input.accountId)
+export function loadReportScoreHistory(input: ReportHistoryInput): Promise<StoredReportScanInput[]> {
+  return loadEarlierScans(input, 'trend')
 }
 
 export async function loadReportRecommendations(input: {
@@ -302,7 +304,8 @@ export async function loadReportRecommendations(input: {
     select id, category, priority, recommendation, impact_score
     from agent_recommendations
     where scan_id = ${input.scanId}
-    order by priority, impact_score desc
+    order by case priority when 'high' then 1 when 'medium' then 2 when 'low' then 3 else 4 end,
+      impact_score desc nulls last, id
   `)
   return rows.flatMap((value): ReportRecommendationInput[] => {
     if (!isRecord(value)

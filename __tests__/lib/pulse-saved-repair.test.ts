@@ -48,7 +48,7 @@ create table client_entities(client_id uuid primary key references clients(id),a
  create table pulse_weekly_summary(client_id uuid,scan_week date,platform text,total_queries int,brand_mentions int,sov_score numeric,avg_sentiment_score numeric,top_competitors jsonb,created_at timestamptz default now(),unique nulls not distinct(client_id,scan_week,platform));
  grant select,insert,update on accounts,clients,prompt_bank,pulse_metrics,pulse_weekly_summary,client_entities to aeo_app;
  `)
- for(const migration of ['057_pulse_run_ledger.sql','058_pulse_classification_repair.sql','065_pulse_run_identity_and_repair.sql'])await state.pg.exec(readFileSync(resolve(process.cwd(),'supabase/migrations',migration),'utf8'))
+ for(const migration of ['057_pulse_run_ledger.sql','058_pulse_classification_repair.sql','065_pulse_run_identity_and_repair.sql','111_pulse_collection_outcome.sql'])await state.pg.exec(readFileSync(resolve(process.cwd(),'supabase/migrations',migration),'utf8'))
  await state.pg.exec('alter table pulse_item_attempts add column provider_citations jsonb')
 })
 afterAll(async()=>{await state.pg?.close()})

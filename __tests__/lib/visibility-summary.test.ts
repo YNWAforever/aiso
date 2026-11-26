@@ -8,6 +8,7 @@ function coverage(overrides: Partial<PulseCoverageView> = {}): PulseCoverageView
     expected: 50,
     recorded: 49,
     collected: 49,
+    declined: 0,
     classified: 49,
     mentioned: 34,
     collectionRate: 1,

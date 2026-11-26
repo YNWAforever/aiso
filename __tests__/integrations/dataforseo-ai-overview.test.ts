@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   aiOverviewConfig,
+  checkCredentials,
   fetchAiOverview,
   namesMentioned,
   parseAiOverview,
@@ -73,10 +74,58 @@ describe('fetchAiOverview', () => {
   })
 })
 
+describe('credential preflight', () => {
+  const config = { login: 'acct@example.test', credential: 'synthetic-credential', locationCode: 2344, languageCode: 'zh-TW' }
+  const account = (over: Record<string, unknown> = {}) => ({
+    status_code: 20000, status_message: 'Ok.',
+    tasks: [{ status_code: 20000, result: [{ login: 'acct@example.test', money: { balance: 12.5 }, ...over }] }],
+  })
+
+  it('costs nothing and confirms the account on a working pair', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(Response.json(account()))
+    expect(await checkCredentials(config, fetchImpl as never)).toEqual({ ok: true, login: 'acct@example.test', balance: 12.5 })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchImpl.mock.calls[0]
+    expect(url).toBe('https://api.dataforseo.com/v3/appendix/user_data')
+    // The pair travels in a Basic header; the password itself is never in the URL.
+    expect(init.headers.Authorization).toMatch(/^Basic /)
+    expect(String(url)).not.toContain(config.credential)
+  })
+
+  it('reports a refused pair with the vendor code instead of pretending to measure', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      status_code: 40100, status_message: 'You are not authorized to access this resource.',
+    }), { status: 401 }))
+    expect(await checkCredentials(config, fetchImpl as never)).toMatchObject({ ok: false, status: 401, code: 40100 })
+  })
+
+  it('distinguishes a transport failure and missing credentials from a rejected pair', async () => {
+    expect(await checkCredentials(config, (async () => { throw new Error('x') }) as never)).toEqual({ ok: false, status: null, code: null, message: 'transport' })
+    const fetchImpl = vi.fn()
+    expect(await checkCredentials(null, fetchImpl as never)).toEqual({ ok: false, status: null, code: null, message: 'credentials_missing' })
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('leaves the balance unknown rather than inventing one', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(Response.json({ status_code: 20000, tasks: [{ result: [{ login: 'a' }] }] }))
+    expect(await checkCredentials(config, fetchImpl as never)).toEqual({ ok: true, login: 'a', balance: null })
+  })
+})
+
 describe('config and mentions', () => {
   it('needs both credentials and defaults to Hong Kong / zh-TW', () => {
     expect(aiOverviewConfig({ DATAFORSEO_LOGIN: 'l' })).toBeNull()
     expect(aiOverviewConfig({ DATAFORSEO_LOGIN: 'l', DATAFORSEO_PASSWORD: 'c' })).toEqual({ login: 'l', credential: 'c', locationCode: 2344, languageCode: 'zh-TW' })
+  })
+
+  it('accepts a pasted Basic credential only when it decodes to the same login', () => {
+    const blob = (user: string, secret: string) => Buffer.from(`${user}:${secret}`).toString('base64')
+    // The common copy-paste mistake: the whole header value instead of just the password.
+    expect(aiOverviewConfig({ DATAFORSEO_LOGIN: 'a@b.test', DATAFORSEO_PASSWORD: blob('a@b.test', 's3cret') }))
+      .toMatchObject({ login: 'a@b.test', credential: 's3cret' })
+    // A blob for a different login is not rewritten into a credential for this one.
+    expect(aiOverviewConfig({ DATAFORSEO_LOGIN: 'a@b.test', DATAFORSEO_PASSWORD: blob('other@b.test', 's3cret') }))
+      .toMatchObject({ login: 'a@b.test', credential: blob('other@b.test', 's3cret') })
   })
 
   it('finds names case-insensitively and ignores blanks', () => {

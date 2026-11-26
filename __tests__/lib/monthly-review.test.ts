@@ -67,7 +67,7 @@ describe('submitMonthlyReview', () => {
     h.target = null
     expect(await submitMonthlyReview(body(), now)).toEqual({ state: 'not_found' })
     h.target = target; h.recorded = { state: 'already' }
-    expect(await submitMonthlyReview(body(), now)).toEqual({ state: 'already', decision: 'approved' })
+    expect(await submitMonthlyReview(body(), now)).toEqual({ state: 'already' })
     h.allowed = false
     expect(await submitMonthlyReview(body(), now)).toMatchObject({ state: 'rate_limited' })
   })
@@ -89,11 +89,11 @@ describe('review state and link', () => {
 
   it('reports a decision on the current version, and an earlier one as earlier', async () => {
     h.reviews = [review(versionId, 2)]
-    expect(await readReviewState({ accountId: 'acc', clientId: 'client', reportId, latestVersionId: versionId }))
+    expect(await readReviewState({ accountId: 'acc', clientId: 'client', reportId, latestVersionId: versionId, versionNumber: 2 }))
       .toMatchObject({ current: { versionNumber: 2 }, earlier: null })
 
     h.reviews = [review('v1', 1, 'changes_requested')]
-    expect(await readReviewState({ accountId: 'acc', clientId: 'client', reportId, latestVersionId: versionId }))
+    expect(await readReviewState({ accountId: 'acc', clientId: 'client', reportId, latestVersionId: versionId, versionNumber: 2 }))
       .toMatchObject({ current: null, earlier: { versionNumber: 1, decision: 'changes_requested' } })
   })
 

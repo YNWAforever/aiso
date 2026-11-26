@@ -1,5 +1,5 @@
 import { CHECK_SLOTS } from '@/lib/result/view-model'
-import { parseReportTimestamp } from './comparison'
+import { parseReportTimestamp } from './timestamp'
 import type { ReportCheckStatus, ReportTrendPoint } from './types'
 
 /**

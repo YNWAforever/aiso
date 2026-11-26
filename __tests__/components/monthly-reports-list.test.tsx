@@ -55,6 +55,7 @@ type Row = {
   locale: 'en' | 'zh-HK'
   versionId: string
   versionNumber: number
+  publishedVersionId: string | null
   publishedVersionNumber: number | null
   publishedLocale: 'en' | 'zh-HK' | null
   publishedAt: string | null
@@ -64,12 +65,12 @@ type Row = {
 const draft: Row = {
   reportId: 'r1', month: '2026-11', status: 'draft', publicSlug: 's'.repeat(32),
   shareVersion: 1, locale: 'en', versionId: 'v1', versionNumber: 1,
-  publishedVersionNumber: null, publishedLocale: null, publishedAt: null,
+  publishedVersionId: null, publishedVersionNumber: null, publishedLocale: null, publishedAt: null,
   signedUrl: null, canPublish: true,
 }
 const published: Row = {
   ...draft, reportId: 'r2', status: 'published', shareVersion: 2,
-  publishedVersionNumber: 1, publishedLocale: 'en', publishedAt: '2026-12-04T02:00:00.000Z',
+  publishedVersionId: 'v1', publishedVersionNumber: 1, publishedLocale: 'en', publishedAt: '2026-12-04T02:00:00.000Z',
   signedUrl: '/signed/slug?v=2',
 }
 
@@ -111,17 +112,19 @@ it('publishes the version the list shows and re-reads the server-rendered row', 
   const view = mount([draft])
   await view.click('monthly_publish')
   expect(fetch).toHaveBeenCalledWith(`/api/clients/${CLIENT}/months/2026-11/report/publish`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ versionId: 'v1' }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ versionId: 'v1', shareVersion: 1 }),
   })
   expect(hooks.refresh).toHaveBeenCalled()
   expect(view.html()).not.toContain('monthly_action_failed')
 })
 
-it('stops sharing without a body and re-reads the row', async () => {
+it('stops sharing the publication shown in the row and re-reads it', async () => {
   vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({}) } as Response)
   const view = mount([published])
   await view.click('monthly_revoke')
-  expect(fetch).toHaveBeenCalledWith(`/api/clients/${CLIENT}/months/2026-11/report/revoke`, { method: 'POST' })
+  expect(fetch).toHaveBeenCalledWith(`/api/clients/${CLIENT}/months/2026-11/report/revoke`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ publishedVersionId: 'v1', shareVersion: 2 }),
+  })
   expect(hooks.refresh).toHaveBeenCalled()
 })
 
@@ -131,7 +134,7 @@ it('does not claim success on a refused action and leaves the row re-tryable', a
   await view.click('monthly_publish')
   expect(view.html()).toContain('monthly_action_failed')
   expect(view.html()).not.toContain('aria-busy="true"')
-  expect(hooks.refresh).not.toHaveBeenCalled()
+  expect(hooks.refresh).toHaveBeenCalledOnce()
   // A second attempt is still offered.
   expect(view.has('monthly_publish')).toBe(true)
 })

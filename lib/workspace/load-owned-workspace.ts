@@ -102,6 +102,7 @@ export async function loadOwnedWorkspace({ clientId, profile, scanId, withTaskCo
         ), observations as (
           select m.scan_week, count(*)::int as observed_queries,
      count(*) filter(where m.raw_answer ~ '[^[:space:]]')::int as collected_queries,
+            count(*) filter (where m.collection_outcome = 'declined')::int as declined_queries,
             count(*) filter (where to_jsonb(m)->>'classification_status'='classified' and m.brand_mentioned = true and m.raw_answer ~ '[^[:space:]]')::int as observed_brand_mentions,
             count(*) filter (where to_jsonb(m)->>'classification_status'='classified' and m.raw_answer ~ '[^[:space:]]' and m.brand_mentioned is not null)::int as successful_queries,
             count(distinct m.platform) filter (where to_jsonb(m)->>'classification_status'='classified' and m.raw_answer ~ '[^[:space:]]' and m.brand_mentioned is not null)::int as successful_platform_count
@@ -110,7 +111,7 @@ export async function loadOwnedWorkspace({ clientId, profile, scanId, withTaskCo
           where c.id = ${clientId} and c.account_id = ${accountId}
           group by m.scan_week
         )
-        select s.*, w.scan_week, o.observed_queries,o.collected_queries, o.observed_brand_mentions, o.successful_queries, o.successful_platform_count
+        select s.*, w.scan_week, o.observed_queries,o.collected_queries, o.declined_queries, o.observed_brand_mentions, o.successful_queries, o.successful_platform_count
         from recent_weeks w
         left join pulse_weekly_summary s on s.scan_week = w.scan_week and s.client_id = ${clientId}
           and exists (select 1 from clients c where c.id = s.client_id and c.account_id = ${accountId})

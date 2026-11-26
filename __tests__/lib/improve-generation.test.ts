@@ -201,12 +201,12 @@ describe('native Improve on local PostgreSQL', () => {
   it('includes entitled Pulse runtime variants without admitting an off-plan platform', async () => {
     await pg.exec(`insert into pulse_metrics(client_id,platform,scan_week,raw_answer,classification_status,brand_mentioned) values
       ('${clientId}','gemini-flash','2026-10-12','Retained Google answer','classified',true),
-      ('${clientId}','perplexity-sonar-pro','2026-10-12','Retained Sonar Pro answer','classified',false),
+      ('${clientId}','perplexity-sonar','2026-10-12','Retained Sonar answer','classified',false),
       ('${clientId}','unentitled-model','2026-10-12','Unentitled answer','classified',true)`)
     const result = await generateImprove(scope)
     expect(result.state).toBe('complete')
     expect((await pg.query<{platform:string;current_value:string}>('select platform,current_value from agent_progress order by platform')).rows.map(r=>({...r,current_value:Number(r.current_value)})))
-      .toEqual([{platform:'gemini-flash',current_value:100},{platform:'perplexity-sonar-pro',current_value:0}])
+      .toEqual([{platform:'gemini-flash',current_value:100},{platform:'perplexity-sonar',current_value:0}])
   })
   it('completes an Enterprise generation with an honest unavailable competitor section instead of synthetic scores', async () => {
     await pg.exec("update accounts set plan='enterprise'")

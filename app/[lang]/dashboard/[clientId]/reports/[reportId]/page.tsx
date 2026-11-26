@@ -1,9 +1,9 @@
-import { getTranslations } from 'next-intl/server'
+import { getMessages, getTranslations } from 'next-intl/server'
 import { notFound } from 'next/navigation'
-import { ReportBuilder, type ReportWorkspaceReport } from '@/components/reports/ReportBuilder'
+import { ReportBuilder } from '@/components/reports/ReportBuilder'
 import { requireAuth } from '@/lib/auth'
 import { parseClientReportSnapshot } from '@/lib/reports/client-dto'
-import { listAuthenticatedClientReports } from '@/lib/reports/service'
+import { workspaceReportDto } from '@/lib/reports/service'
 import {
   listClientReportVersions,
   loadOwnedClientReport,
@@ -36,11 +36,16 @@ export default async function EditClientReportPage({
   })
   const latest = versions.find(version => version.id === report.latest_version_id)
   const latestSnapshot = parseClientReportSnapshot(latest?.snapshot)
-  if (!latest?.source_scan_id || !latestSnapshot) notFound()
+  if (!latest?.source_scan_id || !latestSnapshot || latestSnapshot.locale !== latest.locale) notFound()
 
-  const listed = await listAuthenticatedClientReports(clientId)
-  const reportDto = listed.reports.find(item => item.id === reportId) as ReportWorkspaceReport | undefined
-  if (!reportDto) notFound()
+  const reportDto = workspaceReportDto(report, versions)
+  const messages = latest.locale !== locale ? await getMessages({ locale: latest.locale }) : null
+  const previewMessages = messages ? {
+    reports: messages.reports,
+    reportPage: messages.reportPage,
+    checks: messages.checks,
+    visuals: messages.visuals,
+  } : undefined
 
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 print:max-w-none print:p-0">
@@ -55,6 +60,7 @@ export default async function EditClientReportPage({
         scanId={latest.source_scan_id}
         initialReport={reportDto}
         initialSnapshot={latestSnapshot}
+        previewMessages={previewMessages}
         initialReviewArtifact={{
           versionId: latest.id,
           versionNumber: latest.version_number,

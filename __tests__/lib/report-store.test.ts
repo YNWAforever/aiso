@@ -1,3 +1,4 @@
+import { buildScanEvidence } from '@/lib/scan-evidence'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('server-only', () => ({}))
@@ -76,7 +77,10 @@ const currentScan = {
   createdAt: '2026-07-21T08:00:00.000Z',
   score: 80,
   grade: 'A',
-  results: { c1_robots: { status: 'pass' } },
+  results: { evidence: buildScanEvidence({
+    requestedUrl: 'https://example.com', evaluatedUrl: 'https://example.com', industry: null, region: null, sitemapSource: null,
+    checks: {}, observations: [{ check: 'page', collection: 'complete', httpStatus: 200, target: { origin: 'https://example.com' } }],
+  }) },
 }
 
 const validReportRow = {
@@ -165,8 +169,8 @@ describe('report store tenant boundary', () => {
 
   it('queries stored hostname variants and returns the exact nearest eligible previous scan id', async () => {
     queue([
-      { id: 'older-www', account_id: 'account-1', domain: 'www.example.com', created_at: '2026-07-19T08:00:00.000Z', score: 70, grade: 'B', results: {} },
-      { id: 'nearest-www', account_id: 'account-1', domain: 'www.example.com', created_at: '2026-07-20T08:00:00.000Z', score: 75, grade: 'B', results: {} },
+      { id: 'older-www', account_id: 'account-1', domain: 'www.example.com', created_at: '2026-07-19T08:00:00.000Z', score: 70, grade: 'B', results: currentScan.results },
+      { id: 'nearest-www', account_id: 'account-1', domain: 'www.example.com', created_at: '2026-07-20T08:00:00.000Z', score: 75, grade: 'B', results: currentScan.results },
     ])
 
     const result = await loadPreviousReportScan({ accountId: 'account-1', currentScan })
@@ -180,8 +184,8 @@ describe('report store tenant boundary', () => {
 
   it('reads score history for the same account and domain, evidence only', async () => {
     queue([
-      { id: 'mine', account_id: 'account-1', domain: 'example.com', created_at: '2026-07-19T08:00:00.000Z', score: 70, grade: 'B', results: { evidence: {} } },
-      { id: 'theirs', account_id: 'account-2', domain: 'example.com', created_at: '2026-07-18T08:00:00.000Z', score: 70, grade: 'B', results: { evidence: {} } },
+      { id: 'mine', account_id: 'account-1', domain: 'example.com', created_at: '2026-07-19T08:00:00.000Z', score: 70, grade: 'B', results: currentScan.results },
+      { id: 'theirs', account_id: 'account-2', domain: 'example.com', created_at: '2026-07-18T08:00:00.000Z', score: 70, grade: 'B', results: currentScan.results },
     ])
 
     const result = await loadReportScoreHistory({ accountId: 'account-1', currentScan })

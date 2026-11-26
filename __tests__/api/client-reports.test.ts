@@ -349,6 +349,16 @@ describe('authenticated client report APIs', () => {
     expect(write.snapshot.branding).toMatchObject({ agencyName: 'Acme Agency', primaryColor: '#123ABC' })
   })
 
+  it('rejects an unreadable snapshot before saving a draft or appending a version', async () => {
+    h.loadReportBranding.mockResolvedValue({ ...branding, primaryColor: 'invalid' })
+    const create = await POST_REPORTS(request('/reports', { scanId: currentScan.id, locale: 'en' }), reportsContext)
+    const append = await POST_VERSION(request('/versions', { locale: 'en', executiveSummary: snapshot.executiveSummary }), reportContext)
+    expect(create.status).toBe(400)
+    expect(append.status).toBe(400)
+    expect(h.createClientReport).not.toHaveBeenCalled()
+    expect(h.appendClientReportVersion).not.toHaveBeenCalled()
+  })
+
   it('rejects a current scan outside the owned client domain without writing', async () => {
     h.loadOwnedReportScan.mockResolvedValue(null)
 
@@ -412,6 +422,18 @@ describe('authenticated client report APIs', () => {
     expect(response.status).toBe(201)
     expect(h.appendClientReportVersion).toHaveBeenCalledTimes(1)
     expect(h.listClientReportVersions).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['en', 'zh-HK'] as const)('uses display precision for fractional changes in both the summary and AI facts in %s', async locale => {
+    const current = 80.1, previous = 80.3
+    const score = { ...snapshot.score, current, previous, delta: current - previous }
+    h.listClientReportVersions.mockResolvedValue([{ ...versions[0], snapshot: { ...snapshot, locale, score } }, versions[1]])
+    const response = await POST_AI(request('/api/client-reports/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1/ai-summary', {}), reportContext)
+    expect(response.status).toBe(200)
+    const facts = JSON.parse(h.callOpenRouter.mock.calls[0][0].messages[1].content)
+    expect(facts.signedDelta).toBe('-0.2')
+    expect(facts.deterministicSummary).toContain('-0.2')
+    expect(facts.deterministicSummary).not.toContain(String(score.delta))
   })
 
   it('returns AI polish without mutating report versions', async () => {

@@ -156,7 +156,7 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
     },
     features: {
       plan: 'pro',
-      platform_access: ['gemini', 'gpt4o', 'claude', 'perplexity-s', 'perplexity-p'],
+      platform_access: ['gemini', 'gpt4o', 'claude', 'perplexity-s', 'google-aio'],
       agent_recs: true, agent_progress: true, agent_competitors: false,
       alerts: true, csv_export: false, max_brands: 3, history_weeks: 26,
       edit_prompts: true, local_trust_roi: true,
@@ -187,7 +187,7 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
     },
     features: {
       plan: 'enterprise',
-      platform_access: ['gemini', 'gpt4o', 'claude', 'perplexity-s', 'perplexity-p'],
+      platform_access: ['gemini', 'gpt4o', 'claude', 'perplexity-s', 'google-aio'],
       agent_recs: true, agent_progress: true, agent_competitors: true,
       alerts: true, csv_export: true, max_brands: 10, history_weeks: 999,
       edit_prompts: true, local_trust_roi: true,
@@ -224,7 +224,7 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
     },
     features: {
       plan: 'partner',
-      platform_access: ['gemini', 'gpt4o', 'claude', 'perplexity-s', 'perplexity-p'],
+      platform_access: ['gemini', 'gpt4o', 'claude', 'perplexity-s', 'google-aio'],
       agent_recs: true, agent_progress: true, agent_competitors: true,
       alerts: true, csv_export: true, max_brands: 20, history_weeks: 999,
       edit_prompts: true, local_trust_roi: true,

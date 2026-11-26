@@ -54,6 +54,16 @@ describe('buildShareOfVoice', () => {
     expect(subject('Citi').change).toBe(25)            // a 0-of-2 week is a real 0%, not missing
   })
 
+  it('withholds weekly change across a gap while retaining both recorded shares', () => {
+    const result = buildShareOfVoice({ brandName: 'Brand', refs: [], answers: [
+      answer({ scan_week: '2026-10-12', brand_mentioned: false }),
+      answer({ scan_week: '2026-11-16', brand_mentioned: true }),
+    ] })
+    expect(result.subjects[0].change).toBeNull()
+    expect(result.subjects[0].cells['2026-11-16']['*'].share).toBe(100)
+    expect(result.subjects[0].cells['2026-10-12']['*'].share).toBe(0)
+  })
+
   it('summarises the latest week per question', () => {
     expect(view.prompts).toEqual([
       { promptId: 'p1', question: 'Best bank in Hong Kong?', answers: 2, brandMentions: 1,

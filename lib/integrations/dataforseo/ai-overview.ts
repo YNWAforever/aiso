@@ -30,14 +30,33 @@ export type AiOverviewConfig = { login: string; credential: string; locationCode
 
 type Env = Record<string, string | undefined>
 
+/**
+ * The dashboard shows the password on its own, but it is easy to copy the whole
+ * `Basic` credential instead — base64 of `login:password`. That value authenticates
+ * as a header, not as a password, so it fails with a bare 401 that says nothing
+ * about why. It is recognised only when it decodes to exactly `login:<non-empty>` for the
+ * login that was supplied, so a real password can never be mistaken for one.
+ */
+function splitBasicCredential(login: string, credential: string): { login: string; credential: string } {
+  const unchanged = { login, credential }
+  if (credential.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(credential)) return unchanged
+  const decoded = Buffer.from(credential, 'base64').toString('utf8')
+  const separator = decoded.indexOf(':')
+  if (separator <= 0 || !/^[\x20-\x7e]+$/.test(decoded)) return unchanged
+  const user = decoded.slice(0, separator)
+  const secret = decoded.slice(separator + 1)
+  return user === login && secret ? { login: user, credential: secret } : unchanged
+}
+
 export function aiOverviewConfig(env: Env): AiOverviewConfig | null {
   const login = env.DATAFORSEO_LOGIN?.trim() ?? ''
-  const credential = env.DATAFORSEO_PASSWORD?.trim() ?? ''
-  if (!login || !credential) return null
+  const supplied = env.DATAFORSEO_PASSWORD?.trim() ?? ''
+  if (!login || !supplied) return null
+  const credential = splitBasicCredential(login, supplied)
   const location = Number(env.DATAFORSEO_LOCATION_CODE)
   return {
-    login,
-    credential,
+    login: credential.login,
+    credential: credential.credential,
     locationCode: Number.isSafeInteger(location) && location > 0 ? location : AIO_DEFAULT_LOCATION_CODE,
     languageCode: env.DATAFORSEO_LANGUAGE_CODE?.trim() || AIO_DEFAULT_LANGUAGE_CODE,
   }
@@ -156,4 +175,41 @@ export function namesMentioned(text: string, names: readonly string[]): string[]
   // A domain inside a citation link is a source, not the brand being named.
   const haystack = visibleText(text).toLocaleLowerCase()
   return names.filter(name => name.trim() && haystack.includes(name.trim().toLocaleLowerCase()))
+}
+
+export const DATAFORSEO_USER_DATA_URL = 'https://api.dataforseo.com/v3/appendix/user_data'
+
+export type CredentialCheck =
+  | { ok: true; login: string; balance: number | null }
+  | { ok: false; status: number | null; code: number | null; message: string }
+
+/**
+ * Proves the credential pair works before anything is billed. This is a free
+ * account read, so a rejected key costs nothing and — unlike a SERP call — cannot
+ * be mistaken for "Google showed no AI Overview" on questions never searched.
+ */
+export async function checkCredentials(
+  config: AiOverviewConfig | null,
+  fetchImpl: typeof fetch = fetch,
+): Promise<CredentialCheck> {
+  if (!config) return { ok: false, status: null, code: null, message: 'credentials_missing' }
+  const auth = Buffer.from(`${config.login}:${config.credential}`).toString('base64')
+  let response: Response
+  try {
+    response = await fetchImpl(DATAFORSEO_USER_DATA_URL, {
+      headers: { Authorization: `Basic ${auth}` },
+      signal: AbortSignal.timeout(AIO_TIMEOUT_MS),
+    })
+  } catch {
+    return { ok: false, status: null, code: null, message: 'transport' }
+  }
+  let body: unknown
+  try { body = await response.json() } catch { return { ok: false, status: response.status, code: null, message: 'unparseable' } }
+  const envelope = record(body)
+  const code = typeof envelope?.status_code === 'number' ? envelope.status_code : null
+  const message = str(envelope?.status_message) ?? ''
+  if (!response.ok || code !== 20000) return { ok: false, status: response.status, code, message }
+  const result = record(list(record(list(envelope?.tasks)[0])?.result)[0])
+  const balance = record(result?.money)?.balance
+  return { ok: true, login: str(result?.login) ?? config.login, balance: typeof balance === 'number' ? balance : null }
 }

@@ -1,3 +1,4 @@
+import { platformName } from '@/lib/brand-month/labels'
 import type { MonthlyReportSnapshotV2, MonthlyDeliveredItem } from '@/lib/monthly-report/snapshot'
 
 export type MonthlyReportCopy = {
@@ -5,7 +6,7 @@ export type MonthlyReportCopy = {
   visibility: string; visibilityPending: string
   visibilityOpening: string; visibilityClosing: string; visibilityChange: string; visibilityVerdict: string
   visibilityRising: string; visibilityFalling: string; visibilityPlatform: string; visibilityRuleNote: string
-  search: string; before: string; endOfMonth: string; clicks: string; impressions: string; notConnected: string; notRecorded: string
+  search: string; before: string; endOfMonth: string; searchCoverage: string; clicks: string; impressions: string; notConnected: string; notRecorded: string
   nextMonth: string
 }
 
@@ -20,11 +21,11 @@ export function MonthlyReportView({ snapshot, lang, copy }: {
   snapshot: Pick<MonthlyReportSnapshotV2, 'executiveSummary' | 'delivered' | 'visibility' | 'search' | 'nextMonth'>; lang: 'en' | 'zh-HK'; copy: MonthlyReportCopy
 }) {
   const number = new Intl.NumberFormat(lang)
-  const share = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 })
+  const share = new Intl.NumberFormat(lang, { maximumFractionDigits: 2 })
+  const change = new Intl.NumberFormat(lang, { maximumFractionDigits: 2, signDisplay: 'exceptZero' })
   const day = new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short', timeZone: 'Asia/Hong_Kong' })
   const dateOnly = (d: string) => day.format(new Date(`${d}T00:00:00+08:00`))
   const sov = (value: number | null) => value === null ? copy.notRecorded : `${share.format(value)}%`
-  const change = (delta: number | null) => delta === null ? copy.notRecorded : `${delta > 0 ? '+' : ''}${share.format(delta)}%`
   const verdict = (p: { direction: 'up' | 'down' | null }) =>
     p.direction === 'up' ? copy.visibilityRising : p.direction === 'down' ? copy.visibilityFalling : copy.visibilityPending
   const visibility = snapshot.visibility
@@ -45,10 +46,10 @@ export function MonthlyReportView({ snapshot, lang, copy }: {
               const muted = p.direction === null
               return (
                 <tr key={p.platform} className="border-b border-border last:border-0">
-                  <th scope="row" className="py-2 pr-4 text-left font-normal">{p.platform}</th>
+                  <th scope="row" className="py-2 pr-4 text-left font-normal">{platformName(p.platform)}</th>
                   <td className="py-2 pr-4 tabular-nums">{sov(p.opening)}</td>
                   <td className="py-2 pr-4 tabular-nums">{sov(p.closing)}</td>
-                  <td className="py-2 pr-4 tabular-nums">{change(p.delta)}</td>
+                  <td className="py-2 pr-4 tabular-nums">{p.delta === null ? copy.notRecorded : change.format(p.delta)}</td>
                   <td className={`py-2 pr-4 ${muted ? 'text-muted-foreground' : 'font-medium'}`}>{verdict(p)}</td>
                 </tr>
               )
@@ -80,9 +81,19 @@ export function MonthlyReportView({ snapshot, lang, copy }: {
       : f.state === 'not_recorded' ? [copy.notRecorded, copy.notRecorded] : [copy.none, copy.none]
     const muted = f.state !== 'ok'
     const range = f.state === 'ok' || f.state === 'none' ? ` · ${dateOnly(f.from)} – ${dateOnly(f.through)}` : ''
+    let coverage: string | undefined
+    if (f.state === 'ok') {
+      const windowDays = (Date.parse(f.through) - Date.parse(f.from)) / 86_400_000 + 1
+      if (f.days > 0 && f.days < windowDays) {
+        coverage = copy.searchCoverage.replace('{days}', number.format(f.days)).replace('{total}', number.format(windowDays))
+      }
+    }
     return (
       <tr className="border-b border-border last:border-0">
-        <th scope="row" className="py-2 pr-4 text-left font-normal">{label}{range}</th>
+        <th scope="row" className="py-2 pr-4 text-left font-normal">
+          {label}{range}
+          {coverage ? <span className="block text-xs text-muted-foreground">{coverage}</span> : null}
+        </th>
         {cells.map((c, i) => <td key={i} className={`py-2 pr-4 tabular-nums ${muted ? 'text-muted-foreground' : ''}`}>{c}</td>)}
       </tr>
     )

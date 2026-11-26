@@ -4,6 +4,12 @@ export function formatScanScore(value: number): string {
   return String(Number(value.toFixed(2)))
 }
 
+/** Keep the full delta in the snapshot and show it at the same precision as a scan score. */
+export function formatSignedScoreDelta(value: number): string {
+  const rounded = Number(value.toFixed(2))
+  return rounded >= 0 ? `+${rounded}` : String(rounded)
+}
+
 /** Formats old and new human-readable C17/C18 details without changing stored evidence. */
 export function formatDensityDetails(details: string): string {
   const match = /^Quality score (\d+(?:\.\d+)?)\/100$/.exec(details)

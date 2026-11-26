@@ -7,8 +7,9 @@ const html = '<html><script>secret script</script><title>Example</title><body><h
 const draft = JSON.stringify({ brandName: 'Example', description: 'Design workshops.', industry: 'education', evidence: [{field:'brandName',quote:'Example workshops'},{field:'description',quote:'We teach design.'},{field:'industry',quote:'We teach design.'}] })
 
 describe('brand assistant', () => {
-  it('normalizes a domain but requires the customer to choose language and market', () => {
-    expect(parseBrandAssistInput({ ...input, url: ' example.com/about?x=y#z ' })).toEqual(input)
+  it('keeps the selected page, strips parameters and requires a chosen language and market', () => {
+    expect(parseBrandAssistInput({ ...input, url: 'example.com' })).toEqual(input)
+    expect(parseBrandAssistInput({ ...input, url: ' example.com/about?x=y#z ' })).toEqual({ ...input, url: 'https://example.com/about' })
     expect(() => parseBrandAssistInput({ ...input, market: null })).toThrow()
     expect(() => parseBrandAssistInput({ ...input, language: '' })).toThrow()
   })

@@ -1,9 +1,12 @@
 import { readFile } from 'node:fs/promises'
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+
+vi.mock('server-only', () => ({}))
 
 import { PLAN_IDS, getPlanDefinition } from '@/lib/plans/catalog'
-import { PLATFORM_KEYS } from '@/lib/openrouter'
+import { PLATFORM_KEYS, modelVariantsFor } from '@/lib/openrouter'
+import { pulseManifestFor } from '@/lib/pulse/manifest'
 import {
   CITATION_PLATFORMS,
   ENTITLEMENT_TO_RUNTIME,
@@ -43,13 +46,15 @@ describe('pulse platform vocabularies', () => {
     expect(shared).toEqual([])
   })
 
-  it('every entitlement key any plan grants translates to a real runtime key', () => {
-    const runtime = new Set(PLATFORM_KEYS)
+  it('every entitlement key any plan grants produces exactly one run item', () => {
     for (const id of PLAN_IDS) {
       for (const key of getPlanDefinition(id).features.platform_access) {
-        expect(ENTITLEMENT_TO_RUNTIME[key], `plan ${id} grants untranslatable "${key}"`)
-          .toBeDefined()
-        expect(runtime.has(ENTITLEMENT_TO_RUNTIME[key])).toBe(true)
+        const runtime = ENTITLEMENT_TO_RUNTIME[key]
+        expect(runtime, `plan ${id} grants untranslatable "${key}"`).toBeDefined()
+        // Served either by an OpenRouter model or, for Google AI Overviews, by the
+        // DataForSEO collector — what matters is that it becomes one item, not that
+        // every platform is a model.
+        expect(pulseManifestFor([runtime as string]), `plan ${id}: "${key}" creates no item`).toHaveLength(1)
       }
     }
   })
@@ -93,11 +98,12 @@ describe('pulse platform vocabularies', () => {
       .toEqual(['gemini-flash', 'gpt-4o'])
   })
 
-  it('google_aio is allowed by the CHECK but has no runtime producer', () => {
-    // Documents the one intentional asymmetry: no OpenRouter model serves Google
-    // AI Overviews, so nothing emits it today.
+  it('routes google_aio to a collector, not to an OpenRouter model', () => {
+    // The one platform with no OpenRouter model. Its runtime key exists so the run
+    // ledger and citation log can name it; the answer comes from lib/pulse/aio.ts.
     expect(CITATION_PLATFORMS).toContain('google_aio')
-    expect(Object.values(RUNTIME_TO_CITATION)).not.toContain('google_aio')
+    expect(citationPlatformFor(ENTITLEMENT_TO_RUNTIME['google-aio']!)).toBe('google_aio')
+    expect(modelVariantsFor([ENTITLEMENT_TO_RUNTIME['google-aio']!])).toEqual([])
   })
 
   it('pins the approved weekly Pulse platform budget (Q2)', () => {
@@ -107,7 +113,7 @@ describe('pulse platform vocabularies', () => {
     // budget. Adding a platform here raises recurring spend, so it is a
     // deliberate change, not a default.
     expect([...PULSE_PLATFORM_BUDGET].sort()).toEqual(
-      ['claude', 'gemini', 'gpt4o', 'perplexity-p', 'perplexity-s'],
+      ['claude', 'gemini', 'google-aio', 'gpt4o', 'perplexity-s'],
     )
     // Every budgeted key must be a real entitlement key that translates.
     for (const key of PULSE_PLATFORM_BUDGET) expect(ENTITLEMENT_TO_RUNTIME[key], key).toBeDefined()

@@ -133,6 +133,12 @@ export async function claimDueItems(scope: PulseScope, runId: string, options: {
 export async function commitAttempt(lease: LeasedItem, output: AttemptOutput): Promise<'committed' | 'stale-lease' | 'already-recorded'> {
   const sql = db(), evidence = output.kind === 'succeeded' ? output.evidence : null
   const retryAt = output.kind === 'failed' && output.httpStatus === 429 ? output.retryAt?.toISOString() ?? null : null
+  // An absence is neither a success nor a failure: it carries no provider error and
+  // no prior answer, and it is terminal, so it must not look retryable.
+  const failedOrBlocked = output.kind === 'failed' || output.kind === 'blocked'
+  const errorCode = failedOrBlocked ? output.errorCode.slice(0, 80) : null
+  const failureHttpStatus = failedOrBlocked ? output.httpStatus ?? null : null
+  const unknownOutcome = failedOrBlocked ? output.errorCode.includes('OUTCOME_UNKNOWN') : false
   if (evidence && !evidence.answer.trim()) throw new Error('Empty provider answer')
   const [, , rows] = await sql.transaction([
     sql`select id from pulse_runs where id = ${lease.runId}::uuid and account_id = ${lease.accountId}
@@ -149,13 +155,14 @@ export async function commitAttempt(lease: LeasedItem, output: AttemptOutput): P
         provider_finish_reason = ${evidence?.providerFinishReason ?? null},
         grounding = ${evidence?.grounding ?? null},
         search_evidence = ${evidence?.searchEvidence?JSON.stringify(evidence.searchEvidence):null}::jsonb,
-        http_status = ${evidence?.httpStatus ?? (output.kind !== 'succeeded' ? output.httpStatus ?? null : null)},
-        error_code = ${output.kind !== 'succeeded' ? output.errorCode.slice(0,80) : null}
+        http_status = ${evidence?.httpStatus ?? failureHttpStatus},
+        error_code = ${errorCode}
       from current i where a.id = ${lease.attemptId}::uuid and a.item_id = i.id and a.lease_token = i.lease_token and a.fence = i.fence
         and a.collection_status = 'started' returning a.id
     ), accepted as (
       update pulse_run_items i set status = case when ${output.kind} = 'succeeded' then 'succeeded'
-        when ${output.kind} = 'blocked' or ${output.kind!=='succeeded'?output.errorCode.includes('OUTCOME_UNKNOWN'):false} then 'blocked' when attempt_count >= 3 then 'failed' else 'retry_wait' end,
+        when ${output.kind} = 'absent' then 'absent'
+        when ${output.kind} = 'blocked' or ${unknownOutcome} then 'blocked' when attempt_count >= 3 then 'failed' else 'retry_wait' end,
         next_attempt_at = greatest(${retryAt}::timestamptz, now() + case attempt_count when 1 then interval '60 seconds' when 2 then interval '300 seconds' else interval '1800 seconds' end),
         accepted_attempt_id = case when ${output.kind} = 'succeeded' then (select id from attempt) else null end,
         lease_token = null,lease_until = null,lease_owner = null,updated_at = now()
@@ -172,6 +179,15 @@ export async function commitAttempt(lease: LeasedItem, output: AttemptOutput): P
         ${evidence?.providerCitations == null ? null : JSON.stringify(evidence.providerCitations)}::jsonb,${evidence?.grounding ?? null},${evidence?.searchEvidence?JSON.stringify(evidence.searchEvidence):null}::jsonb
       from accepted i join pulse_runs r on r.id = i.run_id where i.status = 'succeeded'
       on conflict(run_item_id) where run_item_id is not null do nothing returning id
+    ), declined as (
+      -- 111: the platform answered no such question. One row records that it was
+      -- asked, so coverage can count it and the legacy producer will not re-bill it;
+      -- it carries no answer, so no score can mistake it for a silent mention.
+      insert into pulse_metrics(client_id,prompt_id,platform,question,raw_answer,scan_week,run_item_id,collection_outcome)
+      select i.client_id,(select p.id from prompt_bank p where p.id = i.prompt_snapshot_id and p.client_id = i.client_id),
+        i.platform,i.snapshot->>'question',null,r.scan_week,i.id,'declined'
+      from accepted i join pulse_runs r on r.id = i.run_id where i.status = 'absent'
+      on conflict do nothing returning id
     ) select 'committed' as outcome from accepted
       union all select case when accepted_attempt_id = ${lease.attemptId}::uuid then 'already-recorded' else 'stale-lease' end
         from pulse_run_items where id = ${lease.id}::uuid and account_id = ${lease.accountId} and client_id = ${lease.clientId}::uuid
@@ -210,6 +226,7 @@ export async function readRunCoverage(scope: PulseScope, runId: string) {
     count(*) filter(where i.status = 'failed')::int as failed,
     count(*) filter(where i.status in ('queued','running','retry_wait'))::int as pending,
     count(*) filter(where i.status = 'blocked')::int as blocked,
+    count(*) filter(where i.status = 'absent')::int as absent,
     count(*) filter(where i.status = 'succeeded' and i.classification_status = 'classified')::int as classified,
     count(*) filter(where i.status = 'succeeded' and i.classification_status = 'classified' and (a.classification->>'brandMentioned')::boolean)::int as mentioned
     from pulse_run_items i left join pulse_item_attempts a on a.id = i.accepted_attempt_id
@@ -218,7 +235,7 @@ export async function readRunCoverage(scope: PulseScope, runId: string) {
   const row = rows[0]
   if (!row) throw new Error('Coverage unavailable')
   const result = coverageFromCounts({ expected:Number(row.expected),succeeded:Number(row.succeeded),failed:Number(row.failed),pending:Number(row.pending),
-    blocked:Number(row.blocked),classified:Number(row.classified),mentioned:Number(row.mentioned) })
+    blocked:Number(row.blocked),absent:Number(row.absent),classified:Number(row.classified),mentioned:Number(row.mentioned) })
   await sql`update pulse_runs set status = ${result.status},updated_at = now()
     where id = ${runId}::uuid and account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and status <> 'completed'`
   return result

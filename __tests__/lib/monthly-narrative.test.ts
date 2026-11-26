@@ -31,7 +31,7 @@ describe('monthly narrative facts', () => {
       locale: 'zh-HK', month: '2026-11', currentNarrative: 'Current narrative.',
       delivered: { verifiedLive: 1, selfReported: 1 },
       visibility: { state: 'recorded', rising: 1, falling: 1, platforms: 3 },
-      search: { state: 'recorded', clicks: 120, impressions: 4500 },
+      search: { boundary: 'closing', state: 'recorded', from: '2026-10-01', through: '2026-10-31', days: 28, clicks: 120, impressions: 4500 },
       openItems: 2,
     })
     const json = JSON.stringify(facts)
@@ -45,7 +45,7 @@ describe('monthly narrative facts', () => {
       search: { opening: { state: 'not_connected' }, closing: { state: 'not_recorded' } },
     }, 'en')
     expect(missing.visibility).toEqual({ state: 'not_enough_data', rising: 0, falling: 0, platforms: 0 })
-    expect(missing.search).toEqual({ state: 'not_connected', clicks: null, impressions: null })
+    expect(missing.search).toEqual({ boundary: 'opening', state: 'not_connected' })
   })
 })
 
@@ -74,6 +74,27 @@ describe('draftMonthlyNarrative', () => {
   ])('refuses %s and falls back to the stored narrative', async (_label, reply) => {
     callOpenRouter.mockResolvedValue(reply)
     expect(await draftMonthlyNarrative(facts)).toEqual({ narrative: 'Current narrative.', polished: false, code: 'ai_invalid_output' })
+  })
+
+  it('does not use numbers or private notes from the saved narrative as evidence', async () => {
+    const currentNarrative = 'Private note: double-check the claimed 999 clicks.'
+    callOpenRouter.mockResolvedValue('The recorded search figures show 999 clicks in the most recent reporting period.')
+    expect(await draftMonthlyNarrative({ ...facts, currentNarrative })).toEqual({ narrative: currentNarrative, polished: false, code: 'ai_invalid_output' })
+    const input = callOpenRouter.mock.calls[0]?.[0].messages[1].content
+    expect(input).not.toContain('Private note:')
+    expect(input).toContain('"days":28')
+    expect(input).toContain('"boundary":"closing"')
+  })
+
+  it('accepts report and search dates in Traditional Chinese formatting', async () => {
+    const narrative = '2026年11月的報告記錄了1項已上線核實的修改。月底快照涵蓋10月1日至10月31日，其中28天有數據，共錄得120次點擊。'
+    callOpenRouter.mockResolvedValue(narrative)
+    expect(await draftMonthlyNarrative(facts)).toEqual({ narrative, polished: true, code: 'ai_polished' })
+  })
+
+  it('rejects wording the report editor cannot save', async () => {
+    callOpenRouter.mockResolvedValue('The month recorded a useful change\u0007 and a separate work item that is still open.')
+    expect(await draftMonthlyNarrative(facts)).toMatchObject({ polished: false, code: 'ai_invalid_output' })
   })
 
   it('falls back when the provider fails, without throwing', async () => {

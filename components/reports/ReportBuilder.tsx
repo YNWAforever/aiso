@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { useTranslations } from 'next-intl'
+import { useTranslations, type AbstractIntlMessages } from 'next-intl'
 import Link from 'next/link'
 import {
   ArrowLeft,
@@ -32,7 +32,7 @@ import { PrintButton } from './PrintButton'
 import { CopyButton } from '@/components/ui/copy-button'
 import { useToast } from '@/components/ui/toast'
 import { trackFunnelEvent } from '@/lib/funnel-client'
-import { ReportStatusBadge } from './ReportStatusBadge'
+import { reportDisplayStatus, ReportStatusBadge } from './ReportStatusBadge'
 
 export type { ReportWorkspaceReport } from '@/lib/reports/client-dto'
 export { installReportNavigationBlocker } from '@/lib/reports/navigation-blocker'
@@ -44,11 +44,11 @@ export function hasUnsavedReportChanges(savedSummary: string, currentSummary: st
   return savedSummary !== currentSummary
 }
 
-export function reportPublishConfirmation(
-  report: Pick<ReportWorkspaceReport, 'latestVersionNumber' | 'publishedVersionNumber'> | null,
-): 'first' | 'update' {
-  return report?.publishedVersionNumber ? 'update' : 'first'
-}
+const publishActions = {
+  draft: { button: 'publish_first', body: 'publish_first_body', confirm: 'confirm_first_publish' },
+  published_with_changes: { button: 'publish_update', body: 'publish_update_body', confirm: 'confirm_publish_update' },
+  revoked: { button: 'republish', body: 'republish_body', confirm: 'confirm_republish' },
+} as const
 
 async function responseBody(response: Response): Promise<unknown> {
   try {
@@ -90,6 +90,7 @@ export function ReportBuilder({
   initialReport,
   initialSnapshot,
   initialReviewArtifact = null,
+  previewMessages,
 }: {
   lang: 'en' | 'zh-HK'
   clientId: string
@@ -97,6 +98,7 @@ export function ReportBuilder({
   initialReport: ReportWorkspaceReport | null
   initialSnapshot: ClientReportSnapshotV1
   initialReviewArtifact?: ReportReviewArtifact | null
+  previewMessages?: AbstractIntlMessages
 }) {
   const t = useTranslations('reports')
   const [step, setStep] = useState<BuilderStep>('compose')
@@ -105,7 +107,10 @@ export function ReportBuilder({
   const [savedSummary, setSavedSummary] = useState(initialSnapshot.executiveSummary)
   const [savedArtifact, setSavedArtifact] = useState<ReportReviewArtifact | null>(initialReviewArtifact)
   const [reviewedArtifact, setReviewedArtifact] = useState<ReportReviewArtifact | null>(null)
-  const [shareUrl, setShareUrl] = useState(initialReport?.signedUrl ?? '')
+  const [publishConflict, setPublishConflict] = useState(false)
+  const shareUrl = report?.signedUrl ?? ''
+  const status = report ? reportDisplayStatus(report) : 'draft'
+  const publishAction = status === 'published' ? null : publishActions[status]
   const [notice, setNotice] = useState<{ kind: NoticeKind; text: string }>({ kind: 'idle', text: '' })
   const { toast } = useToast()
   // Done is a toast; anything still needing attention (loading, a warning, an
@@ -208,11 +213,12 @@ export function ReportBuilder({
     const url = report
       ? `/api/client-reports/${encodeURIComponent(report.id)}/versions`
       : `/api/clients/${encodeURIComponent(clientId)}/reports`
+    const locale = initialSnapshot.locale
     const body = report
-      ? { locale: lang, executiveSummary: requestSummary }
+      ? { locale, executiveSummary: requestSummary }
       : reportCreateBody({
           scanId,
-          locale: lang,
+          locale,
           summary: requestSummary,
           generatedSummary: initialSnapshot.executiveSummary,
         })
@@ -228,7 +234,6 @@ export function ReportBuilder({
       setReport(data.report)
       setSavedArtifact(data.reviewArtifact)
       setSavedSummary(data.reviewArtifact.snapshot.executiveSummary)
-      if (data.report.signedUrl) setShareUrl(data.report.signedUrl)
       if (shouldApplyAiSummary({
         startingSummary: requestSummary,
         currentSummary: summaryRef.current,
@@ -249,7 +254,6 @@ export function ReportBuilder({
   }
 
   async function polishWithAi() {
-    const startingSummary = summaryRef.current
     const startingRevision = revisionRef.current
     let target = report
     if (!target || dirty || !savedArtifact) {
@@ -257,7 +261,11 @@ export function ReportBuilder({
       target = saved?.report ?? null
     }
     if (!target) return
-
+    if (startingRevision !== revisionRef.current) {
+      setNotice({ kind: 'warning', text: t('ai_preserved') })
+      return
+    }
+    const startingSummary = summaryRef.current
     setPending('ai')
     setNotice({ kind: 'loading', text: t('ai_loading') })
     try {
@@ -300,19 +308,7 @@ export function ReportBuilder({
   }
 
   async function publishReport() {
-    if (!report
-      || !reviewedArtifact
-      || report.latestVersionNumber !== reviewedArtifact.versionNumber) {
-      setReviewedArtifact(null)
-      setNotice({ kind: 'warning', text: t('save_again') })
-      setStep('compose')
-      return
-    }
-    const confirmation = reportPublishConfirmation(report)
-    const confirmed = confirmation === 'first'
-      ? window.confirm(t('confirm_first_publish'))
-      : window.confirm(t('confirm_publish_update'))
-    if (!confirmed) return
+    if (!report || !reviewedArtifact || !publishAction || !window.confirm(t(publishAction.confirm))) return
 
     setPending('publish')
     setNotice({ kind: 'loading', text: t('publishing') })
@@ -322,10 +318,13 @@ export function ReportBuilder({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reviewedVersionId: reviewedArtifact.versionId }),
       })
+      if (response.status === 409) {
+        setPublishConflict(true)
+        return
+      }
       const data = parseReportLifecycleResponse(await responseBody(response), true)
       if (!response.ok || !data?.signedUrl) throw new Error('Invalid publish response')
-      setReport(data.report)
-      setShareUrl(data.signedUrl)
+      setReport({ ...data.report, signedUrl: data.signedUrl })
       notify({ kind: 'success', text: t('published_success') })
       trackFunnelEvent({ name: 'report_published', locale: lang })
     } catch {
@@ -351,8 +350,7 @@ export function ReportBuilder({
       })
       const data = parseReportLifecycleResponse(await responseBody(response), true)
       if (!response.ok || !data?.signedUrl) throw new Error('Invalid rotate response')
-      setReport(data.report)
-      setShareUrl(data.signedUrl)
+      setReport({ ...data.report, signedUrl: data.signedUrl })
       notify({ kind: 'success', text: t('rotated_success') })
     } catch {
       setNotice({ kind: 'error', text: t('rotate_error') })
@@ -374,13 +372,28 @@ export function ReportBuilder({
       const data = parseReportLifecycleResponse(await responseBody(response), false)
       if (!response.ok || !data) throw new Error('Invalid revoke response')
       setReport(data.report)
-      setShareUrl('')
       notify({ kind: 'success', text: t('revoked_success') })
     } catch {
       setNotice({ kind: 'error', text: t('revoke_error') })
     } finally {
       setPending(null)
     }
+  }
+
+  if (report && (publishConflict || (reviewedArtifact && reviewedArtifact.versionNumber !== report.latestVersionNumber))) {
+    return (
+      <Card>
+        <CardContent className="space-y-4 pt-6">
+          <p role="alert">{t('review_stale')}</p>
+          <Button asChild>
+            {/* A full navigation also reloads the version when already on the edit URL. */}
+            <a href={`/${lang}/dashboard/${encodeURIComponent(clientId)}/reports/${encodeURIComponent(report.id)}`}>
+              {t('open_latest_version')}
+            </a>
+          </Button>
+        </CardContent>
+      </Card>
+    )
   }
 
   const steps: Array<{ key: BuilderStep; label: string }> = [
@@ -415,7 +428,7 @@ export function ReportBuilder({
       <nav aria-label={t('progress_label')} className="overflow-x-auto print:hidden">
         <ol className="grid min-w-[32rem] grid-cols-3 gap-2">
           {steps.map((item, index) => {
-            const isDisabled = item.key === 'publish' && (step === 'compose' || !reviewedArtifact)
+            const isDisabled = pending !== null || (item.key === 'publish' && (step === 'compose' || !reviewedArtifact))
             return (
               <li key={item.key}>
                 <button
@@ -471,6 +484,7 @@ export function ReportBuilder({
               </p>
               <textarea
                 id="report-executive-summary"
+                lang={initialSnapshot.locale}
                 value={summary}
                 onChange={event => updateSummary(event.target.value)}
                 aria-describedby="report-summary-help report-summary-count"
@@ -512,6 +526,7 @@ export function ReportBuilder({
         <div className="space-y-5">
           <ReportPreview
             snapshot={reviewedArtifact.snapshot}
+            messages={previewMessages}
             logoProxyUrl={previewAssets?.logoProxyUrl}
             contactProxyUrl={previewAssets?.contactProxyUrl}
           />
@@ -536,14 +551,16 @@ export function ReportBuilder({
           <CardHeader>
             <CardTitle>{t('publish_title')}</CardTitle>
             <p className="text-sm text-muted-foreground">
-              {report?.publishedVersionNumber ? t('publish_update_body') : t('publish_first_body')}
+              {publishAction ? t(publishAction.body) : report?.publishedVersionNumber && t('published_version', { version: report.publishedVersionNumber })}
             </p>
           </CardHeader>
           <CardContent className="space-y-6">
-            <Button type="button" className="min-h-11" onClick={publishReport} disabled={pending !== null || !reviewedArtifact}>
-              {pending === 'publish' ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Link2 aria-hidden="true" />}
-              {pending === 'publish' ? t('publishing') : report?.publishedVersionNumber ? t('publish_update') : t('publish_first')}
-            </Button>
+            {publishAction && (
+              <Button type="button" className="min-h-11" onClick={publishReport} disabled={pending !== null}>
+                {pending === 'publish' ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Link2 aria-hidden="true" />}
+                {pending === 'publish' ? t('publishing') : t(publishAction.button)}
+              </Button>
+            )}
 
             {shareUrl && (
               <div className="rounded-xl border border-border bg-muted/20 p-4">
@@ -571,7 +588,7 @@ export function ReportBuilder({
               </div>
             )}
 
-            <Button type="button" variant="outline" className="min-h-11" onClick={() => setStep('review')}>
+            <Button type="button" variant="outline" className="min-h-11" onClick={() => setStep('review')} disabled={pending !== null}>
               <ArrowLeft aria-hidden="true" />
               {t('back_to_review')}
             </Button>

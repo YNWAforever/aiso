@@ -1,6 +1,7 @@
 'use client'
 
-import { useState } from 'react'
+import { startTransition, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 
 export type ReviewFormCopy = {
@@ -20,6 +21,7 @@ export type ReviewFormCopy = {
   recordedChanges: string
   recordedByChanges: string
   failed: string
+  linkUnavailable: string
   already: string
 }
 
@@ -47,7 +49,12 @@ export function MonthlyReviewForm({ slug, token, locale, existing, copy }: {
   const [name, setName] = useState('')
   const [comment, setComment] = useState('')
   const [busy, setBusy] = useState(false)
-  const [recorded, setRecorded] = useState<ExistingReview | null>(existing)
+  const router = useRouter()
+  const [receipt, setReceipt] = useState<ExistingReview | null>(null)
+  const [alreadyDecided, setAlreadyDecided] = useState(false)
+  const [linkUnavailable, setLinkUnavailable] = useState(false)
+  const locked = busy || linkUnavailable
+  const recorded = existing ?? receipt
   const [error, setError] = useState<string | null>(null)
 
   const when = (value: string) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'Asia/Hong_Kong' }).format(new Date(value))
@@ -56,22 +63,23 @@ export function MonthlyReviewForm({ slug, token, locale, existing, copy }: {
     const base = review.decision === 'approved'
       ? (review.reviewerName ? copy.recordedByApproved : copy.recordedApproved)
       : (review.reviewerName ? copy.recordedByChanges : copy.recordedChanges)
-    return base.replace('{date}', date).replace('{name}', review.reviewerName ?? '')
+    return base.replace('{date}', date).replace('{name}', () => review.reviewerName ?? '')
   }
 
-  if (recorded) {
+  if (recorded || alreadyDecided) {
     return (
       <section className="rounded-xl border border-border bg-card p-5" aria-live="polite">
         <h2 className="text-lg font-semibold">{copy.title}</h2>
-        <p role="status" className="mt-2 text-sm font-medium">{recordedLine(recorded)}</p>
-        {recorded.comment ? <p className="mt-2 whitespace-pre-line text-sm text-muted-foreground">{recorded.comment}</p> : null}
+        <p role="status" className="mt-2 text-sm font-medium">{recorded ? recordedLine(recorded) : copy.already}</p>
+        {recorded?.comment ? <p className="mt-2 whitespace-pre-line text-sm text-muted-foreground">{recorded.comment}</p> : null}
       </section>
     )
   }
 
   async function submit() {
-    if (!decision) return
-    setBusy(true); setError(null)
+    if (locked || !decision || (decision === 'changes_requested' && !comment.trim())) return
+    setBusy(true)
+    setError(null)
     try {
       const response = await fetch('/api/public/monthly-reports/review', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -81,16 +89,34 @@ export function MonthlyReviewForm({ slug, token, locale, existing, copy }: {
           ...(comment.trim() ? { comment: comment.trim() } : {}),
         }),
       })
-      if (response.status === 409) { setError(copy.already); return }
-      if (!response.ok) { setError(copy.failed); return }
-      const body = await response.json().catch(() => ({})) as { decision?: unknown; decidedAt?: unknown }
-      setRecorded({
-        decision: body.decision === 'changes_requested' ? 'changes_requested' : (decision as 'approved' | 'changes_requested'),
-        reviewerName: name.trim() || null,
-        comment: comment.trim() || null,
-        decidedAt: typeof body.decidedAt === 'string' ? body.decidedAt : new Date().toISOString(),
-      })
-    } catch { setError(copy.failed) } finally { setBusy(false) }
+      if (response.status === 404) {
+        setLinkUnavailable(true)
+        setBusy(false)
+        return
+      }
+      if (response.status === 409) {
+        refreshDecision(true)
+        return
+      }
+      if (response.status !== 201) throw new Error('Unconfirmed review')
+      const body = await response.json()
+      if (body?.decision !== decision || typeof body.decidedAt !== 'string' || !Number.isFinite(Date.parse(body.decidedAt))) {
+        throw new Error('Invalid review receipt')
+      }
+      setReceipt({ decision, reviewerName: name.trim() || null, comment: comment.trim() || null, decidedAt: body.decidedAt })
+      setBusy(false)
+    } catch {
+      setError(copy.failed)
+      refreshDecision(false)
+    }
+  }
+
+  function refreshDecision(already: boolean) {
+    startTransition(() => {
+      router.refresh()
+      setAlreadyDecided(already)
+      setBusy(false)
+    })
   }
 
   const needsComment = decision === 'changes_requested' && !comment.trim()
@@ -98,32 +124,35 @@ export function MonthlyReviewForm({ slug, token, locale, existing, copy }: {
     <form className="space-y-4 rounded-xl border border-border bg-card p-5" onSubmit={event => { event.preventDefault(); void submit() }}>
       <div className="space-y-1">
         <h2 className="text-lg font-semibold">{copy.title}</h2>
-        <p className="text-sm text-muted-foreground">{copy.intro}</p>
+        {linkUnavailable ? <p role="alert" className="text-sm text-tone-danger-fg">{copy.linkUnavailable}</p>
+          : <p className="text-sm text-muted-foreground">{copy.intro}</p>}
       </div>
       <div className="flex flex-wrap gap-2" role="group" aria-labelledby="review-decision-label">
         <span id="review-decision-label" className="sr-only">{copy.title}</span>
         {(['approved', 'changes_requested'] as const).map(option => (
           <Button key={option} type="button" variant={decision === option ? 'default' : 'outline'} className="min-h-11"
-            aria-pressed={decision === option} onClick={() => setDecision(option)}>
+            disabled={locked} aria-pressed={decision === option} onClick={() => setDecision(option)}>
             {option === 'approved' ? copy.approve : copy.requestChanges}
           </Button>
         ))}
       </div>
       <label className="block space-y-1 text-sm">
         <span className="font-medium">{copy.nameLabel}</span>
-        <input className="block min-h-11 w-full rounded-md border border-border bg-background px-3" maxLength={120}
+        <input className="block min-h-11 w-full rounded-md border border-border bg-background px-3" readOnly={locked} maxLength={120}
           value={name} onChange={event => setName(event.target.value)} placeholder={copy.namePlaceholder} />
       </label>
       <label className="block space-y-1 text-sm">
         <span className="font-medium">{copy.commentLabel}{decision === 'changes_requested' ? ' *' : ''}</span>
-        <textarea className="block min-h-24 w-full rounded-md border border-border bg-background p-3" maxLength={2000}
+        <textarea className="block min-h-24 w-full rounded-md border border-border bg-background p-3" readOnly={locked} maxLength={2000}
           value={comment} onChange={event => setComment(event.target.value)} placeholder={copy.commentPlaceholder} />
       </label>
       {decision === 'changes_requested' && !comment.trim() ? <p role="status" className="text-sm text-muted-foreground">{copy.commentRequired}</p> : null}
       {error ? <p role="alert" className="text-sm text-tone-danger-fg">{error}</p> : null}
-      <Button type="submit" className="min-h-11" disabled={busy || !decision || needsComment} aria-busy={busy}>
-        {busy ? copy.submitting : copy.submit}
-      </Button>
+      {linkUnavailable ? null : (
+        <Button type="submit" className="min-h-11" disabled={busy || !decision || needsComment} aria-busy={busy}>
+          {busy ? copy.submitting : copy.submit}
+        </Button>
+      )}
     </form>
   )
 }

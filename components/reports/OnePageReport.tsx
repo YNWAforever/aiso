@@ -6,6 +6,7 @@ import { RevealHeatmap } from '@/components/visuals/reveal/RevealHeatmap'
 import { RevealScoreRing } from '@/components/visuals/reveal/RevealScoreRing'
 import { RevealObserver } from '@/components/visuals/reveal/RevealObserver'
 import { getCheckActionCopy } from '@/lib/checkExplanations'
+import { formatSignedScoreDelta } from '@/lib/score-display'
 import { accessibleReportPrimaryColor, reportInitialsForeground } from '@/lib/reports/colors'
 import type { ClientReportSnapshotV1, PublicClientReportSnapshot } from '@/lib/reports/types'
 import { buildReportPage, reportPrintLayout, type ReportFixView } from '@/lib/view-models/report-page'
@@ -68,6 +69,7 @@ export function OnePageReport({ snapshot, variant, printable = false, publishedA
 
   return (
     <article
+      lang={snapshot.locale}
       className="one-page-report mx-auto w-full max-w-5xl overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-e2 print:max-w-none print:rounded-none print:border-0 print:shadow-none"
       style={{ '--report-primary': primary, '--report-on-primary': onPrimary, '--print-zoom': print.zoom } as CSSProperties}
       data-testid="one-page-report"
@@ -121,7 +123,7 @@ export function OnePageReport({ snapshot, variant, printable = false, publishedA
                   ? t('comparison_baseline')
                   : view.comparisonState === 'not_comparable'
                     ? t('comparison_not_comparable')
-                    : t('comparison_delta', { delta: `${delta !== undefined && delta >= 0 ? '+' : ''}${delta ?? 0}` })}
+                    : t('comparison_delta', { delta: formatSignedScoreDelta(delta ?? 0) })}
               </p>
               {view.comparisonState === 'comparable' && snapshot.score.previousScanDate && (
                 <p className="text-xs">{page('previous_scan', { date: day(snapshot.score.previousScanDate) })}</p>
@@ -137,7 +139,7 @@ export function OnePageReport({ snapshot, variant, printable = false, publishedA
           <Section id="report-trend-heading" className="text-sm font-semibold text-muted-foreground">{page('trend_title')}</Section>
           <div className="mt-3">
             {view.trend
-              ? <ReportTrend trend={view.trend} methodChanged={view.methodChanged} />
+              ? <ReportTrend trend={view.trend} hasIncomparableScans={view.hasIncomparableScans} />
               : <p className="text-sm text-muted-foreground">{page('trend_none')}</p>}
           </div>
         </section>
@@ -155,7 +157,7 @@ export function OnePageReport({ snapshot, variant, printable = false, publishedA
           <Section id="report-fixes-heading" className="text-sm font-semibold text-muted-foreground">{page('fixes_title')}</Section>
           {view.fixes.length ? (
             <ol className="mt-3 grid gap-4 print:grid-cols-3 print:gap-4">
-              {view.fixes.map((fix, index) => <FixItem key={fix.key} fix={fix} index={index} locale={locale} heading={variant === 'page' ? 'h3' : 'h4'} shorten={print.shortenFixes} />)}
+              {view.fixes.map((fix, index) => <FixItem key={`${index}-${fix.key}`} fix={fix} index={index} locale={locale} heading={variant === 'page' ? 'h3' : 'h4'} shorten={print.shortenFixes} />)}
             </ol>
           ) : (
             <p className="mt-3 text-sm text-muted-foreground">{t('no_priority_fixes')}</p>
@@ -191,7 +193,9 @@ function FixItem({ fix, index, locale, heading: Heading, shorten }: { fix: Repor
   const page = useTranslations('reportPage')
   const checkNames = useTranslations('checks')
   const action = fix.kind === 'check' ? getCheckActionCopy(fix.checkKey, locale) : null
-  const title = fix.kind === 'check' ? action?.title ?? checkNames(fix.checkKey) : fix.title
+  const title = fix.kind === 'check'
+    ? action?.title ?? checkNames(fix.checkKey)
+    : fix.titleCheckKey ? checkNames(fix.titleCheckKey) : fix.title
   const rationale = fix.kind === 'check' ? page(`fix_reason_${fix.reason}`, { check: checkNames(fix.checkKey) }) : fix.rationale
   const nextStep = fix.kind === 'check' ? action?.nextStep ?? null : fix.nextStep
   // Only an agency's own text can be long enough to need it (see reportPrintLayout).
