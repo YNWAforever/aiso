@@ -4,6 +4,9 @@ import {randomUUID} from 'node:crypto'
 import {claimDueItems,commitAttempt,createOrResumeRun,readRunCoverage,recordClassification} from '@/lib/pulse/runs/store'
 import {processLeasedItem} from '@/lib/pulse/runs/service'
 import {modelVariantsFor,PLATFORM_KEYS} from '@/lib/openrouter'
+import {pulseManifestFor} from '@/lib/pulse/manifest'
+import {pulsePlatformsFor} from '@/lib/pulse/platforms'
+import {getPlanDefinition} from '@/lib/plans/catalog'
 import {attachManifestCoverage} from '@/lib/pulse/runs/read-coverage'
 import {db} from '@/lib/db'
 import {consumeDuePulseWork,pulseWorkerPorts} from '@/lib/pulse/runs/worker'
@@ -28,6 +31,13 @@ import type {ProviderEvidence,PulseScope} from '@/lib/pulse/runs/schema'
 import {loadMaintenanceSnapshot} from '@/lib/workspace/maintenance'
 import {loadRunTroubleshooting} from '@/lib/observations/run-troubleshooting'
 vi.mock('server-only',()=>({}))
+// Google AI Overviews is not an OpenRouter model, so it has its own collector.
+// Google showing nothing is recorded as a declined observation (migration 111),
+// which is the path these ledger tests need to exercise against real PostgreSQL.
+vi.mock('@/lib/pulse/aio',async original=>({...await original<typeof import('@/lib/pulse/aio')>(),
+  aiOverviewCollectorConfig:()=>({login:'synthetic',credential:'synthetic',locationCode:2344,languageCode:'zh-TW'}),
+  collectAiOverview:async()=>({kind:'absent' as const}),
+}))
 const external=vi.hoisted(()=>({classify:vi.fn<typeof import('@/lib/pulse/analysis').analyseAnswer>(async()=>{throw new Error('Synthetic classifier outage')}),fanout:vi.fn()}))
 vi.mock('@/lib/pulse/analysis',()=>({analyseAnswer:external.classify}))
 vi.mock('@/lib/openrouter',async original=>({...await original<typeof import('@/lib/openrouter')>(),callMultiPlatform:external.fanout}))
@@ -41,7 +51,11 @@ beforeAll(async()=>{
   vi.stubEnv('EXPECTED_DB_ROLE',identity.role)
 })
 const evidence:ProviderEvidence={answer:'Synthetic original answer',actualModel:'synthetic/served-variant',requestId:'synthetic-1',promptTokens:10,completionTokens:5,costUsd:null,httpStatus:200}
-const manifest=modelVariantsFor(PLATFORM_KEYS)
+// Built the way production builds it: the plan's granted platforms, mapped to
+// ledger identifiers. `modelVariantsFor(PLATFORM_KEYS)` would include Perplexity
+// Pro, which no plan grants any more, so the worker fences those items out and
+// the counts below would describe a manifest that can never exist.
+const manifest=pulseManifestFor(pulsePlatformsFor(getPlanDefinition('pro').features.platform_access))
 async function fixture(test:(scope:PulseScope)=>Promise<void>,promptCount=3){
   const accountId=randomUUID()
   await sql`insert into accounts(id,plan,status) values(${accountId},'basic','active')`
@@ -299,10 +313,20 @@ describe('T05 guarded Neon run ledger',()=>{
     expect(first).toMatchObject({outcome:'partial',processed:5,remaining:10,hasDue:true,runIds:[run.id]})
     const second=await consumeDuePulseWork({mode:'repair',owner:'next-daily-trigger',deadlineAt:Date.now()+45_000},
       {...pulseWorkerPorts(),process:(i,end)=>processLeasedItem(i,end,collect)})
-    expect(second).toMatchObject({outcome:'partial',processed:10,remaining:0,unclassified:15,runIds:[run.id]})
-    expect(collect).toHaveBeenCalledTimes(15)
+    // 15 items: 12 answers across the four model platforms, plus three declined
+    // AI Overview observations. A decline is observed but never an answer, so it
+    // is not "unclassified" and it writes no answer row.
+    expect(second).toMatchObject({outcome:'partial',processed:10,remaining:0,unclassified:12,runIds:[run.id]})
+    expect(collect).toHaveBeenCalledTimes(12)
     const [rows]=await sql`select count(*)::int as n,min(scan_week)::text as week from pulse_metrics where client_id=${scope.clientId}`
+    // Every question was observed: 12 answers plus the 3 declined observations.
     expect(rows).toMatchObject({n:15,week:'2026-09-21'})
+    const [answered]=await sql`select count(*)::int as n from pulse_metrics where client_id=${scope.clientId}
+      and collection_outcome='answered'`
+    expect(answered).toMatchObject({n:12})
+    const [declined]=await sql`select count(*)::int as n from pulse_metrics where client_id=${scope.clientId}
+      and collection_outcome='declined' and raw_answer is null`
+    expect(declined).toMatchObject({n:3})
     await sql`delete from pulse_weekly_summary where client_id=${scope.clientId}`
   }))
   it('T07 backoff and maximum three attempts persist across consumers',async()=>fixture(async scope=>{
