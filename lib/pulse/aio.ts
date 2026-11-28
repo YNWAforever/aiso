@@ -64,3 +64,18 @@ export async function collectAiOverview(
   if (result.status === 'absent') return { kind: 'absent' }
   return { kind: 'unavailable', reason: result.code ? `${result.reason}:${result.code}` : result.reason }
 }
+
+/**
+ * DataForSEO's "we cannot bill this" family — an empty balance, not an outage.
+ *
+ * Retrying cannot help, so the item is blocked rather than failed: otherwise an
+ * exhausted account would burn three attempts per question, then present the week
+ * as a provider failure and leave every item looking retryable when somebody tops
+ * the balance up.
+ */
+export function isBalanceError(reason: string): boolean {
+  if (/not enough (money|funds|balance)|insufficient (funds|balance)/i.test(reason)) return true
+  // 402 Payment Required arrives as `http:402` when the body is never read;
+  // 4020x is the task-level family in DataForSEO's own envelope.
+  return /(?:^|:)402(?:$|\D)/.test(reason) || /4020\d/.test(reason)
+}
