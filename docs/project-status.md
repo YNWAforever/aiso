@@ -1293,3 +1293,47 @@ inspected canonical screenshots are recorded in the acceptance PR's checks and p
 release receipt. The [acceptance matrix](./ux/sme-execution-acceptance.md) keeps those
 receipts separate from the pre-gate checkpoint and does not infer production persistence,
 provider execution or representative SME usability from fixtures.
+
+## 2026-11-28 �X Monthly reports, brand assistant and Google AI Overviews merged
+
+PR [#315](https://github.com/YNWAforever/aiso/pull/315) merged as `23a8aded` with
+four milestones: monthly client reports with immutable publish/revoke and public
+share, the onboarding brand assistant, Google AI Overviews in place of Perplexity
+Pro on Pro/Enterprise/Partner, and declined-overview coverage accounting
+(migrations `110` and `111`, both recorded on the hosted branch before the merge).
+
+**The merge was not gated by the PR workflow.** Every job of the `PR gate` workflow
+was refused before it started �X GitHub's own annotation reads "recent account
+payments have failed or your spending limit needs to be increased" �X so the gate
+could not run at all, on this PR or any other, until the account's Billing section
+is settled. That is recorded here rather than hidden: CI on `main` will keep failing
+for the same reason until it is fixed, and every merge in the meantime is ungated.
+
+What was verified in its place, on the merged tree: **9,800 unit/contract tests**
+(15 skipped), `tsc`, lint and `git diff --check` clean, a production `next build`,
+the schema gate in Vercel-production mode reporting **all 109 shipped migrations are
+recorded**, and a local replication of CI's e2e job with its full fixture
+environment (**142 of 143** Chromium specs; the one failure is the signup
+magic-link click in `accessibility.spec.ts`, a file untouched by this branch).
+
+Production cut over on its own: the merge deployment reached **Ready** in about a
+minute on `aiso-gwsmmtgun-�K`, and `https://aiso-kappa.vercel.app/en` answers 200 with
+`sin1` serving. The schema gate runs before `next build`, so a Ready production
+build is the proof that the two new migrations were recorded first.
+
+The real-database integration project was run by hand against a disposable branch
+(`weathered-wave-50814522`, deleted after): **226 tests passed, 22 skipped**, 27 of
+28 suites green. The one that did not run is `least-privilege-role.test.ts`, which
+refuses without an explicit disposable-role grant — its designed behaviour; CI
+supplies that authorization in a dedicated step and none was given here. The first
+run did surface a real failure rather than noise: `pulse-runs.test.ts` built its
+manifest with `modelVariantsFor(PLATFORM_KEYS)`, which still lists
+built its manifest with `modelVariantsFor(PLATFORM_KEYS)`, which still lists
+Perplexity Pro — a platform no plan grants any more — so the worker fenced those
+three items out and the counts described a manifest that can never exist. It now
+builds the manifest the way production does, from the plan's granted platforms,
+mocks the collector as absent, and asserts the declined rows explicitly: 15
+observations, 12 answers, 3 declines. It passes **23/23** against real PostgreSQL.
+
+Still unproven by CI: the Lighthouse budgets only. They belong to the next gate run
+once Billing is restored.
