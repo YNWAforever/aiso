@@ -35,6 +35,8 @@ type WeeklyRow = {
   scan_week: string | Date
   sov_score: number | string | null
   coverageComplete?:boolean
+  /** First week this brand was measured on Google AI Overviews, if ever. */
+  aio_first_week?: string | Date | null
 }
 
 type EmailRow = {
@@ -110,6 +112,7 @@ async function loadSnapshot(sql: Sql): Promise<AlertSnapshot> {
       // a counted failure downstream, not a wrong-but-plausible date string.
       scan_week: isoDate(row.scan_week, ''),
       sov_score: row.sov_score === null ? null : Number(row.sov_score),
+      ...(row.aio_first_week == null ? {} : { aio_first_week: isoDate(row.aio_first_week, '') }),
       ...(row.coverageComplete===undefined?{}:{coverageComplete:row.coverageComplete}),
     }
     weeksByClient[row.client_id] = [...(weeksByClient[row.client_id] ?? []), week]
@@ -214,7 +217,10 @@ async function loadWeeklyRows(sql: Sql, clientIds: string[]): Promise<WeeklyRow[
         ) AS row_number
       FROM latest_distinct_weeks
     )
-    SELECT client_id, scan_week, sov_score
+    SELECT client_id, scan_week, sov_score,
+      -- 111: the week the platform set changed, derived from the brand's own rows.
+      (SELECT min(m.scan_week) FROM public.pulse_metrics m
+        WHERE m.client_id = ranked.client_id AND m.platform = 'google-aio') AS aio_first_week
     FROM ranked
     WHERE row_number <= 2
     ORDER BY client_id, row_number ASC

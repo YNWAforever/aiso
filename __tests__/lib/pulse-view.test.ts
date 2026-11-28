@@ -31,6 +31,17 @@ describe('owned Pulse observations',()=>{
  it('fills wholly missing weeks with gaps and keeps per-platform validity independent',async()=>{mocks.rows=[row('2026-08-03'),row('2026-08-17'),row('2026-08-03','gemini'),{...row('2026-08-17','gemini'),observed_brand_mentions:1}];const dto=buildPulseView((await load())!);expect(dto.observations.series.find(s=>s.platform==='gemini')?.points.map(p=>p.sov)).toEqual([0,null,null]);expect(dto.observations.series[0].points.map(p=>p.sov)).toEqual([0,null,0])})
  it('latest raw-only week is unavailable and raw answers never enter DTO',async()=>{mocks.rows=[row('2026-08-03'),{scan_week:'2026-08-10',platform:null,total_queries:null,raw_answer:'SECRET'}];const dto=buildPulseView((await load())!);expect(dto.observations.latestKpi).toBeNull();expect(dto.observations.latestWeek).toBe('2026-08-10');expect(JSON.stringify(dto)).not.toContain('SECRET')})
  it('bounds chart expansion to forty weeks',async()=>{mocks.rows=[row('2020-08-03'),row('2026-08-03')];expect(buildPulseView((await load())!).observations.series[0].points.length).toBeLessThanOrEqual(40)})
+ it('marks the week the platform set changed and only that week',async()=>{
+  mocks.rows=[row('2026-11-09'),row('2026-11-16'),row('2026-11-16','google-aio'),row('2026-11-23'),row('2026-11-23','google-aio')]
+  const v=buildPulseView((await load())!).observations
+  expect(v.cutoverWeek).toBe('2026-11-16')
+  // Every series carries the marker on that week, so a chart can break the line.
+  for(const series of v.series) expect(series.points.filter(p=>p.cutover).map(p=>p.week)).toEqual(['2026-11-16'])
+ })
+ it('has no cutover week before the platform was ever measured',async()=>{
+  mocks.rows=[row('2026-11-09'),row('2026-11-16')]
+  expect(buildPulseView((await load())!).observations.cutoverWeek).toBeUndefined()
+ })
 })
 
 it('rejects malformed identifiers without querying',async()=>{expect(await loadOwnedPulse({clientId:'not-a-uuid',profile:{account_id:'account-a'}})).toBeNull();expect(mocks.calls).toHaveLength(0)})

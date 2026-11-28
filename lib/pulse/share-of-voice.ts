@@ -38,7 +38,7 @@ export type SovSubject = {
   label: string
   /** cells[week][platform | ALL_PLATFORMS] */
   cells: Record<string, Record<string, SovCell>>
-  /** Latest week minus the week before, in percentage points; null without two weeks. */
+  /** Latest week minus the week before, in percentage points; null without consecutive weeks. */
   change: number | null
 }
 export type SovPrompt = {
@@ -85,6 +85,9 @@ export function buildShareOfVoice(input: { brandName: string; refs: CompetitorRe
   type Tagged = (typeof tagged)[number]
 
   const latest = weeks[0]
+  // scan_week is a calendar date. Parse in UTC so DST cannot shorten a week.
+  const previous = weeks[1]
+  const consecutiveWeeks = latest && previous && Date.parse(latest) - Date.parse(previous) === 7 * 86_400_000
   const others = [...new Set(otherLabels.values())]
     .map(label => ({
       label,
@@ -116,7 +119,7 @@ export function buildShareOfVoice(input: { brandName: string; refs: CompetitorRe
       }
     }
     const now = weeks[0] ? cells[weeks[0]][ALL_PLATFORMS].share : null
-    const before = weeks[1] ? cells[weeks[1]][ALL_PLATFORMS].share : null
+    const before = consecutiveWeeks ? cells[previous][ALL_PLATFORMS].share : null
     return { kind, label, cells, change: now !== null && before !== null ? Math.round((now - before) * 10) / 10 : null }
   })
 

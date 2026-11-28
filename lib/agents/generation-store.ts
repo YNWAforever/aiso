@@ -1,7 +1,7 @@
 import { db } from '@/lib/db'
 import type { CommercialAccount } from '@/lib/tier'
 import type { AgentRequirements } from '@/lib/agents'
-import { modelVariantsFor } from '@/lib/openrouter'
+import { pulseManifestFor } from '@/lib/pulse/manifest'
 import { runtimePlatformsFor } from '@/lib/pulse/platforms'
 import type { AgentGenerationReceipt } from './generation-state'
 
@@ -58,8 +58,10 @@ export async function markProviderStarted(scope: GenerationScope, receipt: Agent
 
 export async function readMeasuredProgress({ accountId, clientId }: GenerationScope, platforms: string[]): Promise<MeasuredProgress[]> {
   // Retained legacy rows can use entitlement labels; current Pulse stores the
-  // runtime variant keys. Both are admitted only through the live plan's map.
-  const allowedPlatforms = [...new Set([...platforms, ...modelVariantsFor(runtimePlatformsFor(platforms)).map(variant => variant.platform)])]
+  // runtime variant keys. Both are admitted only through the live plan's map —
+  // including Google AI Overviews, which is collected rather than modelled and so
+  // has no entry in modelVariantsFor.
+  const allowedPlatforms = [...new Set([...platforms, ...pulseManifestFor(runtimePlatformsFor(platforms)).map(variant => variant.platform)])]
   const rows = await db()`with observations as materialized (
       select m.id,m.platform,m.scan_week,m.brand_mentioned,m.raw_answer,m.classification_status from pulse_metrics m
       join clients c on c.id=m.client_id and c.account_id=${accountId}

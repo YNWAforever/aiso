@@ -396,7 +396,7 @@ function WizardForm({
                 setCompetitorDomains(prev => ({ ...prev, ...merged.domains }))
                 for (const [name, domain] of Object.entries(merged.domains)) void checkCompetitorDomain(name, domain)
               }
-              setBrand(suggestion.brandName); setDomain(suggestion.domain); setWebsiteUrl(suggestion.domain); setDescription(suggestion.description)
+              setBrand(suggestion.brandName); setDomain(suggestion.domain); setDescription(suggestion.description)
               setIndustry(suggestion.industry ?? ''); setLanguage(suggestion.language); setRegion(suggestion.market); setStep(4)
             }} />
             <h2 className="text-lg font-bold text-foreground mb-1"><label htmlFor="onboarding-brand">{t('s1Title')}</label></h2>

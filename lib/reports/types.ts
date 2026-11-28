@@ -29,9 +29,8 @@ export interface ReportTrendPoint {
   date: string
   score: number
   /**
-   * Collected the same way as the point before it (compareScanEvidence). The
-   * first point is always true; a false point means the move into it may be a
-   * change of method, not of the site.
+   * True when the evidence supports comparison with the previous point.
+   * The first point is always true.
    */
   comparable: boolean
 }

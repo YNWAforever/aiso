@@ -27,7 +27,7 @@ vi.mock('@/lib/reports/store', () => ({
   incrementClientReportView: h.incrementClientReportView,
 }))
 
-vi.mock('next/navigation', () => ({ notFound: h.notFound }))
+vi.mock('next/navigation', () => ({ notFound: h.notFound, redirect: (url: string) => { throw new Error(`Redirect to ${url}`) } }))
 
 import PublicReportPage, {
   dynamic,
@@ -136,6 +136,15 @@ describe('public client report page', () => {
       publicSlug: slug,
       shareVersion: 2,
     })
+  })
+
+  it.each([['en', 'zh-HK'], ['zh-HK', 'en']])('opens a %s report from a %s link in its published language and counts one view', async (publishedLocale, linkLocale) => {
+    h.resolvePublishedClientReport.mockResolvedValue({ ...resolved, dto: { ...resolved.dto, report: { ...resolved.dto.report, locale: publishedLocale } } })
+    await expect(PublicReportPage(props(linkLocale))).rejects.toThrow(`Redirect to /${publishedLocale}/r/${slug}?v=2&s=${signature}`)
+    expect(h.incrementClientReportView).not.toHaveBeenCalled()
+    const markup = render(await PublicReportPage(props(publishedLocale)), publishedLocale)
+    expect(markup).toContain((publishedLocale === 'en' ? enMessages : zhMessages).reports.current_score)
+    expect(h.incrementClientReportView).toHaveBeenCalledOnce()
   })
 
   it('shows truthful comparable delta copy and prior scan date only when comparable', async () => {

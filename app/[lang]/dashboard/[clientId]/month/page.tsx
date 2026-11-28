@@ -63,7 +63,7 @@ export default async function BrandMonthPage({ params, searchParams }: {
       nextHref={isViewableMonth(next, now) ? href(next) : null}
       snapshots={month.snapshots}
       activity={month.activity}
-      recordAction={pending ? <RecordSnapshotsButton clientId={clientId} month={key} label={t('record')} failed={t('record_failed')} /> : undefined}
+      recordAction={pending ? <RecordSnapshotsButton key={`${clientId}/${key}`} clientId={clientId} month={key} label={t('record')} failed={t('record_failed')} /> : undefined}
       copy={{
         title: t('title'), previous: t('previous'), next: t('next'), allBrands: t('all_brands'), report: t('report'),
         delivered: t('delivered'), verifiedLive: t('verified_live'), selfReported: t('self_reported'), none: t('none'),

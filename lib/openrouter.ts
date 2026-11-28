@@ -376,14 +376,12 @@ const PLATFORMS = [
 
 export const PLATFORM_KEYS = PLATFORMS.map(p => p.platform)
 
-/**
- * Google AI Overviews are collected through DataForSEO (lib/pulse/google-aio.ts),
- * not OpenRouter. The variant exists so run manifests and receipts can name it.
- */
-export const GOOGLE_AIO_VARIANT = { platform: 'google-aio', model: 'dataforseo/google-ai-overview' } as const
+// Google AI Overviews are collected through DataForSEO and are deliberately NOT
+// part of this list: it is not an OpenRouter model, so the fan-out must never
+// include it. The Pulse manifest adds it separately (lib/pulse/manifest.ts).
 
 export function modelVariantsFor(platforms: readonly string[]) {
-  return [...PLATFORMS, GOOGLE_AIO_VARIANT].filter(p => platforms.includes(p.platform)).map(p => ({ ...p }))
+  return PLATFORMS.filter(p => platforms.includes(p.platform)).map(p => ({ ...p }))
 }
 
 /**
@@ -413,18 +411,10 @@ export async function callMultiPlatform(
   maxTokens: number | ((platform: string) => number) = 1000,
   only?: readonly string[],
   budget?: TaskBudget,
-  options: { webSearch?: boolean; question?: string; context?: { language: string | null; market: string | null }; aioTimeoutMs?: number } = {},
+  options: { webSearch?: boolean } = {},
 ): Promise<PlatformAnswer[]> {
-  // An AI Overview is looked up by the raw question in the prompt's own market,
-  // so it runs only when the caller supplies both. Started before the model
-  // calls and bounded, so a slow search cannot push a chunk past its function
-  // limit and lose answers that were already paid for.
-  const aio = only?.includes(GOOGLE_AIO_VARIANT.platform) && options.question && options.context
-    ? import('@/lib/pulse/google-aio')
-      .then(({ collectGoogleAio }) => collectGoogleAio(options.question!, options.context!, AbortSignal.timeout(options.aioTimeoutMs ?? 25_000)))
-      .catch(() => null)
-    : null
-  // Only OpenRouter platforms; Google AI Overviews are collected above.
+  // Only OpenRouter platforms; Google AI Overviews are collected by the Pulse
+  // producer through DataForSEO and never enter this fan-out.
   const selected = only ? PLATFORMS.filter(p => only.includes(p.platform)) : PLATFORMS
   // A fan-out is N calls for one unit of work, which no per-call ceiling bounds.
   // Reserved up front so an over-budget fan-out is never dispatched at all --
@@ -443,10 +433,5 @@ export async function callMultiPlatform(
   const answers = results
     .filter((r): r is PromiseFulfilledResult<PlatformAnswer> => r.status === 'fulfilled')
     .map(r => r.value)
-  // A failed, timed-out or unsupported-market lookup drops it, like a failed model call.
-  const evidence = aio ? await aio : null
-  if (evidence) {
-    answers.push({ platform: GOOGLE_AIO_VARIANT.platform, answer: evidence.answer, providerCitations: evidence.providerCitations ?? null, grounding: 'native', providerEvidence: evidence, requestedModel: GOOGLE_AIO_VARIANT.model })
-  }
   return answers
 }

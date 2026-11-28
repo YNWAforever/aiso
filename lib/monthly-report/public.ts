@@ -170,7 +170,7 @@ export type ResolvedReviewMonthlyReport = Readonly<{
   locale: 'en' | 'zh-HK'
   /** Null while the version is a draft: the page must not say "published". */
   publishedAt: string | null
-  existing: MonthlyReview | null
+  existing: MonthlyReview | null | 'unavailable'
   logoProxyUrl: string | null
   contactProxyUrl: string | null
 }>
@@ -195,8 +195,8 @@ export async function resolveReviewMonthlyReport(input: { readonly slug: unknown
   const verified = await verifiedReviewTarget(input)
   if (!verified) return null
   const { target, parsed } = verified
-  const reviews = await readMonthlyReviews(target.accountId, target.clientId, target.reportId).catch(() => [])
-  const existing = reviews.find(review => review.versionId === target.versionId) ?? null
+  const reviews = await readMonthlyReviews(target.accountId, target.clientId, target.reportId, target.versionNumber).catch(() => null)
+  const existing = reviews ? reviews.find(review => review.versionId === target.versionId) ?? null : 'unavailable'
   return {
     report: copyPublished(parsed),
     reportId: target.reportId,
@@ -205,7 +205,7 @@ export async function resolveReviewMonthlyReport(input: { readonly slug: unknown
     month: target.month,
     status: target.status,
     locale: target.locale,
-    publishedAt: target.status === 'published' ? target.publishedAt : null,
+    publishedAt: target.publishedAt,
     existing,
     logoProxyUrl: parsed.branding.logoUrl !== null ? reviewAssetUrl('logo', input.slug as string, input.review as string) : null,
     contactProxyUrl: parsed.branding.contactLabel !== null && parsed.branding.contactUrl !== null

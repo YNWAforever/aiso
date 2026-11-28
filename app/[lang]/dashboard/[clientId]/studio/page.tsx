@@ -9,6 +9,7 @@ import { loadStudioEvidence } from '@/lib/conversation-studio/evidence'
 import { loadStudioOpportunities } from '@/lib/conversation-studio/opportunities'
 import { loadStudioLiveUsage, studioLiveCap } from '@/lib/conversation-studio/live-quota'
 import { runtimePlatformsFor } from '@/lib/pulse/platforms'
+import { modelVariantsFor } from '@/lib/openrouter'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { loadBinding, loadPanelData } from '@/lib/integrations/search-console/store'
 import { deriveOwnerState } from '@/lib/integrations/search-console/state'
@@ -93,7 +94,9 @@ export default async function StudioPage({ params, searchParams }: {
   // saved-only answers instead of blocking the member when the week is used up.
   const liveUsage = liveEnabled ? await loadStudioLiveUsage(profile.account_id, clientId) : null
   const live = liveEnabled ? {
-    platforms: runtimePlatformsFor(resolveCommercialEntitlement(profile.accounts).features.platform_access),
+    // Only platforms a chat turn can actually run. Google AI Overviews answers
+    // search queries, not chat turns, so it is translated but cannot be picked here.
+    platforms: modelVariantsFor(runtimePlatformsFor(resolveCommercialEntitlement(profile.accounts).features.platform_access)).map(variant => variant.platform),
     cap: studioLiveCap(),
     streaming: isFeatureEnabled('studio_streaming'),
     ...(liveUsage ? { remaining: liveUsage.remaining, week: liveUsage.week } : {}),

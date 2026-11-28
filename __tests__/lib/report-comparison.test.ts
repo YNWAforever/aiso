@@ -1,3 +1,4 @@
+import { buildScanEvidence } from '@/lib/scan-evidence'
 import { describe, expect, it } from 'vitest'
 import {
   compareReportEvidence,
@@ -6,13 +7,18 @@ import {
   type ReportScanInput,
 } from '@/lib/reports/comparison'
 
+const pageEvidence = (status: number) => buildScanEvidence({
+  requestedUrl: 'https://example.com', evaluatedUrl: 'https://example.com', industry: null, region: null,
+  sitemapSource: null, checks: {}, observations: [{ check: 'page', collection: status === 200 ? 'complete' : 'blocked', httpStatus: status, target: { origin: 'https://example.com' } }],
+})
+
 const current: ReportScanInput = {
   accountId: 'account-a',
   domain: 'www.Example.com',
   createdAt: '2026-07-20T12:00:00.000Z',
   score: 71,
   grade: 'B',
-  results: { c1_robots: { status: 'pass' }, c2_llms_txt: { status: 'warn' } },
+  results: { evidence: pageEvidence(200) },
 }
 
 describe('report comparison', () => {
@@ -35,6 +41,14 @@ describe('report comparison', () => {
     ])
 
     expect(selected?.createdAt).toBe('2026-07-19T12:00:00.000Z')
+  })
+
+  it('skips blocked and unverified scans and falls back to a baseline if only those exist', () => {
+    const blocked = { ...current, createdAt: '2026-07-19T12:00:00.000Z', results: { evidence: pageEvidence(403) } }
+    const unverified = { ...blocked, results: {} }
+    const usable = { ...current, createdAt: '2026-07-18T12:00:00.000Z' }
+    expect(selectPreviousReportScan(current, [blocked, unverified, usable])).toBe(usable)
+    expect(selectPreviousReportScan(current, [blocked, unverified])).toBeNull()
   })
 
   it('uses baseline when there is no eligible earlier scan', () => {

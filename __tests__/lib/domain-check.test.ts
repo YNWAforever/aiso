@@ -1,4 +1,19 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Keep the real fetch policy (including its redirect reader); replace DNS and transport.
+const transport = vi.hoisted(() => ({ request: vi.fn() }))
+vi.mock('@/lib/security/public-url', async original => {
+  const actual = await original<typeof import('@/lib/security/public-url')>()
+  return {
+    ...actual,
+    createPublicUrlFetcher: (options?: Parameters<typeof actual.createPublicUrlFetcher>[0]) => actual.createPublicUrlFetcher({
+      ...options,
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      requestImpl: (url, init) => transport.request(url.href, init),
+    }),
+  }
+})
+
 import { checkPublicHomepage, parseDomainCheckInput } from '@/lib/domain-check/check'
 
 describe('parseDomainCheckInput', () => {
@@ -17,8 +32,19 @@ describe('parseDomainCheckInput', () => {
 })
 
 describe('checkPublicHomepage', () => {
+  beforeEach(() => { transport.request.mockReset() })
   const page = (html: string, status = 200, type = 'text/html; charset=utf-8') =>
     new Response(html, { status, headers: { 'content-type': type } })
+
+  it('follows a root that only redirects, so the member sees the title they would reach', async () => {
+    transport.request.mockImplementation(async (url: string) => url === 'https://www.cice.edu.hk/'
+      ? page('<html><head><meta http-equiv="refresh" content="0; URL=default.aspx" /></head><body></body></html>')
+      : page('<html><head><title>CICE 明愛社區書院</title></head><body>課程及專業培訓</body></html>'))
+    expect(await checkPublicHomepage(parseDomainCheckInput({ url: 'www.cice.edu.hk' })))
+      .toEqual({ status: 'live', domain: 'cice.edu.hk', pageTitle: 'CICE 明愛社區書院' })
+    expect(transport.request.mock.calls.map(([url]) => url))
+      .toEqual(['https://www.cice.edu.hk/', 'https://www.cice.edu.hk/default.aspx'])
+  })
 
   it('reports a live homepage and its collapsed title', async () => {
     const fetchPage = vi.fn(async () => page('<html><head><title>  Example   Domain </title></head></html>'))

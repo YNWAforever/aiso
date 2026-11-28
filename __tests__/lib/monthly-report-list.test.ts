@@ -32,11 +32,11 @@ describe('listMonthlyReports', () => {
     h.rows = [{
       report_id: 'r1', status: 'published', public_slug: 's'.repeat(32), share_version: 3,
       published_at: '2026-12-04T02:00:00.000Z', month: '2026-11-01', version_id: 'v1', version_number: 4,
-      locale: 'zh-HK', published_version_number: 2, published_locale: 'zh-HK',
+      locale: 'zh-HK', published_version_id: 'v2', published_version_number: 2, published_locale: 'zh-HK',
     }]
     expect(await listMonthlyReports(ACCOUNT, CLIENT)).toEqual([{
       reportId: 'r1', month: '2026-11', status: 'published', publicSlug: 's'.repeat(32), shareVersion: 3,
-      locale: 'zh-HK', versionId: 'v1', versionNumber: 4, publishedVersionNumber: 2, publishedLocale: 'zh-HK',
+      locale: 'zh-HK', versionId: 'v1', versionNumber: 4, publishedVersionId: 'v2', publishedVersionNumber: 2, publishedLocale: 'zh-HK',
       publishedAt: '2026-12-04T02:00:00.000Z',
     }])
   })
@@ -45,11 +45,11 @@ describe('listMonthlyReports', () => {
     h.rows = [{
       report_id: 'r2', status: 'draft', public_slug: 't'.repeat(32), share_version: 1,
       published_at: null, month: '2026-11-01', version_id: 'v2', version_number: 1, locale: 'legacy',
-      published_version_number: null, published_locale: null,
+      published_version_id: null, published_version_number: null, published_locale: null,
     }]
     expect(await listMonthlyReports(ACCOUNT, CLIENT)).toEqual([{
       reportId: 'r2', month: '2026-11', status: 'draft', publicSlug: 't'.repeat(32), shareVersion: 1,
-      locale: 'en', versionId: 'v2', versionNumber: 1, publishedVersionNumber: null, publishedLocale: null, publishedAt: null,
+      locale: 'en', versionId: 'v2', versionNumber: 1, publishedVersionId: null, publishedVersionNumber: null, publishedLocale: null, publishedAt: null,
     }])
   })
 })

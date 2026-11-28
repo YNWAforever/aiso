@@ -18,6 +18,18 @@ describe('platform grid', () => {
   it('is null with only the aggregate series', () => {
     expect(buildPlatformGrid([series(null, [10])])).toBeNull()
   })
+  it('shows a platform that answered nothing as settled, not as a week nobody ran', () => {
+    // 111: Google showed no overview for any question that week. The score is null
+    // because nothing was answered, which used to fall through to "not checked".
+    const declined = { platform: 'google-aio', points: [
+      { week: weeks[0]!, sov: null, state: 'complete' as const, collected: 0, declined: 4 },
+      { week: weeks[1]!, sov: 0, state: 'complete' as const, collected: 2, classified: 2, declined: 1 },
+    ] }
+    const grid = buildPlatformGrid([declined])!
+    expect(grid.cells['google-aio']![0]).toBe('declined')
+    // Answers exist the next week (none mentioned the brand), so it is a measured absent.
+    expect(grid.cells['google-aio']![1]).toBe('absent')
+  })
 })
 
 describe('competitor bars', () => {
@@ -42,6 +54,8 @@ describe('platform labels', () => {
   it('shows the product name for a stored model id and leaves unknown ids as recorded', () => {
     expect(platformLabel('gpt-4o')).toBe('ChatGPT')
     expect(platformLabel('perplexity-sonar-pro')).toBe('Perplexity Pro')
+    // A SERP feature, named as readers see it and kept distinct from Gemini above.
+    expect(platformLabel('google-aio')).toBe('Google AI Overviews')
     expect(platformLabel('some-new-model')).toBe('some-new-model')
   })
 })

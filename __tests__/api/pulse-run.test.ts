@@ -55,6 +55,14 @@ const llm = vi.hoisted(() => ({
 }))
 const ledger = vi.hoisted(() => ({runPulseChunk:vi.fn()}))
 vi.mock('@/lib/pulse/runs/service',()=>ledger)
+// Google AI Overviews is collected outside the OpenRouter fan-out. These suites are
+// about the chat platforms, so it reports a configured account with no overview:
+// it writes nothing and is neither a failure nor an answer.
+vi.mock('@/lib/pulse/aio', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/pulse/aio')>(),
+  aiOverviewCollectorConfig: () => ({ login: 'fixture', credential: 'fixture', locationCode: 2344, languageCode: 'zh-TW' }),
+  collectAiOverview: async () => ({ kind: 'absent' as const }),
+}))
 vi.mock('@/lib/openrouter', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/openrouter')>()),
   ...llm,
@@ -100,7 +108,14 @@ function account(plan: string, extra: Record<string, unknown> = {}) {
   }
 }
 
-const inserts = (table: string) => calls.filter(c => new RegExp(`insert into ${table}`, 'i').test(c.text))
+// Answer rows only. A declined AI Overview writes an observation row in the same
+// table (migration 111) that carries no answer; counting it as an answer write would
+// make every assertion below depend on how many overviews Google happened to show.
+const inserts = (table: string) => calls.filter(c => new RegExp(`insert into ${table}`, 'i').test(c.text)
+  // Answer rows only: a declined AI Overview writes an observation row in the same
+  // table (migration 111) that carries no answer. Only pulse_metrics gets that filter —
+  // the weekly rollup also names the column, and it is still an insert to count.
+  && !(table === 'pulse_metrics' && /collection_outcome/i.test(c.text)))
 
 beforeEach(() => {
   process.env.CRON_SECRET = CRON_SECRET
@@ -232,9 +247,31 @@ describe('POST /api/pulse/run — entitlement', () => {
     await post({ clientId: 'client-1' })
 
     const only = llm.callMultiPlatform.mock.calls[0][2] as string[]
-    expect(only).toHaveLength(5)
+    // Google AI Overviews has no OpenRouter model, so it is collected separately and
+    // must never reach this fan-out; the other four are models.
+    expect(only).toHaveLength(4)
+    expect(only).not.toContain('google-aio')
     expect(only).not.toContain('gemini')
     expect(only).toContain('gemini-flash')
+  })
+
+  it('records a declined overview once and treats it as observed on the next chunk', async () => {
+    clientRow = account('pro')
+    await post({ clientId: 'client-1', limit: 1 })
+
+    // One observation, guarded so a retried chunk cannot stack duplicates and
+    // inflate the coverage counters.
+    // The outcome is literal SQL, not a bound value: find the row by it.
+    const declined = calls.filter(c => /insert into pulse_metrics/i.test(c.text) && /collection_outcome/.test(c.text))
+    expect(declined).toHaveLength(1)
+    expect(declined[0]!.text).toMatch(/not exists/)
+    // No answer, and the outcome is fixed in the statement rather than passed in.
+    expect(declined[0]!.text).toMatch(/null,\s*'declined'/)
+    expect(declined[0]!.params).toContain('google-aio')
+
+    // The saved-answer read counts it as observed, so the prompt is not re-billed.
+    const saved = calls.find(c => /raw_answer ~ /.test(c.text))!
+    expect(saved.text).toContain("collection_outcome = 'declined'")
   })
 })
 
@@ -330,7 +367,7 @@ describe('POST /api/pulse/run — writes', () => {
       expect(d.params).toContain('account-1')
     }
     const delIndex = calls.findIndex(c => /for update/i.test(c.text))
-    const insIndex = calls.findIndex(c => /insert into pulse_metrics/i.test(c.text))
+    const insIndex = calls.findIndex(c => /insert into pulse_metrics/i.test(c.text) && !/collection_outcome/i.test(c.text))
     expect(delIndex).toBeLessThan(insIndex)
     expect(calls[delIndex].params).toEqual(['client-1','account-1'])
   })
@@ -526,7 +563,9 @@ describe('POST /api/pulse/run — web search (062)', () => {
   it('asks without web search while FEATURE_PULSE_GROUNDING is off', async () => {
     llm.callMultiPlatform.mockResolvedValue(answer())
     await post({ clientId: 'client-1', limit: 1 })
-    expect(llm.callMultiPlatform.mock.calls.at(-1)?.[4]).toEqual({ webSearch: false, question: 'What is AcmeCo?', context: expect.any(Object) })
+    // The fan-out is OpenRouter models only: the AI Overview lookup is not an
+    // argument of this call any more, it is a separate collector.
+    expect(llm.callMultiPlatform.mock.calls.at(-1)?.[4]).toEqual({ webSearch: false })
     expect(calls.some(c => /pulse_item_attempts/.test(c.text))).toBe(false)
   })
 
@@ -534,7 +573,7 @@ describe('POST /api/pulse/run — web search (062)', () => {
     vi.stubEnv('FEATURE_PULSE_GROUNDING', '1')
     llm.callMultiPlatform.mockResolvedValue(answer({ grounding: 'web' }))
     await post({ clientId: 'client-1', limit: 1 })
-    expect(llm.callMultiPlatform.mock.calls.at(-1)?.[4]).toEqual({ webSearch: true, question: 'What is AcmeCo?', context: expect.any(Object) })
+    expect(llm.callMultiPlatform.mock.calls.at(-1)?.[4]).toEqual({ webSearch: true })
     const usage = calls.find(c => /grounding = 'web'/.test(c.text))!
     expect(usage.params).toContain('account-1')
   })
@@ -542,7 +581,7 @@ describe('POST /api/pulse/run — web search (062)', () => {
   it('stores provider citations and grounding, and logs the provider citations rather than text links', async () => {
     llm.callMultiPlatform.mockResolvedValue(answer({ grounding: 'web', providerCitations: [{ url: 'https://hsbc.com.hk/rates', title: 'HSBC' }] }))
     await post({ clientId: 'client-1', limit: 1 })
-    const metric = calls.find(c => /insert into pulse_metrics/i.test(c.text))!
+    const metric = inserts('pulse_metrics')[0]
     expect(metric.params).toEqual(expect.arrayContaining([JSON.stringify([{ url: 'https://hsbc.com.hk/rates', title: 'HSBC' }]), 'web']))
     const logged = calls.filter(c => /insert into ai_citation_log/i.test(c.text))
     expect(logged.map(c => c.params)).toEqual([expect.arrayContaining(['https://hsbc.com.hk/rates', 'provider'])])

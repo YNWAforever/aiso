@@ -5,6 +5,7 @@ const PLATFORM_NAMES: Readonly<Record<string, string>> = {
   'claude-haiku': 'Claude',
   'perplexity-sonar': 'Perplexity',
   'perplexity-sonar-pro': 'Perplexity Pro',
+  // A SERP feature, not a chat model: "Google AI Overviews" is what a reader sees.
   'google-aio': 'Google AI Overviews',
 }
 

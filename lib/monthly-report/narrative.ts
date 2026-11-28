@@ -2,7 +2,7 @@ import 'server-only'
 
 import { callOpenRouter } from '@/lib/openrouter'
 import { validatePolishedText } from '@/lib/reports/ai'
-import type { MonthlyReportSnapshotV2 } from './snapshot'
+import { normalizeNarrative, type MonthlyReportSnapshotV2 } from './snapshot'
 
 /**
  * Retainer OS Slice C: an AI draft of the monthly report's narrative.
@@ -18,13 +18,18 @@ import type { MonthlyReportSnapshotV2 } from './snapshot'
  * platform and dates, not in prose.
  */
 
+type NarrativeSearch = { boundary: 'opening' | 'closing' } & (
+  | { state: 'recorded'; from: string; through: string; days: number; clicks: number; impressions: number }
+  | { state: 'no_data' | 'not_connected' | 'not_recorded' }
+)
+
 export interface MonthlyNarrativeFacts {
   readonly locale: 'en' | 'zh-HK'
   readonly month: string
   readonly currentNarrative: string
   readonly delivered: { verifiedLive: number; selfReported: number }
   readonly visibility: { state: 'not_enough_data' | 'recorded'; rising: number; falling: number; platforms: number }
-  readonly search: { state: 'not_connected' | 'not_recorded' | 'recorded'; clicks: number | null; impressions: number | null }
+  readonly search: NarrativeSearch
   readonly openItems: number
 }
 
@@ -39,7 +44,8 @@ const MODEL = 'anthropic/claude-haiku-4-5'
 /** The stored facts an operator could cite, and nothing else. */
 export function monthlyNarrativeFacts(snapshot: MonthlyReportSnapshotV2, locale: 'en' | 'zh-HK'): MonthlyNarrativeFacts {
   const visibility = snapshot.visibility
-  const search = snapshot.search.closing.state === 'not_recorded' ? snapshot.search.opening : snapshot.search.closing
+  const boundary = snapshot.search.closing.state === 'not_recorded' ? 'opening' : 'closing'
+  const search = snapshot.search[boundary]
   return {
     locale,
     month: snapshot.month,
@@ -54,14 +60,15 @@ export function monthlyNarrativeFacts(snapshot: MonthlyReportSnapshotV2, locale:
         }
       : { state: 'not_enough_data', rising: 0, falling: 0, platforms: 0 },
     search: search.state === 'ok'
-      ? { state: 'recorded', clicks: search.clicks, impressions: search.impressions }
-      : { state: search.state === 'not_connected' ? 'not_connected' : 'not_recorded', clicks: null, impressions: null },
+      ? { boundary, state: 'recorded', from: search.from, through: search.through, days: search.days, clicks: search.clicks, impressions: search.impressions }
+      : { boundary, state: search.state === 'none' ? 'no_data' : search.state },
     openItems: snapshot.nextMonth.openWorkItems.length,
   }
 }
 
 export async function draftMonthlyNarrative(facts: MonthlyNarrativeFacts): Promise<MonthlyNarrativeResult> {
-  const fallback = { narrative: facts.currentNarrative, polished: false } as const
+  const { currentNarrative, ...evidence } = facts
+  const fallback = { narrative: currentNarrative, polished: false } as const
   try {
     const response = await callOpenRouter({
       label: 'monthly_report.narrative_draft',
@@ -71,12 +78,16 @@ export async function draftMonthlyNarrative(facts: MonthlyNarrativeFacts): Promi
       messages: [
         {
           role: 'system',
-          content: `Rewrite the client monthly-report narrative for the supplied facts, in ${facts.locale === 'zh-HK' ? 'Traditional Chinese (Hong Kong)' : 'English'}. Return plain text only: no Markdown, HTML, links, currency, percentages, revenue, traffic, rank, or competitor claims. Use only numbers present in the facts, written without thousands separators. Two to four sentences.`,
+          content: `Draft the client’s monthly report summary in ${facts.locale === 'zh-HK' ? 'Traditional Chinese (Hong Kong)' : 'English'}. Write two to four sentences in plain text using the recorded facts. Keep verified and self-reported work distinct. When citing search totals, identify the recorded opening or closing window and its day coverage. Do not describe those totals as covering the whole report month or infer a change in search demand from a single window. When no visibility verdict is recorded, do not claim improvement, decline, or stability. Use only numbers present in the facts, without thousands separators. Omit Markdown, HTML, links, currency, percentages, revenue, traffic, rank, and competitor claims.`,
         },
-        { role: 'user', content: JSON.stringify(facts) },
+        { role: 'user', content: JSON.stringify(evidence) },
       ],
     })
-    const narrative = validatePolishedText(response, facts)
+    // Date components also appear without ISO hyphens and padding in localized prose.
+    const dates = [evidence.month]
+    if (evidence.search.state === 'recorded') dates.push(evidence.search.from, evidence.search.through)
+    const dateParts = dates.flatMap(date => date.split('-').map(Number)).join(' ')
+    const narrative = normalizeNarrative(validatePolishedText(response, { evidence, dateParts }))
     return narrative ? { narrative, polished: true, code: 'ai_polished' } : { ...fallback, code: 'ai_invalid_output' }
   } catch {
     return { ...fallback, code: 'ai_unavailable' }

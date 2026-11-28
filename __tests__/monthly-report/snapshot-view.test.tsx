@@ -23,7 +23,7 @@ const copyFrom = (m: typeof en.monthlyReport): MonthlyReportCopy => ({ delivered
   visibilityOpening: m.visibility_opening, visibilityClosing: m.visibility_closing, visibilityChange: m.visibility_change,
   visibilityVerdict: m.visibility_verdict, visibilityRising: m.visibility_rising, visibilityFalling: m.visibility_falling,
   visibilityPlatform: m.visibility_platform, visibilityRuleNote: m.visibility_rule_note,
-  search: m.search, before: m.before, endOfMonth: m.end_of_month,
+  search: m.search, before: m.before, searchCoverage: m.search_coverage, endOfMonth: m.end_of_month,
   clicks: m.clicks, impressions: m.impressions, notConnected: m.not_connected, notRecorded: m.not_recorded, nextMonth: m.next_month })
 const text = (html: string) => html.replace(/<[^>]+>/g, '|').replace(/\|+/g, '|')
 
@@ -96,6 +96,16 @@ describe('MonthlyReportView', () => {
     expect(t).toContain('|Add hours to llms.txt|')
   })
 
+  it.each([
+    ['en', en.monthlyReport, '2 of 28 days with data'],
+    ['zh-HK', zh.monthlyReport, '28 天中有 2 天有數據'],
+  ] as const)('shows the coverage of partial search totals in %s', (lang, copy, coverage) => {
+    const partial: MonthSnapshot = { ...opening, figures: { ...opening.figures,
+      search: { state: 'ok', from: '2026-10-04', through: '2026-10-31', days: 2, clicks: 120, impressions: 4500 } } }
+    const t = text(renderToStaticMarkup(<MonthlyReportView snapshot={build({ snapshots: [partial] })} lang={lang} copy={copyFrom(copy)} />))
+    expect(t).toContain(`|${coverage}|120|4,500|`)
+  })
+
   it('renders the movement rule verdict with the recorded figures, or says not enough data', () => {
     const pulseSnapshot = (kind: 'opening' | 'closing', sov: number): MonthSnapshot => ({
       kind, asOf: kind === 'opening' ? period.start : period.end, takenAt: 'x',
@@ -107,7 +117,8 @@ describe('MonthlyReportView', () => {
     const s = build({ snapshots: [pulseSnapshot('opening', 10), pulseSnapshot('closing', 14)], pulseWeeks: weeks })
     expect(s.visibility).toMatchObject({ state: 'recorded', platforms: [{ platform: 'gpt-4o', opening: 10, closing: 14, delta: 4, direction: 'up' }] })
     const t = text(renderToStaticMarkup(<MonthlyReportView snapshot={s} lang="en" copy={copyFrom(en.monthlyReport)} />))
-    expect(t).toContain('|gpt-4o|10%|14%|+4%|Rising|')
+    expect(t).toContain('|Change (percentage points)|')
+    expect(t).toContain('|ChatGPT|10%|14%|+4|Rising|')
     expect(t).toContain('at least 5 answers')
     // No Pulse weeks at all stays honest rather than drawing an empty table.
     expect(text(renderToStaticMarkup(<MonthlyReportView snapshot={build()} lang="en" copy={copyFrom(en.monthlyReport)} />))).toContain('|Not enough data yet.|')

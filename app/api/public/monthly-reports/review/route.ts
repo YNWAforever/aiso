@@ -3,7 +3,8 @@ import { submitMonthlyReview } from '@/lib/monthly-report/review'
 
 export const dynamic = 'force-dynamic'
 
-const MAX_BODY_BYTES = 2 * 1024
+// A 2,000-character comment and 120-character name may each use six bytes per JSON escape.
+const MAX_BODY_BYTES = 16 * 1024
 const HEADERS = { 'Cache-Control': 'no-store' }
 
 function json(body: unknown, status: number) {

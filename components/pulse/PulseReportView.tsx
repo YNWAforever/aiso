@@ -68,6 +68,7 @@ export function PulseReportView({ view, lang, savedDiscussion = null }: {
         <PulseCoverage coverage={overview.coverage} lang={lang} href={`${base}/observations?result=incomplete`} />
       </>}
       <p className="mt-3 text-xs text-muted-foreground">{copy.freshness}</p>
+      {view.observations.cutoverWeek && <p className="mt-2 rounded-xl border border-tone-warning/40 bg-tone-warning-soft p-3 text-sm text-tone-warning-fg">{copy.cutoverNote.replace('{week}', view.observations.cutoverWeek)}</p>}
     </section>
 
     <section aria-labelledby="pulse-change-heading" className="rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-6">

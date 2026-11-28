@@ -58,6 +58,44 @@ function portsFor(data: AlertSnapshot = snapshot()) {
   return { ports, order, claimed }
 }
 
+describe('a platform change', () => {
+  it('skips the comparison for the boundary week instead of reporting a false drop', async () => {
+    // Perplexity Pro scored 60%; Google AI Overviews answers a different set of
+    // questions and scores 40%. That is the swap, not the brand losing visibility.
+    const changed = snapshot()
+    changed.weeksByClient['client-1'] = [
+      { client_id: 'client-1', scan_week: '2026-08-10', sov_score: 40, aio_first_week: '2026-08-10' },
+      { client_id: 'client-1', scan_week: '2026-08-03', sov_score: 60 },
+    ]
+    const { ports, order } = portsFor(changed)
+    const result = await runAlertEvaluation(ports)
+    expect(result).toMatchObject({ platformChanged: 1, fired: 0, evaluated: 0 })
+    expect(order).toEqual([])
+  })
+
+  it('resumes comparing once a settled week has an earlier settled week', async () => {
+    const settled = snapshot()
+    settled.weeksByClient['client-1'] = [
+      { client_id: 'client-1', scan_week: '2026-08-17', sov_score: 40, aio_first_week: '2026-08-10' },
+      { client_id: 'client-1', scan_week: '2026-08-10', sov_score: 60, aio_first_week: '2026-08-10' },
+    ]
+    settled.currentScanWeek = '2026-08-17'
+    const result = await runAlertEvaluation(portsFor(settled).ports)
+    // The previous week is still the boundary, so this pair is skipped too…
+    expect(result).toMatchObject({ platformChanged: 1, fired: 0 })
+    const later = snapshot()
+    later.weeksByClient['client-1'] = [
+      { client_id: 'client-1', scan_week: '2026-08-24', sov_score: 40, aio_first_week: '2026-08-10' },
+      { client_id: 'client-1', scan_week: '2026-08-17', sov_score: 60, aio_first_week: '2026-08-10' },
+    ]
+    later.currentScanWeek = '2026-08-24'
+    // …and from the third week on, both sides are the new platform set.
+    const resumed = await runAlertEvaluation(portsFor(later).ports)
+    expect(resumed.fired).toBe(2)
+    expect(resumed.platformChanged).toBeUndefined()
+  })
+})
+
 describe('runAlertEvaluation', () => {
   it('T07 partial Pulse coverage cannot produce a definite threshold or change alert',async()=>{
     const data=snapshot()

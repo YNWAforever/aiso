@@ -1,6 +1,7 @@
 import 'server-only'
 
 import { appOrigin } from '@/lib/app-origin'
+import { formatSignedScoreDelta } from '@/lib/score-display'
 import { getProfile } from '@/lib/auth'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import type { ProfileWithAccount } from '@/lib/types'
@@ -8,6 +9,7 @@ import { normalizeReportBranding } from './branding'
 import { polishReportSummary } from './ai'
 import { buildReportShareUrl, prepareReportShareUrl } from './share'
 import { buildClientReportSnapshot, replaceExecutiveSummary } from './snapshot'
+import { parseClientReportSnapshot } from './client-dto'
 import { hasValidReportVisuals } from './visuals'
 import { buildDeterministicReportSummary } from './summary'
 import {
@@ -187,7 +189,7 @@ function reportDto(
   versions: ReportVersionState,
   signedUrl?: string,
 ) {
-  const dto: Record<string, unknown> = {
+  return {
     id: report.id,
     clientId: report.client_id,
     status: report.status,
@@ -202,18 +204,16 @@ function reportDto(
     ctaClickCount: report.cta_click_count,
     createdAt: report.created_at,
     updatedAt: report.updated_at,
+    ...(signedUrl ? { signedUrl } : {}),
   }
-  if (signedUrl) dto.signedUrl = signedUrl
-  return dto
 }
 
-function safeReportDto(
+export function workspaceReportDto(
   report: ClientReportRow,
   versionsInput: ReadonlyArray<ClientReportVersionRow>,
-  includeSignedUrl: boolean,
 ) {
   const versions = resolvedReportVersions(report, versionsInput)
-  const signedUrl = includeSignedUrl && report.status === 'published' && versions.published
+  const signedUrl = report.status === 'published' && versions.published
     ? buildReportShareUrl({
         origin: reportOrigin(),
         locale: versions.published.locale,
@@ -317,6 +317,8 @@ async function reportSnapshot(input: {
   } catch {
     throw new ReportServiceError('invalid_request')
   }
+
+  if (!parseClientReportSnapshot(snapshot)) throw new ReportServiceError('invalid_request')
 
   return {
     snapshot,
@@ -527,7 +529,7 @@ export async function listAuthenticatedClientReports(clientId: string) {
       if (report.account_id !== profile.account_id || report.client_id !== client.id) {
         throw new ReportServiceError('not_found')
       }
-      return safeReportDto(report, await versionsFor(report), true)
+      return workspaceReportDto(report, await versionsFor(report))
     }))
     return { reports: result }
   })
@@ -720,7 +722,7 @@ function aiFacts(snapshot: ClientReportSnapshotV1) {
     }),
     currentScore: snapshot.score.current,
     previousScore: snapshot.score.previous,
-    signedDelta: typeof delta === 'number' ? (delta >= 0 ? '+' : '') + String(delta) : undefined,
+    signedDelta: typeof delta === 'number' ? formatSignedScoreDelta(delta) : undefined,
     comparisonState: snapshot.score.comparisonState,
     changeCounts: {
       improved: counts.improved,

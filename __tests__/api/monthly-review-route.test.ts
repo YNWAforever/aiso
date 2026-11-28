@@ -27,10 +27,17 @@ describe('POST /api/public/monthly-reports/review', () => {
   it.each([
     [{ state: 'invalid' }, 400],
     [{ state: 'not_found' }, 404],
-    [{ state: 'already', decision: 'approved' }, 409],
+    [{ state: 'already' }, 409],
   ])('maps %j to %i', async (result, status) => {
     h.submit.mockResolvedValue(result)
     expect((await POST(request(valid))).status).toBe(status)
+  })
+
+  it('accepts the longest name and comment the Chinese review form permits', async () => {
+    const body = { ...valid, decision: 'changes_requested', reviewerName: '陳'.repeat(120), comment: '請'.repeat(2000) }
+    h.submit.mockResolvedValue({ state: 'recorded', decision: 'changes_requested', decidedAt: '2026-12-05T02:00:00.000Z' })
+    expect((await POST(request(body))).status).toBe(201)
+    expect(h.submit).toHaveBeenCalledWith(body)
   })
 
   it('answers 429 with Retry-After when the token has spent its allowance', async () => {
@@ -42,7 +49,7 @@ describe('POST /api/public/monthly-reports/review', () => {
 
   it.each([
     ['malformed JSON', 'not-json'],
-    ['an oversized body', 'x'.repeat(3 * 1024)],
+    ['an oversized body', JSON.stringify({ ...valid, comment: 'x'.repeat(16 * 1024) })],
   ])('rejects %s before the service is called', async (_label, payload) => {
     expect((await POST(request(payload, true))).status).toBe(400)
     expect(h.submit).not.toHaveBeenCalled()

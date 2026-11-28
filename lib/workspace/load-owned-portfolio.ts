@@ -96,6 +96,7 @@ export async function loadOwnedPortfolio({ profile }: { profile: { account_id: s
         ), observations as (
           select m.client_id, m.scan_week, count(*)::int as observed_queries,
      count(*) filter(where m.raw_answer ~ '[^[:space:]]')::int as collected_queries,
+            count(*) filter (where m.collection_outcome = 'declined')::int as declined_queries,
             count(*) filter (where to_jsonb(m)->>'classification_status'='classified' and m.brand_mentioned = true and m.raw_answer ~ '[^[:space:]]')::int as observed_brand_mentions,
             count(*) filter (where to_jsonb(m)->>'classification_status'='classified' and m.raw_answer ~ '[^[:space:]]' and m.brand_mentioned is not null)::int as successful_queries,
             count(distinct m.platform) filter (where to_jsonb(m)->>'classification_status'='classified' and m.raw_answer ~ '[^[:space:]]' and m.brand_mentioned is not null)::int as successful_platform_count
@@ -103,7 +104,7 @@ export async function loadOwnedPortfolio({ profile }: { profile: { account_id: s
           join latest_weeks w on w.client_id = m.client_id and w.scan_week = m.scan_week
           group by m.client_id, m.scan_week
         )
-        select s.*, w.client_id, w.scan_week, o.observed_queries,o.collected_queries, o.observed_brand_mentions, o.successful_queries, o.successful_platform_count
+        select s.*, w.client_id, w.scan_week, o.observed_queries,o.collected_queries, o.declined_queries, o.observed_brand_mentions, o.successful_queries, o.successful_platform_count
         from latest_weeks w
         left join pulse_weekly_summary s on s.client_id = w.client_id and s.scan_week = w.scan_week and s.platform is null
         left join observations o on o.client_id = w.client_id and o.scan_week = w.scan_week

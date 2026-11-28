@@ -21,16 +21,16 @@ vi.mock('@/lib/monthly-report/service', () => ({ monthlyShareUrl: h.shareUrl }))
 import ClientReportsPage from '@/app/[lang]/dashboard/[clientId]/reports/page'
 
 const CLIENT = '11111111-1111-4111-8111-111111111111'
-const render = async ({ kind, locale = 'en' }: { kind?: string; locale?: 'en' | 'zh-HK' } = {}) => {
+const render = async ({ kind, scanId, locale = 'en' }: { kind?: string; scanId?: string; locale?: 'en' | 'zh-HK' } = {}) => {
   const messages = locale === 'zh-HK' ? zh : en
   return renderToStaticMarkup(
     <NextIntlClientProvider locale={locale} messages={messages}>
-      {await ClientReportsPage({ params: Promise.resolve({ lang: locale, clientId: CLIENT }), searchParams: Promise.resolve(kind ? { kind } : {}) })}
+      {await ClientReportsPage({ params: Promise.resolve({ lang: locale, clientId: CLIENT }), searchParams: Promise.resolve({ kind, scanId }) })}
     </NextIntlClientProvider>)
 }
 const monthlyRow = {
   reportId: 'r1', month: '2026-11', status: 'published' as const, publicSlug: 's'.repeat(32), shareVersion: 3,
-  locale: 'en' as const, versionId: 'v1', versionNumber: 2, publishedVersionNumber: 2, publishedLocale: 'en' as const,
+  locale: 'en' as const, versionId: 'v1', versionNumber: 2, publishedVersionId: 'v1', publishedVersionNumber: 2, publishedLocale: 'en' as const,
   publishedAt: '2026-12-04T02:00:00.000Z',
 }
 
@@ -51,6 +51,20 @@ describe('reports page monthly tab', () => {
     expect(html).toContain('Monthly reports')
     expect(h.reports).toHaveBeenCalledWith(CLIENT)
     expect(h.monthly).not.toHaveBeenCalled()
+  })
+
+  it('retains the selected scan across both tabs, retry, and return to results', async () => {
+    const scanId = 'older-scan'
+    const base = `/en/dashboard/${CLIENT}`
+    const scanHref = `${base}/reports?scanId=older-scan`
+    const monthlyHref = `${base}/reports?kind=monthly&amp;scanId=older-scan`
+    const scanTab = await render({ scanId })
+    expect(scanTab).toContain(`href="${monthlyHref}"`)
+    expect(scanTab).toContain(`href="${base}?step=results&amp;scanId=older-scan"`)
+    expect(await render({ kind: 'monthly', scanId })).toContain(`href="${scanHref}"`)
+    h.reports.mockRejectedValue(new Error('Temporarily unavailable'))
+    const unavailable = await render({ scanId })
+    expect(unavailable.split(`href="${scanHref}"`)).toHaveLength(3) // scan tab and retry
   })
 
   it('lists monthly reports with month, status, version and a signed share link', async () => {

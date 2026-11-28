@@ -18,6 +18,14 @@ export type MonthlyReportRead = {
 }
 
 export class MonthlyReportExistsError extends Error {}
+export class MonthlyReportStaleError extends Error {}
+export class MonthlyReportSharingChangedError extends Error {}
+
+export type MonthlyShareTarget = { publishedVersionId: string; shareVersion: number }
+
+function lockMonthlyReport(sql: ReturnType<typeof db>, reportId: string) {
+  return sql`select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(${reportId}::uuid::text, 0))`
+}
 
 const iso = (v: unknown) => v instanceof Date ? v.toISOString() : String(v)
 
@@ -36,6 +44,7 @@ export type MonthlyReportListItem = {
   /** The latest version's id, so the list can publish exactly the version it shows. */
   versionId: string
   versionNumber: number
+  publishedVersionId: string | null
   publishedVersionNumber: number | null
   publishedLocale: 'en' | 'zh-HK' | null
   publishedAt: string | null
@@ -46,7 +55,7 @@ export async function listMonthlyReports(accountId: string, clientId: string): P
     select r.id as report_id, r.status, r.public_slug, r.share_version, r.published_at,
            r.report_month::text as month, v.id as version_id, v.version_number,
            v.snapshot->>'locale' as locale,
-           p.version_number as published_version_number, p.locale as published_locale
+           p.id as published_version_id, p.version_number as published_version_number, p.locale as published_locale
     from client_reports r
     join client_report_versions v on v.id = r.latest_version_id and v.report_id = r.id and v.account_id = r.account_id
     left join client_report_versions p on p.id = r.published_version_id and p.report_id = r.id and p.account_id = r.account_id
@@ -61,6 +70,7 @@ export async function listMonthlyReports(accountId: string, clientId: string): P
     locale: row.locale === 'zh-HK' ? 'zh-HK' : 'en',
     versionId: String(row.version_id),
     versionNumber: Number(row.version_number),
+    publishedVersionId: row.published_version_id ? String(row.published_version_id) : null,
     publishedVersionNumber: row.published_version_number === null ? null : Number(row.published_version_number),
     publishedLocale: row.published_locale === 'zh-HK' ? 'zh-HK' : row.published_locale === 'en' ? 'en' : null,
     publishedAt: row.published_at ? iso(row.published_at) : null,
@@ -119,11 +129,29 @@ export async function createMonthlyReport(input: WriteInput & { month: string })
 }
 
 /** A later draft of the month's report: a new version, never a rewrite. */
-export async function appendMonthlyReport(input: WriteInput & { reportId: string }): Promise<{ reportId: string; versionNumber: number }> {
-  const [row] = await db()`select public.append_monthly_client_report_version(
-    ${input.reportId}::uuid, ${input.accountId}::uuid, ${input.clientId}::uuid, ${input.locale}::text,
-    ${input.narrative}::text, ${JSON.stringify(input.snapshot)}::jsonb, ${input.actorId}::uuid) as result`
-  return written(row?.result)
+export async function appendMonthlyReport(input: WriteInput & { reportId: string; baseVersionId?: string }): Promise<{ reportId: string; versionNumber: number }> {
+  const sql = db()
+  const snapshot = JSON.stringify(input.snapshot)
+  if (input.baseVersionId === undefined) {
+    const [row] = await sql`select public.append_monthly_client_report_version(
+      ${input.reportId}::uuid, ${input.accountId}::uuid, ${input.clientId}::uuid, ${input.locale}::text,
+      ${input.narrative}::text, ${snapshot}::jsonb, ${input.actorId}::uuid) as result`
+    return written(row?.result)
+  }
+
+  // Take the same lock as the append and publication RPCs. A separate Read
+  // Committed statement sees the latest pointer even if obtaining the lock waited.
+  const [, rows] = await sql.transaction([
+    lockMonthlyReport(sql, input.reportId),
+    sql`select public.append_monthly_client_report_version(
+      r.id, r.account_id, r.client_id, ${input.locale}::text, ${input.narrative}::text,
+      ${snapshot}::jsonb, ${input.actorId}::uuid) as result
+      from client_reports r
+      where r.id = ${input.reportId}::uuid and r.account_id = ${input.accountId}::uuid and r.client_id = ${input.clientId}::uuid
+        and r.kind = 'monthly' and r.latest_version_id = ${input.baseVersionId}::uuid`,
+  ], { isolationLevel: 'ReadCommitted' })
+  if (!rows[0]) throw new MonthlyReportStaleError()
+  return written(rows[0].result)
 }
 
 function written(result: unknown): { reportId: string; versionNumber: number } {
@@ -144,32 +172,50 @@ function publication(result: unknown, expected: 'published' | 'revoked'): Public
   return { status: expected, publicSlug: r.public_slug, shareVersion: r.share_version }
 }
 
-/**
- * Publishes the version the operator reviewed (027's RPC refuses a stale one).
- * The caller passes a report id read with `kind = 'monthly'`, and the result is
- * checked to be that kind again, so this can never publish a scan report.
- */
-export async function publishMonthlyReport(input: { accountId: string; clientId: string; reportId: string; reviewedVersionId: string }) {
-  const [row] = await db()`select public.publish_client_report_latest(
-    p_report_id => ${input.reportId}::uuid, p_account_id => ${input.accountId}::uuid,
-    p_client_id => ${input.clientId}::uuid, p_reviewed_version_id => ${input.reviewedVersionId}::uuid) as result`
-  return publication(row?.result, 'published')
+/** Publishes the reviewed version under the same lock used for saves and withdrawal. */
+export async function publishMonthlyReport(input: { accountId: string; clientId: string; reportId: string; reviewedVersionId: string; shareVersion?: number }) {
+  const sql = db()
+  const [, [row]] = await sql.transaction([
+    lockMonthlyReport(sql, input.reportId),
+    sql`select case
+      when ${input.shareVersion ?? null}::bigint is not null and r.share_version <> ${input.shareVersion ?? null}::bigint then null
+      when r.status = 'published' and r.published_version_id = ${input.reviewedVersionId}::uuid
+        and r.latest_version_id = r.published_version_id then pg_catalog.jsonb_build_object('report', pg_catalog.to_jsonb(r))
+      else public.publish_client_report_latest(r.id, r.account_id, r.client_id, ${input.reviewedVersionId}::uuid)
+      end as result
+      from client_reports r
+      where r.id = ${input.reportId}::uuid and r.account_id = ${input.accountId}::uuid
+        and r.client_id = ${input.clientId}::uuid and r.kind = 'monthly'`,
+  ], { isolationLevel: 'ReadCommitted' })
+  if (!row) throw new Error('CLIENT_REPORT_NOT_FOUND')
+  if (row.result === null) throw new MonthlyReportSharingChangedError()
+  return publication(row.result, 'published')
 }
 
-/** Revokes the share link (027's RPC also rotates the slug, so the old link stays dead). */
-export async function revokeMonthlyReport(input: { accountId: string; clientId: string; reportId: string }) {
-  const [row] = await db()`select public.revoke_client_report(
-    p_report_id => ${input.reportId}::uuid, p_account_id => ${input.accountId}::uuid, p_client_id => ${input.clientId}::uuid) as result`
-  return publication(row?.result, 'revoked')
+/** Withdraws only the observed publication. The existing RPC rotates the slug. */
+export async function revokeMonthlyReport(input: { accountId: string; clientId: string; reportId: string; target?: MonthlyShareTarget }) {
+  const sql = db()
+  const [, [row]] = await sql.transaction([
+    lockMonthlyReport(sql, input.reportId),
+    sql`select case
+      when r.status = 'revoked' then pg_catalog.jsonb_build_object('report', pg_catalog.to_jsonb(r))
+      when r.status = 'published' and (${input.target?.publishedVersionId ?? null}::uuid is null
+        or (r.published_version_id = ${input.target?.publishedVersionId ?? null}::uuid and r.share_version = ${input.target?.shareVersion ?? null}::bigint))
+        then public.revoke_client_report(r.id, r.account_id, r.client_id)
+      else null end as result
+      from client_reports r
+      where r.id = ${input.reportId}::uuid and r.account_id = ${input.accountId}::uuid
+        and r.client_id = ${input.clientId}::uuid and r.kind = 'monthly'`,
+  ], { isolationLevel: 'ReadCommitted' })
+  if (!row) throw new Error('CLIENT_REPORT_NOT_FOUND')
+  if (row.result === null) throw new MonthlyReportSharingChangedError()
+  return publication(row.result, 'revoked')
 }
 
 /**
- * Phase 3 review flows. The public review page and submission route have no
- * session, so the report is resolved through its unguessable public slug and the
- * caller must then present a review token signed for the report's LATEST version.
- * This is the only deliberately account-blind reader added for Slice C after
- * loadDueMonthBrands; it is declared in __tests__/security/tenancy-inventory.test.ts
- * and every write derived from it carries the account/client read here.
+ * Public review requests resolve an open report by slug, then verify a token
+ * signed for its latest version. Decision writes use the account and client
+ * loaded here and recheck the target under the report lock.
  */
 export type MonthlyReviewTarget = {
   reportId: string
@@ -191,13 +237,14 @@ export async function loadMonthlyReviewTarget(slug: string): Promise<MonthlyRevi
   const [row] = await db()`
     select r.id as report_id, v.id as version_id, r.account_id, r.client_id,
            r.report_month::text as month, r.status, r.public_slug, r.share_version,
-           v.version_number, v.locale, v.snapshot, r.published_at,
+           v.version_number, v.locale, v.snapshot,
+           case when r.status = 'published' and r.published_version_id = v.id then r.published_at end as published_at,
            a.plan, a.status as account_status, a.stripe_subscription_id, a.trial_ends_at,
            a.override_plan, a.override_expires_at
     from client_reports r
     join client_report_versions v on v.id = r.latest_version_id and v.report_id = r.id and v.account_id = r.account_id
     join accounts a on a.id = r.account_id
-    where r.kind = 'monthly' and r.public_slug = ${slug}
+    where r.kind = 'monthly' and r.public_slug = ${slug} and r.status <> 'revoked'
     limit 1`
   if (!row) return null
   return {
@@ -229,14 +276,15 @@ export type MonthlyReview = {
   decidedAt: string
 }
 
-/** Decisions for one report, newest first. Account-filtered. */
-export async function readMonthlyReviews(accountId: string, clientId: string, reportId: string): Promise<MonthlyReview[]> {
+/** Read decisions through the version on screen, even if a newer draft has since been reviewed. */
+export async function readMonthlyReviews(accountId: string, clientId: string, reportId: string, throughVersion: number): Promise<MonthlyReview[]> {
   const rows = await db()`
     select r.version_id, r.decision, r.reviewer_name, r.comment, r.decided_at, v.version_number
     from client_report_reviews r
     join client_report_versions v on v.id = r.version_id and v.report_id = r.report_id
     where r.account_id = ${accountId}::uuid and r.client_id = ${clientId}::uuid and r.report_id = ${reportId}::uuid
-    order by r.decided_at desc, r.id desc
+      and v.version_number <= ${throughVersion}
+    order by v.version_number desc
     limit 10`
   return rows.map(row => ({
     versionId: String(row.version_id),
@@ -248,17 +296,16 @@ export async function readMonthlyReviews(accountId: string, clientId: string, re
   }))
 }
 
-/**
- * Records one decision for one version, exactly once. The account/client come
- * from the report row inside the same statement — never from the caller — and the
- * unique key is what makes a replay a no-op rather than an overwrite.
- */
+/** Records one decision for the verified, still-open version. The unique key prevents overwrites. */
 export type RecordReviewResult =
   | { state: 'recorded'; decidedAt: string }
   | { state: 'already' }
   | { state: 'not_found' }
 
 export async function recordMonthlyReviewDecision(input: {
+  reportId: string
+  accountId: string
+  clientId: string
   slug: string
   versionId: string
   decision: 'approved' | 'changes_requested'
@@ -266,21 +313,27 @@ export async function recordMonthlyReviewDecision(input: {
   comment: string | null
   tokenHash: string
 }): Promise<RecordReviewResult> {
-  const [row] = await db()`
-    insert into client_report_reviews
-      (account_id, client_id, report_id, version_id, decision, reviewer_name, comment, token_hash)
-    select r.account_id, r.client_id, r.id, v.id,
-           ${input.decision}::text, ${input.reviewerName}::text, ${input.comment}::text, ${input.tokenHash}::text
-    from client_reports r
-    join client_report_versions v on v.id = r.latest_version_id and v.report_id = r.id and v.account_id = r.account_id
-    where r.kind = 'monthly' and r.public_slug = ${input.slug} and v.id = ${input.versionId}::uuid
-    on conflict (report_id, version_id) do nothing
-    returning decided_at`
-  if (row) return { state: 'recorded', decidedAt: iso(row.decided_at) }
-  const [existing] = await db()`
-    select 1 as present from client_report_reviews r
-    join client_reports c on c.id = r.report_id and c.account_id = r.account_id
-    where c.public_slug = ${input.slug} and r.version_id = ${input.versionId}::uuid
-    limit 1`
-  return existing ? { state: 'already' } : { state: 'not_found' }
+  const sql = db()
+  // Recheck the verified target in a fresh statement after waiting for the report lock.
+  const [, [row]] = await sql.transaction([
+    lockMonthlyReport(sql, input.reportId),
+    sql`with target as (
+      select r.account_id, r.client_id, r.id as report_id, r.latest_version_id as version_id
+      from client_reports r
+      where r.id = ${input.reportId}::uuid and r.account_id = ${input.accountId}::uuid and r.client_id = ${input.clientId}::uuid
+        and r.kind = 'monthly' and r.status <> 'revoked' and r.public_slug = ${input.slug}
+        and r.latest_version_id = ${input.versionId}::uuid
+    ), inserted as (
+      insert into client_report_reviews
+        (account_id, client_id, report_id, version_id, decision, reviewer_name, comment, token_hash)
+      select account_id, client_id, report_id, version_id,
+             ${input.decision}::text, ${input.reviewerName}::text, ${input.comment}::text, ${input.tokenHash}::text
+      from target
+      on conflict (report_id, version_id) do nothing
+      returning decided_at
+    )
+    select inserted.decided_at from target left join inserted on true`,
+  ], { isolationLevel: 'ReadCommitted' })
+  if (!row) return { state: 'not_found' }
+  return row.decided_at === null ? { state: 'already' } : { state: 'recorded', decidedAt: iso(row.decided_at) }
 }

@@ -8,6 +8,13 @@ vi.mock('@/lib/openrouter', async importOriginal => ({
   callMultiPlatform: h.collect,
   callOpenRouter: h.classify,
 }))
+// Google AI Overviews is collected outside the OpenRouter fan-out. These runs are
+// about the chat platforms, so the overview is reported absent and writes nothing.
+vi.mock('@/lib/pulse/aio', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/pulse/aio')>(),
+  aiOverviewCollectorConfig: () => ({ login: 'fixture', credential: 'fixture', locationCode: 2344, languageCode: 'zh-TW' }),
+  collectAiOverview: async () => ({ kind: 'absent' as const }),
+}))
 import { POST } from '@/app/api/pulse/run/route'
 
 const secret = 'fixture-legacy-recovery-secret-0001'
@@ -90,14 +97,17 @@ describe('T36 legacy retry preserves accepted raw before paid dispatch', () => {
     expect(calls.filter(c => /insert into pulse_metrics|delete from pulse_metrics|insert into ai_citation_log/i.test(c.sql))).toEqual([])
   })
 
-  it('collects only the three missing Pro platforms while preserving two accepted answers', async () => {
+  it('collects only the two missing chat platforms while preserving two accepted answers', async () => {
     plan = 'pro'
     accepted = ['gpt-4o', 'gemini-flash']
     const res = await post()
     expect(res.status).toBe(200)
-    expect(dispatched).toEqual([['claude-haiku', 'perplexity-sonar', 'perplexity-sonar-pro']])
-    const writes = calls.filter(c => /insert into pulse_metrics/i.test(c.sql))
-    expect(writes).toHaveLength(3)
+    // The third missing Pro platform is Google AI Overviews, which is not part of
+    // the model fan-out; the mocked absence records one declined observation row
+    // (migration 111) and no answer.
+    expect(dispatched).toEqual([['claude-haiku', 'perplexity-sonar']])
+    const writes = calls.filter(c => /insert into pulse_metrics/i.test(c.sql) && !/collection_outcome/i.test(c.sql))
+    expect(writes).toHaveLength(2)
     for (const w of writes) {
       expect(w.params).not.toContain('gpt-4o')
       expect(w.params).not.toContain('gemini-flash')

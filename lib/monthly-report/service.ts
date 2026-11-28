@@ -5,7 +5,7 @@ import type { ReportLocale } from '@/lib/reports/types'
 import type { BrandMonthPeriod } from '@/lib/brand-month/period'
 import { readBrandMonth, readMonthPulseWeeks } from '@/lib/brand-month/store'
 import { buildMonthlyReportSnapshot, normalizeNarrative } from './snapshot'
-import { appendMonthlyReport, createMonthlyReport, loadMonthlyReport, loadOpenWorkItems, MonthlyReportExistsError, publishMonthlyReport, revokeMonthlyReport } from './store'
+import { appendMonthlyReport, createMonthlyReport, loadMonthlyReport, loadOpenWorkItems, MonthlyReportExistsError, MonthlyReportSharingChangedError, MonthlyReportStaleError, publishMonthlyReport, revokeMonthlyReport, type MonthlyShareTarget } from './store'
 import { buildReportShareUrl, prepareReportShareUrl } from '@/lib/reports/share'
 import { appOrigin } from '@/lib/app-origin'
 
@@ -13,6 +13,7 @@ export type DraftResult =
   | { state: 'not_found' }
   | { state: 'branding_required' }
   | { state: 'invalid_narrative' }
+  | { state: 'stale' }
   | { state: 'ok'; reportId: string; versionNumber: number }
 
 export const monthLabel = (locale: ReportLocale, period: BrandMonthPeriod) =>
@@ -25,7 +26,8 @@ export const monthLabel = (locale: ReportLocale, period: BrandMonthPeriod) =>
  * omitted narrative keeps the previous draft's, or starts from the default.
  */
 export async function draftMonthlyReport(input: {
-  accountId: string; clientId: string; actorId: string; period: BrandMonthPeriod; locale: ReportLocale; narrative?: string | null; now: Date
+  accountId: string; clientId: string; actorId: string; period: BrandMonthPeriod; locale: ReportLocale
+  narrative?: string | null; baseVersionId?: string | null; now: Date
 }): Promise<DraftResult> {
   const { accountId, clientId, period, locale } = input
   const [client] = await db()`select brand_name, domain from clients where id = ${clientId}::uuid and account_id = ${accountId}::uuid`
@@ -40,6 +42,7 @@ export async function draftMonthlyReport(input: {
     if (!narrative) return { state: 'invalid_narrative' }
   }
   const existing = await loadMonthlyReport(accountId, clientId, period.month)
+  if (input.baseVersionId !== undefined && input.baseVersionId !== (existing?.versionId ?? null)) return { state: 'stale' }
   if (narrative === null && existing) narrative = existing.snapshot.executiveSummary
   const snapshot = buildMonthlyReportSnapshot({
     locale, period, monthLabel: monthLabel(locale, period), branding,
@@ -49,12 +52,19 @@ export async function draftMonthlyReport(input: {
     narrative, now: input.now,
   })
   const write = { accountId, clientId, locale, narrative: snapshot.executiveSummary, snapshot, actorId: input.actorId }
-  if (existing) return { state: 'ok', ...await appendMonthlyReport({ ...write, reportId: existing.reportId }) }
+  if (existing) {
+    try {
+      return { state: 'ok', ...await appendMonthlyReport({ ...write, reportId: existing.reportId, baseVersionId: input.baseVersionId ?? undefined }) }
+    } catch (error) {
+      if (error instanceof MonthlyReportStaleError) return { state: 'stale' }
+      throw error
+    }
+  }
   try {
     return { state: 'ok', ...await createMonthlyReport({ ...write, month: period.month }) }
   } catch (error) {
-    // Another member saved the first draft a moment earlier: become its next version.
     if (!(error instanceof MonthlyReportExistsError)) throw error
+    if (input.baseVersionId !== undefined) return { state: 'stale' }
     const raced = await loadMonthlyReport(accountId, clientId, period.month)
     if (!raced) throw error
     return { state: 'ok', ...await appendMonthlyReport({ ...write, reportId: raced.reportId }) }
@@ -62,7 +72,7 @@ export async function draftMonthlyReport(input: {
 }
 
 export type PublishResult =
-  | { state: 'not_found' } | { state: 'stale' }
+  | { state: 'not_found' } | { state: 'stale' } | { state: 'sharing_changed' }
   | { state: 'ok'; shareUrl: string; versionNumber: number }
 
 /**
@@ -70,26 +80,34 @@ export type PublishResult =
  * draft has been saved since ('reviewed version is stale'), so what goes out is
  * exactly what was looked at.
  */
-export async function publishMonthly(input: { accountId: string; clientId: string; period: BrandMonthPeriod; reviewedVersionId: string }): Promise<PublishResult> {
+export async function publishMonthly(input: { accountId: string; clientId: string; period: BrandMonthPeriod; reviewedVersionId: string; shareVersion?: number }): Promise<PublishResult> {
   const report = await loadMonthlyReport(input.accountId, input.clientId, input.period.month)
   if (!report) return { state: 'not_found' }
   if (report.versionId !== input.reviewedVersionId) return { state: 'stale' }
   try {
     const shareUrlBuilder = prepareReportShareUrl(appOrigin())
-    const published = await publishMonthlyReport({ accountId: input.accountId, clientId: input.clientId, reportId: report.reportId, reviewedVersionId: input.reviewedVersionId })
+    const published = await publishMonthlyReport({ accountId: input.accountId, clientId: input.clientId, reportId: report.reportId,
+      reviewedVersionId: input.reviewedVersionId, shareVersion: input.shareVersion })
     return { state: 'ok', versionNumber: report.versionNumber,
       shareUrl: shareUrlBuilder({ locale: report.snapshot.locale, slug: published.publicSlug, shareVersion: published.shareVersion }) }
   } catch (error) {
+    if (error instanceof MonthlyReportSharingChangedError) return { state: 'sharing_changed' }
     if (error instanceof Error && /reviewed version is stale/.test(error.message)) return { state: 'stale' }
     throw error
   }
 }
 
-export async function revokeMonthly(input: { accountId: string; clientId: string; period: BrandMonthPeriod }): Promise<{ state: 'not_found' } | { state: 'ok' }> {
+export async function revokeMonthly(input: { accountId: string; clientId: string; period: BrandMonthPeriod; target?: MonthlyShareTarget }): Promise<{ state: 'not_found' | 'sharing_changed' | 'ok' }> {
   const report = await loadMonthlyReport(input.accountId, input.clientId, input.period.month)
-  if (!report || report.status !== 'published') return { state: 'not_found' }
-  await revokeMonthlyReport({ accountId: input.accountId, clientId: input.clientId, reportId: report.reportId })
-  return { state: 'ok' }
+  if (!report?.publishedVersionId || (report.status !== 'published' && !input.target)) return { state: 'not_found' }
+  const target = input.target ?? { publishedVersionId: report.publishedVersionId, shareVersion: report.shareVersion }
+  try {
+    await revokeMonthlyReport({ accountId: input.accountId, clientId: input.clientId, reportId: report.reportId, target })
+    return { state: 'ok' }
+  } catch (error) {
+    if (error instanceof MonthlyReportSharingChangedError) return { state: 'sharing_changed' }
+    throw error
+  }
 }
 
 /** The live share link for a published monthly report, or null. Built server-side; the signature never leaves the server otherwise. */

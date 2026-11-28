@@ -207,6 +207,7 @@ export function parseReportLifecycleResponse(
 
 export function parseAiSummaryResponse(value: unknown): { summary: string } | null {
   if (!isRecord(value)
+    || value.polished !== true
     || typeof value.summary !== 'string'
     || value.summary.trim().length < 40
     || value.summary.trim().length > 1200) return null

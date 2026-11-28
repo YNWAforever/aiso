@@ -9,9 +9,16 @@ import zh from '@/messages/zh-HK.json'
 const h = vi.hoisted(() => ({
   pg: null as PGlite | null, accountId: '', fail: false,
   beforePublish: null as null | (() => Promise<void>),
+  beforeRevoke: null as null | (() => Promise<void>),
+  beforeDraftWrite: null as null | (() => Promise<void>),
+  beforeReview: null as null | (() => Promise<void>),
   calls: [] as string[],
 }))
 vi.mock('server-only', () => ({}))
+vi.mock('@/lib/security/durable-rate-limit', async original => ({
+  ...await original<typeof import('@/lib/security/durable-rate-limit')>(),
+  consumeFromNeon: async () => ({ allowed: true, remaining: 9, resetAt: Date.now() + 60_000 }),
+}))
 vi.mock('@/lib/auth', () => ({ getProfile: async () => ({
   id: '20000000-0000-4000-8000-000000000001', account_id: h.accountId,
   accounts: { plan: 'pro', status: 'active', stripe_subscription_id: 'sub_fixture' },
@@ -19,30 +26,65 @@ vi.mock('@/lib/auth', () => ({ getProfile: async () => ({
 vi.mock('next/navigation', () => ({ notFound: () => { throw new Error('NEXT_NOT_FOUND') } }))
 vi.mock('@/lib/db', async () => {
   const { databaseFailure } = await vi.importActual<typeof import('@/lib/db')>('@/lib/db')
-  return { db: () => async (strings: TemplateStringsArray, ...values: unknown[]) => {
-    const text = strings.reduce((out, part, index) => out + (index ? `$${index}` : '') + part, '')
-    h.calls.push(text)
+  type Query = { text: string; values: unknown[] }
+  async function beforeQueries(queries: Query[]) {
+    h.calls.push(...queries.map(query => query.text))
     if (h.fail) throw databaseFailure({ code: '08006', message: 'PRIVATE_DATABASE_SENTINEL' })
-    if (text.includes('public.publish_client_report_latest') && h.beforePublish) {
+    if (queries.some(query => query.text.includes('public.publish_client_report_latest')) && h.beforePublish) {
       const hook = h.beforePublish
       h.beforePublish = null
       await hook()
     }
-    try { return (await h.pg!.query(text, values)).rows } catch (error) { throw databaseFailure(error) }
-  } }
+    if (queries.some(query => query.text.includes('public.revoke_client_report')) && h.beforeRevoke) {
+      const hook = h.beforeRevoke
+      h.beforeRevoke = null
+      await hook()
+    }
+    if (queries.some(query => query.text.includes('insert into client_report_reviews')) && h.beforeReview) {
+      const hook = h.beforeReview
+      h.beforeReview = null
+      await hook()
+    }
+    if (queries.some(query => /public\.(?:create_monthly_client_report_with_version|append_monthly_client_report_version)/.test(query.text)) && h.beforeDraftWrite) {
+      const hook = h.beforeDraftWrite
+      h.beforeDraftWrite = null
+      await hook()
+    }
+  }
+  const sql = (strings: TemplateStringsArray, ...values: unknown[]) => {
+    const text = strings.reduce((out, part, index) => out + (index ? `$${index}` : '') + part, '')
+    async function run() {
+      await beforeQueries([{ text, values }])
+      try { return (await h.pg!.query(text, values)).rows } catch (error) { throw databaseFailure(error) }
+    }
+    return { text, values, then: (resolve: (rows: unknown[]) => unknown, reject: (error: unknown) => unknown) => run().then(resolve, reject) }
+  }
+  sql.transaction = async (queries: Query[]) => {
+    await beforeQueries(queries)
+    try {
+      return await h.pg!.transaction(async tx => {
+        const results = []
+        for (const query of queries) results.push((await tx.query(query.text, query.values)).rows)
+        return results
+      })
+    } catch (error) { throw databaseFailure(error) }
+  }
+  return { db: () => sql }
 })
 
 import { GET, POST as SAVE } from '@/app/api/clients/[clientId]/months/[month]/report/route'
 import { POST as PUBLISH } from '@/app/api/clients/[clientId]/months/[month]/report/publish/route'
 import { POST as REVOKE } from '@/app/api/clients/[clientId]/months/[month]/report/revoke/route'
+import { POST as REVIEW } from '@/app/api/public/monthly-reports/review/route'
 import PublicReportPage from '@/app/[lang]/r/[slug]/page'
 import { loadMonthlyReport, appendMonthlyReport, publishMonthlyReport, revokeMonthlyReport } from '@/lib/monthly-report/store'
 import { listClientReports, loadOwnedClientReport, resolvePublicClientReport } from '@/lib/reports/store'
-import { resolvePublishedMonthlyReport } from '@/lib/monthly-report/public'
+import { resolvePublishedMonthlyReport, resolveReviewMonthlyReport } from '@/lib/monthly-report/public'
+import { monthlyReviewLink, readReviewState } from '@/lib/monthly-report/review'
 import { signReportShare } from '@/lib/reports/share'
 import { buildMonthlyReportSnapshot } from '@/lib/monthly-report/snapshot'
 import { readBrandMonth, readMonthPulseWeeks } from '@/lib/brand-month/store'
-import { loadOpenWorkItems } from '@/lib/monthly-report/store'
+import { loadMonthlyReviewTarget, loadOpenWorkItems, recordMonthlyReviewDecision } from '@/lib/monthly-report/store'
 import { periodOf } from '@/lib/brand-month/period'
 import { buildClientReportSnapshot } from '@/lib/reports/snapshot'
 import { buildScanEvidence } from '@/lib/scan-evidence'
@@ -79,7 +121,7 @@ afterAll(async () => { await h.pg?.close() })
 beforeEach(async () => {
   vi.stubEnv('REPORT_SHARE_SECRET', SIGNING_KEY)
   vi.stubEnv('NEXT_PUBLIC_APP_URL', APP_URL)
-  h.accountId = ACCOUNT; h.fail = false; h.beforePublish = null; h.calls = []
+  h.accountId = ACCOUNT; h.fail = false; h.beforePublish = null; h.beforeRevoke = null; h.beforeDraftWrite = null; h.beforeReview = null; h.calls = []
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   await h.pg!.exec(`truncate client_report_versions, client_reports cascade;
     truncate brand_month_snapshots, work_item_delivery_events, evidence_work_items cascade`)
@@ -113,6 +155,7 @@ describe('C2 isolated route + PostgreSQL lifecycle (simulated integration, no br
     expect(html).toContain(`lang="${locale}"`)
     expect(html).toContain('Stored FAQ delivery')
     expect(html).toContain('241')
+    expect(html).toContain(locale === 'en' ? '2 of 28 days with data' : '28 天中有 2 天有數據')
     expect(html).toContain(locale === 'en' ? 'Not recorded' : '\u672a\u8a18\u9304')
     for (const privateValue of [ACCOUNT, CLIENT, VERSION, draft.versionId, '<form', '<textarea', 'contenteditable', '/api/clients/']) {
       expect(html).not.toContain(privateValue)
@@ -122,6 +165,23 @@ describe('C2 isolated route + PostgreSQL lifecycle (simulated integration, no br
     expect((await REVOKE(request(), ctx())).status).toBe(200)
     expect(await resolvePublishedMonthlyReport(linkInput(link))).toBeNull()
     await expect(publicPage(link)).rejects.toThrow('NEXT_NOT_FOUND')
+  })
+
+  it('includes later-recorded figures only when a new version is saved', async () => {
+    const narrative = 'Keep this existing summary.'
+    expect((await save('en', narrative)).status).toBe(201)
+    const oldShare = await share()
+    const closing = { state: 'ok', from: '2026-10-04', through: '2026-10-31', days: 28, clicks: 24, impressions: 300 }
+    const figures = { version: 1, scan: { state: 'none' }, pulse: { state: 'none' }, search: closing }
+    await q(`insert into brand_month_snapshots(account_id, client_id, month, kind, as_of, figures)
+      values ($1, $2, '2026-10-01', 'closing', '2026-10-31T16:00:00Z', $3::jsonb)`, [ACCOUNT, CLIENT, JSON.stringify(figures)])
+
+    expect((await load())?.snapshot.search.closing).toEqual({ state: 'not_recorded' })
+    expect((await save('en', narrative)).status).toBe(201)
+    expect((await load())?.snapshot).toMatchObject({ executiveSummary: narrative, search: { closing } })
+    expect((await resolvePublishedMonthlyReport(linkInput(oldShare)))?.report.search.closing).toEqual({ state: 'not_recorded' })
+    const newShare = await share()
+    expect((await resolvePublishedMonthlyReport(linkInput(newShare)))?.report.search.closing).toEqual(closing)
   })
 
   it('keeps scan rows in scan list/detail/public paths and monthly rows in monthly paths', async () => {
@@ -290,6 +350,60 @@ describe('C2 isolated route + PostgreSQL lifecycle (simulated integration, no br
     expect((await resolvePublishedMonthlyReport(linkInput(shareUrl)))!.report.executiveSummary).toBe((await load())!.snapshot.executiveSummary)
   })
 
+  it('repeating a publish preserves both the share link and the original publication date', async () => {
+    await save('en', 'Published summary.')
+    const link = await share()
+    const report = (await load())!
+    await q(`update client_reports set published_at = '2026-10-31T16:00:00Z' where account_id = $1 and id = $2`, [ACCOUNT, report.reportId])
+    const before = await resolvePublishedMonthlyReport(linkInput(link))
+    expect(await share()).toBe(link)
+    expect((await resolvePublishedMonthlyReport(linkInput(link)))?.publishedAt).toBe(before?.publishedAt)
+  })
+
+  it.each([false, true])('rejects withdrawal after a newer publication at the same link (%s)', async raced => {
+    await save('en', 'First published summary.')
+    const link = await share()
+    const current = (await load())!
+    const update = async () => {
+      expect((await save('en', 'Newly published summary.')).status).toBe(201)
+      expect(await share()).toBe(link)
+    }
+    if (raced) h.beforeRevoke = update
+    else await update()
+    const response = await REVOKE(request({ publishedVersionId: current.publishedVersionId, shareVersion: current.shareVersion }), ctx())
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'SHARING_CHANGED' })
+    expect((await resolvePublishedMonthlyReport(linkInput(link)))?.report.executiveSummary).toBe('Newly published summary.')
+  })
+
+  it('does not reopen sharing from a publish request overtaken by a revoke', async () => {
+    await save('en', 'First published summary.')
+    const link = await share()
+    await save('en', 'Ready for review.')
+    const current = (await load())!
+    h.beforePublish = async () => { expect((await REVOKE(request(), ctx())).status).toBe(200) }
+    const response = await PUBLISH(request({ versionId: current.versionId, shareVersion: current.shareVersion }), ctx())
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'SHARING_CHANGED' })
+    expect((await load())?.status).toBe('revoked')
+    expect(await resolvePublishedMonthlyReport(linkInput(link))).toBeNull()
+  })
+
+  it('makes repeated withdrawal harmless and refuses withdrawal of a later share of the same version', async () => {
+    await save('en', 'Published summary.')
+    const link = await share()
+    const current = (await load())!
+    const revoke = () => REVOKE(request({ publishedVersionId: current.publishedVersionId, shareVersion: current.shareVersion }), ctx())
+    const replies = await Promise.all([revoke(), revoke()])
+    expect(replies.map(response => response.status)).toEqual([200, 200])
+    expect((await load())?.shareVersion).toBe(current.shareVersion + 1)
+    expect(await resolvePublishedMonthlyReport(linkInput(link))).toBeNull()
+    const newLink = await share()
+    expect(newLink).not.toBe(link)
+    expect((await revoke()).status).toBe(409)
+    expect((await resolvePublishedMonthlyReport(linkInput(newLink)))?.report.executiveSummary).toBe('Published summary.')
+  })
+
   it('signs the authoritative slug and generation after a revoke between publish read and mutation', async () => {
     expect((await save('en', 'Previously published narrative.')).status).toBe(201)
     const oldLink = await share()
@@ -320,8 +434,97 @@ describe('C2 isolated route + PostgreSQL lifecycle (simulated integration, no br
     const link = await share()
     expect((await load())!.publishedVersionId).toBe(latest.versionId)
     expect((await resolvePublishedMonthlyReport(linkInput(link)))!.report.executiveSummary).toBe('Second reviewed draft.')
+    const publishedReview = await loadMonthlyReviewTarget(linkInput(link).slug)
+    expect(publishedReview?.publishedAt).toBeTruthy()
     await save('en', 'Unpublished later draft.')
     expect((await resolvePublishedMonthlyReport(linkInput(link)))!.report.executiveSummary).toBe('Second reviewed draft.')
+    expect(await loadMonthlyReviewTarget(linkInput(link).slug)).toMatchObject({ versionNumber: 3, publishedAt: null })
+  })
+
+  it('keeps the share link, review link and dashboard decision tied to their respective versions', async () => {
+    await save('en', 'First edition.')
+    const shareUrl = await share()
+    const first = (await load())!
+    const resolveReview = (report: typeof first) => {
+      const url = new URL(monthlyReviewLink({ ...report, locale: report.snapshot.locale }))
+      return resolveReviewMonthlyReport({ slug: report.publicSlug, review: url.searchParams.get('review') })
+    }
+    const state = (report: typeof first) => readReviewState({ accountId: ACCOUNT, clientId: CLIENT, reportId: report.reportId,
+      latestVersionId: report.versionId, versionNumber: report.versionNumber })
+    const submission = { reportId: first.reportId, accountId: ACCOUNT, clientId: CLIENT, slug: first.publicSlug,
+      versionId: first.versionId, decision: 'approved', reviewerName: null,
+      comment: null, tokenHash: 'a'.repeat(64) } as const
+    expect(await recordMonthlyReviewDecision({ ...submission, accountId: OTHER_ACCOUNT })).toEqual({ state: 'not_found' })
+    expect(await recordMonthlyReviewDecision({ ...submission, clientId: SECOND_CLIENT })).toEqual({ state: 'not_found' })
+    expect(await recordMonthlyReviewDecision(submission)).toMatchObject({ state: 'recorded' })
+    expect(await resolveReview(first)).toMatchObject({ existing: { decision: 'approved' }, publishedAt: expect.any(String) })
+
+    await save('zh-HK', '第二版。')
+    const second = (await load())!
+    expect(await resolveReview(first)).toBeNull()
+    expect(await resolveReview(second)).toMatchObject({ report: { executiveSummary: '第二版。' }, existing: null, publishedAt: null })
+    expect(await state(second)).toMatchObject({ current: null, earlier: { versionNumber: 1, decision: 'approved' } })
+    expect((await resolvePublishedMonthlyReport(linkInput(shareUrl)))?.report.executiveSummary).toBe('First edition.')
+
+    await save('zh-HK', '第三版。')
+    const third = (await load())!
+    expect(await recordMonthlyReviewDecision({ ...submission, versionId: third.versionId, decision: 'changes_requested', comment: '請修改。' })).toMatchObject({ state: 'recorded' })
+    expect(await resolveReview(third)).toMatchObject({ existing: { decision: 'changes_requested', comment: '請修改。' } })
+    // A dashboard that loaded v2 before the v3 decision may only show the v1 approval.
+    expect(await state(second)).toMatchObject({ current: null, earlier: { versionNumber: 1, decision: 'approved' } })
+  })
+
+  it('keeps a withdrawn report closed to reviews while retaining its recorded decision', async () => {
+    await save('en', 'Ready for review.')
+    await share()
+    const report = (await load())!
+    const reviewLink = (target: typeof report) => {
+      const url = new URL(monthlyReviewLink({ ...target, locale: target.snapshot.locale }))
+      return { slug: target.publicSlug, review: url.searchParams.get('review')! }
+    }
+    const original = reviewLink(report)
+    expect((await REVIEW(request({ ...original, decision: 'approved' }))).status).toBe(201)
+    expect((await REVOKE(request(), ctx())).status).toBe(200)
+    const withdrawn = (await load())!
+    const current = reviewLink(withdrawn)
+    expect(await resolveReviewMonthlyReport(original)).toBeNull()
+    expect(await resolveReviewMonthlyReport(current)).toBeNull()
+    expect((await REVIEW(request({ ...current, decision: 'approved' }))).status).toBe(404)
+    expect(await q('select decision from client_report_reviews')).toEqual([{ decision: 'approved' }])
+
+    await share()
+    const reopened = reviewLink((await load())!)
+    expect(await resolveReviewMonthlyReport(original)).toBeNull()
+    expect(await resolveReviewMonthlyReport(current)).toBeNull()
+    expect(await resolveReviewMonthlyReport(reopened)).toMatchObject({ existing: { decision: 'approved' } })
+  })
+
+  it.each(['save', 'withdraw'] as const)('refuses an in-flight review when a %s overtakes verification', async action => {
+    await save('en', 'Ready for review.')
+    await share()
+    const report = (await load())!
+    const url = new URL(monthlyReviewLink({ ...report, locale: 'en' }))
+    const submission = () => REVIEW(request({ slug: report.publicSlug, review: url.searchParams.get('review'), decision: 'approved' }))
+    // The replay must report an unavailable link if the version or slug changes before recording.
+    expect((await submission()).status).toBe(201)
+    h.beforeReview = async () => {
+      const response = action === 'save' ? await save('en', 'New draft.') : await REVOKE(request(), ctx())
+      expect(response.status).toBe(action === 'save' ? 201 : 200)
+    }
+    expect((await submission()).status).toBe(404)
+    expect(await q('select version_id, decision from client_report_reviews')).toEqual([{ version_id: report.versionId, decision: 'approved' }])
+  })
+
+  it('records just one response when two decisions arrive for the same version', async () => {
+    await save('en', 'Ready for review.')
+    const report = (await load())!
+    const url = new URL(monthlyReviewLink({ ...report, locale: 'en' }))
+    const responses = await Promise.all(['approved', 'changes_requested'].map(decision => REVIEW(request({
+      slug: report.publicSlug, review: url.searchParams.get('review'), decision, comment: 'Check the figures.',
+    }))))
+    expect(responses.map(response => response.status).sort()).toEqual([201, 409])
+    const received = await responses.find(response => response.status === 201)!.json()
+    expect(await q('select version_id, decision from client_report_reviews')).toEqual([{ version_id: report.versionId, decision: received.decision }])
   })
 
   it('rechecks a save that lands between the publish read and the actual 027 RPC', async () => {
@@ -335,6 +538,52 @@ describe('C2 isolated route + PostgreSQL lifecycle (simulated integration, no br
     expect(await response.json()).toEqual({ error: 'STALE_VERSION' })
     expect((await load())!.publishedVersionId).toBeNull()
     expect((await load())!.snapshot.executiveSummary).toBe('Concurrent saved draft.')
+  })
+
+  it.each([false, true])('refuses an outdated editor save, including after a concurrent write (%s)', async raced => {
+    expect((await save('en', 'Original report.')).status).toBe(201)
+    const first = (await load())!
+    const oldShare = await share()
+    const saveConcurrent = async () => {
+      expect((await save('zh-HK', 'New work saved by another editor.')).status).toBe(201)
+    }
+    if (raced) h.beforeDraftWrite = saveConcurrent
+    else await saveConcurrent()
+
+    const response = await SAVE(request({ locale: 'en', narrative: 'Local edits from v1.', baseVersionId: first.versionId }), ctx())
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'STALE_VERSION' })
+    const second = (await load())!
+    expect(second).toMatchObject({ versionNumber: 2, snapshot: { executiveSummary: 'New work saved by another editor.' } })
+
+    const retried = await SAVE(request({ locale: 'en', narrative: 'Reviewed local edits.', baseVersionId: second.versionId }), ctx())
+    expect(retried.status).toBe(201)
+    expect((await load())?.snapshot.executiveSummary).toBe('Reviewed local edits.')
+    expect((await resolvePublishedMonthlyReport(linkInput(oldShare)))?.report.executiveSummary).toBe('Original report.')
+  })
+
+  it('rejects a malformed base version before reading or writing a report', async () => {
+    const response = await SAVE(request({ locale: 'en', baseVersionId: 'invalid' }), ctx())
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error: 'INVALID_BODY' })
+    expect(h.calls).toEqual([])
+  })
+
+  it('lets only one of two simultaneous saves move the same latest version', async () => {
+    expect((await SAVE(request({ locale: 'en', baseVersionId: null }), ctx())).status).toBe(201)
+    const baseVersionId = (await load())!.versionId
+    const responses = await Promise.all(['First editor’s summary.', 'Second editor’s summary.'].map(narrative =>
+      SAVE(request({ locale: 'en', narrative, baseVersionId }), ctx())))
+    expect(responses.map(response => response.status).sort()).toEqual([201, 409])
+    expect((await load())?.versionNumber).toBe(2)
+  })
+
+  it('refuses a first save if another editor creates the report just before the write', async () => {
+    h.beforeDraftWrite = async () => { expect((await save('en', 'First draft from another tab.')).status).toBe(201) }
+    const response = await SAVE(request({ locale: 'en', narrative: 'Late first draft.', baseVersionId: null }), ctx())
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'STALE_VERSION' })
+    expect(await load()).toMatchObject({ versionNumber: 1, snapshot: { executiveSummary: 'First draft from another tab.' } })
   })
 
   it('serializes two queued saves and never moves the published pointer to an unreviewed version', async () => {

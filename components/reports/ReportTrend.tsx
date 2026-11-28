@@ -7,14 +7,14 @@ const H = 160
 
 /**
  * The frozen score history on a fixed 0–100 axis, so a small move never looks
- * like a cliff. A segment into a point collected a different way is dashed and
- * that point hollow, with a note under the chart: the move may be the method.
+ * like a cliff. A dashed segment and hollow point mark a pair of scores
+ * for which the evidence cannot establish a direct comparison.
  * Labels are HTML so they keep their size when the plot stretches; a visually
  * hidden table carries every value.
  */
-export function ReportTrend({ trend, methodChanged }: {
+export function ReportTrend({ trend, hasIncomparableScans }: {
   trend: ReadonlyArray<ReportTrendPoint>
-  methodChanged: boolean
+  hasIncomparableScans: boolean
 }) {
   const t = useTranslations('reportPage')
   const locale = useLocale()
@@ -64,16 +64,16 @@ export function ReportTrend({ trend, methodChanged }: {
           </div>
         </div>
       </div>
-      {methodChanged && <p className="mt-3 text-xs leading-5 text-muted-foreground">{t('trend_method_note')}</p>}
+      {hasIncomparableScans && <p className="mt-3 text-xs leading-5 text-muted-foreground">{t('trend_comparison_note')}</p>}
       <table className="sr-only">
         <caption>{t('trend_title')}</caption>
-        <thead><tr><th scope="col">{t('trend_date')}</th><th scope="col">{t('trend_score')}</th><th scope="col">{t('trend_method')}</th></tr></thead>
+        <thead><tr><th scope="col">{t('trend_date')}</th><th scope="col">{t('trend_score')}</th><th scope="col">{t('trend_comparable')}</th></tr></thead>
         <tbody>
           {trend.map((point, i) => (
             <tr key={point.date}>
               <td>{date.format(new Date(point.date))}</td>
               <td>{formatScanScore(point.score)}</td>
-              <td>{i === 0 ? '' : point.comparable ? t('trend_method_same') : t('trend_method_changed')}</td>
+              <td>{i === 0 ? '' : point.comparable ? t('trend_comparison_yes') : t('trend_comparison_no')}</td>
             </tr>
           ))}
         </tbody>

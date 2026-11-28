@@ -2,8 +2,9 @@ import {projectScanStatus} from '@/lib/view-models/scan-status'
 import { hasFailedScanPage, publicCheckAssessments } from '@/lib/result-access'
 import { CHECK_SLOTS } from '@/lib/result/view-model'
 import { compareScanEvidence, readScanEvidence } from '@/lib/scan-evidence'
-import { compareReportEvidence, isReportEvidence, normalizeReportDomain, parseReportTimestamp, REPORTABLE_CHECKS } from './comparison'
+import { compareReportEvidence, isReportEvidence, normalizeReportDomain, REPORTABLE_CHECKS } from './comparison'
 import { buildDeterministicReportSummary } from './summary'
+import { parseReportTimestamp } from './timestamp'
 import { REPORT_TREND_MAX } from './visuals'
 import {
   REPORT_LOCALES,
@@ -52,44 +53,40 @@ function validDate(value: string, field: string): string {
 function buildFixes(
   recommendations: ReadonlyArray<ReportRecommendationInput>,
   changes: ReadonlyArray<{ key: string; label: string; kind: string }>,
-  results: unknown,
+  checks: Readonly<Record<string, ReportCheckStatus>>,
 ): ReadonlyArray<ReportPriorityFix> {
-  const recommendationFixes = recommendations.map(recommendation => ({
-    key: requiredText(recommendation.key, 'recommendation key'),
-    title: requiredText(recommendation.title, 'recommendation title'),
-    rationale: requiredText(recommendation.rationale, 'recommendation rationale'),
-    expectedImpact: recommendation.expectedImpact,
-    nextStep: requiredText(recommendation.nextStep, 'recommendation next step'),
-  }))
   const seen = new Set<string>()
-  const uniqueRecommendations = recommendationFixes.filter(fix => {
+  const uniqueRecommendations = recommendations.flatMap(recommendation => {
+    const { key, title, rationale, nextStep } = recommendation
+    if ([key, title, rationale, nextStep].some(text => !text.trim() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(text))) return []
+    const fix = {
+      key: normalizeText(key), title: normalizeText(title), rationale: normalizeText(rationale),
+      nextStep: normalizeText(nextStep), expectedImpact: recommendation.expectedImpact,
+    }
     const identity = `${fix.title}\n${fix.rationale}\n${fix.nextStep}`.toLowerCase()
-    if (seen.has(identity)) return false
+    if (seen.has(identity)) return []
     seen.add(identity)
-    return true
+    return [fix]
   })
   const regressionFixes = changes.filter(change => change.kind === 'regressed').map(change => ({
     key: change.key, title: `Address regression: ${change.label}`,
     rationale: 'This reportable check has regressed since the earlier scan.', expectedImpact: 'high' as const,
     nextStep: `Review and improve ${change.label}.`,
   }))
-  const resultRecord = typeof results === 'object' && results !== null && !Array.isArray(results)
-    ? results as Record<string, unknown> : {}
   const statusFixes = (status: 'fail' | 'warn', impact: 'high' | 'medium') => REPORTABLE_CHECKS
-    .filter(key => typeof resultRecord[key] === 'object' && resultRecord[key] !== null
-      && (resultRecord[key] as Record<string, unknown>).status === status)
+    .filter(key => checks[key] === status)
     .map(key => ({
       key, title: `${status === 'fail' ? 'Resolve failure' : 'Review warning'}: ${key}`,
       rationale: `The current scan reports a ${status} for this check.`, expectedImpact: impact,
       nextStep: `Review ${key} and apply the recommended correction.`,
     }))
-  const allFixes = [...uniqueRecommendations, ...regressionFixes, ...statusFixes('fail', 'high'), ...statusFixes('warn', 'medium')]
-  const usedKeys = new Set<string>()
-  return allFixes.filter(fix => {
-    if (usedKeys.has(fix.key)) return false
-    usedKeys.add(fix.key)
+  const coveredChecks = new Set(uniqueRecommendations.map(fix => fix.key))
+  const fallbackFixes = [...regressionFixes, ...statusFixes('fail', 'high'), ...statusFixes('warn', 'medium')].filter(fix => {
+    if (coveredChecks.has(fix.key)) return false
+    coveredChecks.add(fix.key)
     return true
-  }).slice(0, 5)
+  })
+  return [...uniqueRecommendations, ...fallbackFixes].slice(0, 5)
 }
 
 function reportChecks(results: unknown): Record<string, ReportCheckStatus> {
@@ -109,8 +106,7 @@ function trendScore(scan: ReportScanInput): number | null {
 
 /**
  * Up to eight scores ending on the current scan, for the same account and
- * domain. Each point says whether it was collected the same way as the one
- * before, so a method change is labelled rather than read as progress.
+ * domain. Each segment records whether its endpoints can be compared.
  */
 function reportTrend(current: ReportScanInput, history: ReadonlyArray<ReportScanInput>): ReportTrendPoint[] | undefined {
   const domain = normalizeReportDomain(current.domain)
@@ -120,6 +116,9 @@ function reportTrend(current: ReportScanInput, history: ReadonlyArray<ReportScan
     .filter(scan => { const time = parseReportTimestamp(scan.createdAt); return time !== null && time < currentTime })
     .filter(scan => trendScore(scan) !== null)
     .sort((a, b) => parseReportTimestamp(a.createdAt)! - parseReportTimestamp(b.createdAt)!)
+    // The driver rounds timestamps down to milliseconds. Keep the first eligible
+    // row at each instant (the store returns the newest database timestamp first).
+    .filter((scan, index, sorted) => index === 0 || scan.createdAt !== sorted[index - 1].createdAt)
     .slice(-(REPORT_TREND_MAX - 1))
   if (!earlier.length) return undefined
   const scans = [...earlier, current]
@@ -151,9 +150,10 @@ export function buildClientReportSnapshot(input: ClientReportSnapshotInput): Cli
         (input.previousScan.results as Record<string, unknown>).evidence,
         (input.currentScan.results as Record<string, unknown>).evidence,
       ) : null
+  const checks = reportChecks(input.currentScan.results)
   const comparison = input.previousScan
     ? evidenceComparison?.comparable
-      ? compareReportEvidence(input.currentScan.results, input.previousScan.results)
+      ? compareReportEvidence(checks, reportChecks(input.previousScan.results))
       : { comparisonState: 'not_comparable' as const, changes: [] }
     : { comparisonState: 'baseline' as const, changes: [] }
   const comparable = comparison.comparisonState === 'comparable' && input.previousScan !== null && Number.isFinite(input.previousScan.score)
@@ -171,7 +171,7 @@ export function buildClientReportSnapshot(input: ClientReportSnapshotInput): Cli
     contactLabel: optionalText(input.branding.contactLabel, 'Contact label'),
     contactUrl: optionalText(input.branding.contactUrl, 'Contact URL'),
   }
-  const priorityFixes = buildFixes(input.recommendations, comparison.changes, input.currentScan.results)
+  const priorityFixes = buildFixes(input.recommendations, comparison.changes, checks)
   const executiveSummary = buildDeterministicReportSummary({
     locale: input.locale, comparisonState, currentScore: input.currentScan.score,
     delta: 'delta' in score ? score.delta : undefined, changes: comparison.changes,
@@ -212,7 +212,7 @@ export function buildClientReportSnapshot(input: ClientReportSnapshotInput): Cli
     priorityFixes,
     executiveSummary,
     methodology,
-    checks: reportChecks(input.currentScan.results),
+    checks,
     ...(trend ? { trend } : {}),
   }
 }

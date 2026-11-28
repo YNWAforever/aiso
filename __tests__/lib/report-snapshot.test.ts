@@ -7,7 +7,14 @@ import {
 } from '@/lib/reports/snapshot'
 
 const collectedEvidence=buildScanEvidence({requestedUrl:'https://example.com',evaluatedUrl:'https://example.com',industry:null,region:null,sitemapSource:null,checks:{},observations:[{check:'page',collection:'complete',httpStatus:200,target:{origin:'https://example.com'},provenance:'validated-fetch'}]})
-const comparableEvidence = buildScanEvidence({ requestedUrl: 'https://example.com', evaluatedUrl: 'https://example.com', industry: 'technology', region: 'global', sitemapSource: 'fetched', checks: Object.fromEntries(Object.keys(CHECK_VERSIONS).map(key => [key, { collection: 'complete', assessment: 'pass' }])), observations: [{ check: 'page', collection: 'complete', httpStatus: 200, target: describeEvidenceUrl('https://example.com') }] })
+function completeEvidence(verdicts: Record<string, 'fail' | 'warn'> = {}) {
+  return buildScanEvidence({
+    requestedUrl: 'https://example.com', evaluatedUrl: 'https://example.com', industry: 'technology', region: 'global', sitemapSource: 'fetched',
+    checks: Object.fromEntries(Object.keys(CHECK_VERSIONS).map(key => [key, { collection: 'complete', assessment: verdicts[key] ?? 'pass' }])),
+    observations: [{ check: 'page', collection: 'complete', httpStatus: 200, target: describeEvidenceUrl('https://example.com') }],
+  })
+}
+const comparableEvidence = completeEvidence()
 const input: ClientReportSnapshotInput = {
   locale: 'en',
   branding: {
@@ -81,7 +88,7 @@ describe('client report snapshot', () => {
         ...input.currentScan,
         createdAt: '2026-07-19T12:00:00.000Z',
         score: 65,
-        results: { evidence:comparableEvidence, c1_robots: { status: 'fail' }, c2_llms_txt: { status: 'warn' } },
+        results: { evidence: completeEvidence({ c1_robots: 'fail', c2_llms_txt: 'warn' }) },
       },
     })
 
@@ -96,7 +103,7 @@ describe('client report snapshot', () => {
   it('orders fixes ahead of regressions, failures, and warnings; deduplicates equivalent fixes; and caps at five', () => {
     const snapshot = buildClientReportSnapshot({
       ...input,
-      currentScan: { ...input.currentScan, results: { evidence:comparableEvidence, c1_robots: { status: 'fail' }, c2_llms_txt: { status: 'warn' } } },
+      currentScan: { ...input.currentScan, results: { evidence: completeEvidence({ c1_robots: 'fail', c2_llms_txt: 'warn' }) } },
       previousScan: { ...input.currentScan, createdAt: '2026-07-19T12:00:00.000Z', score: 75, results: { evidence:comparableEvidence, c1_robots: { status: 'pass' }, c2_llms_txt: { status: 'pass' } } },
       recommendations: Array.from({ length: 7 }, (_, index) => ({
         key: `fix-${index}`, title: index < 2 ? 'Fix robots' : `Fix ${index}`,
@@ -107,7 +114,25 @@ describe('client report snapshot', () => {
 
     expect(snapshot.priorityFixes).toHaveLength(5)
     expect(snapshot.priorityFixes.filter(fix => fix.title === 'Fix robots')).toHaveLength(1)
-    expect(snapshot.changes.map(change => change.key)).toEqual(['c1_robots', 'c2_llms_txt'])
+    expect(snapshot.changes.filter(change => change.kind === 'regressed').map(change => change.key)).toEqual(['c1_robots', 'c2_llms_txt'])
+  })
+
+  it('includes GEO regressions and baseline fixes for confirmed GEO failures', () => {
+    const results = { evidence: completeEvidence({ c20_chunkability: 'fail' }) }
+    const currentScan = { ...input.currentScan, score: 95, results }
+    const previousScan = { ...currentScan, createdAt: '2026-07-19T12:00:00.000Z', score: 100, results: { evidence: comparableEvidence } }
+    const report = buildClientReportSnapshot({ ...input, currentScan, previousScan, recommendations: [] })
+    expect(report.changes).toContainEqual({ key: 'c20_chunkability', label: 'Chunkability', kind: 'regressed' })
+    expect(report.priorityFixes[0]).toMatchObject({ key: 'c20_chunkability', title: 'Address regression: Chunkability' })
+    const baseline = buildClientReportSnapshot({ ...input, currentScan, recommendations: [] })
+    expect(baseline.priorityFixes[0]).toMatchObject({ key: 'c20_chunkability', expectedImpact: 'high' })
+  })
+
+  it('withholds fallback fixes when a failed lookup has an unverified verdict', () => {
+    const results = { evidence: collectedEvidence, c2_llms_txt: { status: 'fail', diagnostic: { collection: 'failed' } } }
+    const report = buildClientReportSnapshot({ ...input, currentScan: { ...input.currentScan, results }, recommendations: [] })
+    expect(report.checks?.c2_llms_txt).toBe('unknown')
+    expect(report.priorityFixes).toEqual([])
   })
 
   it('does not carry account, raw scan, model, prompt, assignee, or HTML fields into the public snapshot', () => {
@@ -122,9 +147,12 @@ describe('client report snapshot', () => {
 
 
   it('renders truthful zh-HK summary text at runtime', () => {
-    const snapshot = buildClientReportSnapshot({ ...input, locale: 'zh-HK' })
+    const snapshot = buildClientReportSnapshot({ ...input, locale: 'zh-HK', currentScan: {
+      ...input.currentScan, results: { evidence: comparableEvidence, c18_factual_density_data: { uniquenessStatus: 'observed', uniquenessScore: 90, qualityScore: 90 } },
+    } })
+    expect(Object.values(snapshot.checks!).filter(status => status === 'pass')).toHaveLength(20)
 
-    expect(snapshot.executiveSummary).toBe('\u9019\u662f\u76ee\u524d\u5206\u6578 72 \u7684\u57fa\u6e96\u5831\u544a\uff0c\u5df2\u8a18\u9304 0 \u9805\u53ef\u5831\u544a\u6aa2\u67e5\u7d50\u679c\u3002')
+    expect(snapshot.executiveSummary).toBe('本次掃描的基準分數為 72 分，可供日後比較。')
   })
 
   it.each([

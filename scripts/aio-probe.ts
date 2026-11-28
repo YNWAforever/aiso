@@ -16,7 +16,7 @@
  */
 import { neon } from '@neondatabase/serverless'
 // @ts-expect-error -- node requires the extension, tsc forbids it
-import { aiOverviewConfig, fetchAiOverview, namesMentioned } from '../lib/integrations/dataforseo/ai-overview.ts'
+import { aiOverviewConfig, checkCredentials, fetchAiOverview, namesMentioned } from '../lib/integrations/dataforseo/ai-overview.ts'
 
 const MAX_QUESTIONS = 10
 
@@ -76,7 +76,27 @@ async function main(): Promise<number> {
 
   const config = aiOverviewConfig(process.env)
   if (!config) { console.error('DATAFORSEO_LOGIN / DATAFORSEO_PASSWORD are not set.'); return 2 }
-  console.log(`Market: location ${config.locationCode}, language ${config.languageCode}\n`)
+  // A free account read first: a rejected key must not be discovered by spending
+  // one SERP task per question, and must never be reported as "no AI Overview".
+  const credentials = await checkCredentials(config)
+  if (!credentials.ok) {
+    console.error(`\nDataForSEO rejected the credentials${credentials.status ? ` (HTTP ${credentials.status}` : ''}${credentials.code ? `/${credentials.code}` : ''}${credentials.status ? ')' : ''}: ${credentials.message}`)
+    console.error('Use the account email as DATAFORSEO_LOGIN and the API password from')
+    console.error('https://app.dataforseo.com/api-access as DATAFORSEO_PASSWORD.')
+    console.error('If that pair is right, the account may restrict API calls to listed IPs.')
+    return 1
+  }
+  console.log(`Market: location ${config.locationCode}, language ${config.languageCode}`)
+  if (credentials.balance !== null) {
+    console.log(`Account ${credentials.login} · balance ${credentials.balance} USD\n`)
+    if (credentials.balance <= 0) {
+      // Every task below costs money; a zero balance refuses them one by one.
+      console.error('The balance is 0, so billed SERP tasks will be refused. Top up, then run this again.')
+      return 1
+    }
+  } else {
+    console.log(`Account ${credentials.login}\n`)
+  }
 
   let present = 0, brandNamed = 0, competitorNamed = 0, failed = 0
   for (const [i, question] of questions.entries()) {
@@ -92,6 +112,15 @@ async function main(): Promise<number> {
       console.log(`${i + 1}. No AI Overview\n   ${question}`)
     } else {
       failed++
+      // A rejected credential is not a missing AI Overview. Every remaining task
+      // would fail identically, and a "0 shown" summary would read as "Google
+      // showed nothing" for questions that were never searched at all.
+      if (result.reason === 'http' && (result.code === 401 || result.code === 403)) {
+        console.error(`\nDataForSEO refused the credentials (HTTP ${result.code}) on question ${i + 1}.`)
+        console.error('Nothing was measured. Use the API password from https://app.dataforseo.com/api-access')
+        console.error('in DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD, then run this again.')
+        return 1
+      }
       console.log(`${i + 1}. Request failed (${result.reason}${result.code ? ` ${result.code}` : ''})\n   ${question}`)
     }
   }
@@ -101,7 +130,8 @@ async function main(): Promise<number> {
   console.log(`Brand named in an overview: ${brandNamed}/${present} (${pct(brandNamed, present)})`)
   console.log(`A competitor named: ${competitorNamed}/${present} (${pct(competitorNamed, present)})`)
   if (failed) console.log(`Failed requests: ${failed}`)
-  return 0
+  // Every task failing measures nothing, so it must not read as a clean run.
+  return failed === questions.length ? 1 : 0
 }
 
 process.exitCode = await main()

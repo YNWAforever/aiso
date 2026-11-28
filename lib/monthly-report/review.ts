@@ -33,7 +33,7 @@ export type ReviewSubmitResult =
   | { state: 'recorded'; decision: ReviewDecision; decidedAt: string }
   | { state: 'invalid' }
   | { state: 'not_found' }
-  | { state: 'already'; decision: ReviewDecision }
+  | { state: 'already' }
   | { state: 'rate_limited'; retryAt: number }
 
 type ParsedSubmission = { slug: string; review: string; decision: ReviewDecision; reviewerName: string | null; comment: string | null }
@@ -81,6 +81,9 @@ export async function submitMonthlyReview(body: unknown, now: Date = new Date())
   if (!resolveCommercialEntitlement(target.account as CommercialAccount).features.client_reports_online) return { state: 'not_found' }
 
   const recorded = await recordMonthlyReviewDecision({
+    reportId: target.reportId,
+    accountId: target.accountId,
+    clientId: target.clientId,
     slug: submission.slug,
     versionId: target.versionId,
     decision: submission.decision,
@@ -89,8 +92,7 @@ export async function submitMonthlyReview(body: unknown, now: Date = new Date())
     tokenHash,
   })
   if (recorded.state === 'recorded') return { state: 'recorded', decision: submission.decision, decidedAt: recorded.decidedAt }
-  if (recorded.state === 'already') return { state: 'already', decision: submission.decision }
-  return { state: 'not_found' }
+  return recorded
 }
 
 /** The review link an operator copies: bound to the report's current version. */
@@ -113,9 +115,9 @@ export type ReviewState = Readonly<{
  * point of recording it per version.
  */
 export async function readReviewState(input: {
-  accountId: string; clientId: string; reportId: string; latestVersionId: string
+  accountId: string; clientId: string; reportId: string; latestVersionId: string; versionNumber: number
 }): Promise<ReviewState> {
-  const reviews = await readMonthlyReviews(input.accountId, input.clientId, input.reportId)
+  const reviews = await readMonthlyReviews(input.accountId, input.clientId, input.reportId, input.versionNumber)
   const current = reviews.find(review => review.versionId === input.latestVersionId) ?? null
   const earlier = current ? null : (reviews[0] ?? null)
   return { current, earlier }

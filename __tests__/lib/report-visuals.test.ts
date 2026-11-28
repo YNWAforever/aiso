@@ -49,6 +49,26 @@ describe('one-page report snapshot fields', () => {
     expect(trend.at(-1)).toEqual({ date: current.createdAt, score: 72, comparable: true })
   })
 
+  it('keeps the most recent score at each displayable instant before limiting history', () => {
+    const history = [earlier(10, 65), earlier(10, 60), ...Array.from({ length: 6 }, (_, i) => earlier(i + 1, 50 + i))]
+    const snapshot = buildClientReportSnapshot({ ...input, history })
+    expect(snapshot.trend?.map(point => point.score)).toEqual([50, 51, 52, 53, 54, 55, 65, 72])
+    expect(parseClientReportSnapshot(snapshot)).not.toBeNull()
+  })
+
+  it('marks matching methods incomparable when the collected page identity is withheld', () => {
+    const url = 'https://example.com/services'
+    const method = buildScanEvidence({
+      requestedUrl: url, evaluatedUrl: url, industry: 'technology', region: 'global', sitemapSource: 'fetched',
+      checks: sameMethod.checks,
+      observations: [{ check: 'page', collection: 'complete', httpStatus: 200, target: describeEvidenceUrl(url) }],
+    })
+    expect(method.comparisonSignature).toBe(sameMethod.comparisonSignature)
+    const currentScan = { ...current, results: { evidence: method } }
+    const snapshot = buildClientReportSnapshot({ ...input, currentScan, history: [earlier(10, 60, method)] })
+    expect(snapshot.trend?.map(point => point.comparable)).toEqual([true, false])
+  })
+
   it('skips other domains, other accounts, later scans and failed collections', () => {
     const trend = buildClientReportSnapshot({ ...input, history: [
       earlier(10, 60),

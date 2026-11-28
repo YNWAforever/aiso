@@ -48,16 +48,24 @@ describe('report page view-model', () => {
     expect(reportFixView({ key: 'robots', title: 'Resolve failure: robots', rationale: 'r', expectedImpact: 'low', nextStep: 'n' }).kind).toBe('custom')
   })
 
-  it('draws not-applicable as not checked and flags a method change', () => {
+  it('draws not-applicable as not checked and flags incomparable scans', () => {
     const view = buildReportPage(snapshot)
     expect(view.heatmap).toHaveLength(20)
     expect(view.heatmap!.some(tile => (tile.status as string) === 'not-applicable')).toBe(false)
-    expect(view.methodChanged).toBe(true)
+    expect(view.hasIncomparableScans).toBe(true)
     expect(view.changeCounts).toEqual({ improved: 1, regressed: 1 })
   })
 })
 
 describe('OnePageReport', () => {
+  it.each(['en', 'zh-HK'] as const)('displays a fractional score change to score precision in %s', locale => {
+    const current = 80.3, previous = 80.1
+    const score = { ...snapshot.score, current, previous, delta: current - previous }
+    const html = render(<OnePageReport variant="page" snapshot={{ ...snapshot, locale, score }} />, locale)
+    const messages = locale === 'en' ? en : zh
+    expect(html).toContain(messages.reports.comparison_delta.replace('{delta}', '+0.2'))
+    expect(html).not.toContain(String(score.delta))
+  })
   it('renders the ring, trend, heatmap and top three fixes', () => {
     const html = render(<OnePageReport variant="page" printable snapshot={snapshot} publishedAt="2026-07-22T08:00:00.000Z" />)
     expect(html).toContain('Score 72 out of 100, grade B')
@@ -74,6 +82,17 @@ describe('OnePageReport', () => {
     expect(html).toContain('Download PDF')
     expect(html).toContain('<h1')
     expect(html).not.toMatch(/AISO/i)
+  })
+
+  it.each(['en', 'zh-HK'] as const)('localizes native check titles and preserves recommendation text in %s', locale => {
+    const messages = locale === 'en' ? en : zh
+    const fix = { key: 'c11_faq', title: 'c11_faq', rationale: 'Answer service questions.', nextStep: 'Review the draft.', expectedImpact: 'medium' as const }
+    const html = render(<OnePageReport variant="page" snapshot={{ ...snapshot, priorityFixes: [fix] }} />, locale)
+    expect(html).toContain(`>${messages.checks.c11_faq}</h3>`)
+    expect(html).toContain(fix.rationale)
+    expect(html).toContain(fix.nextStep)
+    expect(html).toContain(messages.reportPage.trend_comparable)
+    expect(html).toContain(messages.reportPage.trend_comparison_note)
   })
 
   it('keeps a legacy stored attribution readable but never renders it', () => {

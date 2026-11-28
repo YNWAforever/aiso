@@ -1,5 +1,6 @@
 import 'server-only'
-import { callOpenRouterWithEvidence, modelVariantsFor, OpenRouterRateLimit } from '@/lib/openrouter'
+import { callOpenRouterWithEvidence, OpenRouterRateLimit } from '@/lib/openrouter'
+import { pulseManifestFor } from '@/lib/pulse/manifest'
 import { computeWeeklySummary } from '@/lib/pulse/summary'
 import { db } from '@/lib/db'
 import { claimDueItems, commitAttempt, createOrResumeRun, readRunCoverage } from './store'
@@ -9,8 +10,7 @@ import type { LeasedItem, ProviderEvidence, PulseScope } from './schema'
 import { promptCollectionMessages,isPromptLanguage,isPromptMarket } from '@/lib/prompts/context'
 import { groundingFor, webSearchAllowance } from '@/lib/pulse/grounding'
 import { pulseAnswerMaxTokens } from '@/lib/pulse/limits'
-import { GOOGLE_AIO_RUNTIME } from '@/lib/pulse/platforms'
-import { collectGoogleAio, googleAioConfigured, googleAioMarket } from '@/lib/pulse/google-aio'
+import { AIO_MODEL, aiOverviewCollectorConfig, collectAiOverview } from '@/lib/pulse/aio'
 
 export type CollectAnswer = (item: LeasedItem, signal: AbortSignal) => Promise<ProviderEvidence>
 // The real collectors, so a missing API key blocks rather than fails them. A
@@ -19,8 +19,6 @@ export type CollectAnswer = (item: LeasedItem, signal: AbortSignal) => Promise<P
 const defaultCollectors = new WeakSet<CollectAnswer>()
 function collectWith(webSearchAllowed: boolean): CollectAnswer {
   const collector: CollectAnswer = async (item, signal) => {
-    // Google AI Overviews: one DataForSEO search for the raw question, not a chat call.
-    if (item.platform === GOOGLE_AIO_RUNTIME) return collectGoogleAio(item.snapshot.question, item.snapshot, signal)
     const grounding = groundingFor(item.platform, webSearchAllowed)
     const evidence = await callOpenRouterWithEvidence({ label:'pulse.platform',model:item.model,
       messages:promptCollectionMessages(item.snapshot),...(item.snapshot.contextVersion==='2026-10-26.v1'?{temperature:0.2}:{}),maxTokens:pulseAnswerMaxTokens(item.platform),signal,webSearch:grounding === 'web' })
@@ -31,15 +29,30 @@ function collectWith(webSearchAllowed: boolean): CollectAnswer {
 }
 const collect = collectWith(false)
 
+/**
+ * One Google AI Overview item: three outcomes, only one of which is an answer.
+ * `absent` is committed as its own terminal status rather than as a failure or an
+ * empty answer, so coverage can report the platform gap without polluting share of
+ * voice or inviting retries Google will answer the same way.
+ */
+async function processAiOverviewItem(item: LeasedItem, deadlineAt: number) {
+  const config = aiOverviewCollectorConfig()
+  if (!config) return await commitAttempt(item, { kind: 'blocked', errorCode: 'PROVIDER_NOT_CONFIGURED' })
+  if (deadlineAt - Date.now() - 5_000 <= 0) return await commitAttempt(item, { kind: 'failed', errorCode: 'TIME_BUDGET_EXHAUSTED' })
+  const result = await collectAiOverview(item.snapshot.question, config)
+  if (result.kind === 'present') return await commitAttempt(item, { kind: 'succeeded', evidence: result.evidence })
+  if (result.kind === 'absent') return await commitAttempt(item, { kind: 'absent' })
+  return await commitAttempt(item, { kind: 'failed', errorCode: 'AI_OVERVIEW_UNAVAILABLE' })
+}
+
 export async function processLeasedItem(item: LeasedItem, deadlineAt: number, collector: CollectAnswer = collect) {
+  // Google AI Overviews have no OpenRouter model: they are their own collector with
+  // their own three outcomes, so they never reach the provider path below.
+  if (item.model === AIO_MODEL) return processAiOverviewItem(item, deadlineAt)
   if(!isPromptLanguage(item.snapshot.language)||!isPromptMarket(item.snapshot.market))return commitAttempt(item,{kind:'blocked',errorCode:'PULSE_CONTEXT_UNCONFIRMED'})
   let evidence: ProviderEvidence
-  if (defaultCollectors.has(collector) && (item.platform === GOOGLE_AIO_RUNTIME ? !googleAioConfigured() : !process.env.OPENROUTER_API_KEY)) {
+  if (!process.env.OPENROUTER_API_KEY && defaultCollectors.has(collector)) {
     return await commitAttempt(item,{kind:'blocked',errorCode:'PROVIDER_NOT_CONFIGURED'})
-  }
-  // EU / Global have no single Google market: a permanent block, never a billed request.
-  if (item.platform === GOOGLE_AIO_RUNTIME && !googleAioMarket(item.snapshot)) {
-    return await commitAttempt(item,{kind:'blocked',errorCode:'PROVIDER_MARKET_UNSUPPORTED'})
   }
   const remaining = deadlineAt - Date.now() - 5_000
   if (remaining <= 0) return await commitAttempt(item,{kind:'failed',errorCode:'TIME_BUDGET_EXHAUSTED'})
@@ -65,7 +78,7 @@ export async function runPulseChunk(scope: PulseScope, options: { scanWeek:strin
   const target = await readPulseTarget(scope.clientId)
   if (!target || target.accountId !== scope.accountId) throw new Error('Run scope unavailable')
   const platforms = options.platforms.filter(platform => target.allowedPlatforms.includes(platform))
-  const manifest = modelVariantsFor(platforms)
+  const manifest = pulseManifestFor(platforms)
   if (!manifest.length) throw new Error('Run scope unavailable')
   const allowedModels = new Set(manifest.map(variant => variant.model))
   const run = await createOrResumeRun(scope,{scanWeek:options.scanWeek,manifest,...(options.runId?{intent:{kind:'repair' as const,sourceRunId:options.runId,intentKey:'repair:'+options.runId}}:{})})
@@ -75,7 +88,7 @@ export async function runPulseChunk(scope: PulseScope, options: { scanWeek:strin
   const chunkCollector = collector ?? collectWith((await webSearchAllowance(db(),scope.accountId,run.scanWeek)).allowed)
   const items = await claimDueItems(scope,run.id,{owner:`http:${crypto.randomUUID()}`,leaseUntil:new Date(options.deadlineAt),limit:Math.min(5,Math.max(1,options.limit))})
   // Resumed manifests are immutable and can still include a previous plan's models.
-  const results = await Promise.allSettled(items.map(async item => {const live=await readPulseTarget(scope.clientId);const allowed=live?.accountId===scope.accountId&&allowedModels.has(item.model)&&modelVariantsFor(live.allowedPlatforms).some(v=>v.model===item.model);return allowed?processLeasedItem(item,options.deadlineAt,chunkCollector):commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})}))
+  const results = await Promise.allSettled(items.map(async item => {const live=await readPulseTarget(scope.clientId);const allowed=live?.accountId===scope.accountId&&allowedModels.has(item.model)&&pulseManifestFor(live.allowedPlatforms).some(v=>v.model===item.model);return allowed?processLeasedItem(item,options.deadlineAt,chunkCollector):commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})}))
   const live=await readPulseTarget(scope.clientId)
   if(live?.accountId===scope.accountId&&live.allowedPlatforms.length)await classifySavedAnswers(scope,run.id,options.deadlineAt)
   const coverage = await readRunCoverage(scope,run.id)

@@ -14,6 +14,8 @@ vi.mock('@/lib/monthly-report/narrative', async importOriginal => ({
 import { POST } from '@/app/api/clients/[clientId]/months/[month]/report/ai-narrative/route'
 
 const clientId = '11111111-1111-4111-8111-111111111111'
+const versionId = '22222222-2222-4222-8222-222222222222'
+const newerVersionId = '33333333-3333-4333-8333-333333333333'
 const ctx = { params: Promise.resolve({ clientId, month: '2026-11' }) }
 const request = (body: unknown = { locale: 'en' }) => new Request('http://localhost/fixture', { method: 'POST', body: JSON.stringify(body) })
 const snapshot = {
@@ -25,7 +27,7 @@ const snapshot = {
   executiveSummary: 'Current narrative.', builtAt: 'x',
 }
 const report = { reportId: 'r1', status: 'draft', publicSlug: 'p'.repeat(32), shareVersion: 1, publishedVersionId: null, publishedLocale: null,
-  versionId: 'v1', versionNumber: 1, createdAt: '2026-12-01T00:00:00.000Z', snapshot }
+  versionId, versionNumber: 1, createdAt: '2026-12-01T00:00:00.000Z', snapshot }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -44,6 +46,31 @@ describe('POST monthly report ai-narrative', () => {
     expect(response.headers.get('cache-control')).toBe('no-store')
   })
 
+  it('checks the requested version and returns the version used for successful wording', async () => {
+    const response = await POST(request({ locale: 'en', versionId }), ctx)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ versionId, polished: true })
+    expect(h.draft).toHaveBeenCalledOnce()
+  })
+
+  it('refuses a draft the editor has already fallen behind before calling the model', async () => {
+    const response = await POST(request({ locale: 'en', versionId: newerVersionId }), ctx)
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'STALE_VERSION' })
+    expect(h.draft).not.toHaveBeenCalled()
+  })
+
+  it('discards generated wording when a new version is saved while the model is running', async () => {
+    h.draft.mockImplementationOnce(async () => {
+      h.load.mockResolvedValue({ ...report, versionId: newerVersionId, versionNumber: 2 })
+      return { narrative: 'Draft based on the prior figures.', polished: true, code: 'ai_polished' }
+    })
+    const response = await POST(request({ locale: 'en', versionId }), ctx)
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'STALE_VERSION' })
+    expect(h.draft).toHaveBeenCalledOnce()
+  })
+
   it('requires a saved draft, because AI wording never creates the first narrative', async () => {
     h.load.mockResolvedValue(null)
     const response = await POST(request(), ctx)
@@ -53,7 +80,7 @@ describe('POST monthly report ai-narrative', () => {
   })
 
   it.each([
-    [{}, 400], [{ locale: 'fr' }, 400], [{ locale: 'en', extra: true }, 400], [null, 400], ['en', 400],
+    [{}, 400], [{ locale: 'fr' }, 400], [{ locale: 'en', extra: true }, 400], [{ locale: 'en', versionId: 'invalid' }, 400], [null, 400], ['en', 400],
   ])('rejects a malformed body (%j)', async (body, status) => {
     const response = POST(body === null ? new Request('http://localhost/fixture', { method: 'POST', body: 'null' }) : request(body), ctx)
     expect((await response).status).toBe(status)

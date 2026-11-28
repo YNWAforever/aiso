@@ -1,7 +1,7 @@
 import 'server-only'
 import { db } from '@/lib/db'
 import { currentScanWeek,selectPendingClientPage,type CandidateCursor } from '@/lib/pulse/schedule'
-import { modelVariantsFor } from '@/lib/openrouter'
+import { pulseManifestFor } from '@/lib/pulse/manifest'
 import { computeWeeklySummary } from '@/lib/pulse/summary'
 import { claimDueItems,commitAttempt,createOrResumeRun,readRunCoverage } from './store'
 import { processLeasedItem } from './service'
@@ -33,7 +33,7 @@ async function initializeWeekly(deadlineAt:number,enqueue?:WeeklyEnqueue){
     try{
       const target=await readPulseTarget(clientId)
       if(!target?.allowedPlatforms.length)return
-      const run=await createOrResumeRun(target,{scanWeek,manifest:modelVariantsFor(target.allowedPlatforms)})
+      const run=await createOrResumeRun(target,{scanWeek,manifest:pulseManifestFor(target.allowedPlatforms)})
       if(run)runs.push({...target,id:run.id,scanWeek:run.scanWeek})
     }catch{failures++;failedClientIds.push(clientId)}
   }
@@ -81,7 +81,7 @@ export async function consumeDuePulseWork(options:{deadlineAt:number;owner:strin
         const items=await ports.claim(run,options.owner,options.deadlineAt)
         if(!items.length)break
         run.allowedPlatforms=await ports.refresh?.(run)??run.allowedPlatforms
-        const allowed=new Set(modelVariantsFor(run.allowedPlatforms).map(v=>v.model))
+        const allowed=new Set(pulseManifestFor(run.allowedPlatforms).map(v=>v.model))
         const outcomes=await Promise.allSettled(items.map(item=>allowed.has(item.model)?ports.process(item,options.deadlineAt):ports.block(item)))
         processed+=outcomes.filter(r=>r.status==='fulfilled' && r.value==='committed').length
         if(outcomes.some(r=>r.status==='rejected')){errors++;break}

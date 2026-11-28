@@ -1,9 +1,12 @@
 import { readFile } from 'node:fs/promises'
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+
+vi.mock('server-only', () => ({}))
 
 import { PLAN_IDS, getPlanDefinition } from '@/lib/plans/catalog'
-import { PLATFORM_KEYS } from '@/lib/openrouter'
+import { PLATFORM_KEYS, modelVariantsFor } from '@/lib/openrouter'
+import { pulseManifestFor } from '@/lib/pulse/manifest'
 import {
   CITATION_PLATFORMS,
   ENTITLEMENT_TO_RUNTIME,
@@ -12,7 +15,6 @@ import {
   citationPlatformFor,
   pulsePlatformsFor,
   runtimePlatformsFor,
-  GOOGLE_AIO_RUNTIME,
 } from '@/lib/pulse/platforms'
 
 /**
@@ -44,13 +46,15 @@ describe('pulse platform vocabularies', () => {
     expect(shared).toEqual([])
   })
 
-  it('every entitlement key any plan grants translates to a real runtime key', () => {
-    const runtime = new Set(PLATFORM_KEYS)
+  it('every entitlement key any plan grants produces exactly one run item', () => {
     for (const id of PLAN_IDS) {
       for (const key of getPlanDefinition(id).features.platform_access) {
-        expect(ENTITLEMENT_TO_RUNTIME[key], `plan ${id} grants untranslatable "${key}"`)
-          .toBeDefined()
-        expect(runtime.has(ENTITLEMENT_TO_RUNTIME[key])).toBe(true)
+        const runtime = ENTITLEMENT_TO_RUNTIME[key]
+        expect(runtime, `plan ${id} grants untranslatable "${key}"`).toBeDefined()
+        // Served either by an OpenRouter model or, for Google AI Overviews, by the
+        // DataForSEO collector — what matters is that it becomes one item, not that
+        // every platform is a model.
+        expect(pulseManifestFor([runtime as string]), `plan ${id}: "${key}" creates no item`).toHaveLength(1)
       }
     }
   })
@@ -94,28 +98,12 @@ describe('pulse platform vocabularies', () => {
       .toEqual(['gemini-flash', 'gpt-4o'])
   })
 
-  it('google_aio is produced by the DataForSEO collector, not by any OpenRouter model', () => {
-    // No OpenRouter model serves Google AI Overviews; `google-aio` is collected
-    // through DataForSEO (lib/pulse/google-aio.ts) and logs as `google_aio`.
+  it('routes google_aio to a collector, not to an OpenRouter model', () => {
+    // The one platform with no OpenRouter model. Its runtime key exists so the run
+    // ledger and citation log can name it; the answer comes from lib/pulse/aio.ts.
     expect(CITATION_PLATFORMS).toContain('google_aio')
-    expect(citationPlatformFor(GOOGLE_AIO_RUNTIME)).toBe('google_aio')
-    expect(PLATFORM_KEYS).not.toContain(GOOGLE_AIO_RUNTIME)
-  })
-
-  it('swaps Perplexity Pro for Google AI Overviews in weekly runs only when PULSE_GOOGLE_AIO=1', () => {
-    const pro = getPlanDefinition('pro').features.platform_access
-    const off = pulsePlatformsFor(pro, {})
-    const on = pulsePlatformsFor(pro, { PULSE_GOOGLE_AIO: '1' })
-    expect(off).toContain('perplexity-sonar-pro')
-    expect(off).not.toContain(GOOGLE_AIO_RUNTIME)
-    expect(on).toEqual(off.map(key => key === 'perplexity-sonar-pro' ? GOOGLE_AIO_RUNTIME : key))
-    expect(on).toHaveLength(5)
-    // Anything but exactly "1" leaves the approved set unchanged.
-    expect(pulsePlatformsFor(pro, { PULSE_GOOGLE_AIO: 'true' })).toEqual(off)
-    // Basic never had Perplexity Pro, so the flag changes nothing there.
-    expect(pulsePlatformsFor(getPlanDefinition('basic').features.platform_access, { PULSE_GOOGLE_AIO: '1' })).toEqual(['gemini-flash'])
-    // Studio chat reads the entitlement mapping, which the flag never touches.
-    expect(runtimePlatformsFor(pro)).toContain('perplexity-sonar-pro')
+    expect(citationPlatformFor(ENTITLEMENT_TO_RUNTIME['google-aio']!)).toBe('google_aio')
+    expect(modelVariantsFor([ENTITLEMENT_TO_RUNTIME['google-aio']!])).toEqual([])
   })
 
   it('pins the approved weekly Pulse platform budget (Q2)', () => {
@@ -125,7 +113,7 @@ describe('pulse platform vocabularies', () => {
     // budget. Adding a platform here raises recurring spend, so it is a
     // deliberate change, not a default.
     expect([...PULSE_PLATFORM_BUDGET].sort()).toEqual(
-      ['claude', 'gemini', 'gpt4o', 'perplexity-p', 'perplexity-s'],
+      ['claude', 'gemini', 'google-aio', 'gpt4o', 'perplexity-s'],
     )
     // Every budgeted key must be a real entitlement key that translates.
     for (const key of PULSE_PLATFORM_BUDGET) expect(ENTITLEMENT_TO_RUNTIME[key], key).toBeDefined()

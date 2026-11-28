@@ -1,5 +1,6 @@
 import { normalizeScanUrl } from '@/lib/scan-input'
 import { normalizeVerificationDomain } from '@/lib/domain-verification/schema'
+import { readImmediateHtmlRedirect } from '@/lib/security/html-redirect'
 import { createPublicUrlFetcher, type PublicUrlFetch } from '@/lib/security/public-url'
 
 export type DomainCheckInput = { url: string }
@@ -13,9 +14,8 @@ export type DomainCheckResult = {
 }
 
 /**
- * Only the public homepage is checked: no query strings, credentials, ports or
- * private page paths. Same normaliser as the brand assistant, so a host this
- * rejects cannot be reached through the check either.
+ * The reachability check uses the site's public homepage. The URL and
+ * hostname are validated before the check.
  */
 export function parseDomainCheckInput(raw: unknown): DomainCheckInput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid request')
@@ -26,7 +26,10 @@ export function parseDomainCheckInput(raw: unknown): DomainCheckInput {
   return { url: url.origin + '/' }
 }
 
-const fetchHomepage = createPublicUrlFetcher({ maxRedirects: 3, maxResponseBytes: 131072, timeoutMs: 6000 })
+// A root that only redirects would otherwise report live with no title to check.
+const fetchHomepage = createPublicUrlFetcher({
+  maxRedirects: 3, maxResponseBytes: 131072, timeoutMs: 6000, readHtmlRedirect: readImmediateHtmlRedirect,
+})
 
 const TITLE_LIMIT = 120
 

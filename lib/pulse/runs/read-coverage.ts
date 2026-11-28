@@ -12,6 +12,8 @@ export async function attachManifestCoverage(sql:ReturnType<typeof db>,accountId
     count(i.id)::int as expected_items,
     count(i.id) filter(where i.status = 'running')::int as running_items,
     count(i.id) filter(where i.status = 'succeeded')::int as succeeded_items,
+    -- 110: a question the platform answered with nothing is settled, not missing.
+    count(i.id) filter(where i.status = 'absent')::int as absent_items,
     count(i.id) filter(where i.status = 'failed')::int as failed_items,
     count(i.id) filter(where i.status in ('queued','running','retry_wait'))::int as pending_items,
     count(i.id) filter(where i.status = 'blocked')::int as blocked_items,

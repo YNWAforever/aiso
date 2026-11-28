@@ -131,7 +131,7 @@ it('puts drafts before evidence and keeps both disclosures closed',()=>{
   expect(html).toContain('Show 3 more drafts')
   expect(html).toContain(en.generatedWork.statusTitle)
 })
-it.each((['en','zh-HK'] as const).flatMap(locale=>['gpt4o','gpt-4o','gemini-flash','perplexity-sonar-pro'].map(platform=>({locale,platform}))))('shows $platform sample denominator and limitations in $locale without attributing improvement',({locale,platform})=>{
+it.each((['en','zh-HK'] as const).flatMap(locale=>['gpt4o','gpt-4o','gemini-flash','google-aio'].map(platform=>({locale,platform}))))('shows $platform sample denominator and limitations in $locale without attributing improvement',({locale,platform})=>{
   hooks.locale=locale;hooks.cursor=0
   const progress=[{id:'p',scan_id:'scan-a',platform,metric:'observed_mention_rate',current_value:40,previous_value:null,delta:null,created_at:'2026-10-15'}]
   const sampleReceipt={...receipt,outcomes:{...receipt.outcomes,progress:'available'},counts:{...receipt.counts,progress:1},progressSamples:[{platform,week:'2026-10-12',classified:5,mentioned:2}]}

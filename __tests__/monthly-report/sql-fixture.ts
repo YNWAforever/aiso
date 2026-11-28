@@ -13,7 +13,7 @@ export const SECOND_CLIENT = '30000000-0000-4000-8000-000000000003'
 export const ITEM = '40000000-0000-4000-8000-000000000001'
 export const VERSION = '50000000-0000-4000-8000-000000000001'
 
-/** Real 027 (including pgcrypto), 097 and 098; only upstream source tables are reduced fixtures. */
+/** Real 027 (including pgcrypto), 097, 098 and 101; only upstream source tables are reduced fixtures. */
 export async function reportDatabase(cap: 65536 | 262144 = 262144): Promise<PGlite> {
   const pg = await PGlite.create({ extensions: { pgcrypto } })
   await pg.exec(`
@@ -45,6 +45,7 @@ export async function reportDatabase(cap: 65536 | 262144 = 262144): Promise<PGli
   }
   // Reproduce the queried production CHECK in memory; never edit or apply a migration remotely.
   await pg.exec(cap === 65536 ? migration.replace('<= 262144', '<= 65536') : migration)
+  await pg.exec(readFileSync('supabase/migrations/101_client_report_reviews.sql', 'utf8'))
   await pg.query('insert into accounts(id) values ($1), ($2)', [ACCOUNT, OTHER_ACCOUNT])
   await pg.query('insert into profiles values ($1, $2), ($3, $4)', [MEMBER, ACCOUNT, OTHER_MEMBER, OTHER_ACCOUNT])
   await pg.query(`insert into clients values ($1, $2, 'Fixture Bakery', 'bakery.example'),

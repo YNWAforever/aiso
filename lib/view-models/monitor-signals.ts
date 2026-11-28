@@ -4,8 +4,7 @@ import type { PulseView } from '@/lib/view-models/pulse'
 /**
  * Display names for the runtime platform keys stored in pulse_metrics.platform
  * (lib/pulse/platforms.ts, vocabulary 2). Product names, not translated. Gemini
- * is named as Gemini: it is the model Pulse asks. Google's AI Overviews are a
- * separate platform (`google-aio`), collected from Google Search results.
+ * is named as Gemini: it is the model Pulse asks, not Google's AI Overviews.
  */
 const PLATFORM_NAMES: Record<string, string> = {
   'gpt-4o': 'ChatGPT',
@@ -13,6 +12,7 @@ const PLATFORM_NAMES: Record<string, string> = {
   'perplexity-sonar-pro': 'Perplexity Pro',
   'gemini-flash': 'Gemini',
   'claude-haiku': 'Claude',
+  // Distinct from Gemini above: this is Google's AI Overview, a SERP feature.
   'google-aio': 'Google AI Overviews',
 }
 const ORDER = Object.keys(PLATFORM_NAMES)
@@ -49,6 +49,9 @@ export function buildPlatformGrid(series: PulseView['observations']['series']): 
     if (point?.sov != null) return (point.sov > 0 ? 'mentioned' : 'absent') as PlatformCell
     if (point?.state === 'pending' || point?.state === 'running') return 'pending'
     if (point?.state === 'failed' || point?.state === 'blocked') return 'collectionIssue'
+    // 111: asked and answered with nothing is settled, not "not checked". Without
+    // this the week a platform declined looks like a week nobody ran.
+    if (point?.declined && !point.collected) return 'declined'
     if (point?.collected && !point.classified) return 'unclassified'
     if (point?.state === 'partial' || point?.state === 'error') return 'unavailable'
     return 'notRun'

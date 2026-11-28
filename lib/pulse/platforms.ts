@@ -33,6 +33,11 @@ export const ENTITLEMENT_TO_RUNTIME: Readonly<Record<string, string>> = {
   'claude': 'claude-haiku',
   'perplexity-s': 'perplexity-sonar',
   'perplexity-p': 'perplexity-sonar-pro',
+  // No OpenRouter model serves Google AI Overviews. The runtime key exists so the
+  // entitlement, the run ledger and the citation log can all name it; the answer
+  // comes from the DataForSEO SERP collector in lib/pulse/aio.ts, not from
+  // callMultiPlatform — `modelVariantsFor(['google-aio'])` is deliberately empty.
+  'google-aio': 'google-aio',
 }
 
 /** Runtime key (vocabulary 2) → citation-log key (vocabulary 3). */
@@ -46,9 +51,9 @@ export const RUNTIME_TO_CITATION: Readonly<Record<string, string>> = {
 }
 
 /**
- * The full allowed set from the `ai_citation_log.platform` CHECK. `google_aio`
- * has no runtime producer — no OpenRouter model serves Google AI Overviews — so
- * it is reachable only by a future non-OpenRouter collector.
+ * The full allowed set from the `ai_citation_log.platform` CHECK. `google_aio` is
+ * emitted by the DataForSEO collector rather than an OpenRouter model, so it
+ * reaches the log through `lib/pulse/aio.ts`.
  */
 export const CITATION_PLATFORMS: readonly string[] = [
   'perplexity_sonar', 'perplexity_sonar_pro', 'chatgpt', 'claude', 'gemini', 'google_aio',
@@ -89,29 +94,19 @@ export function citationPlatformFor(runtimeKey: string): string | null {
  * approved set.
  */
 export const PULSE_PLATFORM_BUDGET: readonly string[] = [
-  'gemini', 'gpt4o', 'claude', 'perplexity-s', 'perplexity-p',
+  'gemini', 'gpt4o', 'claude', 'perplexity-s', 'google-aio',
 ]
 
 /**
  * What a Pulse run may query for this plan. Intersects the plan's entitlement
  * with the approved budget, so a plan entitlement added later cannot raise
  * weekly spend silently.
+ *
+ * Google AI Overviews arrives through the catalogue itself (Pro, Enterprise and
+ * Partner grant `google-aio`), so nothing here swaps one platform for another.
+ * It is not an OpenRouter model and Studio chat never receives it: an AI Overview
+ * answers a search, not a conversation.
  */
-export function pulsePlatformsFor(platformAccess: readonly string[], env: Record<string, string | undefined> = process.env): string[] {
-  const platforms = runtimePlatformsFor(platformAccess.filter(key => PULSE_PLATFORM_BUDGET.includes(key)))
-  // Owner decision 2026-11-19: Pro/Enterprise check Google AI Overviews instead
-  // of Perplexity Pro. Behind PULSE_GOOGLE_AIO=1 until `npm run aio:probe`
-  // shows Hong Kong searches actually return overviews (docs/ux/2026-11-19-ai-overview-plan.md).
-  // Only the weekly run swaps: Studio chat keeps Perplexity Pro, because an AI
-  // Overview answers a search, not a conversation.
-  return googleAioEnabled(env)
-    ? platforms.map(platform => platform === 'perplexity-sonar-pro' ? GOOGLE_AIO_RUNTIME : platform)
-    : platforms
-}
-
-/** Runtime key for Google AI Overviews, collected through DataForSEO, never OpenRouter. */
-export const GOOGLE_AIO_RUNTIME = 'google-aio'
-
-export function googleAioEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return env.PULSE_GOOGLE_AIO === '1'
+export function pulsePlatformsFor(platformAccess: readonly string[]): string[] {
+  return runtimePlatformsFor(platformAccess.filter(key => PULSE_PLATFORM_BUDGET.includes(key)))
 }

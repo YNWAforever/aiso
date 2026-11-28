@@ -34,6 +34,7 @@ export type ReportCustomFix = {
   kind: 'custom'
   key: string
   title: string
+  titleCheckKey: string | null
   rationale: string
   /** Null when it repeats the rationale (stored recommendations fill both with one text). */
   nextStep: string | null
@@ -47,6 +48,7 @@ export function reportFixView(fix: ReportPriorityFix): ReportFixView {
     ? { kind: 'check', key: fix.key, checkKey: fix.key, reason, impact: fix.expectedImpact }
     : {
         kind: 'custom', key: fix.key, title: fix.title, rationale: fix.rationale,
+        titleCheckKey: fix.title === fix.key && CHECK_KEYS.has(fix.key) ? fix.key : null,
         nextStep: fix.nextStep.trim() === fix.rationale.trim() ? null : fix.nextStep, impact: fix.expectedImpact,
       }
 }
@@ -61,8 +63,8 @@ export type ReportPageView = {
   fixes: ReportFixView[]
   /** Null when this version recorded no trend, or had nothing earlier to plot. */
   trend: ReadonlyArray<ReportTrendPoint> | null
-  /** Some point was collected differently from the one before it. */
-  methodChanged: boolean
+  /** At least one adjacent pair lacks comparable evidence. */
+  hasIncomparableScans: boolean
   changeCounts: { improved: number; regressed: number }
 }
 
@@ -84,7 +86,7 @@ export function buildReportPage(snapshot: ClientReportSnapshotV1): ReportPageVie
       : null,
     fixes: snapshot.priorityFixes.slice(0, REPORT_TOP_FIXES).map(reportFixView),
     trend,
-    methodChanged: Boolean(trend?.some(point => !point.comparable)),
+    hasIncomparableScans: Boolean(trend?.some(point => !point.comparable)),
     changeCounts: {
       improved: snapshot.changes.filter(change => change.kind === 'improved' || change.kind === 'added_coverage').length,
       regressed: snapshot.changes.filter(change => change.kind === 'regressed' || change.kind === 'lost_coverage').length,
