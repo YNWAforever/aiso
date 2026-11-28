@@ -10,7 +10,7 @@ import type { LeasedItem, ProviderEvidence, PulseScope } from './schema'
 import { promptCollectionMessages,isPromptLanguage,isPromptMarket } from '@/lib/prompts/context'
 import { groundingFor, webSearchAllowance } from '@/lib/pulse/grounding'
 import { pulseAnswerMaxTokens } from '@/lib/pulse/limits'
-import { AIO_MODEL, aiOverviewCollectorConfig, collectAiOverview } from '@/lib/pulse/aio'
+import { AIO_MODEL, aiOverviewCollectorConfig, collectAiOverview, isBalanceError } from '@/lib/pulse/aio'
 
 export type CollectAnswer = (item: LeasedItem, signal: AbortSignal) => Promise<ProviderEvidence>
 // The real collectors, so a missing API key blocks rather than fails them. A
@@ -42,6 +42,9 @@ async function processAiOverviewItem(item: LeasedItem, deadlineAt: number) {
   const result = await collectAiOverview(item.snapshot.question, config)
   if (result.kind === 'present') return await commitAttempt(item, { kind: 'succeeded', evidence: result.evidence })
   if (result.kind === 'absent') return await commitAttempt(item, { kind: 'absent' })
+  // An unpayable account is a configuration problem, not a transient one: block it
+  // so it neither retries nor reads as a provider outage.
+  if (isBalanceError(result.reason)) return await commitAttempt(item, { kind: 'blocked', errorCode: 'PROVIDER_BALANCE_LOW' })
   return await commitAttempt(item, { kind: 'failed', errorCode: 'AI_OVERVIEW_UNAVAILABLE' })
 }
 

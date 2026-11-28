@@ -62,4 +62,15 @@ describe('a Google AI Overview item', () => {
     await processLeasedItem(item(), Date.now() + 45_000)
     expect(persistence.commit).toHaveBeenCalledWith(expect.anything(), { kind: 'failed', errorCode: 'AI_OVERVIEW_UNAVAILABLE' })
   })
+
+  it('blocks an unpayable account instead of retrying it three times', async () => {
+    // Retrying cannot fill the balance, and a blocked item is terminal: retries
+    // would burn the run and dress an empty account up as a provider outage.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ status_code: 40203, status_message: 'Not enough money on the balance' }),
+      { status: 402, headers: { 'Content-Type': 'application/json' } },
+    )))
+    await processLeasedItem(item(), Date.now() + 45_000)
+    expect(persistence.commit).toHaveBeenCalledWith(expect.anything(), { kind: 'blocked', errorCode: 'PROVIDER_BALANCE_LOW' })
+  })
 })
