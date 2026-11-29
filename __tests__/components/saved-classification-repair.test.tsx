@@ -20,7 +20,7 @@ it('offers only saved classification repair while collection is paused and submi
  const render=()=>{hooks.cursor=0;const keyed=RunProgress({clientId:runId,lang:'en'});return (keyed.type as (props:typeof keyed.props)=>ReactNode)(keyed.props)}
  const view=render();const repair=nodes(view).find(n=>n.type==='button'&&String(n.props.children)==='Repair saved classifications')
  expect(repair).toBeDefined();expect(repair?.props.disabled).toBeFalsy()
- const html=renderToStaticMarkup(view);expect(html).toContain('40/40');expect(html).not.toContain('Start monitoring')
+ const html=renderToStaticMarkup(view);expect(html).toContain('40 of 40 checks completed');expect(html).toContain('Classified 32/40 collected answers');expect(html).not.toContain('Start monitoring')
  const pending=repair!.props.onClick!();await repair!.props.onClick!();await pending
  expect(fetch).toHaveBeenCalledTimes(1)
  const [url,options]=vi.mocked(fetch).mock.calls[0] as unknown as [string,{body:string}]

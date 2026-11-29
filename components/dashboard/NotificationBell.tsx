@@ -4,6 +4,19 @@ import { useState, useEffect, useRef, useId } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import type { Notification } from '@/lib/types'
+import { observationsHref } from '@/lib/observations/links'
+
+type BellNotification = Pick<Notification, 'id' | 'title' | 'message' | 'type' | 'read' | 'created_at'> &
+  Partial<Pick<Notification, 'client_id' | 'scan_week'>>
+
+function isBellNotification(value: unknown): value is BellNotification {
+  if (typeof value !== 'object' || value === null) return false
+  const item = value as Partial<BellNotification>
+  return typeof item.id === 'string' && typeof item.title === 'string' && typeof item.message === 'string' &&
+    typeof item.read === 'boolean' && typeof item.created_at === 'string' &&
+    (item.client_id == null || typeof item.client_id === 'string') &&
+    (item.scan_week == null || typeof item.scan_week === 'string')
+}
 
 const TYPE_ICON: Record<string, string> = { sov_threshold: '📉', sov_wow_drop: '⚠️', sov_recovery: '✅' }
 
@@ -11,7 +24,7 @@ export function NotificationBell({ initialCount, lang = 'en' }: { initialCount: 
   const t = useTranslations('notificationBell')
   const [open, setOpen] = useState(false)
   const [count, setCount] = useState(initialCount)
-  const [notifications, setNotifs] = useState<Notification[]>([])
+  const [notifications, setNotifs] = useState<BellNotification[]>([])
   const [loaded, setLoaded] = useState(false)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState(false)
@@ -48,7 +61,7 @@ export function NotificationBell({ initialCount, lang = 'en' }: { initialCount: 
       const response = await fetch('/api/notifications')
       if (!response.ok) throw new Error('Notification lookup failed')
       const data = await response.json()
-      if (!Array.isArray(data.notifications) || !data.notifications.every((item: Notification) => item && typeof item.id === 'string' && typeof item.title === 'string' && typeof item.message === 'string' && typeof item.read === 'boolean' && typeof item.created_at === 'string')) throw new Error('Invalid notification response')
+      if (!Array.isArray(data.notifications) || !data.notifications.every(isBellNotification)) throw new Error('Invalid notification response')
       setNotifs(data.notifications)
       setLoaded(true)
       // This endpoint returns only the latest 20; refresh the authoritative server count.
@@ -97,7 +110,19 @@ export function NotificationBell({ initialCount, lang = 'en' }: { initialCount: 
           {count === null && <p className="px-4 pt-3 text-xs text-muted-foreground">{t('unknown')}</p>}
           {loadError ? <div className="px-4 py-4"><p role="status" className="text-sm text-muted-foreground">{t('failed')}</p><button type="button" onClick={loadNotifications} className="min-h-11 text-sm text-primary-accessible">{t('retry')}</button></div> : !loaded ? <p role="status" className="px-4 py-8 text-center text-sm text-muted-foreground">{t('loading')}</p> : notifications.length === 0 ? <p className="px-4 py-8 text-center text-sm text-muted-foreground">{t('empty')}</p> : (
             <div className="max-h-80 overflow-y-auto divide-y divide-border">
-              {notifications.map(item => <div key={item.id} className={`px-4 py-3 flex gap-3 ${!item.read ? 'bg-primary/10' : ''}`}><span aria-hidden="true" className="text-base mt-0.5 shrink-0">{TYPE_ICON[item.type] ?? '🔔'}</span><div className="flex-1 min-w-0"><p className="text-xs font-semibold text-popover-foreground">{item.title}</p><p className="text-xs text-muted-foreground mt-0.5">{item.message}</p><p className="text-xs text-muted-foreground mt-1">{formatDisplayDate(item.created_at, lang)}</p></div></div>)}
+              {notifications.map(item => (
+                <div key={item.id} className={`px-4 py-3 flex gap-3 ${!item.read ? 'bg-primary/10' : ''}`}>
+                  <span aria-hidden="true" className="text-base mt-0.5 shrink-0">{TYPE_ICON[item.type] ?? '🔔'}</span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-semibold text-popover-foreground">{item.title}</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">{item.message}</p>
+                    <p className="text-xs text-muted-foreground mt-1">{formatDisplayDate(item.created_at, lang)}</p>
+                    {item.client_id && item.scan_week && (
+                      <a className="inline-flex min-h-11 items-center text-xs font-semibold text-primary-accessible underline" href={observationsHref(lang, item.client_id, { week: item.scan_week })}>{t('review')}</a>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
           )}
           {writeError && <p role="status" className="px-4 py-3 text-sm text-destructive">{t('writeFailed')}</p>}

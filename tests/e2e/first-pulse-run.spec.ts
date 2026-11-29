@@ -2,6 +2,36 @@ import {test,expect,type Page} from '@playwright/test'
 import {readFileSync,existsSync} from 'node:fs'
 const clientId='11111111-1111-4111-8111-111111111111',runId='22222222-2222-4222-8222-222222222222'
 const coverage=(classified=0,succeeded=0)=>({expected:5,succeeded,classified,failed:0,pending:5-succeeded,blocked:0,mentioned:0,status:classified===5?'completed':succeeded?'partial':'queued',coverage:succeeded/5,mentionRate:classified?0:null})
+for (const storage of ['available', 'unavailable']) {
+  test(`repair reuses a lost intent and permits a later balance refusal with storage ${storage}`, async ({ page }) => {
+    await fixture(page, 'en')
+    if (storage === 'unavailable') await page.addInitScript(() => { Storage.prototype.getItem = () => { throw Error('disabled') } })
+    let observedAt = '2026-11-23T08:00:00.000Z'
+    const keys: string[] = []
+    const run = () => ({ id: runId, week: '2026-11-23', observedAt, purpose: 'canonical', reasons: ['provider_balance_low'], retryable: true,
+      coverage: { expected: 1, succeeded: 0, classified: 0, failed: 0, pending: 0, blocked: 1, mentioned: 0, status: 'blocked' } })
+    await page.route(`**/api/dashboard/clients/${clientId}/pulse-runs`, route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { prompts: 1, variants: 1, expected: 1, remaining: 10,
+        contextConfirmed: true, week: '2026-11-23', latest: run(), currentCanonicalId: runId, legacyObservationIds: [], search: { requested: 'off' }, enabled: true } })
+      keys.push(route.request().postDataJSON().intentKey)
+      return keys.length === 1 ? route.abort('failed') : route.fulfill({ status: 202, json: { run: run() } })
+    })
+    await page.goto('https://first-pulse.fixture/en')
+    const repair = page.getByRole('button', { name: 'Resume saved work', exact: true })
+    await repair.click()
+    await expect(page.getByRole('alert')).toBeVisible()
+    await page.reload()
+    await repair.click()
+    await expect.poll(() => keys.length).toBe(2)
+    observedAt = '2026-11-23T08:05:00.000Z'
+    await page.reload()
+    await repair.click()
+    await expect.poll(() => keys.length).toBe(3)
+    expect(keys[1]).toBe(keys[0])
+    expect(keys[2]).not.toBe(keys[1])
+    expect(keys[2]).toMatch(/^[a-zA-Z0-9:_-]{8,128}$/)
+  })
+}
 async function fixture(page:Page,lang:string){
  const dir=process.env.AISO_FIRST_PULSE_HTML_DIR;if(!dir)throw new Error('Generate the real first-pulse component fixture first')
  const css=existsSync(`${dir}/build.css`)?readFileSync(`${dir}/build.css`,'utf8'):'';const js=readFileSync(`${dir}/fixture.js`,'utf8');await page.route('**/*',route=>route.abort());await page.route(`https://first-pulse.fixture/${lang}`,route=>route.fulfill({contentType:'text/html',body:`<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>First monitoring fixture</title><style>${css}</style></head><body><div id="root"></div><script>${js}</script></body></html>`}))

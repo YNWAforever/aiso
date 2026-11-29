@@ -57,3 +57,15 @@ it('keeps all-negative classified samples at zero but unclassified answers unkno
  expect(buildPulseView((await load())!).observations.coverage?.mentionRate).toBe(0);
  mocks.rows[0].successful_queries=0;expect(buildPulseView((await load())!).observations.latestKpi).toBeNull();
 });
+describe('the weekly record in the view',()=>{
+ const base={client:{id:'client-a',brand_name:'Acme'},observations:{status:'ok' as const,data:[]},missed:{status:'ok' as const,data:[]},prompts:{status:'ok' as const,data:[]}}
+ it('omits the panel when the weekly read failed',()=>{
+  // A failed read is not "no record": the panel must disappear, not claim there is none.
+  expect(buildPulseView({...base,weekly:{status:'error' as const,data:[]}}).weekly).toBeUndefined()
+ })
+ it('keeps an empty successful read so the panel can say no record exists yet',()=>{
+  const view=buildPulseView({...base,weekly:{status:'ok' as const,data:[]}})
+  expect(view.weekly).toMatchObject({latest:null,previous:null})
+  expect(view.weekly?.verdict.week).toEqual({usable:false,reason:'no_week'})
+ })
+})

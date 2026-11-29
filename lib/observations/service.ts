@@ -4,7 +4,7 @@ import { getProfile } from '@/lib/auth'
 import { sanitizeDatabaseError } from '@/lib/observability/database-error'
 import { parseObservationQuery } from '@/lib/observations/query'
 import { loadObservationSnapshot,loadObservationDetail } from '@/lib/observations/store'
-import type { ObservationResponse } from '@/lib/observations/types'
+import type { ObservationList } from '@/lib/observations/types'
 
 const statuses = {
   INVALID_OBSERVATION_QUERY: 400,
@@ -28,7 +28,7 @@ export class ObservationServiceError extends Error {
 export async function loadAuthenticatedObservations(
   clientId: string,
   params: URLSearchParams,
-): Promise<ObservationResponse> {
+): Promise<ObservationList> {
   try {
     const profile = await getProfile()
     if (!profile) throw new ObservationServiceError('UNAUTHENTICATED')
@@ -60,15 +60,15 @@ export async function loadAuthenticatedObservations(
   }
 }
 
-export async function loadAuthenticatedObservationDetail(clientId: string, observationId: string, runId: string | null = null) {
+export async function loadAuthenticatedObservationDetail(clientId: string, observationId: string, runId: string | null = null, version: string | null = null) {
   try{
     const profile=await getProfile()
     if(!profile)throw new ObservationServiceError('UNAUTHENTICATED')
-    if (!UUID.test(clientId) || !UUID.test(observationId) || (runId !== null && !UUID.test(runId))) {
+    if (!UUID.test(clientId) || !UUID.test(observationId) || (runId !== null && !UUID.test(runId)) || (version !== null && version !== '1' && version !== '2')) {
       throw new ObservationServiceError('INVALID_OBSERVATION_QUERY')
     }
     const scope = [profile.account_id, clientId, observationId] as const
-    const observation = runId === null
+    const observation = version === '2' ? await loadObservationDetail(...scope, runId ?? undefined, 2) : runId === null
       ? await loadObservationDetail(...scope)
       : await loadObservationDetail(...scope, runId)
     if(!observation)throw new ObservationServiceError('CLIENT_NOT_FOUND')

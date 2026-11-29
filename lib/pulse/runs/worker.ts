@@ -91,7 +91,7 @@ export async function consumeDuePulseWork(options:{deadlineAt:number;owner:strin
       const coverage=await ports.coverage(run)
       coverages[run.id]=coverage;remaining+=coverage.pending;failed+=coverage.failed;blocked+=coverage.blocked
       unclassified+=coverage.succeeded-coverage.classified
-      if(coverage.status==='completed'&&run.purpose!=='retest')await ports.summarize(run)
+      if(coverage.status==='completed'&&coverage.succeeded>0&&run.purpose!=='retest')await ports.summarize(run)
       hasDue=await ports.due(run)||hasDue
     }catch{errors++;hasDue=true}
   }

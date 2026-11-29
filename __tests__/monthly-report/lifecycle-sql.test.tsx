@@ -85,6 +85,8 @@ import { signReportShare } from '@/lib/reports/share'
 import { buildMonthlyReportSnapshot } from '@/lib/monthly-report/snapshot'
 import { readBrandMonth, readMonthPulseWeeks } from '@/lib/brand-month/store'
 import { loadMonthlyReviewTarget, loadOpenWorkItems, recordMonthlyReviewDecision } from '@/lib/monthly-report/store'
+import { loadObservationDetail, loadObservationSnapshot } from '@/lib/observations/store'
+import { parseObservationQuery } from '@/lib/observations/query'
 import { periodOf } from '@/lib/brand-month/period'
 import { buildClientReportSnapshot } from '@/lib/reports/snapshot'
 import { buildScanEvidence } from '@/lib/scan-evidence'
@@ -124,10 +126,57 @@ beforeEach(async () => {
   h.accountId = ACCOUNT; h.fail = false; h.beforePublish = null; h.beforeRevoke = null; h.beforeDraftWrite = null; h.beforeReview = null; h.calls = []
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   await h.pg!.exec(`truncate client_report_versions, client_reports cascade;
-    truncate brand_month_snapshots, work_item_delivery_events, evidence_work_items cascade`)
+    truncate brand_month_snapshots, work_item_delivery_events, evidence_work_items, pulse_metrics, pulse_item_attempts, pulse_run_items, pulse_runs cascade`)
 })
 
 describe('C2 isolated route + PostgreSQL lifecycle (simulated integration, no browser)', () => {
+  it.each(['en', 'zh-HK'])('counts recorded Google searches and keeps the published version after a retest in %s', async locale => {
+    const messages = (locale === 'en' ? en : zh).monthlyReport
+    expect((await save(locale)).status).toBe(201)
+    expect((await load())?.snapshot.aiOverview).toEqual({ shown: 0, recorded: 0 })
+    expect(await publicPage(await share())).toContain(messages.aio_no_searches)
+
+    // A canonical decline takes precedence even when a legacy answer exists for the same prompt and week.
+    const [canonical] = await q(`insert into pulse_runs(account_id, client_id, scan_week, purpose) values ($1,$2,'2026-10-05','canonical') returning id`, [ACCOUNT, CLIENT])
+    const [item] = await q('insert into pulse_run_items(account_id, client_id, run_id, prompt_snapshot_id) values ($1,$2,$3,$4) returning id', [ACCOUNT, CLIENT, canonical.id, ITEM])
+    await q(`insert into pulse_metrics(client_id, run_item_id, prompt_id, collection_outcome, raw_answer) values
+      ($1, null, $2, 'answered', 'Legacy overview'), ($1, $3, $2, 'declined', null),
+      ($1, null, $4, 'declined', null), ($5, null, $2, 'answered', 'Foreign overview')`, [CLIENT, ITEM, item.id, VERSION, FOREIGN_CLIENT])
+    expect((await save(locale)).status).toBe(201)
+    const saved = (await load())!
+    expect(saved.snapshot.aiOverview).toEqual({ shown: 0, recorded: 2 })
+    const link = await share()
+    const select = (params: string) => loadObservationSnapshot(ACCOUNT, CLIENT, parseObservationQuery(new URLSearchParams(params)))
+    expect(await select('v=2&result=no_overview')).toMatchObject({ schemaVersion: 2,
+      counts: { recordedRows: 2, successfulRows: 0, incompleteRows: 0, noOverviewRows: 2 },
+      items: [ { result: 'no_overview', brandMentioned: null }, { result: 'no_overview', brandMentioned: null } ] })
+    const context = { locationCode: 2344, languageCode: 'zh-TW' }
+    await q(`insert into pulse_item_attempts(id,item_id,client_id,account_id,search_evidence) values ($1,$2,$3,$4,$5)`,
+      [VERSION, item.id, CLIENT, ACCOUNT, JSON.stringify({ requested: 'native', execution: 'unknown', basis: 'request-only', aioContext: context })])
+    await q('update pulse_run_items set accepted_attempt_id=$1, snapshot=$2 where id=$3',
+      [VERSION, JSON.stringify({ question: 'Sources?', market: 'HK', language: 'zh-HK', aioContext: { locationCode: 2158, languageCode: 'en' } }), item.id])
+    const sample = (await select('v=2&result=no_overview'))!.items.find(entry => entry.promptId === ITEM)!
+    expect(sample).toMatchObject({ aioContext: context, market: null })
+    const detail = await loadObservationDetail(ACCOUNT, CLIENT, sample.id, String(canonical.id), 2)
+    expect(detail).toMatchObject({ result: 'no_overview', aioContext: context, rawAnswer: null })
+    expect(detail?.limitations).not.toContain('market-unrecorded')
+    expect((await loadObservationDetail(ACCOUNT, CLIENT, sample.id))?.searchEvidence).not.toHaveProperty('aioContext')
+    expect((await select('v=2&mention=absent'))?.items).toEqual([])
+    expect((await select('v=2&result=incomplete'))?.items).toEqual([])
+    expect((await select(''))?.counts).toEqual({ recordedRows: 3, successfulRows: 0, incompleteRows: 3 })
+    const [retest] = await q(`insert into pulse_runs(account_id, client_id, scan_week, purpose) values ($1,$2,'2026-10-05','retest') returning id`, [ACCOUNT, CLIENT])
+    const [attempt] = await q('insert into pulse_run_items(account_id, client_id, run_id, prompt_snapshot_id) values ($1,$2,$3,$4) returning id', [ACCOUNT, CLIENT, retest.id, ITEM])
+    await q(`insert into pulse_metrics(client_id,run_item_id,prompt_id,raw_answer,classification_status,brand_mentioned)
+      values ($1,$2,$3,'Retested overview','classified',false)`, [CLIENT, attempt.id, ITEM])
+    expect((await select(`v=2&run=${retest.id}&mention=absent`))?.items).toHaveLength(1)
+    expect((await select('v=2&mention=absent'))?.items).toEqual([])
+    await q(`insert into pulse_metrics(client_id, prompt_id, raw_answer) values ($1,gen_random_uuid(),'Newly recorded search')`, [CLIENT])
+    expect((await save(locale)).status).toBe(201)
+    expect((await load())?.snapshot.aiOverview).toEqual({ shown: 1, recorded: 3 })
+    expect((await resolvePublishedMonthlyReport(linkInput(link)))?.report.aiOverview).toEqual(saved.snapshot.aiOverview)
+    expect(await publicPage(link)).toContain(messages.aio_coverage.replace('{recorded}', '2').replace('{shown}', '0'))
+  })
+
   it.each(['en', 'zh-HK'])('drafts stored evidence, publishes, reads without editing, and revokes in %s', async locale => {
     await q(`insert into evidence_work_items(id, account_id, client_id, title, operation_status, created_at)
       values ($1, $2, $3, 'Stored FAQ delivery', 'done', '2026-10-05')`, [ITEM, ACCOUNT, CLIENT])

@@ -155,10 +155,6 @@ const DECLARED: Record<string, string> = {
     'The same public page\'s OG card. It renders domain, score and grade, all three of which ' +
     'buildPublicResultSummary already publishes to anonymous viewers of that same id.',
   // ---- Cron-authenticated: the system is the caller, so there is no session to scope to. ----
-  'lib/alerts/neon-store.ts::loadWeeklyRows':
-    'Alert evaluation is one bounded pass over every client with an alert config, run by ' +
-    'cron/evaluate-alerts. It is cross-account by definition; the clientIds it reads come from ' +
-    'configs the same pass selected, never from a caller.',
   'lib/pulse/schedule.ts::countConfiguredClients':
     'Cron scheduling. Returns a single integer — the configuredClients signal that distinguishes ' +
     '"nothing was ever set up" from "nothing was due" — and no row, column or id of any account.',
@@ -205,7 +201,7 @@ const ACCOUNT_BLIND_BY_DESIGN: Record<string, string> = {
  * it a visible edit.
  */
 // T10 scopes the onboarding prefill to the session or its signed public-scan intent.
-const EXPECTED_UNSCOPED_TOTAL = 4
+const EXPECTED_UNSCOPED_TOTAL = 3
 
 const ROOT = process.cwd()
 const BACKSLASH = String.fromCharCode(92)

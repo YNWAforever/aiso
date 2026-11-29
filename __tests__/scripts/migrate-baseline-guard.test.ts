@@ -131,6 +131,8 @@ function allRelations() {
     'search_console_page_queries', 'search_console_sync_runs',
     // 061: competitors as entities (GEO parity Step 3). Synthetic, like 054.
     'competitors',
+    // 113: the compatibility AIO receipt is created before provider dispatch.
+    'pulse_legacy_aio_dispatch',
     // 065-069: verified against task-owned local PG16 only; not hosted evidence.
     'pulse_legacy_classification_attempts','pulse_user_intents','pulse_run_reservations','prompt_batch_intents','work_item_groups',
     // 071-073: synthetic outcome inventories; no claim of managed application.

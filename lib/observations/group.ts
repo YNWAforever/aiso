@@ -1,4 +1,4 @@
-import type { Observation } from './types'
+import type { ObservationRecord } from './types'
 
 /**
  * The answer log returns one row per platform, so a week with ten questions
@@ -13,7 +13,7 @@ export type ObservationGroup = {
   key: string
   promptId: string | null
   question: string
-  items: Observation[]
+  items: ObservationRecord[]
   platforms: string[]
   mentioned: number
   notMentioned: number
@@ -23,7 +23,7 @@ export type ObservationGroup = {
   answerless: number
 }
 
-export function groupObservations(items: readonly Observation[]): ObservationGroup[] {
+export function groupObservations(items: readonly ObservationRecord[]): ObservationGroup[] {
   const groups = new Map<string, ObservationGroup>()
   for (const item of items) {
     const key = item.promptId
@@ -46,10 +46,10 @@ export function groupObservations(items: readonly Observation[]): ObservationGro
     if (!group.platforms.includes(item.platform)) group.platforms.push(item.platform)
     if (item.brandMentioned === true) group.mentioned += 1
     else if (item.brandMentioned === false) group.notMentioned += 1
-    else group.unknownMention += 1
+    else if (item.result !== 'no_overview') group.unknownMention += 1
     if (item.result === 'success') group.complete += 1
-    else group.incomplete += 1
-    if (!item.hasAnswer) group.answerless += 1
+    else if (item.result === 'incomplete') group.incomplete += 1
+    if (!item.hasAnswer && item.result !== 'no_overview') group.answerless += 1
     groups.set(key, group)
   }
   return [...groups.values()]

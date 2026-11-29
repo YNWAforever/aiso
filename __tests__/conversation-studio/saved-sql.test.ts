@@ -20,12 +20,12 @@ beforeAll(async () => {
     create table clients(id uuid primary key, account_id uuid);
     create table prompt_bank(id uuid, client_id uuid, question text, category text, language text, is_active boolean);
     create table pulse_runs(id uuid, client_id uuid, account_id uuid, scan_week date, purpose text, manifest jsonb);
-    create table pulse_run_items(id uuid, client_id uuid, account_id uuid, run_id uuid, accepted_attempt_id uuid, snapshot jsonb);
+    create table pulse_run_items(id uuid, client_id uuid, account_id uuid, run_id uuid, accepted_attempt_id uuid, prompt_snapshot_id uuid, snapshot jsonb);
     create table pulse_item_attempts(id uuid, item_id uuid, client_id uuid, account_id uuid, raw_answer text,
       actual_model text, requested_model text, finished_at timestamptz, collector text, collector_version text,
       provider_request_id text, provider_citations jsonb, provider_finish_reason text, grounding text, search_evidence jsonb);
     create table pulse_metrics(id uuid primary key, client_id uuid, prompt_id uuid, run_item_id uuid, question text, platform text,
-      scan_week date, created_at timestamptz, raw_answer text, brand_mentioned boolean, classification_status text,
+      scan_week date, created_at timestamptz, raw_answer text, brand_mentioned boolean, classification_status text, collection_outcome text,
       actual_model text, collected_at timestamptz, prompt_snapshot jsonb, brand_snapshot jsonb, requested_model text,
       provider_request_id text, provider_citations jsonb, provider_finish_reason text, grounding text, search_evidence jsonb,
       classifier_method text, classifier_version text, sentiment text, matched_text jsonb);

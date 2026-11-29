@@ -74,7 +74,7 @@ export async function webSearchAllowance(sql: Sql, accountId: string, scanWeek: 
   }
 }
 
-export type SearchEvidence = {requested:'web'|'native'|'none'|'unknown';execution:'confirmed'|'unknown';basis:'provider-search-event'|'request-only'|'legacy'}
+export type SearchEvidence = {aioContext?:import('./aio-keys').AioContext;requested:'web'|'native'|'none'|'unknown';execution:'confirmed'|'unknown';basis:'provider-search-event'|'request-only'|'legacy'}
 /** OpenRouter documents usage.server_tool_use.web_search_requests. Citations alone never prove execution. */
 export function searchEvidenceFor(grounding:Grounding|null|undefined,usage?:unknown):SearchEvidence {
  const value=(usage as {server_tool_use?:{web_search_requests?:unknown}}|null)?.server_tool_use?.web_search_requests

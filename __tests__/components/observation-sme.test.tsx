@@ -177,6 +177,37 @@ describe('SME observation page', () => {
 })
 
 describe('SME answer detail', () => {
+  it.each(['en', 'zh-HK'])('renders a declined search with only its proven provider settings in %s', lang => {
+    const copy = copyFor(lang)
+    const row = { id: promptId, prompt_id: null, question: 'Sources?', platform: 'google-aio', scan_week: '2026-11-09',
+      collection_outcome: 'declined', created_at: null, raw_answer: null, brand_mentioned: false,
+      snapshot: { question: 'Sources?', language: 'zh-HK', market: 'HK', category: null }, market: 'HK', brand_snapshot: null,
+      requested_model: null, collector: null, collector_version: null, provider_request_id: null, classifier_method: null,
+      classifier_version: null, sentiment: null, matched_text: [] }
+    expect(projectObservationDetail(row)).toMatchObject({ result: 'incomplete', market: 'HK' })
+    const old = projectObservationDetail(row, 2)
+    expect(old).toMatchObject({ result: 'no_overview', market: null, aioContext: null, brandMentioned: null })
+    const context = { locationCode: 2344, languageCode: 'zh-TW' }
+    const saved = projectObservationDetail({ ...row, aio_context: context }, 2)
+    expect(saved.limitations).not.toContain('market-unrecorded')
+    expect(old.limitations).toContain('market-unrecorded')
+    const withContext = { ...row, snapshot: { ...row.snapshot, aioContext: context }, search_evidence: { requested: 'native', execution: 'unknown', basis: 'request-only', aioContext: context } }
+    expect(projectObservationDetail(withContext).promptSnapshot).not.toHaveProperty('aioContext')
+    expect(projectObservationDetail(withContext).searchEvidence).not.toHaveProperty('aioContext')
+    const html = renderToString(<ObservationDetailContent observation={saved} copy={copy} lang={lang} smeCopilot />)
+    expect(html).toContain(copy.noOverviewNote)
+    expect(html).toContain('2344')
+    expect(html).toContain('zh-TW')
+    expect(html).not.toContain(copy.smeNotMentioned)
+    expect(html).not.toContain(copy.smeIncomplete)
+    expect(html).not.toContain(copy.rawAnswer)
+    expect(renderToString(<ObservationDetailContent observation={old} copy={copy} />)).toContain(copy.unknown)
+    const list = renderToString(<ObservationWorkspace {...propsFor(lang,withAnswers)} initial={{ ...withAnswers,
+      schemaVersion: 2, counts: { recordedRows: 1, successfulRows: 0, incompleteRows: 0, noOverviewRows: 1 }, items: [saved] }} />)
+    expect(list).toContain('<option value="no_overview">')
+    expect(list.slice(list.indexOf('<li'),list.indexOf('</li>'))).toContain(copy.noOverview)
+  })
+
   it.each(['en', 'zh-HK'])('puts the answer first and folds technical data away in %s', lang => {
     const copy = copyFor(lang)
     const observation = projectObservationDetail({

@@ -68,7 +68,7 @@ describe('observation page boundary', () => {
       }),
     )
     expect(load.mock.calls[0][1].toString()).toBe(
-      'promptId=p&platform=ChatGPT&week=2025-01-01&result=success',
+      'promptId=p&platform=ChatGPT&week=2025-01-01&result=success&v=2',
     )
     expect(html).toContain('value="2025-01-01" selected="">2025年1月1日')
     expect(html).toContain('value="p" selected=""')

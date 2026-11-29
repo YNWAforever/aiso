@@ -17,6 +17,16 @@ describe('migration runner against a real branch', () => {
     expect(rows.map((r) => r.filename)).toEqual(listMigrationFiles())
   })
 
+  it('limits app updates on the weekly AIO dispatch receipt to its settlement fields', async () => {
+    const [grants] = await sql`select
+      has_table_privilege('aeo_app','public.pulse_legacy_aio_dispatch','INSERT') as can_claim,
+      has_table_privilege('aeo_app','public.pulse_legacy_aio_dispatch','SELECT') as can_read,
+      has_column_privilege('aeo_app','public.pulse_legacy_aio_dispatch','state','UPDATE') as can_settle,
+      has_column_privilege('aeo_app','public.pulse_legacy_aio_dispatch','account_id','UPDATE') as can_reassign,
+      has_table_privilege('aeo_app','public.pulse_legacy_aio_dispatch','DELETE') as can_delete`
+    expect(grants).toEqual({ can_claim: true, can_read: true, can_settle: true, can_reassign: false, can_delete: false })
+  })
+
   it('creates the client report tables from 027', async () => {
     const rows = await sql`
       select table_name from information_schema.tables
@@ -91,6 +101,7 @@ describe('migration runner against a real branch', () => {
       'fix_billing_events',
       'google_drive_connections',
       'public_scan_rate_limits',
+      'pulse_legacy_aio_dispatch',
       'site_edit_job_events',
       'site_edit_jobs',
       'site_edit_live_checks',

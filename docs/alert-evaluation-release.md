@@ -49,23 +49,36 @@ Pre-deploy smoke checks:
    - the partial `pulse_weekly_summary_alert_snapshot_idx` with the `created_at` and `id`
      tie-break columns.
 6. Run a bounded Neon SQL smoke check with a small known client-id sample and verify
-   the snapshot returns at most the latest two aggregate (`platform IS NULL`) weeks per
-   client in deterministic order.
+   the snapshot returns at most the latest two weeks per client — an aggregate
+   (`platform IS NULL`) rollup week or a canonical run week — each carrying its weekly
+   evidence, in deterministic order.
 7. Verify notification insertion remains idempotent for the same
    `(client_id, type, scan_week)`.
 8. Verify a second invocation in the same week sends no further email. **Run this against
-   a throwaway Neon branch, never production** — it seeds an alert config and two weeks of
-   aggregate rows. Procedure, which has been executed and passes:
+   a throwaway Neon branch, never production** — it seeds an alert config, two weeks of
+   aggregate rollups and the answers behind them. Procedure (the whole sequence, including
+   the evidence fixture and the preview step, now runs as
+   `__tests__/integration/weekly-alert-delivery.test.ts`; it passed against a disposable
+   test-project branch on 2026-11-29, three tests: both weeks read complete, preview writes
+   nothing, two alerts delivered once with no second email. The run below is the same
+   sequence against a branch of the target database, and remains a pre-deploy step):
    - Create a branch off production and derive its DSN by taking the production
      `DATABASE_URL` and replacing only the hostname with the new branch's endpoint.
      **Do not use `neonctl connection-string --branch-id` to get it** — see the tooling
      warning below.
    - Assert the resulting host is *not* the production endpoint before writing anything.
      This assertion is not ceremony; it is what caught the tooling bug below.
-   - Seed one client with two consecutive aggregate (`platform IS NULL`) weeks scoring
-     60 then 40, and an `alert_configs` row with `sov_threshold` 50 and `wow_threshold`
-     10. That fires two independent actions: a threshold crossing and a week-over-week
-     drop.
+   - Seed one client with two consecutive weeks, each a complete record: aggregate
+     (`platform IS NULL`) rollups scoring 60 then 40, matching `pulse_metrics` rows
+     (`run_item_id` null, `collection_outcome` `answered`, `classification_status`
+     `classified`, `brand_mentioned` in the same proportion), and an `alert_configs` row
+     with `sov_threshold` 50 and `wow_threshold` 10. The answer rows are part of the
+     fixture now: a rollup with no answers behind it is `partial` and fires nothing. That
+     fires two independent actions: a threshold crossing and a week-over-week drop.
+   - Call `runAlertEvaluation` once with `{preview: true}` first. It returns each client's
+     week, verdict and fired rule types and must write nothing: no notification row, no
+     `alert_email_deliveries` claim and no Resend call. Use it to confirm which brands the
+     evidence rules made eligible before any mail can go out.
    - Call `runAlertEvaluation` twice with the real `createNeonAlertStore` and a stubbed
      `sendAlertEmail` that records rather than delivers. Nothing is mailed, and the
      property under test — the ledger, not Resend — is exercised for real.
@@ -77,7 +90,7 @@ Pre-deploy smoke checks:
 9. Verify the Vercel Cron entry point pre-deploy, against the same throwaway branch:
    import the route's `GET` and call it with `Authorization: Bearer $CRON_SECRET`. Expect
    `200` and a JSON body carrying `processed`, `stale`, `evaluated`, `fired`, `emailed`,
-   `deferred`, `emailFailures` and `notificationFailures`; expect `401` for a wrong
+   `deferred`, `emailFailures`, `notificationFailures` and `skipped`; expect `401` for a wrong
    token. Run it after check 8 so the week is already delivered —
    the response must then report `emailed: 0`, which also proves the claim short-circuits
    before Resend is ever reached. `cloudflare/cron-worker/wrangler.jsonc` scheduling
@@ -104,6 +117,28 @@ notification/email traffic from local review or a development machine.
   stdout.** Redirect or discard its output. Branch roles are inherited from the parent, so
   that password is the parent's too — treat any such disclosure as a production credential
   exposure and rotate `neondb_owner`.
+
+## What the evaluator now requires from the data (2026-11-29)
+
+Alert evaluation reads one weekly record per brand from `lib/pulse/evidence-store.ts`,
+built by `lib/pulse/weekly-visibility.ts` from the same rows the answer log shows. A week
+can decide an alert only when it is complete:
+
+- the canonical run's items are all settled — `succeeded + absent = expected` — and every
+  answered item is classified;
+- the answer log holds one row per finished check, and the stored aggregate rollup agrees
+  with those rows (`total_queries` = answered, `brand_mentions` = mentioned);
+- the week is not written by both the legacy writer and the ledger (`mixed`).
+
+A confirmed Google search without an overview is settled, not missing, and does not stop a
+week being complete. A legacy-only week, with no canonical run, stays eligible with no
+invented denominator: `expected` is null and the counts come from its own rows. Retests are
+never read, and the Google boundary comes from canonical-preference rows only. The
+evaluator reports why a week could not decide an alert in its `skipped` counters
+(`partial`, `unclassified`, `no_answers`, `mixed`, `ledger_mismatch`, `no_week`) and why
+two weeks could not be compared (`baseline_missing`, `baseline_partial`,
+`sample_changed`, `platform_changed`). Only the pair that straddles the first Google AI
+Overviews week is incomparable; the week after it compares normally.
 
 ## Known limitations to accept or mitigate before enabling production traffic
 
@@ -151,15 +186,18 @@ notification/email traffic from local review or a development machine.
   **no** rollup rows at all is not counted `stale` either — it is skipped before the
   staleness check even runs, and a new workspace is not a fault. Partial staleness stays
   a `200`, relying on that per-client warn line rather than failing the whole cron for
-  one lagging client. The escalation that matters is `evaluated === 0` (when
-  `processed > 0`), added after this guard: it supersedes an earlier `stale === processed`
-  rule that missed the case production is actually in. `prompt_bank` is empty, so
+  one lagging client. The escalation that matters is `evaluated === 0` with
+  `processed > 0` **and every `skipped` counter at zero**: a run whose skips explain the
+  result (a partial week, a missing baseline) is a healthy `200` carrying the breakdown,
+  while a run that assessed nobody for no recorded reason answers `502`. That supersedes
+  an earlier `stale === processed` rule that missed the case production is actually in.
+  `prompt_bank` is empty, so
   `selectPendingClients` never selects a client and the Pulse rollup has never written a
   row in production (see `CLAUDE.md`); every client then has zero rollup rows, which are
   skipped *before* the `stale` counter, so on the first Monday after anyone creates an
-  `alert_config` that run reports `stale: 0` and `evaluated: 0` together. `stale ===
-  processed` would have read `0 === 1` as healthy and returned `200`; `evaluated === 0`
-  (with `processed` now `1`) catches it and returns `502` instead.
+  `alert_config` that run reports `stale: 0`, `evaluated: 0` and an all-zero `skipped`.
+  `stale === processed` would have read `0 === 1` as healthy and returned `200`; the
+  current rule catches it and returns `502` instead.
 - **`emailed: 0, emailFailures: 0` has a third meaning this doc did not previously cover:
   no email was ever attempted.** `buildAction` (`lib/alerts/evaluate.ts`) only builds an
   `email` when `config.notify_email` is true *and* a recipient address resolves *and* a

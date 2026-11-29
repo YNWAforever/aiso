@@ -87,9 +87,12 @@ function Progress({clientId,lang,smeCopilot=false,brandName,requestedRun,onCanon
   if(inFlight.current||error||!options||(kind==='initial'&&!availability?.canStart)||(kind==='retest'&&(!run||!Number.isSafeInteger(run.coverage.expected)||run.coverage.expected<=0||options.remaining<run.coverage.expected||!options.variants)))return
   inFlight.current=true;setBusy(true);setError(null)
   const sourceRunId=kind==='initial'?undefined:run?.id
-  const storageKey=`aiso:pulse:${clientId}:${kind}:${sourceRunId??options.week}`
+  // A newly observed refusal can be repaired again. A replay of the same state keeps its intent.
+   const observed = kind === 'repair' && run?.observedAt ? Date.parse(run.observedAt) : NaN
+   const repairVersion = Number.isFinite(observed) ? `:${observed}` : ''
+   const storageKey=`aiso:pulse:${clientId}:${kind}:${sourceRunId??options.week}${repairVersion}`
   let intentKey:string
-  try{intentKey=localStorage.getItem(storageKey)??crypto.randomUUID();localStorage.setItem(storageKey,intentKey)}catch{intentKey=`${kind}:${sourceRunId??options.week}:${clientId}`}
+  try{intentKey=localStorage.getItem(storageKey)??crypto.randomUUID();localStorage.setItem(storageKey,intentKey)}catch{intentKey=`${kind}:${sourceRunId??options.week}:${clientId}${repairVersion}`}
   try{const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind,intentKey,...(sourceRunId?{sourceRunId}:{})})});const result=await response.json();if(!response.ok){setError(copy.errors[result.error as keyof typeof copy.errors]??copy.unavailable);return}const accepted=readMonitoringRun(result.run);selectedRun.current=accepted.id;setRun(accepted);setRevision(value=>value+1)}catch{setError(copy.unavailable)}finally{inFlight.current=false;setBusy(false)}
  }
  async function repairLegacy(savedRunId?:string){
@@ -116,17 +119,17 @@ function Progress({clientId,lang,smeCopilot=false,brandName,requestedRun,onCanon
    <p className="text-sm">{fill(copy.search,{requested:options.search.requested==='off'?copy.searchOff:copy.searchAllowance})}</p>
    <p className="text-sm">{copy.schedule}</p>
    {!!availability?.reasons.length&&<ul aria-label={copy.availabilityTitle} className="list-disc pl-5">{availability.reasons.map(reason=><li key={reason}>{copy.availabilityReasons[reason]}</li>)}</ul>}
-   {availability?.action==='view_existing'&&<Link className={button} href={options.currentCanonicalId?`${base}/observations?run=${encodeURIComponent(options.currentCanonicalId)}&week=${options.week}`:`${base}/observations?result=incomplete`}>{copy.viewExisting}</Link>}
+   {availability?.action==='view_existing'&&<Link className={button} href={options.currentCanonicalId?`${base}/observations?run=${encodeURIComponent(options.currentCanonicalId)}&week=${options.week}`:observationsHref(lang,clientId,{week:options.week})}>{copy.viewExisting}</Link>}
    {!error&&availability?.action==='wait'&&<button type="button" className={button} disabled={busy} onClick={()=>setRevision(value=>value+1)}>{copy.refresh}</button>}
    {availability?.action==='edit_prompts'&&<Link className={button} href={`${base}/prompts`}>{copy.setup}</Link>}
    {!options.enabled&&<p>{copy.disabled}</p>}
-   {options.legacyCurrentWeek&&!run&&<p>{copy.legacy} <Link className="underline" href={`${base}/observations?result=incomplete`}>{copy.legacyLink}</Link></p>}
-   {run&&<div aria-live="polite"><p>{run.purpose==='retest'?copy.retestScope:copy.canonicalScope} · {run.week}</p><p className="font-semibold">{copy.states[run.coverage.status]}</p><p>{fill(copy.collected,{collected:run.coverage.succeeded,expected:run.coverage.expected})}</p><p>{fill(copy.classified,{classified:run.coverage.classified,collected:run.coverage.succeeded})}</p>{run.reasons.map(reason=><p key={reason}>{copy.reasons[reason as keyof typeof copy.reasons]??copy.unavailable}</p>)}<Link className="inline-flex min-h-11 items-center underline" href={observationsHref(lang, clientId, { run: run.id, week: run.week })}>{copy.results}</Link></div>}
+   {options.legacyCurrentWeek&&!run&&<p>{copy.legacy} <Link className="underline" href={observationsHref(lang,clientId,{week:options.week})}>{copy.legacyLink}</Link></p>}
+   {run&&<div aria-live="polite"><p>{run.purpose==='retest'?copy.retestScope:copy.canonicalScope} · {run.week}</p><p className="font-semibold">{copy.states[run.coverage.status]}</p><p>{fill(copy.settled,{settled:run.coverage.succeeded+(run.coverage.absent??0),expected:run.coverage.expected,absent:run.coverage.absent??0})}</p><p>{fill(copy.classified,{classified:run.coverage.classified,collected:run.coverage.succeeded})}</p>{run.reasons.map(reason=><p key={reason}>{copy.reasons[reason as keyof typeof copy.reasons]??copy.unavailable}</p>)}<Link className="inline-flex min-h-11 items-center underline" href={observationsHref(lang, clientId, { run: run.id, week: run.week, result: !run.coverage.succeeded && run.coverage.absent ? 'no_overview' : undefined })}>{!run.coverage.succeeded && run.coverage.absent ? copy.legacyLink : copy.results}</Link></div>}
    {run && <QuestionProgress lang={lang} clientId={clientId} run={run} />}
    <div className="flex flex-wrap gap-3">
     {!!options.legacyObservationIds.length&&<button className={button} disabled={busy||!!error||!options.enabled} onClick={()=>repairLegacy()}>{copy.repairLegacy}</button>}
     {!!run?.classificationRepairIds?.length&&<><p className="text-sm">{copy.repairSavedNotice}</p><button className={button} disabled={busy||!!error} onClick={()=>repairLegacy(run.id)}>{copy.repairSaved}</button></>}
-    {run?.purpose==='canonical'&&run.coverage.status==='completed'&&<button className={button} disabled={busy||!!error} onClick={()=>repairLegacy(run.id)}>{copy.repairSummary}</button>}
+    {run?.purpose==='canonical'&&run.coverage.status==='completed'&&run.coverage.succeeded>0&&<button className={button} disabled={busy||!!error} onClick={()=>repairLegacy(run.id)}>{copy.repairSummary}</button>}
     {!options.currentCanonicalId&&(!run||run.purpose!=='canonical'||run.week!==options.week)&&!options.legacyCurrentWeek&&<button className={button} disabled={busy||!!error||!availability?.canStart} onClick={()=>start('initial')}>{copy.start}</button>}
     {run?.retryable&&<button className={button} disabled={busy||!!error||!options.enabled} onClick={()=>start('repair')}>{copy.repair}</button>}
     {run?.coverage.status==='completed'&&<p>{fill(copy.retestWorkload,{expected:Number.isSafeInteger(run.coverage.expected)?run.coverage.expected:'—'})}</p>}

@@ -33,6 +33,19 @@ export async function reportDatabase(cap: 65536 | 262144 = 262144): Promise<PGli
     create table work_item_delivery_events(id uuid primary key default gen_random_uuid(), account_id uuid, client_id uuid,
       work_item_id uuid, version_id uuid, kind text, provenance text, site_edit_job_id uuid,
       target_attestation_id uuid, recorded_at timestamptz);
+    create table pulse_runs(id uuid primary key default gen_random_uuid(), account_id uuid, client_id uuid, scan_week date, purpose text, manifest jsonb);
+    create table pulse_run_items(id uuid primary key default gen_random_uuid(), account_id uuid, client_id uuid, run_id uuid,
+      prompt_snapshot_id uuid, accepted_attempt_id uuid, snapshot jsonb);
+    create table pulse_item_attempts(id uuid primary key, item_id uuid, client_id uuid, account_id uuid, actual_model text,
+      finished_at timestamptz, search_evidence jsonb, raw_answer text, requested_model text, collector text, collector_version text,
+      provider_request_id text, provider_citations jsonb, provider_finish_reason text, grounding text);
+    create table prompt_bank(id uuid primary key, client_id uuid, question text, category text, language text, is_active boolean);
+    create table pulse_metrics(id uuid primary key default gen_random_uuid(), client_id uuid references clients(id), run_item_id uuid,
+      prompt_id uuid, platform text default 'google-aio', question text default 'Stored question', scan_week date default '2026-10-05',
+      collection_outcome text default 'answered', raw_answer text, created_at timestamptz default now(), brand_mentioned boolean,
+      classification_status text, actual_model text, collected_at timestamptz, prompt_snapshot jsonb, search_evidence jsonb,
+      brand_snapshot jsonb, requested_model text, provider_request_id text, provider_citations jsonb, provider_finish_reason text,
+      grounding text, classifier_method text, classifier_version text, sentiment text, matched_text jsonb);
     create table pulse_weekly_summary(id uuid primary key default gen_random_uuid(), client_id uuid references clients(id),
       scan_week date not null, platform text, total_queries int, brand_mentions int, sov_score numeric(5,2),
       avg_sentiment_score numeric(3,2), top_competitors jsonb, created_at timestamptz default now());

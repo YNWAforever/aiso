@@ -5,7 +5,7 @@ import { observationSearch, observationSelection, observationsHref, monitoringHr
 import type { RunTroubleshooting as RunDto } from '@/lib/observations/run-troubleshooting'
 import { RunTroubleshooting } from './RunTroubleshooting'
 import { formatDisplayDate } from '@/lib/format/date'
-import type { ObservationResponse } from '@/lib/observations/types'
+import type { ObservationList } from '@/lib/observations/types'
 import {ObservationDetail} from './ObservationDetail'
 import { MaintenanceNextSteps } from '@/components/workspace/MaintenanceNextSteps'
 import { PULSE_ACTIVE_QUESTIONS_PER_BRAND } from '@/lib/pulse/limits'
@@ -18,7 +18,7 @@ export type ObservationFilters = ObservationSelection
 type Props = {
   initialObservationId?:string
   clientId: string
-  initial: ObservationResponse
+  initial: ObservationList
   copy: ObservationCopy
   lang: string
   initialFilters?: ObservationFilters
@@ -122,6 +122,7 @@ function Workspace({
     setError(null)
     try {
       const query = observationSearch(selection)
+      query.set('v', '2')
       const response = await fetch(`/api/clients/${encodeURIComponent(clientId)}/observations?${query}`, {
         cache: 'no-store', signal: controller.signal,
       })
@@ -130,7 +131,7 @@ function Workspace({
         return
       }
       if (!response.ok) throw new Error('unavailable')
-      const next = (await response.json()) as ObservationResponse
+      const next = (await response.json()) as ObservationList
       if (id !== sequence.current) return
       const confirmed = { ...selectionRef.current, week: next.selectedRun?.week ?? (selection.week || next.selectedWeek || undefined) }
       if (confirmed.week !== selectionRef.current.week) updateSelection(confirmed, 'replace')
@@ -277,14 +278,16 @@ function Workspace({
     const pausedQuestions = data.questions.filter(question => question.isActive === false).length
     // API counters are scoped to the selected week/question/platform, before result filtering.
     const matchingRecords = filters.result === 'success' ? data.counts.successfulRows
-      : filters.result === 'incomplete' ? data.counts.incompleteRows : data.counts.recordedRows
-    const mention = (item: ObservationResponse['items'][number]) => item.brandMentioned === null
+      : filters.result === 'incomplete' ? data.counts.incompleteRows
+      : filters.result === 'no_overview' && data.schemaVersion === 2 ? data.counts.noOverviewRows : data.counts.recordedRows
+    const mention = (item: ObservationList['items'][number]) => item.result === 'no_overview' ? copy.noOverview : item.brandMentioned === null
       ? copy.smeMentionUnknown
       : item.brandMentioned ? copy.smeMentioned : copy.smeNotMentioned
 
     const stats = [
       [copy.smeMonitored, `${activeQuestions}${data.questionsTruncated ? '+' : ''}`],
       [copy.smeRecorded, current ? String(matchingRecords) : '—'],
+      ...(data.schemaVersion === 2 ? [[copy.noOverview, current ? String(data.counts.noOverviewRows) : '—']] : []),
     ]
     const groups = current ? groupObservations(data.items) : []
 
@@ -292,7 +295,7 @@ function Workspace({
       <>
         {scope}
         {runStatus}
-        <section aria-label={copy.smeStatsLabel} className="grid grid-cols-2 gap-3">
+        <section aria-label={copy.smeStatsLabel} className={`grid grid-cols-2 gap-3 ${data.schemaVersion === 2 ? 'sm:grid-cols-3' : ''}`}>
           {stats.map(([label, value]) => (
             <div key={label} className="rounded-xl border border-border bg-card p-4">
               <p className="text-xs font-medium text-muted-foreground">{label}</p>
@@ -328,6 +331,7 @@ function Workspace({
                     <option value="">{copy.allResults}</option>
                     <option value="success">{copy.smeComplete}</option>
                     <option value="incomplete">{copy.smeIncomplete}</option>
+                    <option value="no_overview">{copy.noOverview}</option>
                   </select>
                 </label>
               </section>
@@ -368,7 +372,7 @@ function Workspace({
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <span className="text-sm font-medium">{platformLabel(item.platform)}</span>
                         <span className={item.brandMentioned === true ? badge + ' bg-tone-success-soft' : badge}>{mention(item)}</span>
-                        {item.result !== 'success' && <span className={badge}>{item.hasAnswer ? copy.smeIncomplete : copy.noAnswer}</span>}
+                        {item.result === 'incomplete' && <span className={badge}>{item.hasAnswer ? copy.smeIncomplete : copy.noAnswer}</span>}
                         <details className="min-w-0">
                           <summary className="min-h-11 cursor-pointer py-2 text-xs text-muted-foreground">{copy.smeDetails}</summary>
                           <dl className="mt-2 grid gap-2 text-sm text-muted-foreground sm:grid-cols-2">
@@ -376,7 +380,10 @@ function Workspace({
                             <div><dt>{copy.recordedAt}</dt><dd className="break-words">{timeLabel(item.recordedAt, copy.unknownRecordedAt)}</dd></div>
                             <div><dt>{copy.collectedAt}</dt><dd className="break-words">{timeLabel(item.collectedAt, copy.unknownCollectionTime)}</dd></div>
                             <div><dt>{copy.model}</dt><dd className="break-words">{item.model ?? copy.unknownModel}</dd></div>
-                            <div><dt>{copy.market}</dt><dd className="break-words">{item.market ?? copy.unknownMarket}</dd></div>
+                            {'aioContext' in item ? <>
+                               <div><dt>{copy.aioLocation}</dt><dd>{item.aioContext?.locationCode ?? copy.unknown}</dd></div>
+                               <div><dt>{copy.aioLanguage}</dt><dd>{item.aioContext?.languageCode ?? copy.unknown}</dd></div>
+                             </> : <div><dt>{copy.market}</dt><dd className="break-words">{item.market ?? copy.unknownMarket}</dd></div>}
                           </dl>
                         </details>
                       </div>
@@ -505,11 +512,13 @@ function Workspace({
             <option value="">{copy.allResults}</option>
             <option value="success">{copy.success}</option>
             <option value="incomplete">{copy.incomplete}</option>
+            <option value="no_overview">{copy.noOverview}</option>
           </select>
         </label>
       </section>
       <p>{copy.retainedWeeks}</p>
       <div className="flex flex-wrap gap-4" hidden={!current}>
+        {data.schemaVersion === 2 && <strong>{format(copy.noOverviewCount, data.counts.noOverviewRows)}</strong>}
         <strong>{format(copy.recordedRows, data.counts.recordedRows)}</strong>
         <strong>
           {format(
@@ -571,18 +580,21 @@ function Workspace({
             </p>
             <p>
               {copy.result}:{' '}
-              {item.result === 'success' ? copy.success : copy.incomplete}
+              {item.result === 'no_overview' ? copy.noOverview : item.result === 'success' ? copy.success : copy.incomplete}
             </p>
-            <p>{item.hasAnswer ? copy.hasAnswer : copy.noAnswer}</p>
+            {item.result !== 'no_overview' && <p>{item.hasAnswer ? copy.hasAnswer : copy.noAnswer}</p>}
             <p>
-              {item.brandMentioned === null
+              {item.result === 'no_overview' ? copy.noOverviewNote : item.brandMentioned === null
                 ? copy.classificationUnknown
                 : item.brandMentioned
                   ? copy.brandMentioned
                   : copy.brandNotMentioned}
             </p>
             <p>{item.model?`${copy.model}: ${item.model}`:copy.unknownModel}</p>
-            <p>{item.market?`${copy.market}: ${item.market}`:copy.unknownMarket}</p>
+            {'aioContext' in item ? <dl>
+              <dt>{copy.aioLocation}</dt><dd>{item.aioContext?.locationCode ?? copy.unknown}</dd>
+              <dt>{copy.aioLanguage}</dt><dd>{item.aioContext?.languageCode ?? copy.unknown}</dd>
+            </dl> : <p>{item.market?`${copy.market}: ${item.market}`:copy.unknownMarket}</p>}
             <p>{item.collectedAt?`${copy.collectedAt}: ${timeLabel(item.collectedAt, copy.unknownCollectionTime)}`:copy.unknownCollectionTime}</p>
             <button type="button" className="min-h-11 rounded-lg border px-3" onClick={event => showAnswer(item.id, event.currentTarget)}>{copy.viewDetails}</button>
           </article>

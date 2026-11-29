@@ -37,6 +37,7 @@ export default async function ObservationsPage({ params, searchParams }: {
   const t = await getTranslations({ locale: lang, namespace: 'observations' })
   let initial
   try {
+    query.set('v', '2')
     initial = await loadAuthenticatedObservations(clientId, query)
   } catch (error) {
     const code = error instanceof ObservationServiceError ? error.code : null

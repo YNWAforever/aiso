@@ -35,7 +35,7 @@ describe('collectAiOverview', () => {
     // The distinction that matters: there was nothing to mention the brand in, so
     // this must not reach share of voice as "answered, brand not mentioned".
     const result = await collectAiOverview('q', config, (async () => response(overview([{ type: 'organic' }]))) as unknown as typeof fetch)
-    expect(result).toEqual({ kind: 'absent' })
+    expect(result).toMatchObject({kind:'absent',receipt:{httpStatus:200,searchEvidence:{aioContext:{locationCode:2344,languageCode:'zh-TW'}}}})
   })
 
   it.each([

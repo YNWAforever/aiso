@@ -1,10 +1,11 @@
 import 'server-only'
 import { db } from '@/lib/db'
 import { isoDate } from '@/lib/iso-date'
+import { AIO_PLATFORM } from '@/lib/pulse/aio-keys'
 import { MAX_PROMPTS } from '@/lib/pulse/limits'
 import { encodeObservationCursor, type ObservationQuery } from '@/lib/observations/query'
 import { projectObservation,projectObservationDetail } from '@/lib/observations/schema'
-import type { ObservationResponse, ObservationDetailRow, PulseSourceRow, Question } from '@/lib/observations/types'
+import type { ObservationList, ObservationResponse, ObservationDetailDto, ObservationDetailRecord, ObservationDetailRow, PulseSourceRow, Question } from '@/lib/observations/types'
 
 type ItemRow = Omit<PulseSourceRow, 'raw_answer' | 'scan_week'> & {
   scan_week: string | Date
@@ -20,6 +21,7 @@ interface SnapshotRow {
   questions: Question[]
   items: ItemRow[]
   recorded_rows: number | string
+  no_overview_rows: number | string
   successful_rows: number | string
 }
 
@@ -28,8 +30,9 @@ function projectQuestion(row: Question): Question {
 }
 
 /** All evidence and denominators come from the same PostgreSQL statement snapshot. */
-export async function loadObservationSnapshot(accountId: string, clientId: string, query: ObservationQuery): Promise<ObservationResponse | null> {
+export async function loadObservationSnapshot(accountId: string, clientId: string, query: ObservationQuery): Promise<ObservationList | null> {
   const sql = db()
+  const v2 = query.version === 2
   const cursor = query.cursor
   const rows = await sql`
     with selected_run as (
@@ -46,6 +49,10 @@ export async function loadObservationSnapshot(accountId: string, clientId: strin
       select coalesce((select scan_week from selected_run), ${query.week}::date, max(scan_week)) as week from retained_weeks
     ), evidence as (
       select m.id, m.prompt_id, m.question, m.platform, m.scan_week, m.created_at, m.brand_mentioned,
+        m.collection_outcome, coalesce(a.search_evidence->'aioContext', m.search_evidence->'aioContext', coalesce(i.snapshot,m.prompt_snapshot)->'aioContext') as aio_context,
+        (${v2}::boolean and m.platform = ${AIO_PLATFORM} and m.collection_outcome = 'declined') as no_overview,
+        row_number() over (partition by m.scan_week, m.platform, coalesce(i.prompt_snapshot_id::text, m.prompt_id::text, 'question:' || m.question)
+          order by (i.id is not null) desc, m.created_at desc nulls last, m.id desc) as evidence_rank,
         coalesce(m.raw_answer ~ '[^[:space:]]', false) as has_answer,
         coalesce(m.classification_status='classified', false) and m.brand_mentioned is not null as classified,
         m.classification_status,coalesce(a.actual_model,m.actual_model) as actual_model,
@@ -61,29 +68,33 @@ export async function loadObservationSnapshot(accountId: string, clientId: strin
       cross join selected_week w
       left join prompt_bank p on p.id = m.prompt_id and p.client_id = m.client_id and p.client_id = c.id
       where m.scan_week = w.week
+    ), selected_evidence as (
+      select * from evidence where not ${v2 && !query.runId}::boolean or evidence_rank = 1
     ), filtered as (
-      select * from evidence
+      select * from selected_evidence
       where (${query.promptId}::uuid is null or prompt_id = ${query.promptId})
         and (${query.question ?? null}::text is null or question = ${query.question ?? null})
         and (${query.platform}::text is null or platform = ${query.platform})
         and (${query.mention ?? null}::text is null
-          or (${query.mention ?? null} = 'mentioned' and has_answer and classified and brand_mentioned)
-          or (${query.mention ?? null} = 'absent' and has_answer and classified and not brand_mentioned)
-          or (${query.mention ?? null} = 'unknown' and not (has_answer and classified)))
+          or (${query.mention ?? null} = 'mentioned' and not no_overview and has_answer and classified and brand_mentioned)
+          or (${query.mention ?? null} = 'absent' and not no_overview and has_answer and classified and not brand_mentioned)
+          or (${query.mention ?? null} = 'unknown' and not no_overview and not (has_answer and classified)))
     ), platform_options as (
-      select distinct platform from evidence order by platform limit 100
+      select distinct platform from selected_evidence order by platform limit 100
     ), question_options as (
-      select distinct prompt_id, question from evidence
+      select distinct prompt_id, question from selected_evidence
       where char_length(question) between 1 and 500 and btrim(question) <> ''
       order by question, prompt_id limit 100
     ), counts as (
       select count(*) as recorded_rows,
-        count(*) filter (where has_answer and classified) as successful_rows from filtered
+        count(*) filter (where no_overview) as no_overview_rows,
+        count(*) filter (where not no_overview and has_answer and classified) as successful_rows from filtered
     ), page_rows as (
       select * from filtered
       where (${query.result}::text is null
-        or (${query.result} = 'success' and has_answer and classified)
-        or (${query.result} = 'incomplete' and not (has_answer and classified)))
+        or (${query.result} = 'success' and not no_overview and has_answer and classified)
+        or (${query.result} = 'incomplete' and not no_overview and not (has_answer and classified))
+        or (${query.result} = 'no_overview' and no_overview))
         and (${cursor === null}::boolean
           or ${query.week}::date <> (select week from selected_week)
           or (${cursor?.recordedAt ?? null}::timestamptz is not null and (
@@ -112,12 +123,12 @@ export async function loadObservationSnapshot(accountId: string, clientId: strin
       ) order by q.id) from current_questions q), '[]'::jsonb) as questions,
       coalesce((select jsonb_agg(jsonb_build_object(
         'id', r.id, 'prompt_id', r.prompt_id, 'question', r.question, 'platform', r.platform,
-        'scan_week', r.scan_week,
+        'scan_week', r.scan_week, 'collection_outcome', r.collection_outcome, 'aio_context', r.aio_context,
         'created_at', to_char(r.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
         'brand_mentioned', r.brand_mentioned, 'has_answer', r.has_answer, 'current_prompt', r.current_prompt,
         'classification_status',r.classification_status,'actual_model',r.actual_model,'collected_at',r.collected_at,'market',r.market
       ) order by r.created_at desc nulls last, r.id desc) from page_rows r), '[]'::jsonb) as items,
-      counts.recorded_rows, counts.successful_rows from counts
+      counts.recorded_rows, counts.successful_rows, counts.no_overview_rows from counts
   ` as SnapshotRow[]
   const row = rows[0]
   if (!row?.owned) return null
@@ -127,8 +138,7 @@ export async function loadObservationSnapshot(accountId: string, clientId: strin
   const last = page.at(-1)
   const recordedRows = Number(row.recorded_rows)
   const successfulRows = Number(row.successful_rows)
-  return {
-    schemaVersion: 1,
+  const common = {
     clientId,
     selectedWeek: row.selected_week === null ? null : isoDate(row.selected_week, ''),
     ...(row.selected_run ? { selectedRun: row.selected_run } : {}),
@@ -136,16 +146,23 @@ export async function loadObservationSnapshot(accountId: string, clientId: strin
     weeks: row.weeks.map(week => isoDate(week, '')),
     questionsTruncated: row.questions.length > MAX_PROMPTS,
     questions: row.questions.slice(0, MAX_PROMPTS).map(projectQuestion),
-    items: page.map(item => projectObservation({ ...item, scan_week: isoDate(item.scan_week, ''), raw_answer: null }, item.current_prompt)),
-    counts: { recordedRows, successfulRows, incompleteRows: recordedRows - successfulRows },
     nextCursor: row.items.length > query.limit && last
       ? encodeObservationCursor({ recordedAt: last.created_at, id: last.id })
       : null,
   }
+  const rowsToProject = page.map(item => ({ ...item, scan_week: isoDate(item.scan_week, ''), raw_answer: null }))
+  const counts = { recordedRows, successfulRows, incompleteRows: recordedRows - successfulRows }
+  if (!v2) return { ...common, schemaVersion: 1, counts, items: rowsToProject.map(item => projectObservation(item, item.current_prompt)) }
+  const noOverviewRows = Number(row.no_overview_rows)
+  return { ...common, schemaVersion: 2, counts: { ...counts, incompleteRows: counts.incompleteRows - noOverviewRows, noOverviewRows },
+    items: rowsToProject.map(item => projectObservation(item, item.current_prompt, 2)) }
 }
 
-export async function loadObservationDetail(accountId: string, clientId: string, observationId: string, runId?: string) {
-  const [row]=await db()`select m.id,m.prompt_id,m.question,m.platform,m.scan_week,
+export function loadObservationDetail(accountId: string, clientId: string, observationId: string, runId?: string): Promise<ObservationDetailDto | null>
+export function loadObservationDetail(accountId: string, clientId: string, observationId: string, runId: string | undefined, version: 2): Promise<ObservationDetailRecord | null>
+export async function loadObservationDetail(accountId: string, clientId: string, observationId: string, runId?: string, version: 1 | 2 = 1) {
+  const [row]=await db()`select m.id,m.prompt_id,m.question,m.platform,m.scan_week,m.collection_outcome,
+    coalesce(a.search_evidence->'aioContext', m.search_evidence->'aioContext', coalesce(i.snapshot,m.prompt_snapshot)->'aioContext') as aio_context,
     to_char(m.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at,
     case when i.id is null then m.raw_answer else a.raw_answer end as raw_answer,m.brand_mentioned,m.classification_status,
     coalesce(i.snapshot,m.prompt_snapshot) as snapshot,coalesce(r.manifest->'brand',m.brand_snapshot) as brand_snapshot,coalesce(a.requested_model,m.requested_model) as requested_model,coalesce(a.actual_model,m.actual_model) as actual_model,a.collector,a.collector_version,coalesce(a.provider_request_id,m.provider_request_id) as provider_request_id,
@@ -158,5 +175,5 @@ export async function loadObservationDetail(accountId: string, clientId: string,
     left join pulse_item_attempts a on a.id=i.accepted_attempt_id and a.item_id=i.id and a.client_id=c.id and a.account_id=c.account_id
     where c.id=${clientId}::uuid and c.account_id=${accountId} and m.id=${observationId}::uuid
       and (${runId ?? null}::uuid is null or r.id = ${runId ?? null}::uuid)`
-  return row?projectObservationDetail({...row,scan_week:isoDate(row.scan_week as string|Date,'')} as ObservationDetailRow):null
+  return row?projectObservationDetail({...row,scan_week:isoDate(row.scan_week as string|Date,'')} as ObservationDetailRow, version):null
 }

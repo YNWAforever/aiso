@@ -5,7 +5,7 @@ export type PulseRun = {id:string;scanWeek:string;manifest:Record<string,unknown
 export type RunCoverage = { expected: number; succeeded: number; failed: number; pending: number; blocked: number;
   /** Items the platform answered no question for (no Google AI Overview). Optional so older callers stay valid; coverageFromCounts always returns a number. */
   absent?: number; classified: number; mentioned: number; status: 'queued' | 'running' | 'partial' | 'completed' | 'failed' | 'blocked'; coverage: number | null; mentionRate: number | null }
-export type LeasedItem = PulseScope & { id: string; runId: string; scanWeek: string; token: string; fence: number; attempt: number; attemptId: string; platform: string; model: string; snapshot: { question: string; language: string | null; market: string | null; category: string | null; contextVersion?: string; monitoring?: Record<string,unknown> }; brand: { name: string; competitors: string[]; industry: string | null } }
+export type LeasedItem = PulseScope & { id: string; runId: string; scanWeek: string; token: string; fence: number; attempt: number; attemptId: string; platform: string; model: string; snapshot: { question: string; language: string | null; market: string | null; category: string | null; contextVersion?: string; aioContext?: import('../aio-keys').AioContext | null; monitoring?: Record<string,unknown> }; brand: { name: string; competitors: string[]; industry: string | null } }
 export type ProviderEvidence = { answer: string; actualModel: string | null; requestId: string | null; promptTokens: number | null; completionTokens: number | null; costUsd: number | null; httpStatus: number | null;
   providerCitations?: import('@/lib/pulse/provider-citations').ProviderCitation[] | null; providerFinishReason?: string | null
   /** 062: how the answer was produced. Absent for collectors that do not say. */
@@ -13,8 +13,8 @@ export type ProviderEvidence = { answer: string; actualModel: string | null; req
 export type AttemptOutput = { kind: 'succeeded'; evidence: ProviderEvidence }
   // The platform answered no such question (Google showed no AI Overview). Terminal:
   // there is nothing to retry, and it is not an answer to classify.
-  | { kind: 'absent' }
-  | { kind: 'failed' | 'blocked'; errorCode: string; httpStatus?: number | null; retryAt?: Date }
+  | { kind: 'absent'; receipt?: Omit<ProviderEvidence,'answer'> }
+  | { kind: 'failed' | 'blocked'; errorCode: string; httpStatus?: number | null; retryAt?: Date; receipt?: Omit<ProviderEvidence,'answer'> }
 export function coverageFromCounts(raw: Omit<RunCoverage, 'status' | 'coverage' | 'mentionRate'>): RunCoverage {
   const counts = { ...raw, absent: raw.absent ?? 0 }
   const { expected, succeeded, failed, pending, blocked, absent, classified, mentioned } = counts

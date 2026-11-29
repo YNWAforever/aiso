@@ -35,6 +35,15 @@ describe('observation detail',()=>{
     expect(response.status).toBe(200);expect(await response.json()).toEqual({observation:{id:observationId,rawAnswer:'Frozen original answer'}})
     expect(h.detail).toHaveBeenCalledWith('session-account',clientId,observationId)
   })
+  it('opts in to v2 for an owned detail and rejects unknown or repeated versions', async () => {
+    h.detail.mockResolvedValue({ id: observationId, result: 'no_overview' })
+    const response = await GET(new Request('http://localhost/detail?v=2'), context())
+    expect(await response.json()).toMatchObject({ observation: { result: 'no_overview' } })
+    expect(h.detail).toHaveBeenCalledWith('session-account', clientId, observationId, undefined, 2)
+    for (const query of ['v=3', 'v=2&v=1']) {
+      expect((await GET(new Request(`http://localhost/detail?${query}`), context())).status).toBe(400)
+    }
+  })
   it('rejects unauthenticated requests before store access',async()=>{
     h.profile.mockResolvedValue(null)
     expect((await GET(request(),context())).status).toBe(401);expect(h.detail).not.toHaveBeenCalled()

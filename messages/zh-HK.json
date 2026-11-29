@@ -2554,7 +2554,7 @@
         "disabled": "已停用。",
         "unknown": "目前無法確認工作狀態。"
       },
-      "coverage": "成功採集 {succeeded}/{expected}；失敗 {failed}、待處理 {pending}、受阻 {blocked}；已分類 {classified}。",
+      "coverage": "已完成 {settled}/{expected} 項監測。已保存 {succeeded} 份回答，已評估 {classified} 份。{absent} 次搜尋沒有顯示 AI 摘要。失敗 {failed} 項、待處理 {pending} 項、受阻 {blocked} 項。",
       "lastComplete": "最近完整 run 的記錄更新時間",
       "nextDue": "下次工作時間（香港）",
       "unknown": "尚未確認",
@@ -2759,6 +2759,34 @@
         "you": "{brand}（你）",
         "empty": "暫時未有可比較的答案。",
         "share": "{n}% 的答案"
+      },
+      "evidence": {
+        "title": "每週能見度紀錄",
+        "week": "{week} 當週",
+        "firstWeek": "首個有紀錄的星期（{week} 起）",
+        "sample": "{classified} 個已分類回答中，有 {mentioned} 個提及「{brand}」{classified, plural, =0 {} other {（佔 {rate}）}}。",
+        "answers": "{expected} 次檢查中，有 {answered} 次取得回答{expected, plural, =0 {} other {（佔 {coverage}）}}。",
+        "legacyAnswers": "共錄得 {answered} 個回答，當時未有記錄原定檢查次數。",
+        "noOverview": "有 {count} 次 Google 搜尋沒有顯示 AI 摘要。",
+        "compareUp": "與 {week} 當週相比，品牌聲量佔比上升了 {points} 個百分點。",
+        "compareDown": "與 {week} 當週相比，品牌聲量佔比下跌了 {points} 個百分點。",
+        "compareFlat": "品牌聲量佔比與 {week} 當週持平。",
+        "alertOn": "{rule, select, sov {品牌聲量佔比的提示門檻為 {threshold}%。} other {每週跌幅的提示門檻為 {threshold} 個百分點。}}",
+        "alertOff": "每週能見度提示已關閉。",
+        "alertSuppressed": "本週暫時無法判斷是否需要發出提示。{reason}",
+        "reasons": {
+          "partial": "部分檢查尚未完成。",
+          "unclassified": "部分已儲存的回答仍待分類。",
+          "no_answers": "所有檢查已完成，但這星期沒有可供評估的回答。",
+          "mixed": "本週同時有舊紀錄和監測檢查紀錄，無法確定樣本數目。",
+          "ledger_mismatch": "檢查紀錄與原定的檢查項目不符。",
+          "no_week": "暫時未有可供查閱的每週紀錄。",
+          "baseline_missing": "需要較早一週的紀錄才能計算變化。",
+          "baseline_partial": "較早一週的紀錄不足，無法比較。",
+          "sample_changed": "這兩週採用的問題、平台或收集設定不同。",
+          "platform_changed": "這兩週分別在改用 Google AI 摘要之前和之後，無法直接比較。"
+        },
+        "review": "查看這一週的觀察紀錄"
       },
       "alerts": {
         "title": "提示",
@@ -3050,7 +3078,12 @@
     "smeAnswersHint": "每條問題一張卡，下面列出各平台結果。",
     "smeFilter": "篩選",
     "smeFilterActive": "篩選中",
-    "smeComplete": "已保存回答及品牌判斷",
+    "noOverview": "未有 AI 摘要",
+    "noOverviewCount": "未有 AI 摘要的搜尋次數：{count}",
+    "noOverviewNote": "Google 在這次搜尋中未有顯示 AI 摘要，因此沒有回答可供核對品牌提及情況。",
+    "aioLocation": "搜尋地區代碼",
+    "aioLanguage": "搜尋語言",
+    "smeComplete": "監測完成",
     "smeIncomplete": "回答或品牌判斷未齊",
     "smeMentioned": "AI 有提及你品牌",
     "smeNotMentioned": "AI 未提及你品牌",
@@ -3991,7 +4024,7 @@
   "maintenance": {
     "runTitle": "採集工作項目",
     "runUnavailable": "無法讀取此 run 的完整記錄；沒有更改任何工作。",
-    "runCounts": "成功採集 {succeeded}/{expected}；失敗 {failed}、待處理 {pending}、受阻 {blocked}；已分類 {classified}。",
+    "runCounts": "已完成 {settled}/{expected} 項監測。已保存 {succeeded} 份回答，已評估 {classified} 份。{absent} 次搜尋沒有顯示 AI 摘要。失敗 {failed} 項、待處理 {pending} 項、受阻 {blocked} 項。",
     "runFilters": "工作項目篩選",
     "filters": {
       "all": "全部",
@@ -4005,6 +4038,7 @@
       "running": "處理中",
       "retry_wait": "等待重試",
       "succeeded": "採集成功",
+      "absent": "Google 沒有顯示 AI 摘要",
       "failed": "採集失敗",
       "blocked": "受阻"
     },
@@ -4203,6 +4237,7 @@
       "assessed": "已評估 {assessed} 份回答，其中 {mentioned} 份提及品牌",
       "updated": "最近更新（香港時間）",
       "open": "查看回答及來源",
+      "openObservation": "查看搜尋紀錄",
       "states": {
         "queued": "已排隊",
         "running": "收集中",
@@ -4212,6 +4247,7 @@
         "assessing": "正在核對有否提及品牌",
         "mentioned": "提及品牌",
         "absent": "未提及品牌",
+        "no_overview": "Google 沒有顯示 AI 摘要",
         "unknown": "未能確定有否提及品牌"
       }
     },
@@ -4222,16 +4258,16 @@
     "retest": "建立獨立重測",
     "setup": "確認問題與背景",
     "disabled": "監測目前未可使用",
-    "workload": "{prompts} 個問題 × {variants} 個模型版本 = {expected} 份回答",
+    "workload": "{prompts} 個問題 × {variants} 個平台 = {expected} 項監測",
     "budget": "剩餘回答工作量額度：{remaining}",
     "cost": "暫無供應商費用估算。採集、分類及搜尋可能產生模型費用。",
     "search": "可選網頁搜尋請求：{requested}。原生搜尋模型亦可能搜尋；實際執行須有供應商證據。",
     "schedule": "下次排程時間：每週自動排程（每日檢查一次）",
-    "collected": "已採集 {collected}/{expected}",
+    "settled": "已完成 {settled}／{expected} 項監測。沒有顯示 AI 摘要的搜尋次數：{absent}。",
     "classified": "已分類 {classified}/{collected} 份已採集回答",
     "results": "查看回答與引用",
-    "legacy": "已有歷史原文。可只修復分類，毋須重新採集原文。",
-    "legacyLink": "查看已保存回答",
+    "legacy": "本週已有監測紀錄。",
+    "legacyLink": "查看監測紀錄",
     "states": {
       "queued": "已排隊",
       "running": "處理中",
@@ -4244,6 +4280,16 @@
       "outcome_unknown": "供應商結果不確定。為免重複收費，已阻止自動重採集。",
       "provider_rate_limited": "模型供應商已限制請求。等候期過後可繼續收集回答。",
       "provider_not_configured": "模型供應商暫不可用。",
+      "provider_balance_low": "搜尋供應商帳戶餘額不足。增值後可重試。",
+      "provider_cost_limit": "搜尋供應商帳戶已達支出上限。",
+      "provider_authentication": "搜尋供應商未能驗證帳戶憑證。",
+      "provider_unavailable": "搜尋供應商未能完成查詢。",
+      "provider_malformed": "搜尋供應商傳回的結果不完整或無法讀取。",
+      "provider_rejected": "搜尋供應商拒絕了查詢。",
+      "provider_context": "目前未能按這條問題的市場或語言採集。",
+      "collection_deadline": "採集時限已過，查詢尚未開始。",
+      "provider_timeout_unknown": "搜尋供應商回應逾時，結果未明，已暫停自動重試。",
+      "provider_transport_unknown": "連接搜尋供應商時中斷，結果未明，已暫停自動重試。",
       "entitlement_changed": "目前方案不允許這個模型。",
       "collection_failed": "採集失敗。",
       "classification_pending": "已保存原文仍待分類。"
@@ -4253,7 +4299,8 @@
       "PULSE_CONTEXT_UNCONFIRMED": "請確認啟用中問題的語言與市場。",
       "PULSE_QUOTA_EXCEEDED": "工作量額度已用盡，沒有新增工作。",
       "PULSE_INTENT_CONFLICT": "請求身份有衝突。請重新載入查看已保存工作。",
-      "PULSE_LEGACY_REPAIR_REQUIRED": "請先修復已保存的歷史回答。",
+      "PULSE_LEGACY_DISPATCH_EXISTS": "本週已開始檢查 Google AI 摘要，結果尚待確認。",
+      "PULSE_LEGACY_REPAIR_REQUIRED": "請查看本週已保存的監測紀錄。",
       "PULSE_ENTITLEMENT_CHANGED": "目前方案未提供這項監測。"
     },
     "repairLegacy": "只修復已保存回答的分類",
@@ -4272,9 +4319,10 @@
       "context_missing": "請確認問題語言及市場",
       "quota_exceeded": "回答額度不足",
       "existing_run": "本週已有已保存的監測 run",
-      "legacy_review_required": "已有舊版回答，需先覆核再收集"
+      "legacy_dispatch_pending": "本週已開始檢查 Google AI 摘要，結果尚待確認。",
+      "legacy_review_required": "本週已有監測紀錄"
     },
-    "retestWorkload": "獨立重測沿用原 run 的工作量：{expected} 個回答。",
+    "retestWorkload": "獨立重測會重做原有的 {expected} 項監測。",
     "reviewQuestions": "覆核監測問題",
     "refresh": "重新讀取已保存的狀態",
     "searchOff": "關閉",
@@ -4316,7 +4364,7 @@
         "queued": "等候收集回答",
         "running": "收集回答中",
         "partial": "部分回答或品牌判斷未齊",
-        "completed": "已保存回答及品牌判斷",
+        "completed": "監測完成",
         "failed": "未能收集回答",
         "blocked": "監測需要處理"
       },
@@ -4327,7 +4375,8 @@
         "context_missing": "請確認問題的語言及市場",
         "quota_exceeded": "回答額度不足",
         "existing_run": "本週已有監測記錄",
-        "legacy_review_required": "請先覆核已保存的舊回答，再收集新回答"
+        "legacy_dispatch_pending": "本週已開始檢查 Google AI 摘要，結果尚待確認。",
+        "legacy_review_required": "查看本週已保存的監測紀錄"
       }
     }
   },
@@ -5019,6 +5068,7 @@
     "failed": "暫時無法載入通知。",
     "retry": "重試",
     "mark": "全部標為已讀",
+    "review": "查看這一週的觀察紀錄",
     "writeFailed": "暫時無法將通知標為已讀。"
   },
   "authFlow": {
@@ -5613,6 +5663,8 @@
     "visibility_rising": "上升",
     "visibility_falling": "下降",
     "visibility_platform": "平台",
+    "aio_coverage": "在 {recorded} 次已記錄的 Google 搜尋中，有 {shown} 次顯示 AI 摘要。",
+    "aio_no_searches": "本月未有 Google 搜尋記錄。",
     "visibility_rule_note": "只有連續至少三週同方向，且每週至少有 {answers} 個答案，才會顯示趨勢；否則視為數據尚未足夠，不作判斷。",
     "figures_pending": "月初及月底數據已到期，尚待記錄。",
     "opening_figures_pending": "月初數據已到期，尚待記錄。",

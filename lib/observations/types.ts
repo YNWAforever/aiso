@@ -45,7 +45,22 @@ export interface ObservationResponse {
   nextCursor: string | null
 }
 
+export interface ObservationV2 extends Omit<Observation, 'result'> {
+  result: Observation['result'] | 'no_overview'
+  aioContext?: import('@/lib/pulse/aio-keys').AioContext | null
+}
+export type ObservationRecord = Observation | ObservationV2
+export interface ObservationResponseV2 extends Omit<ObservationResponse, 'schemaVersion' | 'items' | 'counts'> {
+  schemaVersion: 2
+  items: ObservationV2[]
+  counts: ObservationResponse['counts'] & { noOverviewRows: number }
+}
+export type ObservationList = ObservationResponse | ObservationResponseV2
+export type ObservationDetailRecord = Omit<ObservationDetailDto, 'result'> & ObservationV2
+
 export interface PulseSourceRow {
+  collection_outcome?: string | null
+  aio_context?: unknown
   id: string
   prompt_id: string | null
   question: string

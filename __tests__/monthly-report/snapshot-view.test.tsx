@@ -19,6 +19,7 @@ const build = (over: Partial<Parameters<typeof buildMonthlyReportSnapshot>[0]> =
   branding, client: { name: 'Bakery', domain: 'bakery.hk' }, activity, snapshots: [opening], pulseWeeks: [], openWorkItems: [{ title: 'Add hours to llms.txt' }],
   narrative: null, now: new Date('2026-12-04T00:00:00Z'), ...over })
 const copyFrom = (m: typeof en.monthlyReport): MonthlyReportCopy => ({ delivered: m.delivered, verifiedLive: m.verified_live, selfReported: m.self_reported,
+  aioCoverage: m.aio_coverage, aioNoSearches: m.aio_no_searches,
   none: m.none, visibility: m.visibility, visibilityPending: m.visibility_pending,
   visibilityOpening: m.visibility_opening, visibilityClosing: m.visibility_closing, visibilityChange: m.visibility_change,
   visibilityVerdict: m.visibility_verdict, visibilityRising: m.visibility_rising, visibilityFalling: m.visibility_falling,

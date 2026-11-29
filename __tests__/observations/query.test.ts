@@ -24,6 +24,14 @@ describe('parseObservationQuery', () => {
     expect(() => parseObservationQuery(new URLSearchParams(query))).toThrow()
   })
 
+  it('only accepts the no-overview result on the v2 contract', () => {
+    expect(parseObservationQuery(new URLSearchParams('v=2&result=no_overview&mention=absent')))
+      .toMatchObject({ version: 2, result: 'no_overview', mention: 'absent' })
+    for (const invalid of ['result=no_overview', 'v=1&result=no_overview', 'v=3', 'v=2&v=2']) {
+      expect(() => parseObservationQuery(new URLSearchParams(invalid))).toThrow('INVALID_OBSERVATION_QUERY')
+    }
+  })
+
   it('accepts a canonical leap-day week', () => {
     expect(parseObservationQuery(new URLSearchParams('week=2024-02-29')).week).toBe('2024-02-29')
   })

@@ -24,7 +24,7 @@ export function RunTroubleshooting({ data, lang, clientId, selection, onOpenAnsw
 
   return <section id="run-status" className="scroll-mt-24 rounded-xl border border-border bg-card p-4 sm:p-5">
     <p className="text-sm font-medium">{copy.runCounts.replace('{succeeded}', String(data.succeeded))
-      .replace('{expected}', String(data.expected)).replace('{failed}', String(data.failed)).replace('{pending}', String(data.pending))
+      .replace('{expected}', String(data.expected)).replace('{settled}', String(data.succeeded + data.absent)).replace('{absent}', String(data.absent)).replace('{failed}', String(data.failed)).replace('{pending}', String(data.pending))
       .replace('{blocked}', String(data.blocked)).replace('{classified}', String(data.classified))}</p>
     {filter ? <details open className="mt-2">
       <summary className="min-h-11 cursor-pointer py-2 font-semibold">{copy.runTitle}</summary>
@@ -35,7 +35,7 @@ export function RunTroubleshooting({ data, lang, clientId, selection, onOpenAnsw
       <ul className="mt-3 divide-y divide-border">{data.items.map(item => <li className="space-y-1 py-3 text-sm" key={item.id}>
         <p className="break-words font-semibold">{item.question}</p>
         <p className="break-words text-muted-foreground">{platformLabel(item.platform)} · {item.model}</p>
-        <p>{copy.itemStates[item.status as keyof typeof copy.itemStates] ?? copy.unknown} · {copy.classification}: {item.classification === 'classified' ? copy.classified : copy.unknown} · {copy.attempts}: {item.attempts}</p>
+        <p>{copy.itemStates[item.status as keyof typeof copy.itemStates] ?? copy.unknown}{item.status !== 'absent' && <> · {copy.classification}: {item.classification === 'classified' ? copy.classified : copy.unknown}</>} · {copy.attempts}: {item.attempts}</p>
         {item.reason && <p>{messages.runProgress.reasons[item.reason]}</p>}
         {item.observationId && <a className="inline-flex min-h-11 items-center underline" onClick={event => {
           if (!onOpenAnswer || !item.observationId || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
@@ -43,7 +43,7 @@ export function RunTroubleshooting({ data, lang, clientId, selection, onOpenAnsw
           onOpenAnswer(item.observationId, event.currentTarget)
         }} href={observationsHref(lang, clientId, {
           ...selection, observation: item.observationId,
-        }, '#run-status')}>{messages.observations.smeViewAnswer}</a>}
+        }, '#run-status')}>{item.status === 'absent' ? messages.runProgress.questions.openObservation : messages.observations.smeViewAnswer}</a>}
       </li>)}</ul>
       {!data.items.length && <p>{copy.runEmpty}</p>}
       {data.nextCursor && <a className="inline-flex min-h-11 items-center underline" href={href(filter, data.nextCursor)}>{copy.moreRunItems}</a>}

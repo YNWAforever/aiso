@@ -10,7 +10,7 @@ export function buildDailyWorkSummary(snapshot:MaintenanceSnapshot|null):DailyWo
    const run=snapshot.latestRun
    try{coverage=coverageFromCounts(run)}catch{coverage=null}
    if(coverage&&coverage.expected){
-    state=coverage.status==='completed'?(coverage.classified===coverage.expected?'complete':'partial'):coverage.status==='failed'?'failed':coverage.status==='queued'||coverage.status==='running'?'pending':'partial'
+    state=coverage.status==='completed'?'complete':coverage.status==='failed'?'failed':coverage.status==='queued'||coverage.status==='running'?'pending':'partial'
     const query=new URLSearchParams({week:run.week,run:run.id})
     if(coverage.failed||coverage.blocked){query.set('runStatus','failed');nextActions.push({kind:'review-failed-run',path:`/observations?${query}#run-status`})}
     else if(coverage.pending){query.set('runStatus','pending');nextActions.push({kind:'review-pending-run',path:`/observations?${query}#run-status`})}

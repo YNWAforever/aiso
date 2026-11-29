@@ -67,6 +67,7 @@ function copyPublished(s: MonthlyReportSnapshotV2): PublicMonthlyReport {
     client: { name: s.client.name, domain: s.client.domain },
     // Version ids are internal; the public list is keyed by position instead.
     delivered: { verifiedLive: s.delivered.verifiedLive.map(item), selfReported: s.delivered.selfReported.map(item) },
+    ...(s.aiOverview ? { aiOverview: { shown: s.aiOverview.shown, recorded: s.aiOverview.recorded } } : {}),
     visibility: copyVisibility(s.visibility),
     search: { opening: copySearch(s.search.opening), closing: copySearch(s.search.closing) },
     nextMonth: { openWorkItems: s.nextMonth.openWorkItems.map(w => ({ title: w.title })) },

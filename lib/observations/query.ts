@@ -4,18 +4,19 @@ export const mentionFilters = ['mentioned', 'absent', 'unknown'] as const
 export type MentionFilter = (typeof mentionFilters)[number]
 
 export interface ObservationQuery {
+  version?: 2
   runId?: string | null
   question?: string
   mention?: MentionFilter
   promptId: string | null
   platform: string | null
   week: string | null
-  result: 'success' | 'incomplete' | null
+  result: 'success' | 'incomplete' | 'no_overview' | null
   limit: number
   cursor: { recordedAt: string | null; id: string } | null
 }
 
-const QUERY_KEYS = new Set<string>(observationQueryKeys)
+const QUERY_KEYS = new Set<string>([...observationQueryKeys, 'v'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/
 const POSTGRES_TIMESTAMP = /^(\d{4}-\d{2}-\d{2})[T ](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
@@ -88,6 +89,8 @@ export function parseObservationQuery(params: URLSearchParams): ObservationQuery
   const promptIdValue = params.get('promptId')
   const platform = params.get('platform')
   const week = params.get('week')
+  const version = params.get('v')
+  if (version !== null && version !== '1' && version !== '2') invalidQuery()
   const result = params.get('result')
   const question = params.get('question')
   const mention = params.get('mention')
@@ -96,7 +99,7 @@ export function parseObservationQuery(params: URLSearchParams): ObservationQuery
 
   if (platform !== null && (Array.from(platform).length < 1 || Array.from(platform).length > 80)) invalidQuery()
   if (week !== null && !isCanonicalDate(week)) invalidQuery()
-  if (result !== null && result !== 'success' && result !== 'incomplete') invalidQuery()
+  if (result !== null && result !== 'success' && result !== 'incomplete' && !(version === '2' && result === 'no_overview')) invalidQuery()
   if (question !== null && (question.trim().length === 0 || Array.from(question).length > 500)) invalidQuery()
   if (mention !== null && !mentionFilters.some(value => value === mention)) invalidQuery()
   if (cursorValue !== null && week === null && !params.has('run')) invalidQuery()
@@ -109,6 +112,7 @@ export function parseObservationQuery(params: URLSearchParams): ObservationQuery
   }
 
   return {
+    ...(version === '2' ? { version: 2 } : {}),
     ...(params.has('run') ? { runId: parseUuid(params.get('run')) } : {}),
     ...(question === null ? {} : { question }),
     ...(mention === null ? {} : { mention: mention as MentionFilter }),

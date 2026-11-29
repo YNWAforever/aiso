@@ -67,6 +67,7 @@ export default async function PublicReportPage({
           <PublicMonthlyReport report={review.report} publishedAt={review.publishedAt} title={m.title} publishedLabel={m.published}
             logoProxyUrl={review.logoProxyUrl} contactProxyUrl={review.contactProxyUrl}
             copy={{ delivered: m.delivered, verifiedLive: m.verified_live, selfReported: m.self_reported, none: m.none,
+              aioCoverage: m.aio_coverage, aioNoSearches: m.aio_no_searches,
               visibility: m.visibility, visibilityPending: m.visibility_pending,
               visibilityOpening: m.visibility_opening, visibilityClosing: m.visibility_closing,
               visibilityChange: m.visibility_change, visibilityVerdict: m.visibility_verdict,
@@ -105,7 +106,8 @@ export default async function PublicReportPage({
         <PublicMonthlyReport report={monthly.report} publishedAt={monthly.publishedAt} title={m.title} publishedLabel={m.published}
           logoProxyUrl={monthly.logoProxyUrl} contactProxyUrl={monthly.contactProxyUrl}
           copy={{ delivered: m.delivered, verifiedLive: m.verified_live, selfReported: m.self_reported, none: m.none,
-            visibility: m.visibility, visibilityPending: m.visibility_pending,
+            aioCoverage: m.aio_coverage, aioNoSearches: m.aio_no_searches,
+              visibility: m.visibility, visibilityPending: m.visibility_pending,
             visibilityOpening: m.visibility_opening, visibilityClosing: m.visibility_closing,
             visibilityChange: m.visibility_change, visibilityVerdict: m.visibility_verdict,
             visibilityRising: m.visibility_rising, visibilityFalling: m.visibility_falling,

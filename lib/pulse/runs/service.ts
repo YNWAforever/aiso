@@ -10,7 +10,9 @@ import type { LeasedItem, ProviderEvidence, PulseScope } from './schema'
 import { promptCollectionMessages,isPromptLanguage,isPromptMarket } from '@/lib/prompts/context'
 import { groundingFor, webSearchAllowance } from '@/lib/pulse/grounding'
 import { pulseAnswerMaxTokens } from '@/lib/pulse/limits'
-import { AIO_MODEL, aiOverviewCollectorConfig, collectAiOverview, isBalanceError } from '@/lib/pulse/aio'
+import { aioErrorCodes, aioRetryable } from './collection-reason'
+import { aioContextFor, isSupportedAioContext } from '../aio-keys'
+import { AIO_MODEL, aiOverviewCollectorConfig, collectAiOverview } from '@/lib/pulse/aio'
 
 export type CollectAnswer = (item: LeasedItem, signal: AbortSignal) => Promise<ProviderEvidence>
 // The real collectors, so a missing API key blocks rather than fails them. A
@@ -36,16 +38,19 @@ const collect = collectWith(false)
  * voice or inviting retries Google will answer the same way.
  */
 async function processAiOverviewItem(item: LeasedItem, deadlineAt: number) {
+  const context = item.snapshot.aioContext === undefined ? aioContextFor(item.snapshot) : item.snapshot.aioContext
+  if (!isSupportedAioContext(context)) {
+    return commitAttempt(item,{kind:'blocked',errorCode:'AIO_CONTEXT_UNSUPPORTED'})
+  }
   const config = aiOverviewCollectorConfig()
-  if (!config) return await commitAttempt(item, { kind: 'blocked', errorCode: 'PROVIDER_NOT_CONFIGURED' })
-  if (deadlineAt - Date.now() - 5_000 <= 0) return await commitAttempt(item, { kind: 'failed', errorCode: 'TIME_BUDGET_EXHAUSTED' })
-  const result = await collectAiOverview(item.snapshot.question, config)
-  if (result.kind === 'present') return await commitAttempt(item, { kind: 'succeeded', evidence: result.evidence })
-  if (result.kind === 'absent') return await commitAttempt(item, { kind: 'absent' })
-  // An unpayable account is a configuration problem, not a transient one: block it
-  // so it neither retries nor reads as a provider outage.
-  if (isBalanceError(result.reason)) return await commitAttempt(item, { kind: 'blocked', errorCode: 'PROVIDER_BALANCE_LOW' })
-  return await commitAttempt(item, { kind: 'failed', errorCode: 'AI_OVERVIEW_UNAVAILABLE' })
+  if (!config) return commitAttempt(item,{kind:'blocked',errorCode:'PROVIDER_NOT_CONFIGURED'})
+  const remaining = deadlineAt - Date.now() - 5_000
+  if (remaining <= 0) return commitAttempt(item,{kind:'failed',errorCode:'TIME_BUDGET_EXHAUSTED'})
+  const result = await collectAiOverview(item.snapshot.question,{...config,...context},fetch,AbortSignal.timeout(Math.min(30_000,remaining)))
+  if (result.kind === 'present') return commitAttempt(item,{kind:'succeeded',evidence:result.evidence})
+  if (result.kind === 'absent') return commitAttempt(item,{kind:'absent',receipt:result.receipt})
+  return commitAttempt(item,{kind:aioRetryable(result.reason)?'failed':'blocked',errorCode:aioErrorCodes[result.reason],receipt:result.receipt,
+    retryAt:result.retryAt})
 }
 
 export async function processLeasedItem(item: LeasedItem, deadlineAt: number, collector: CollectAnswer = collect) {
@@ -96,7 +101,7 @@ export async function runPulseChunk(scope: PulseScope, options: { scanWeek:strin
   if(live?.accountId===scope.accountId&&live.allowedPlatforms.length)await classifySavedAnswers(scope,run.id,options.deadlineAt)
   const coverage = await readRunCoverage(scope,run.id)
   let summary = null
-  if (coverage.status === 'completed'&&run.purpose!=='retest') summary = await computeWeeklySummary(db(),{clientId:scope.clientId,scanWeek:run.scanWeek})
+  if (coverage.status === 'completed'&&coverage.succeeded>0&&run.purpose!=='retest') summary = await computeWeeklySummary(db(),{clientId:scope.clientId,scanWeek:run.scanWeek})
   return { pulseRunId:run.id,scanWeek:run.scanWeek,coverage,processed:results.filter(r => r.status === 'fulfilled' && r.value === 'committed').length,
     nextCursor:coverage.pending > 0 ? 0 : null,citations:0,platforms:platforms.length,summary,
     outcome:results.some(r => r.status === 'rejected') || coverage.classified < coverage.succeeded ? 'partial' : coverage.status }

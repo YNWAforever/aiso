@@ -3,6 +3,7 @@ import type { MonthlyReportSnapshotV2, MonthlyDeliveredItem } from '@/lib/monthl
 
 export type MonthlyReportCopy = {
   delivered: string; verifiedLive: string; selfReported: string; none: string
+  aioCoverage: string; aioNoSearches: string
   visibility: string; visibilityPending: string
   visibilityOpening: string; visibilityClosing: string; visibilityChange: string; visibilityVerdict: string
   visibilityRising: string; visibilityFalling: string; visibilityPlatform: string; visibilityRuleNote: string
@@ -18,7 +19,7 @@ export type MonthlyReportCopy = {
  * produced one.
  */
 export function MonthlyReportView({ snapshot, lang, copy }: {
-  snapshot: Pick<MonthlyReportSnapshotV2, 'executiveSummary' | 'delivered' | 'visibility' | 'search' | 'nextMonth'>; lang: 'en' | 'zh-HK'; copy: MonthlyReportCopy
+  snapshot: Pick<MonthlyReportSnapshotV2, 'executiveSummary' | 'delivered' | 'aiOverview' | 'visibility' | 'search' | 'nextMonth'>; lang: 'en' | 'zh-HK'; copy: MonthlyReportCopy
 }) {
   const number = new Intl.NumberFormat(lang)
   const share = new Intl.NumberFormat(lang, { maximumFractionDigits: 2 })
@@ -109,6 +110,8 @@ export function MonthlyReportView({ snapshot, lang, copy }: {
       <section className="space-y-2 rounded-lg border border-border p-5">
         <h2 className="text-lg font-semibold">{copy.visibility}</h2>
         {visibilityBody()}
+        {snapshot.aiOverview && <p className="text-sm">{snapshot.aiOverview.recorded === 0 ? copy.aioNoSearches
+          : copy.aioCoverage.replace('{shown}', number.format(snapshot.aiOverview.shown)).replace('{recorded}', number.format(snapshot.aiOverview.recorded))}</p>}
       </section>
       <section className="space-y-3 rounded-lg border border-border p-5">
         <h2 className="text-lg font-semibold">{copy.search}</h2>

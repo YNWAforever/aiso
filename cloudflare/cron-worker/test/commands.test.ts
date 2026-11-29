@@ -22,6 +22,10 @@ const file = path.resolve(index < 0 ? 'wrangler.jsonc' : args[index + 1]);
 const config = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\\s*\\/\\/.*$/gm, ''));
 console.log(JSON.stringify({command: args[0], file, name: config.name, origin: config.vars.APP_BASE_URL, crons: config.triggers.crons}));
 `, { mode: 0o700 })
+      // Windows command lookup requires a .cmd shim for the same CLI double.
+      if (process.platform === 'win32') {
+        writeFileSync(join(dir, 'bin', 'wrangler.cmd'), `@"${process.execPath}" "%~dp0wrangler" %*\r\n`)
+      }
       const result = spawnSync(scripts[command], {
         shell: true, cwd: root, encoding: 'utf8', timeout: 5000,
         env: { PATH: `${join(dir, 'bin')}${delimiter}${process.env.PATH}` },

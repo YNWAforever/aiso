@@ -11,6 +11,7 @@ function coverage(overrides: Partial<PulseCoverageView> = {}): PulseCoverageView
     declined: 0,
     classified: 49,
     mentioned: 34,
+    settled: 49,
     collectionRate: 1,
     classificationRate: 1,
     mentionRate: 0.69,
