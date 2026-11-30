@@ -1,8 +1,8 @@
 # Weekly visibility and alerts from canonical monitoring runs
 
-**Proposed next development slice · 29 November 2026**
+**Implemented in [PR #318](https://github.com/YNWAforever/aiso/pull/318) · release verification in progress**
 
-An owner can open a weekly record, see which questions and platforms support it, and reconcile its figures with the monitoring screen, an alert and the next monthly report. Status: implemented locally on `fix/aio-run-evidence`, uncommitted and not deployed; no migration is required.
+An owner can open a weekly record, see which questions and platforms support it, and reconcile its figures with the monitoring screen, an alert and the next monthly report. The weekly eligibility calculation uses existing tables. The PR also includes collection changes whose rollout depends on migrations 110–113.
 
 ## The defect this slice fixed
 
@@ -20,18 +20,20 @@ The same read let a later or earlier retest supply the completeness decision for
 
 ## Verified locally
 
-- Typecheck (`tsc --noEmit`), `npm run lint` (0 errors, 0 warnings), `node scripts/text-audit.mjs` (clean) and `npm run build` (exit 0) pass.
-- Unit and contract suite: 720 files passed and 1 skipped; 9,903 tests passed and 15 skipped.
+- On `0dc2481d`, lint, typecheck, text audit, production build, Worker tests and Worker typecheck passed. Lighthouse passed the blocking accessibility, layout-shift and JavaScript budgets across seven fixture URLs and 21 runs. The assessed-result page exceeded the advisory performance, LCP and total-blocking-time thresholds.
+- On the same commit, the local Ubuntu coverage run passed all 9,922 unit and contract tests with zero skips. The repository’s unit classifier passed.
 - Weekly record against real PostgreSQL (PGlite, production SQL): 37 cases, including the 15/12/3/6 week (15 settled, 80% answer coverage, 50% mentions), a legacy-only week, a retest, partial, all-no-overview, mixed provenance, ledger damage, a changed question set, a changed collection market and the platform boundary, foreign scope and the monthly reconciliation (`sov 50`, `answers 12`). [Tests](../../__tests__/lib/pulse-evidence-boundaries.test.ts)
 - The evidence list an alert links to reproduces its numerator and denominator from the same rows: in the 15-check case it reports 15 recorded, 3 no-overviews and 12 classified answers, with six mentioning the brand. A failed weekly read omits the panel entirely rather than telling an owner there is no record.
 - Focused alert path: 69 cases. Owner views: 72 component cases in English and Hong Kong Chinese. The email adapter and the cutover helper are covered alongside.
 - Disposable Neon: the whole integration project ran on one branch — 28 files, 231 passed, 22 skipped, the only failure being the authorization-gated role suite — including the new `weekly-alert-delivery` case (both seeded weeks complete, two previews writing nothing, two alerts delivered once, no second email on replay). The branch was deleted afterwards. That run also surfaced and fixed a latent fixture collision: `client-reports` reused other suites' account ids, so rows left behind made its `delete from clients` violate a foreign key.
-- Browser acceptance on the production build: the app-shell spec passed 16/16 — the real monitor state with the new panel, English and Hong Kong Chinese at 375 and 1440 px, light and dark, with its axe and horizontal-overflow checks — and the Google AI Overview and monitoring journeys (guided monitoring, first pulse, observations) passed 160/160 in the chromium and mobile projects. The repository-wide journey matrix and Lighthouse were not re-run: the changed surfaces are covered by these and the component suite, and the public Lighthouse page set is unchanged.
-- Not run for this slice: the least-privilege role suite (needs explicit authorization to set a disposable role password) and a hosted preview (needs a deployed build and `CRON_SECRET`).
+- The first full browser run on `0dc2481d` passed 3,080 of 3,086 cases, including all 290 public accessibility cases. Four failures exposed an outdated observation-detail mock. Two sign-in failures passed on rerun with the standard fixture port. The fix in `c814c660` passed the targeted eight-case English and Hong Kong Chinese desktop and mobile rerun.
+- The full local browser rerun on `c814c660` passed all 3,086 distinct cases, including all 290 public accessibility cases, with zero failures, skips or flaky results. All four shard classifiers and the merged browser check passed. Each shard used the same freshly built app on port 3000. Shard 1 restarted with an isolated transform cache after a Windows cache conflict during setup, before any test ran. Fixture preparation passed 347 checks and logged a missing Studio technical-details translation in both locales.
+- GitHub Actions recorded a billing or spending-limit block before starting the jobs on `c814c660`. [Hosted run](https://github.com/YNWAforever/aiso/actions/runs/46338522419)
+- The disposable least-privilege and exact-target suites require explicit role-password authorization. Vercel built a PR preview. The hosted read-only alert evaluation still requires an authorized target and cron credential.
 
 ## Rollout when the target is available
 
-1. No migration is required; the record is derived from existing tables.
+1. Verify migrations 110–113 for the bundled collection changes using the procedure below. The weekly record itself reads existing tables.
 2. Deploy, then `POST /api/cron/evaluate-alerts?preview=1` with `x-cron-secret`. It returns each configured brand's week, verdict and fired rule types without writing a notification, claiming email or writing the cron run ledger. Review the newly eligible brands — weeks that a confirmed no-overview used to suppress — before the scheduled run.
 3. The Monday schedule then delivers as before. Deduplication per client, type and week is unchanged, so a brand already emailed this week stays suppressed.
 4. Rollback is the previous deployment; notification and email ledger rows already written remain valid. [Evaluation and delivery](../../lib/alerts/evaluate.ts) · [Monthly movement rule](../../lib/monthly-report/movement.ts) · [Alert release procedure](../alert-evaluation-release.md)
