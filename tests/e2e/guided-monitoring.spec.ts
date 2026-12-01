@@ -16,6 +16,30 @@ async function fixture(page: Page, lang: string, dark = false) {
   await page.route(`https://guided.fixture/${lang}*`, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html lang="${lang}"${dark ? ' class="dark"' : ''}><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Monitoring fixture</title><style>${css}</style></head><body><main><h1>${c.title}</h1><div id="root"></div></main><script>${js}</script></body></html>` }))
 }
 for (const [lang, width] of [['en', 1440], ['zh-HK', 390]] as const) {
+  test(`completed monitoring links a confirmed Google absence to its observation ${lang}`, async ({ page }) => {
+    const copy = (lang === 'en' ? en : zh).runProgress
+    const observation = '33333333-3333-4333-8333-333333333333'
+    const latest = { id: runId, week: '2026-11-23', purpose: 'canonical', retryable: false, reasons: [],
+      coverage: { expected: 5, succeeded: 4, classified: 4, mentioned: 2, absent: 1, pending: 0, blocked: 0, failed: 0, status: 'completed' },
+      questions: [{ id: observation, question: 'Fixture question', models: ['mentioned','mentioned','absent','absent','no_overview'].map((state,i) =>
+        ({ model: i === 4 ? 'dataforseo-google-aio' : `fixture-${i}`, state, observationId: i === 4 ? observation : null, reason: null })) }] }
+    await page.setViewportSize({ width, height: 860 })
+    await fixture(page, lang)
+    let mutations = 0
+    await page.route(`**${endpoint}/${runId}`, route => route.fulfill({ json: latest }))
+    await page.route(`**${endpoint}`, route => {
+      if (route.request().method() !== 'GET') { mutations++; return route.abort() }
+      return route.fulfill({ json: { prompts: 1, variants: 5, expected: 5, remaining: 0, contextConfirmed: true, enabled: true, week: latest.week,
+        currentCanonicalId: runId, latest, legacyObservationIds: [], search: { requested: 'off' } } })
+    })
+    await page.goto(`https://guided.fixture/${lang}?sme=1`)
+    await expect(page.getByText(copy.settled.replace('{settled}','5').replace('{expected}','5').replace('{absent}','1'), { exact: true })).toBeVisible()
+    const question = page.getByRole('region', { name: copy.questions.title })
+    await question.locator('summary').click()
+    await expect(question.getByText(copy.questions.assessed.replace('{mentioned}','2').replace('{assessed}','4'))).toBeVisible()
+    await expect(question.getByRole('link', { name: copy.questions.openObservation })).toHaveAttribute('href', `/${lang}/dashboard/${clientId}/observations?run=${runId}&week=${latest.week}&observation=${observation}`)
+    expect(mutations).toBe(0)
+  })
   test(`saved question progress at fifteen of fifty ${lang}`, async ({ page }) => {
     const copy = (lang === 'en' ? en : zh).runProgress.questions
     const uuid = (n: number) => `33333333-3333-4333-8333-${String(n).padStart(12,'0')}`

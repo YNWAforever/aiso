@@ -2,6 +2,9 @@ import 'server-only'
 import { db } from '@/lib/db'
 import { resolveCommercialEntitlement,type CommercialAccount } from '@/lib/tier'
 import { pulsePlatformsFor } from '@/lib/pulse/platforms'
+import { aiOverviewCollectorConfig } from '../aio'
+import { AIO_MODEL, AIO_PLATFORM, LEGACY_AIO_MODEL } from '../aio-keys'
+import { remainingSearches } from '@/lib/integrations/serpapi/ai-overview'
 import { pulseManifestFor } from '@/lib/pulse/manifest'
 import { isoDate } from '@/lib/iso-date'
 import type { PulseScope } from './schema'
@@ -22,10 +25,13 @@ export async function listPendingRunPage(after:string|null){
     from pulse_runs r join accounts a on a.id=r.account_id join clients c on c.id=r.client_id and c.account_id=r.account_id
     where c.status='active' and (${after}::uuid is null or r.id>${after}::uuid)
       and (exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id and i.client_id=r.client_id
-      and (i.status in ('queued','running','retry_wait','blocked')
+      and (i.status in ('queued','running','retry_wait')
+         or (i.status='blocked' and i.attempt_count<3 and case when i.platform=${AIO_PLATFORM} then ${!!aiOverviewCollectorConfig()}::boolean else ${!!process.env.OPENROUTER_API_KEY?.trim()}::boolean end
+           and exists(select 1 from pulse_item_attempts a where a.item_id=i.id and a.account_id=i.account_id and a.client_id=i.client_id
+             and a.attempt_number=i.attempt_count and a.error_code in ('PROVIDER_NOT_CONFIGURED','PLAN_HAS_NO_PLATFORMS')))
         or (i.status='succeeded' and i.classification_status<>'classified'
           and (i.classification_attempt_count<3 or i.classification_lease_until is not null))))
-        or (r.purpose='canonical' and r.status='completed' and not exists(
+        or (r.purpose='canonical' and r.status='completed' and exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id and i.client_id=r.client_id and i.status='succeeded') and not exists(
           select 1 from pulse_weekly_summary s where s.client_id=r.client_id and s.scan_week=r.scan_week and s.platform is null
             and s.created_at >= (select max(latest.updated_at) from pulse_run_items latest
               where latest.run_id=r.id and latest.account_id=r.account_id and latest.client_id=r.client_id)
@@ -36,14 +42,28 @@ export async function listPendingRunPage(after:string|null){
 }
 
 export async function unblockConfiguredItems(run:DueRun){
-  if(!process.env.OPENROUTER_API_KEY)return
   const allowed=pulseManifestFor(run.allowedPlatforms).map(v=>v.model)
+    .filter(model=>model===AIO_MODEL ? !!aiOverviewCollectorConfig() : !!process.env.OPENROUTER_API_KEY?.trim())
+  if (allowed.includes(AIO_MODEL)) allowed.push(LEGACY_AIO_MODEL)
   if(!allowed.length)return
   await db()`update pulse_run_items i set status='queued',next_attempt_at=now(),updated_at=now()
     where i.account_id=${run.accountId} and i.client_id=${run.clientId}::uuid and i.run_id=${run.id}::uuid
       and i.status='blocked' and i.attempt_count<3 and i.model_id=any(${allowed}::text[])
-      and exists(select 1 from pulse_item_attempts a where a.item_id=i.id and a.attempt_number=i.attempt_count
+      and exists(select 1 from pulse_item_attempts a where a.item_id=i.id and a.account_id=i.account_id and a.client_id=i.client_id and a.attempt_number=i.attempt_count
         and a.error_code in ('PROVIDER_NOT_CONFIGURED','PLAN_HAS_NO_PLATFORMS'))`
+}
+
+/** A positive balance read is free and only a newly submitted owner repair can consume it. */
+export async function balanceRepairReady(scope:PulseScope,runId:string,models:readonly string[],intentKey:string) {
+  const config=aiOverviewCollectorConfig()
+  if (!config || !models.includes(AIO_MODEL)) return false
+  const [row]=await db()`select exists(select 1 from pulse_run_items i join pulse_item_attempts a
+    on a.item_id=i.id and a.account_id=i.account_id and a.client_id=i.client_id and a.attempt_number=i.attempt_count
+    where i.account_id=${scope.accountId} and i.client_id=${scope.clientId}::uuid and i.run_id=${runId}::uuid and i.platform=${AIO_PLATFORM}
+      and i.status='blocked' and i.attempt_count<3 and a.error_code='PROVIDER_BALANCE_LOW'
+      and not exists(select 1 from pulse_user_intents u where u.account_id=i.account_id and u.client_id=i.client_id and u.intent_key=${intentKey})) as eligible`
+  if (!row?.eligible) return false
+  return (await remainingSearches(config) ?? 0) > 0
 }
 
 export async function hasDueItems(run:DueRun){

@@ -104,6 +104,7 @@ export default async function MonthlyReportPage({ params, searchParams }: {
       ) : null}
       {report ? <div lang={reportLang}><MonthlyReportView snapshot={report.snapshot} lang={reportLang} copy={{
         delivered: r('delivered'), verifiedLive: r('verified_live'), selfReported: r('self_reported'), none: r('none'),
+        aioCoverage: r.raw('aio_coverage'), aioNoSearches: r('aio_no_searches'),
         visibility: r('visibility'), visibilityPending: r('visibility_pending'),
         visibilityOpening: r('visibility_opening'), visibilityClosing: r('visibility_closing'),
         visibilityChange: r('visibility_change'), visibilityVerdict: r('visibility_verdict'),

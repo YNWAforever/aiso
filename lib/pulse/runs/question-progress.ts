@@ -1,6 +1,6 @@
 import { collectionReason } from './collection-reason'
 
-export const modelStates = ['queued', 'running', 'retry_wait', 'failed', 'blocked', 'assessing', 'mentioned', 'absent', 'unknown'] as const
+export const modelStates = ['queued', 'running', 'retry_wait', 'failed', 'blocked', 'assessing', 'mentioned', 'absent', 'no_overview', 'unknown'] as const
 export type QuestionModel = {
   model: string
   state: typeof modelStates[number]

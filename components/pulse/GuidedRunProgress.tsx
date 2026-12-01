@@ -66,13 +66,17 @@ export function GuidedRunProgress({ lang, clientId, brandName, options, run, err
     else await start(action)
   }
   const runScope = run ? { run: run.id, week: run.week } : {}
-  const results = observationsHref(lang, clientId, runScope)
+  const settled = run ? fill(copy.settled, { settled: run.coverage.succeeded + (run.coverage.absent ?? 0), expected: run.coverage.expected, absent: run.coverage.absent ?? 0 }) : ''
+  const results = observationsHref(lang, clientId, { ...runScope, result: !run?.coverage.succeeded && run?.coverage.absent ? 'no_overview' : undefined })
   const runStatus = observationsHref(lang, clientId, { ...runScope,
-    runStatus: run?.coverage.pending ? 'pending' : run?.coverage.failed || run?.coverage.blocked ? 'failed' : 'unclassified',
+    runStatus: run?.coverage.pending ? 'pending' : run?.coverage.failed || run?.coverage.blocked ? 'failed' : run?.coverage.status === 'completed' ? 'all' : 'unclassified',
   }, '#run-status')
+  const hasObservations = !!run && (run.coverage.succeeded > 0 || (run.coverage.absent ?? 0) > 0)
+  const runLink = hasObservations ? results : runStatus
+  const runLabel = run?.coverage.succeeded ? c.viewAnswers : hasObservations ? copy.legacyLink : c.viewRunStatus
   const currentResults = options?.currentCanonicalId
     ? observationsHref(lang, clientId, { run: options.currentCanonicalId, week: options.week })
-    : observationsHref(lang, clientId, { week: options?.week, result: 'incomplete' })
+    : observationsHref(lang, clientId, { week: options?.week })
   const login = returnTo ? `/${lang}/auth/login?${new URLSearchParams({ next: returnTo })}` : `/${lang}/auth/login`
   const changed = confirmation && (confirmation.signature !== signature || !eligible(confirmation.action))
   const visibleBlockers = availability?.reasons.filter(reason => reason !== 'paused' || options?.enabled !== false) ?? []
@@ -83,7 +87,7 @@ export function GuidedRunProgress({ lang, clientId, brandName, options, run, err
     <header><h2 ref={heading} tabIndex={-1} id="monitoring-heading" className="text-xl font-bold">{c.title}</h2>{brandName && <p className="mt-1 text-sm text-muted-foreground">{brandName}</p>}</header>
     {error ? <div role="alert" className="space-y-3">
       <p>{error}</p>
-      {run && <p>{c.lastConfirmed} {formatDisplayDate(run.week, lang)} · {c.states[run.coverage.status]} · {fill(c.saved, { saved: run.coverage.succeeded, expected: run.coverage.expected })}</p>}
+      {run && <p>{c.lastConfirmed} {formatDisplayDate(run.week, lang)} · {c.states[run.coverage.status]} · {settled}</p>}
       <div className="flex flex-wrap gap-2">
         {error === c.planRequired && <Link className={button} href={`/${lang}/pricing`}>{c.viewPlans}</Link>}
         {error === c.signInRequired && <Link className={button} href={login}>{c.signIn}</Link>}
@@ -97,17 +101,17 @@ export function GuidedRunProgress({ lang, clientId, brandName, options, run, err
        {visibleBlockers.length > 0 && <ul className="list-disc space-y-1 pl-5 text-sm" aria-label={copy.availabilityTitle}>{visibleBlockers.map(reason => <li key={reason}>{c.blockers[reason]}</li>)}</ul>}
       {run && <div className="space-y-2" aria-live="polite">
         <p className="text-sm">{run.purpose === 'retest' ? c.retest : c.weekly}: {formatDisplayDate(run.week, lang)}</p>
-        <p>{fill(c.saved, { saved: run.coverage.succeeded, expected: run.coverage.expected })}</p>
+        <p>{settled}</p>
         <p className="text-sm text-muted-foreground">{fill(c.checked, { checked: run.coverage.classified, saved: run.coverage.succeeded })}</p>
         {run.reasons.map(reason => <p className="text-sm" key={reason}>{copy.reasons[reason as keyof typeof copy.reasons] ?? copy.unavailable}</p>)}
       </div>}
       <div className="flex flex-wrap gap-3">
         {canStartNew ? <button type="button" className={button + ' bg-primary text-primary-foreground'} disabled={busy} onClick={e => request('initial', e.currentTarget)}>{c.start}</button>
-          : run ? <Link className={button + ' bg-primary text-primary-foreground'} href={run.coverage.succeeded ? results : runStatus}>{run.coverage.succeeded ? c.viewAnswers : c.viewRunStatus}</Link>
+          : run ? <Link className={button + ' bg-primary text-primary-foreground'} href={runLink}>{runLabel}</Link>
           : availability?.action === 'view_existing' ? <Link className={button} href={currentResults}>{copy.viewExisting}</Link>
           : availability?.action === 'edit_prompts' ? <Link className={button} href={`${base}/prompts`}>{copy.setup}</Link>
           : <button type="button" className={button} disabled={busy} onClick={refresh}>{copy.refresh}</button>}
-        {run && canStartNew && <Link className={button} href={run.coverage.succeeded ? results : runStatus}>{run.coverage.succeeded ? c.viewAnswers : c.viewRunStatus}</Link>}
+        {run && canStartNew && <Link className={button} href={runLink}>{runLabel}</Link>}
         {run && run.coverage.succeeded > 0 && run.coverage.status !== 'completed' &&
           <Link className={button} href={runStatus}>{c.viewRunStatus}</Link>}
       </div>
@@ -130,7 +134,7 @@ export function GuidedRunProgress({ lang, clientId, brandName, options, run, err
         {run?.retryable && <button type="button" className={button} disabled={!eligible('repair')} onClick={e => request('repair', e.currentTarget)}>{copy.repair}</button>}
         {!!run?.classificationRepairIds?.length && <button type="button" className={button} disabled={!eligible('saved')} onClick={e => request('saved', e.currentTarget)}>{copy.repairSaved}</button>}
         {!!options.legacyObservationIds.length && <button type="button" className={button} disabled={!eligible('legacy')} onClick={e => request('legacy', e.currentTarget)}>{copy.repairLegacy}</button>}
-        {run?.purpose === 'canonical' && run.coverage.status === 'completed' && <button type="button" className={button} disabled={busy} onClick={() => void repair(run.id)}>{copy.repairSummary}</button>}
+        {run?.purpose === 'canonical' && run.coverage.status === 'completed' && run.coverage.succeeded > 0 && <button type="button" className={button} disabled={busy} onClick={() => void repair(run.id)}>{copy.repairSummary}</button>}
         {run?.coverage.status === 'completed' && <button type="button" className={button} disabled={!retestReady || busy} onClick={e => request('retest', e.currentTarget)}>{copy.retest}</button>}
         {options.latest && options.latest.id !== run?.id && <Link className={button} href={observationsHref(lang, clientId, { run: options.latest.id, week: options.latest.week })}>{c.latest}</Link>}
         {pinnedRun && <Link className={button} href={monitoringHref(lang, clientId)}>{c.showCurrentRun}</Link>}

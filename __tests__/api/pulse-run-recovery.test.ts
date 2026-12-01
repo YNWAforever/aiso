@@ -47,6 +47,7 @@ beforeEach(() => {
       if (lookupFailed || promptId === failPrompt) return Promise.reject(Error('cache lookup failed'))
       return Promise.resolve((persisted.get(promptId) ?? accepted).map(platform => ({ platform })))
     }
+    if (/insert into pulse_legacy_aio_dispatch|update pulse_legacy_aio_dispatch/i.test(sql)) return Promise.resolve([{token:'fixture-token'}])
     if (/from clients c/i.test(sql)) return Promise.resolve([{
       account_id: 'owner-a', brand_name: 'Synthetic recovery', industry: null, competitors: [],
       plan, status: 'active', stripe_subscription_id: 'synthetic-subscription',
@@ -106,7 +107,7 @@ describe('T36 legacy retry preserves accepted raw before paid dispatch', () => {
     // the model fan-out; the mocked absence records one declined observation row
     // (migration 111) and no answer.
     expect(dispatched).toEqual([['claude-haiku', 'perplexity-sonar']])
-    const writes = calls.filter(c => /insert into pulse_metrics/i.test(c.sql) && !/collection_outcome/i.test(c.sql))
+    const writes = calls.filter(c => /insert into pulse_metrics/i.test(c.sql) && !/insert into pulse_metrics\s*\([^)]*collection_outcome/i.test(c.sql))
     expect(writes).toHaveLength(2)
     for (const w of writes) {
       expect(w.params).not.toContain('gpt-4o')

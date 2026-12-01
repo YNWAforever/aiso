@@ -1,5 +1,6 @@
 import type { AlertConfig, Notification } from '@/lib/types'
-import { crossesAioCutover } from '@/lib/pulse/cutover'
+import { alertVerdict, evidenceSentence, type AlertWeek, type AlertVerdict, type ComparisonReason,
+  type WeeklyEvidence, type WeekReason } from '@/lib/pulse/weekly-visibility'
 
 export type AlertType = 'sov_threshold' | 'sov_wow_drop' | 'sov_recovery'
 
@@ -16,7 +17,7 @@ export interface AlertWeekSnapshot {
   client_id: string
   scan_week: string
   sov_score: number | null
-  coverageComplete?:boolean
+  evidence: WeeklyEvidence
   /** First week this brand was measured on Google AI Overviews (lib/pulse/cutover.ts). */
   aio_first_week?: string | null
 }
@@ -53,6 +54,9 @@ export interface AlertEmailInput {
   previousSov?: number
   threshold: number
   dashboardUrl: string
+  week: string
+  evidence: WeeklyEvidence
+  evidenceUrl: string
 }
 
 /**
@@ -61,9 +65,7 @@ export interface AlertEmailInput {
  * The natural key is (client_id, type, scan_week) — that's the ledger's
  * unique index. recipient is not part of the key: it's payload recorded on
  * insert, not used to match an existing row.
- *
- * Separate from AlertEmailInput because the ledger keys on the week while the
- * email body does not mention it.
+ * The delivery key is independent of the evidence payload.
  */
 export interface AlertEmailDeliveryKey {
   client_id: string
@@ -83,12 +85,14 @@ export interface AlertEvaluationPorts {
 }
 
 interface AlertAction {
+  type: AlertType
   notification: AlertNotificationInput | null
   email: AlertEmailInput | null
   emailKey: AlertEmailDeliveryKey | null
 }
 
 export interface AlertEvaluationOptions {
+  preview?: boolean
   /**
    * How many CLIENTS to deliver concurrently. Not alerts: a client's own
    * alerts stay sequential so a threshold crossing cannot overtake the
@@ -105,10 +109,16 @@ export interface AlertEvaluationOptions {
   now?: () => number
 }
 
-export async function runAlertEvaluation(
-  ports: AlertEvaluationPorts,
-  options: AlertEvaluationOptions = {},
-): Promise<{
+type SkipReason = Exclude<WeekReason, 'stale'> | ComparisonReason
+
+export interface AlertPreviewDecision {
+  clientId: string
+  week: string | null
+  verdict: AlertVerdict
+  fired: AlertType[]
+}
+
+export type AlertEvaluationResult = {
   processed: number
   stale: number
   evaluated: number
@@ -117,82 +127,60 @@ export async function runAlertEvaluation(
   deferred: number
   emailFailures: number
   notificationFailures: number
-  incomplete?:number
-  /** Clients whose comparison was skipped because the platform set changed that week. */
-  platformChanged?:number
-}> {
+  skipped: Record<SkipReason, number>
+  decisions?: AlertPreviewDecision[]
+}
+
+function alertWeek(row?: AlertWeekSnapshot): AlertWeek | null {
+  return row ? { week: row.scan_week, score: row.sov_score, evidence: row.evidence, aioFirstWeek: row.aio_first_week } : null
+}
+
+export async function runAlertEvaluation(
+  ports: AlertEvaluationPorts,
+  options: AlertEvaluationOptions = {},
+): Promise<AlertEvaluationResult> {
   const snapshot = await ports.loadSnapshot()
   const actions: AlertAction[] = []
+  const skipped: Record<SkipReason, number> = {
+    partial: 0, unclassified: 0, no_answers: 0, mixed: 0, ledger_mismatch: 0, no_week: 0,
+    baseline_missing: 0, baseline_partial: 0, sample_changed: 0, platform_changed: 0,
+  }
+  const decisions: AlertPreviewDecision[] = []
+  const clients = new Set<string>()
   let stale = 0
   let evaluated = 0
-  let incomplete = 0
-  let platformChanged = 0
 
   for (const config of snapshot.configs) {
-    const weeks = snapshot.weeksByClient[config.client_id] ?? []
-    // A client with no rollup rows at all -- brand new, or the Pulse rollup
-    // has never written for this account -- is skipped here, before the
-    // staleness check below. It is not counted in `stale` (a new workspace is
-    // not a fault) and it is not counted in `evaluated` either. That second
-    // omission used to be invisible: `stale === processed` was the only
-    // escalation rule, and a client that never reaches the staleness check
-    // trips neither counter. `evaluated` exists specifically to catch this.
-    if (!weeks.length) continue
-
-    const latest = weeks[0]
-    const previous = weeks[1]?.coverageComplete===false?undefined:weeks[1]
-    if(latest.coverageComplete===false){incomplete++;continue}
-
-    // Evaluate only the current week. Without this the run re-derives last
-    // week's action, the ledger claim for it already exists, and the outcome is
-    // 'suppressed' -- indistinguishable from a healthy re-run while this
-    // client's real alert is dropped. Nothing orders the Pulse rollup before
-    // this cron except two schedule times three and a half hours apart.
-    //
-    // console.warn, not console.error: a lagging rollup 3.5 hours after
-    // schedule is the expected transient case, not a code fault -- matching
-    // how onboarding/complete already draws this line (warn for
-    // degraded-but-non-fatal, error for real failures like a failed query or
-    // an unset CRON_SECRET). The systemic case -- nobody evaluated, whether
-    // from staleness, an empty rollup, or a mix of the two -- is what
-    // escalates to a 502 downstream, via `evaluated === 0` in
-    // app/api/cron/evaluate-alerts/route.ts.
-    if (latest.scan_week !== snapshot.currentScanWeek) {
-      console.warn(
-        `[alerts] client ${config.client_id}: latest aggregate week is ` +
-        `${latest.scan_week}, expected ${snapshot.currentScanWeek} — skipping. ` +
-        'The Pulse rollup has not landed for this client this week.',
-      )
-      stale++
+    // Each client has one alert policy (alert_configs.client_id is unique).
+    if (clients.has(config.client_id)) continue
+    clients.add(config.client_id)
+    const [latest, previous] = snapshot.weeksByClient[config.client_id] ?? []
+    const verdict = alertVerdict({
+      latest: alertWeek(latest),
+      previous: alertWeek(previous),
+      currentWeek: snapshot.currentScanWeek,
+      cutoverWeek: latest?.aio_first_week,
+    })
+    const fired: AlertType[] = []
+    if (options.preview) decisions.push({ clientId: config.client_id, week: latest?.scan_week ?? null, verdict, fired })
+    if (!verdict.week.usable) {
+      if (verdict.week.reason === 'stale') {
+        console.warn(`[alerts] client ${config.client_id}: latest aggregate week is ${latest.scan_week}, expected ${snapshot.currentScanWeek}`)
+        stale++
+      } else {
+        skipped[verdict.week.reason]++
+      }
       continue
     }
-
+    evaluated++
+    if (verdict.comparison && !verdict.comparison.comparable) skipped[verdict.comparison.reason]++
     const latestScore = latest.sov_score
     if (latestScore === null) continue
-
-    // A platform change re-baselines the sample: Google AI Overviews answers a
-    // different set of questions than Perplexity Pro did, so the two weeks are not
-    // comparable and a "drop" here is the swap, not the brand. Skipped loudly, and
-    // counted, so a run summary can say why nothing fired.
-    if (crossesAioCutover(latest.aio_first_week ?? null, latest.scan_week, previous?.scan_week)) {
-      console.info(`[alerts] client ${config.client_id}: platform set changed in ${latest.aio_first_week} — comparison skipped.`)
-      platformChanged++
-      continue
-    }
-
-    // Every skip condition above this line has been checked: this client has
-    // rollup rows, its latest row is the current week, and that row's score
-    // is not null. Its alert policies are about to be assessed for real.
-    evaluated++
-
-    const previousScore = previous?.sov_score
+    const previousScore = verdict.comparison?.comparable ? previous?.sov_score ?? null : null
+    const start = actions.length
 
     if (config.enabled_sov && latestScore < config.sov_threshold) {
-      const wasAboveThreshold = !previous || (
-        previousScore !== null &&
-        previousScore !== undefined &&
-        previousScore >= config.sov_threshold
-      )
+      const wasAboveThreshold = !previous || (previousScore !== null && previousScore >= config.sov_threshold)
       if (wasAboveThreshold) {
         actions.push(buildAction({
           config,
@@ -202,13 +190,13 @@ export async function runAlertEvaluation(
           snapshot,
           type: 'sov_threshold',
           title: `SoV Alert — ${config.client.brand_name}`,
-          message: `SoV fell below ${config.sov_threshold}% threshold (current: ${latestScore}%).`,
+          message: `SoV is ${latestScore}%, below the ${config.sov_threshold}% threshold.`,
           threshold: config.sov_threshold,
         }))
       }
     }
 
-    if (config.enabled_wow && previous && previousScore !== null && previousScore !== undefined) {
+    if (config.enabled_wow && previousScore !== null) {
       const drop = previousScore - latestScore
       if (drop >= config.wow_threshold) {
         actions.push(buildAction({
@@ -219,7 +207,7 @@ export async function runAlertEvaluation(
           snapshot,
           type: 'sov_wow_drop',
           title: `SoV Alert — ${config.client.brand_name}`,
-          message: `SoV dropped ${drop} points this week (${previous.sov_score}% → ${latest.sov_score}%). Threshold: ${config.wow_threshold} points.`,
+          message: `SoV dropped ${drop} points this week (${previousScore}% → ${latestScore}%). Threshold: ${config.wow_threshold} points.`,
           threshold: config.wow_threshold,
         }))
       }
@@ -228,7 +216,6 @@ export async function runAlertEvaluation(
     if (
       config.enabled_sov &&
       previousScore !== null &&
-      previousScore !== undefined &&
       latestScore >= config.sov_threshold &&
       previousScore < config.sov_threshold
     ) {
@@ -244,8 +231,13 @@ export async function runAlertEvaluation(
         threshold: config.sov_threshold,
       }))
     }
+    if (options.preview) fired.push(...actions.slice(start).map(action => action.type))
   }
 
+  const summary = { processed: clients.size, stale, evaluated, skipped, fired: actions.length }
+  if (options.preview) {
+    return { ...summary, emailed: 0, deferred: 0, emailFailures: 0, notificationFailures: 0, decisions }
+  }
   const { concurrency = 8, budgetMs = 45_000, now = Date.now } = options
 
   let emailed = 0
@@ -304,12 +296,7 @@ export async function runAlertEvaluation(
   }
 
   return {
-    ...(incomplete?{incomplete}:{}),
-    ...(platformChanged?{platformChanged}:{}),
-    processed: snapshot.configs.length,
-    stale,
-    evaluated,
-    fired: actions.length,
+    ...summary,
     emailed,
     deferred,
     emailFailures,
@@ -406,17 +393,21 @@ function buildAction({
           previousSov,
           threshold,
           dashboardUrl,
+          week: latest.scan_week,
+          evidence: latest.evidence,
+          evidenceUrl: `${dashboardUrl}/observations?week=${latest.scan_week}`,
         }
       : null
 
   return {
+    type,
     notification: config.notify_inapp
       ? {
           account_id: config.client.account_id,
           client_id: config.client_id,
           type,
           title,
-          message,
+          message: `${message} ${evidenceSentence(latest.evidence, config.client.brand_name)}`,
           read: false,
           scan_week: latest.scan_week,
         }

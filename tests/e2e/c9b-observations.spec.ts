@@ -135,6 +135,32 @@ for (const lang of ['en', 'zh-HK']) {
       expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
     })
   }
+  test(`opens a confirmed no-overview record from an unversioned dashboard URL in ${lang}`, async ({ page }) => {
+    const copy = await fixture(page, lang, true)
+    const row = { ...response().items[0], platform: 'google-aio', result: 'no_overview', brandMentioned: null, hasAnswer: false,
+      aioContext: { locationCode: 2344, languageCode: 'zh-TW' } }
+    await page.route('**/api/clients/*/observations?*', async route => {
+      expect(new URL(route.request().url()).searchParams.get('v')).toBe('2')
+      await route.fulfill({ json: { ...response(), schemaVersion: 2, items: [row], counts: { recordedRows: 1, successfulRows: 0, incompleteRows: 0, noOverviewRows: 1 } } })
+    })
+    await page.route('**/api/clients/*/observations/*', async route => {
+      const query = new URL(route.request().url()).searchParams
+      expect(query.get('v')).toBe('2')
+      expect(query.get('run')).toBe('77777777-7777-4777-8777-777777777777')
+      await route.fulfill({ json: { observation: { ...row, promptSnapshot: null, rawAnswer: null, classification: {} } } })
+    })
+    await page.locator('summary').filter({ hasText: copy.smeFilter }).first().click()
+    await page.getByRole('combobox', { name: copy.result, exact: true }).selectOption('no_overview')
+    await page.getByRole('button', { name: copy.smeViewRecord, exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByText(copy.noOverviewNote)).toBeVisible()
+    await expect(dialog.getByText('zh-TW')).toBeVisible()
+    const url = new URL(page.url())
+    expect(url.searchParams.get('observation')).toBe(row.id)
+    expect(url.searchParams.has('v')).toBe(false)
+    expect(url.searchParams.get('result')).toBe('no_overview')
+  })
+
   test(`T09 original answer modal retries, keeps filters and restores focus in ${lang}`,async({page})=>{
     await page.setViewportSize({width:375,height:900})
     const copy=await fixture(page,lang)

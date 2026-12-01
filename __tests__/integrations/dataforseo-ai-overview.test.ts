@@ -7,7 +7,7 @@ import {
   parseAiOverview,
 } from '@/lib/integrations/dataforseo/ai-overview'
 
-const ok = (items: unknown[]) => ({ tasks: [{ status_code: 20000, result: [{ items }] }] })
+const ok = (items: unknown[]) => ({ status_code:20000, tasks: [{ status_code: 20000, result: [{ items }] }] })
 
 describe('parseAiOverview', () => {
   it('reads the overview text and de-duplicated http(s) references', () => {
@@ -40,14 +40,22 @@ describe('parseAiOverview', () => {
     expect(result).toMatchObject({ status: 'present', text: '**AcmeCo** leads.' })
   })
 
-  it('reports absent, not failed, when Google showed no overview or an empty one', () => {
-    expect(parseAiOverview(ok([{ type: 'organic' }]))).toEqual({ status: 'absent' })
-    expect(parseAiOverview(ok([{ type: 'ai_overview', items: [] }]))).toEqual({ status: 'absent' })
-    expect(parseAiOverview({ tasks: [{ status_code: 20000, result: null }] })).toEqual({ status: 'absent' })
+  it('records a completed search containing only non-overview items as absent', () => {
+    expect(parseAiOverview(ok([{type:'organic'}]))).toEqual({ status:'absent' })
+  })
+
+  it.each([
+    ok([]),ok([null]),ok([{}]),ok([{type:'  '}]),ok([{type:'unknown_serp_block'}]),ok([{type:'ai_overview',items:[],asynchronous_ai_overview:true}]),
+    {status_code:20000,tasks:[{status_code:20000,result:null}]},
+    {status_code:20000,tasks:[{status_code:20000,result:[{items:[{type:'organic'}],items_count:2}]}]},
+    {status_code:20000,tasks:[{status_code:20000,result:[{items:[{type:'organic'}],item_types:['organic','ai_overview']}]}]},
+    {tasks:ok([{type:'organic'}]).tasks},{status_code:20000,tasks:[...ok([]).tasks,...ok([]).tasks]},
+  ])('rejects an incomplete or malformed result %#', payload => {
+    expect(parseAiOverview(payload)).toMatchObject({ status:'failed',reason:'unparseable' })
   })
 
   it('treats a task error or an unexpected shape as a failure, never an answer', () => {
-    expect(parseAiOverview({ tasks: [{ status_code: 40501 }] })).toEqual({ status: 'failed', reason: 'task', code: 40501 })
+    expect(parseAiOverview({ status_code:20000,tasks: [{ status_code: 40501 }] })).toEqual({ status: 'failed', reason: 'task', code: 40501 })
     expect(parseAiOverview(null)).toEqual({ status: 'failed', reason: 'unparseable' })
     expect(parseAiOverview({ tasks: [] })).toEqual({ status: 'failed', reason: 'unparseable' })
   })
@@ -70,7 +78,7 @@ describe('fetchAiOverview', () => {
     expect(await fetchAiOverview('q', null, fetchImpl as never)).toEqual({ status: 'failed', reason: 'credentials_missing' })
     expect(fetchImpl).not.toHaveBeenCalled()
     expect(await fetchAiOverview('q', config, (async () => { throw new Error('x') }) as never)).toEqual({ status: 'failed', reason: 'transport' })
-    expect(await fetchAiOverview('q', config, (async () => new Response('', { status: 402 })) as never)).toEqual({ status: 'failed', reason: 'http', code: 402 })
+    expect(await fetchAiOverview('q', config, (async () => new Response('', { status: 402 })) as never)).toEqual({ status: 'failed', reason: 'http', code: 402, httpStatus:402 })
   })
 })
 
@@ -107,8 +115,8 @@ describe('credential preflight', () => {
   })
 
   it('leaves the balance unknown rather than inventing one', async () => {
-    const fetchImpl = vi.fn().mockResolvedValue(Response.json({ status_code: 20000, tasks: [{ result: [{ login: 'a' }] }] }))
-    expect(await checkCredentials(config, fetchImpl as never)).toEqual({ ok: true, login: 'a', balance: null })
+    const fetchImpl = vi.fn().mockResolvedValue(Response.json(account({money:{}})))
+    expect(await checkCredentials(config, fetchImpl as never)).toEqual({ ok: true, login: config.login, balance: null })
   })
 })
 

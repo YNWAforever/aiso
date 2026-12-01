@@ -1,6 +1,8 @@
 import 'server-only'
 import { db } from '@/lib/db'
 import { MAX_PROMPTS } from '@/lib/pulse/limits'
+import { readOwnedWeeklyEvidence } from '@/lib/pulse/evidence-store'
+import type { AlertWeek } from '@/lib/pulse/weekly-visibility'
 import { attachManifestCoverage } from '@/lib/pulse/runs/read-coverage'
 import type { ClientOverview, PromptBankItem } from '@/lib/types'
 export type PulseRead<T> = {status:'ok'|'error';data:T}
@@ -15,7 +17,8 @@ export type OwnedPulse = {
  /** Brand (name null) and each competitor: mentions in classified answers over the last four weeks with any. */
  competitors?:PulseRead<{name:string|null;mentions:number;answers:number}[]>
  /** Whether alerts are switched on, and when the last one was raised. */
- alerts?:PulseRead<{enabled:boolean;lastAt:string|null}>
+ alerts?:PulseRead<{enabled:boolean;lastAt:string|null;enabledSov:boolean;sovThreshold:number;enabledWow:boolean;wowThreshold:number}>
+ weekly?:PulseRead<AlertWeek[]>
 }
 async function read<T>(name:string,work:()=>Promise<T>,empty:T):Promise<PulseRead<T>>{try{return{status:'ok',data:await work()}}catch{console.error(`[pulse-view] ${name} read failed`);return{status:'error',data:empty}}}
 export async function loadOwnedPulse({clientId,profile,withSignals=false}:{clientId:string;profile:{account_id:string};/** Monitor's competitor and alert panels. */withSignals?:boolean}):Promise<OwnedPulse|null>{
@@ -67,7 +70,7 @@ export async function loadOwnedPulse({clientId,profile,withSignals=false}:{clien
    where c.id=${clientId} and c.account_id=${accountId} order by p.id limit ${MAX_PROMPTS}
   ` as OwnedPulse['prompts']['data'],[]),
  ])
- const [competitors,alerts]=!withSignals?[undefined,undefined]:await Promise.all([
+ const [competitors, alerts, weekly] = !withSignals ? [] : await Promise.all([
   read('competitors',async()=>(await sql`
    with recent as (
     select distinct m.scan_week from pulse_metrics m join clients c on c.id=m.client_id and (m.run_item_id is null or exists(select 1 from pulse_run_items scope_item join pulse_runs scope_run on scope_run.id=scope_item.run_id and scope_run.account_id=scope_item.account_id and scope_run.client_id=scope_item.client_id where scope_item.id=m.run_item_id and scope_item.client_id=m.client_id and scope_run.purpose='canonical'))
@@ -86,11 +89,17 @@ export async function loadOwnedPulse({clientId,profile,withSignals=false}:{clien
     group by x.name
   `).map(row=>({name:typeof row.name==='string'?row.name:null,mentions:Number(row.mentions),answers:Number(row.answers)})),[]),
   read('alerts',async()=>{
-   const [config]=await sql`select ac.enabled_sov,ac.enabled_wow from alert_configs ac join clients c on c.id=ac.client_id where c.id=${clientId} and c.account_id=${accountId} limit 1`
+   const [config]=await sql`select ac.enabled_sov, ac.sov_threshold, ac.enabled_wow, ac.wow_threshold from alert_configs ac join clients c on c.id=ac.client_id where c.id=${clientId} and c.account_id=${accountId} limit 1`
    const [last]=await sql`select created_at from notifications where account_id=${accountId} and client_id=${clientId} order by created_at desc limit 1`
    const at=last?.created_at
-   return{enabled:config?.enabled_sov===true||config?.enabled_wow===true,lastAt:at instanceof Date?at.toISOString():typeof at==='string'?at:null}
-  },{enabled:false,lastAt:null}),
+   const enabledSov = config?.enabled_sov === true
+   const enabledWow = config?.enabled_wow === true
+   return {
+    enabled: enabledSov || enabledWow, lastAt: at instanceof Date ? at.toISOString() : typeof at === 'string' ? at : null,
+    enabledSov, sovThreshold: Number(config?.sov_threshold ?? 50), enabledWow, wowThreshold: Number(config?.wow_threshold ?? 10),
+   }
+  },{enabled:false,lastAt:null,enabledSov:false,sovThreshold:50,enabledWow:false,wowThreshold:10}),
+  read('weekly', () => readOwnedWeeklyEvidence(sql, accountId, clientId), []),
  ])
- return{client:{id:clients[0].id as string,brand_name:clients[0].brand_name as string},brandIdentity,observations,missed,prompts,competitors,alerts}
+ return{client:{id:clients[0].id as string,brand_name:clients[0].brand_name as string},brandIdentity,observations,missed,prompts,competitors,alerts,weekly}
 }

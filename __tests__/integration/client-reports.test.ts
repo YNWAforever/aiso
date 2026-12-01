@@ -11,8 +11,12 @@ import { neon } from '@neondatabase/serverless'
 // proves the mapping in store.ts is right.
 const sql = neon(process.env.TEST_DATABASE_URL!)
 
-const ACCOUNT = '55555555-5555-5555-5555-555555555555'
-const OTHER = '66666666-6666-6666-6666-666666666666'
+// Own account pair. These fixtures used to share 5555/6666 with client-sources
+// and pulse-summary, which run on the same branch: whichever file left rows
+// behind made this one's `delete from clients` violate a foreign key. Account
+// ids only need to be unique to this file, not memorable.
+const ACCOUNT = 'c1a00000-0000-4000-8000-0000000000a1'
+const OTHER = 'c1a00000-0000-4000-8000-0000000000a2'
 const DOMAIN = 'client-reports-test.example'
 
 async function seed() {
@@ -27,8 +31,10 @@ async function seed() {
   await sql`delete from clients where account_id in (${ACCOUNT}, ${OTHER})`
   await sql`delete from accounts where id in (${ACCOUNT}, ${OTHER})`
   for (const id of [ACCOUNT, OTHER]) {
+    // Derive from the whole id: slicing the first eight characters gave both
+    // fixture accounts the same subscription id, which is unique per account.
     await sql`insert into accounts (id, plan, status, stripe_subscription_id)
-              values (${id}, 'pro', 'active', ${'sub_' + id.slice(0, 8)})`
+              values (${id}, 'pro', 'active', ${'sub_' + id})`
   }
 }
 

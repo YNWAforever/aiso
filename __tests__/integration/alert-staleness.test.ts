@@ -1,7 +1,9 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { neon } from '@neondatabase/serverless'
 
 import { createNeonAlertStore } from '@/lib/alerts/neon-store'
+
+vi.mock('server-only', () => ({}))
 
 const sql = neon(process.env.TEST_DATABASE_URL!)
 

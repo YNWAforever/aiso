@@ -31,14 +31,20 @@ describe('aioCutoverWeek', () => {
 })
 
 describe('crossesAioCutover', () => {
-  it('is true when either compared week is the boundary', () => {
+  it('is true only for the pair that straddles the change', () => {
     expect(crossesAioCutover('2026-11-30', '2026-11-30', '2026-11-23')).toBe(true)
-    expect(crossesAioCutover('2026-11-30', '2026-11-23', '2026-11-30')).toBe(true)
+    // The boundary is the earlier week here, so both sides already include the
+    // new platform: this is a normal comparison, not the swap.
+    expect(crossesAioCutover('2026-11-30', '2026-12-07', '2026-11-30')).toBe(false)
   })
 
-  it('is false for settled weeks, and when there is no boundary at all', () => {
-    expect(crossesAioCutover('2026-11-30', '2026-12-07', '2026-12-14')).toBe(false)
-    expect(crossesAioCutover(null, '2026-12-07', '2026-12-14')).toBe(false)
-    expect(crossesAioCutover('2026-11-30', null, undefined)).toBe(false)
+  it('compares any two weeks that are both on the new platform, even if the boundary week is missing', () => {
+    expect(crossesAioCutover('2026-11-30', '2026-12-14', '2026-12-07')).toBe(false)
+    expect(crossesAioCutover('2026-11-30', '2026-12-07', undefined)).toBe(false)
+  })
+
+  it('is false when there is no boundary at all or no latest week', () => {
+    expect(crossesAioCutover(null, '2026-12-07', '2026-11-30')).toBe(false)
+    expect(crossesAioCutover('2026-11-30', null, '2026-11-23')).toBe(false)
   })
 })

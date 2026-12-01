@@ -9,7 +9,7 @@ type RunItem = {
   attempts: number; observationId: string | null; reason: ReturnType<typeof collectionReason> | null
 }
 export type RunTroubleshooting = {
-  runId: string; week: string; purpose: ObservationRun['purpose']; expected: number; succeeded: number
+  runId: string; week: string; purpose: ObservationRun['purpose']; expected: number; succeeded: number; absent: number
   failed: number; pending: number; blocked: number; classified: number; total: number; items: RunItem[]
   nextCursor: string | null
 }
@@ -47,6 +47,7 @@ export async function loadRunTroubleshooting(
       and a.client_id = ${clientId} and a.attempt_number = p.attempts and p.status in ('failed','blocked','retry_wait')
   ), counts as (
     select count(*)::int as actual, count(*) filter (where status = 'succeeded')::int as succeeded,
+      count(*) filter (where status = 'absent')::int as absent,
       count(*) filter (where status = 'failed')::int as failed,
       count(*) filter (where status in ('queued','running','retry_wait'))::int as pending,
       count(*) filter (where status = 'blocked')::int as blocked,
@@ -65,7 +66,7 @@ export async function loadRunTroubleshooting(
   }))
   return {
     runId: String(row.id), week: String(row.week), purpose: row.purpose as ObservationRun['purpose'],
-    expected: Number(row.expected), succeeded: Number(row.succeeded), failed: Number(row.failed),
+    expected: Number(row.expected), succeeded: Number(row.succeeded), absent: Number(row.absent), failed: Number(row.failed),
     pending: Number(row.pending), blocked: Number(row.blocked), classified: Number(row.classified),
     total: Number(row.total), items, nextCursor: records.length > 50 ? items.at(-1)?.id ?? null : null,
   }

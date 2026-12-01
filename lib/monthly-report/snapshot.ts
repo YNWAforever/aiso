@@ -27,6 +27,7 @@ export const MONTHLY_OPEN_ITEMS_MAX = 20
 /** 098's CHECK on a schema-2 snapshot's JSON size. Every snapshot the builder can produce fits (tested at the worst case). */
 export const MONTHLY_SNAPSHOT_MAX_BYTES = 262144
 
+export type MonthlyAiOverview = { shown: number; recorded: number }
 export type MonthlyDeliveredItem = { title: string; recordedAt: string; versionId: string }
 type SearchFigure = SnapshotFigures['search'] | { state: 'not_recorded' }
 
@@ -39,6 +40,8 @@ export interface MonthlyReportSnapshotV2 {
   branding: ReportBrandingSnapshot
   client: { name: string; domain: string }
   delivered: { verifiedLive: MonthlyDeliveredItem[]; selfReported: MonthlyDeliveredItem[] }
+  /** Absent in versions frozen before search coverage was recorded. */
+  aiOverview?: MonthlyAiOverview
   visibility: VisibilitySection
   search: { opening: SearchFigure; closing: SearchFigure }
   nextMonth: { openWorkItems: { title: string }[] }
@@ -104,6 +107,7 @@ export function buildMonthlyReportSnapshot(input: {
   activity: MonthActivity
   snapshots: MonthSnapshot[]
   /** The month's stored weekly Pulse rollups, which is what the movement rule judges. */
+  aiOverview?: MonthlyAiOverview
   pulseWeeks: readonly PulsePlatformWeek[]
   openWorkItems: { title: string }[]
   narrative: string | null
@@ -124,6 +128,7 @@ export function buildMonthlyReportSnapshot(input: {
     branding: brandingSnapshot(input.branding),
     client: { name: optionalPlain(input.client.name, 'Client name'), domain: optionalPlain(input.client.domain, 'Client domain') },
     delivered,
+    ...(input.aiOverview ? { aiOverview: { shown: input.aiOverview.shown, recorded: input.aiOverview.recorded } } : {}),
     visibility: buildVisibility({
       weeks: input.pulseWeeks,
       opening: pulsePlatforms(openingSnapshot).map(p => ({ platform: p.platform, sovScore: p.sovScore })),
@@ -144,6 +149,12 @@ export function parseMonthlyReportSnapshot(value: unknown): MonthlyReportSnapsho
   const delivered = s.delivered as Record<string, unknown> | undefined
   const search = s.search as Record<string, unknown> | undefined
   const next = s.nextMonth as Record<string, unknown> | undefined
+  if (s.aiOverview !== undefined) {
+    const evidence = s.aiOverview as Partial<MonthlyAiOverview> | null
+    if (!evidence || typeof evidence.shown !== 'number' || typeof evidence.recorded !== 'number'
+      || !Number.isSafeInteger(evidence.shown) || !Number.isSafeInteger(evidence.recorded)
+      || evidence.shown < 0 || evidence.recorded < evidence.shown) return null
+  }
   if (s.snapshotSchemaVersion !== 2 || s.kind !== 'monthly' || (s.locale !== 'en' && s.locale !== 'zh-HK')
     || typeof s.month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(s.month) || typeof s.executiveSummary !== 'string'
     || !delivered || !arr(delivered.verifiedLive) || !arr(delivered.selfReported)

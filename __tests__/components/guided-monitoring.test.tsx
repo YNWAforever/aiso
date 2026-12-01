@@ -41,9 +41,17 @@ describe('guided monitoring', () => {
       }
     }
   })
+  it.each(['en','zh-HK'])('opens the recorded absence when no platform supplied an answer in %s', lang => {
+    const copy = (lang === 'en' ? en : zh).runProgress
+    const html = render(lang, { options: { ...options, currentCanonicalId: run.id }, run: { ...run, retryable:false, reasons:[],
+      coverage: { expected:1, succeeded:0, classified:0, mentioned:0, failed:0, pending:0, blocked:0, absent:1, coverage:0, mentionRate:null, status:'completed' } } })
+    expect(html).toContain('/observations?run=saved&amp;week=2026-11-09&amp;result=no_overview')
+    expect(html).toContain(copy.legacyLink)
+    expect(html).not.toContain(copy.repairSummary)
+  })
   it('shows saved partial counts, source-scoped results and honest reasons', () => {
     const html = render('en', { options: { ...options, currentCanonicalId: 'saved' }, run })
-    expect(html).toContain('3 of 10 expected answers saved')
+    expect(html).toContain('3 of 10 checks completed')
     expect(html).toContain('Brand checked in 2 of 3 saved answers')
     expect(html).toContain('/observations?run=saved&amp;week=2026-11-09')
     expect(html).toContain(en.runProgress.reasons.classification_pending)

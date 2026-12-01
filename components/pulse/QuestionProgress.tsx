@@ -23,7 +23,7 @@ export function QuestionProgress({ lang, clientId, run }: { lang: string; client
         <ul className="divide-y">{q.models.map(m => <li key={m.model} className="flex flex-wrap items-center justify-between gap-x-3 py-2 text-sm">
           <span className="break-words">{m.model} · {text.states[m.state]}</span>
           {m.reason && <span>{copy.reasons[m.reason]}</span>}
-          {m.observationId && <Link className="inline-flex min-h-11 items-center underline" href={observationsHref(lang,clientId,{run:run.id,week:run.week,observation:m.observationId})}>{text.open}</Link>}
+          {m.observationId && <Link className="inline-flex min-h-11 items-center underline" href={observationsHref(lang,clientId,{run:run.id,week:run.week,observation:m.observationId})}>{m.state === 'no_overview' ? text.openObservation : text.open}</Link>}
         </li>)}</ul>
       </details>
     })}

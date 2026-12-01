@@ -58,6 +58,24 @@ describe('sendAlertEmail', () => {
     })
   })
 
+  it('carries the week, the counts behind the score and the link to the answers', async () => {
+    h.send.mockResolvedValue({ data: { id: 'email-1' }, error: null })
+
+    await sendAlertEmail({
+      ...emailPayload,
+      week: '2026-10-05',
+      evidenceUrl: 'https://app.example/en/dashboard/client-1/observations?week=2026-10-05',
+      evidence: { provenance: 'ledger', expected: 15, settled: 15, recorded: 15, answered: 12, noOverview: 3,
+        classified: 12, mentioned: 6, state: 'complete', ledgerMismatch: false, sample: 'fingerprint', sampleSize: 15 },
+    })
+
+    const body = h.send.mock.calls[0][0].text as string
+    expect(body).toContain('Week: 2026-10-05')
+    // The same sentence the notification and the monitor panel state.
+    expect(body).toContain('6 of 12 classified answers mentioned Acme; 12 of 15 checks had an answer; 3 had no AI Overview.')
+    expect(body).toContain('Review the answers: https://app.example/en/dashboard/client-1/observations?week=2026-10-05')
+  })
+
   it('rejects when Resend resolves with a provider error object', async () => {
     const providerError = { message: 'Invalid API key', name: 'validation_error' }
     h.send.mockResolvedValue({ data: null, error: providerError })

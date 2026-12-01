@@ -6,7 +6,7 @@ const m = vi.hoisted(() => ({
 }))
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/db', () => ({ db: () => async () => m.client }))
-vi.mock('@/lib/brand-month/store', () => ({ readBrandMonth: vi.fn(async () => m.month), readMonthPulseWeeks: vi.fn(async () => []) }))
+vi.mock('@/lib/brand-month/store', () => ({ readBrandMonth: vi.fn(async () => m.month), readMonthAiOverviews: vi.fn(async () => ({ shown: 6, recorded: 10 })), readMonthPulseWeeks: vi.fn(async () => []) }))
 vi.mock('@/lib/reports/store', () => ({ loadReportBranding: vi.fn(async () => m.branding) }))
 vi.mock('@/lib/monthly-report/store', async () => {
   class MonthlyReportExistsError extends Error {}
@@ -39,7 +39,7 @@ describe('draftMonthlyReport', () => {
     const call = m.create.mock.calls[0][0]
     expect(call).toMatchObject({ accountId: 'acc', clientId: 'c', month: '2026-11-01', locale: 'en', actorId: 'u',
       narrative: 'November 2026: 0 changes verified live and 0 self-reported.' })
-    expect(call.snapshot).toMatchObject({ kind: 'monthly', nextMonth: { openWorkItems: [{ title: 'Open item' }] } })
+    expect(call.snapshot).toMatchObject({ kind: 'monthly', aiOverview: { shown: 6, recorded: 10 }, nextMonth: { openWorkItems: [{ title: 'Open item' }] } })
     expect(m.append).not.toHaveBeenCalled()
   })
 

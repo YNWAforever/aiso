@@ -1,4 +1,5 @@
 import 'server-only'
+import { AIO_PLATFORM } from '@/lib/pulse/aio-keys'
 import { db } from '@/lib/db'
 import { loadBinding } from '@/lib/integrations/search-console/store'
 import { bindingMatchesDomain } from '@/lib/integrations/search-console/binding'
@@ -129,6 +130,24 @@ export async function readMonthPulseWeeks(accountId: string, clientId: string, p
       and s.scan_week >= ${period.month}::date and s.scan_week < ${period.month}::date + interval '1 month'
     order by s.platform, s.scan_week`
   return rows.map(r => ({ platform: String(r.platform), week: String(r.week), sov: num(r.sov), answers: num(r.answers) }))
+}
+
+/** Recorded weekly searches, using canonical evidence in preference to legacy rows for the same query. */
+export async function readMonthAiOverviews(accountId: string, clientId: string, period: BrandMonthPeriod) {
+  const [row] = await db()`with searches as (
+    select distinct on (m.scan_week, coalesce(i.prompt_snapshot_id::text, m.prompt_id::text, 'question:' || m.question))
+      m.collection_outcome = 'declined' as declined,
+      m.collection_outcome = 'answered' and coalesce(m.raw_answer ~ '[^[:space:]]', false) as shown
+    from pulse_metrics m join clients c on c.id = m.client_id and c.account_id = ${accountId}::uuid
+    left join pulse_run_items i on i.id = m.run_item_id and i.account_id = c.account_id and i.client_id = c.id
+    left join pulse_runs r on r.id = i.run_id and r.account_id = c.account_id and r.client_id = c.id and r.scan_week = m.scan_week
+    where c.id = ${clientId}::uuid and m.platform = ${AIO_PLATFORM}
+      and m.scan_week >= ${period.month}::date and m.scan_week < ${period.month}::date + interval '1 month'
+      and (m.run_item_id is null or r.purpose = 'canonical')
+    order by m.scan_week, coalesce(i.prompt_snapshot_id::text, m.prompt_id::text, 'question:' || m.question),
+      (r.id is not null) desc, m.created_at desc nulls last, m.id desc
+  ) select count(*) filter (where shown)::int as shown, count(*) filter (where shown or declined)::int as recorded from searches`
+  return { shown: Number(row.shown), recorded: Number(row.recorded) }
 }
 
 /** Which snapshots the month already has. Used where the full month read would be an unnecessary expense. */

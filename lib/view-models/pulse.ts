@@ -1,5 +1,6 @@
 import { projectObservedSummary, type PulseDisplayState, type PulseCoverageView } from '@/lib/pulse/observed-summary'
 import { aioCutoverWeek } from '@/lib/pulse/cutover'
+import { alertVerdict, type AlertWeek, type AlertVerdict } from '@/lib/pulse/weekly-visibility'
 import { isoDate } from '@/lib/iso-date'
 import type { OwnedPulse } from '@/lib/workspace/load-owned-pulse'
 import type { ClientOverview } from '@/lib/types'
@@ -14,6 +15,7 @@ export type PulseView={
  /** Monitor's extra panels; absent when the loader was not asked for them. */
  competitors?:{state:'ready'|'error';data:NonNullable<OwnedPulse['competitors']>['data']}
  alerts?:{state:'ready'|'error';data:NonNullable<OwnedPulse['alerts']>['data']}
+ weekly?:{latest:AlertWeek|null;previous:AlertWeek|null;verdict:AlertVerdict;cutoverWeek:string|null}
 }
 export function buildPulseView(owned:OwnedPulse):PulseView{
  const rows=owned.observations.data.map((row):Record<string,unknown>&{scan_week:string}=>({...row,scan_week:isoDate(row.scan_week as string|Date|null,'')})).filter(row=>/^\d{4}-\d{2}-\d{2}$/.test(row.scan_week)&&Number.isFinite(Date.parse(row.scan_week)))
@@ -31,7 +33,15 @@ export function buildPulseView(owned:OwnedPulse):PulseView{
   id: latestRow.run_id, week: latest, succeeded: Number(latestRow.succeeded_items), classified: Number(latestRow.classified_items),
   pending: Number(latestRow.pending_items), failed: Number(latestRow.failed_items), blocked: Number(latestRow.blocked_items),
  } : undefined
- return{client:owned.client,observations:{state,coverage:state==='error'?null:projection.coverage,latestKpi:state==='error'?null:projection.kpi,latestWeek:latest,...(cutoverWeek?{cutoverWeek}:{}),...(canonical && state !== 'error' ? {canonical} : {}),series:state==='error'?[]:series},
+ const [latestEvidence = null, previous = null] = owned.weekly?.data ?? []
+ const weeklyCutover = latestEvidence?.aioFirstWeek ?? previous?.aioFirstWeek ?? null
+ // A failed read must not be rendered as "no record": the panel would tell an owner
+ // nothing exists when the evidence could not be read at all.
+ const weekly = owned.weekly?.status === 'ok' && {
+  latest: latestEvidence, previous, cutoverWeek: weeklyCutover,
+  verdict: alertVerdict({latest: latestEvidence, previous, cutoverWeek: weeklyCutover}),
+ }
+ return{client:owned.client,...(weekly ? {weekly} : {}),observations:{state,coverage:state==='error'?null:projection.coverage,latestKpi:state==='error'?null:projection.kpi,latestWeek:latest,...(cutoverWeek?{cutoverWeek}:{}),...(canonical && state !== 'error' ? {canonical} : {}),series:state==='error'?[]:series},
  missed:{state:owned.missed.status==='error'?'error':owned.missed.data.length?'ready':'empty',data:owned.missed.data.map(row=>({platform:row.platform,question:row.question,...(row.prompt_id ? {prompt_id:row.prompt_id} : {}),competitors_mentioned:Array.isArray(row.competitors_mentioned)?row.competitors_mentioned:[],scan_week:isoDate(row.scan_week,'')}))},
  ...(owned.competitors?{competitors:{state:owned.competitors.status==='error'?'error' as const:'ready' as const,data:owned.competitors.data}}:{}),
  ...(owned.alerts?{alerts:{state:owned.alerts.status==='error'?'error' as const:'ready' as const,data:owned.alerts.data}}:{}),

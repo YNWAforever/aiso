@@ -11,7 +11,7 @@ export const observationCopyKeys = [
   'platformInvalid',
   'week',
   'weeklyScope', 'retestScope', 'browseWeeks', 'mentionFilter',
-  'result',
+  'result', 'noOverview', 'noOverviewCount', 'noOverviewNote', 'aioLocation', 'aioLanguage',
   'allResults',
   'success',
   'incomplete',

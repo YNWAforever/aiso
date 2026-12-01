@@ -1,5 +1,6 @@
 import { Resend } from 'resend'
 import { appOrigin } from '@/lib/app-origin'
+import { evidenceSentence, type WeeklyEvidence } from '@/lib/pulse/weekly-visibility'
 
 /**
  * Tell someone they have been invited into an account.
@@ -75,6 +76,9 @@ export async function sendAlertEmail({
   previousSov,
   threshold,
   dashboardUrl,
+  week,
+  evidenceUrl,
+  evidence,
 }: {
   to: string
   brandName: string
@@ -83,6 +87,12 @@ export async function sendAlertEmail({
   previousSov?: number
   threshold: number
   dashboardUrl: string
+  /** The scan week the alert is about. The delivery ledger already deduplicates on it. */
+  week?: string
+  /** Week-filtered answer log, where the owner reconciles the counts. */
+  evidenceUrl?: string
+  /** The weekly record behind the score. Omitted only by callers predating it. */
+  evidence?: WeeklyEvidence
 }) {
   const resend = new Resend(process.env.RESEND_API_KEY)
   const isRecovery = type === 'sov_recovery'
@@ -90,11 +100,21 @@ export async function sendAlertEmail({
     ? `✅ SoV Recovered — ${brandName}`
     : `⚠️ SoV Alert — ${brandName}`
 
-  const body = type === 'sov_threshold'
-    ? `${brandName} Share of Voice fell below ${threshold}%.\nCurrent: ${currentSov}%\nView dashboard: ${dashboardUrl}`
+  const headline = type === 'sov_threshold'
+    ? `${brandName} Share of Voice fell below ${threshold}%.\nCurrent: ${currentSov}%`
     : type === 'sov_wow_drop'
-    ? `${brandName} SoV dropped ${previousSov !== undefined ? previousSov - currentSov : '?'} points this week.\nCurrent: ${currentSov}% (was ${previousSov}%)\nThreshold: ${threshold} points\nView dashboard: ${dashboardUrl}`
-    : `${brandName} SoV recovered above ${threshold}%.\nCurrent: ${currentSov}%\nView dashboard: ${dashboardUrl}`
+    ? `${brandName} SoV dropped ${previousSov !== undefined ? previousSov - currentSov : '?'} points this week.\nCurrent: ${currentSov}% (was ${previousSov}%)\nThreshold: ${threshold} points`
+    : `${brandName} SoV recovered above ${threshold}%.\nCurrent: ${currentSov}%`
+  // The counts travel with the score. An owner should not have to open the app to
+  // learn the sample the percentage rests on, and an alert whose evidence cannot
+  // be checked is not a finding.
+  const body = [
+    headline,
+    week ? `Week: ${week}` : null,
+    evidence ? evidenceSentence(evidence, brandName) : null,
+    `View dashboard: ${dashboardUrl}`,
+    evidenceUrl ? `Review the answers: ${evidenceUrl}` : null,
+  ].filter((line): line is string => line !== null).join('\n')
 
   const { error } = await resend.emails.send({
     // `?.trim() ||`, not `??`: nullish coalescing keeps '', and a deploy

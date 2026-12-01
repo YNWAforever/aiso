@@ -105,6 +105,21 @@ describe('notification bell read and write states', () => {
     expect(bell.html()).not.toContain('Mark all read')
     expect(hooks.refresh).toHaveBeenCalledOnce()
   })
+  it.each(['en', 'zh-HK'])('links a notification to the owned observation week in %s', async lang => {
+    vi.mocked(fetch).mockResolvedValue(response(true, [{ ...item(), client_id: 'brand-a', scan_week: '2026-11-16' }]) as Response)
+    const bell = mount(1, lang)
+    await bell.click()
+    expect(bell.html()).toContain(`href="/${lang}/dashboard/brand-a/observations?week=2026-11-16"`)
+    expect(bell.html()).toContain((lang === 'en' ? en : zhHK).notificationBell.review)
+  })
+  it.each([{}, { client_id: 'brand-a' }, { scan_week: '2026-11-16' }, { client_id: null, scan_week: null }])('keeps a notification readable without a review destination', async fields => {
+    vi.mocked(fetch).mockResolvedValue(response(true, [{ ...item(), ...fields }]) as Response)
+    const bell = mount(1)
+    await bell.click()
+    expect(bell.html()).toContain('Observed alert')
+    expect(bell.html()).toContain('Brand mentions changed')
+    expect(bell.html()).not.toContain('href=')
+  })
   it('localizes unknown counts and lookup failures', async () => {
     vi.mocked(fetch).mockRejectedValue(new Error('offline'))
     const bell = mount(null, 'zh-HK')

@@ -5,6 +5,8 @@ import { db } from '@/lib/db'
 import { callMultiPlatform } from '@/lib/openrouter'
 import { analyseAnswer } from '@/lib/pulse/analysis'
 import { citationPlatformFor, pulsePlatformsFor } from '@/lib/pulse/platforms'
+import { aioContextFor } from '@/lib/pulse/aio-keys'
+import { claimLegacyAio, finishLegacyAio } from '@/lib/pulse/legacy-aio-dispatch'
 import { AIO_MODEL, AIO_PLATFORM, aiOverviewCollectorConfig, collectAiOverview } from '@/lib/pulse/aio'
 import type { PlatformAnswer } from '@/lib/openrouter'
 import { MAX_PROMPTS, pulseAnswerMaxTokens } from '@/lib/pulse/limits'
@@ -70,6 +72,7 @@ function positiveInt(value: unknown, fallback: number, max: number): number {
  * scheduling still require independent operational evidence.
  */
 export async function POST(req: NextRequest) {
+  const deadlineAt = Date.now()+45_000
   // Explicit, not incidental. The pre-fence check compared a possibly-undefined
   // env var against a header and failed closed only because a missing header
   // reads as null — one refactor away from an open cron endpoint.
@@ -171,7 +174,7 @@ export async function POST(req: NextRequest) {
   if (isFeatureEnabled('pulse_attempts')) {
     try {
       return NextResponse.json(await runPulseChunk({accountId:client.account_id,clientId},{
-        scanWeek:currentScanWeek(),platforms,limit:chunk,deadlineAt:Date.now()+45_000,
+        scanWeek:currentScanWeek(),platforms,limit:chunk,deadlineAt,
       }))
     } catch {
       return NextResponse.json({error:'Pulse ledger unavailable',cursor},{status:503})
@@ -245,8 +248,8 @@ export async function POST(req: NextRequest) {
       //
       // Google AI Overviews is not an OpenRouter model, so it is collected
       // separately and its three outcomes are not interchangeable: a shown
-      // overview is written like any other answer, an absent one is not written at
-      // all (next week's run asks again, and Google may answer then) and is not a
+      // overview is written like any other answer. An absence is retained for
+      // this week so subsequent chunks can skip this check. It is not a
       // provider failure, and a refused request is one.
       const aioRequested = missingPlatforms.includes(AIO_PLATFORM)
       const chatPlatforms = missingPlatforms.filter(platform => platform !== AIO_PLATFORM)
@@ -264,11 +267,18 @@ export async function POST(req: NextRequest) {
       // or a refused request. Counted so a misconfigured environment cannot look
       // healthy just because the chat platforms answered.
       let aioUnavailable = false
+      const slot = {clientId,accountId:client.account_id,promptId:prompt.id,scanWeek}
+      const aioContext = aioContextFor(prompt)
+      const promptSnapshot = {question:prompt.question,category:prompt.category,language:prompt.language??null,market:prompt.market??null,contextVersion:'2026-10-03.v1'}
+      let aioToken: string|null = null
       if (aioRequested) {
-        const overviewConfig = aiOverviewCollectorConfig()
-        if (!overviewConfig) aioUnavailable = true
+        const config = aiOverviewCollectorConfig()
+        if (config && aioContext && Date.now()+5_000<deadlineAt) aioToken = await claimLegacyAio(slot)
+        if (!config || !aioContext || !aioToken) aioUnavailable = true
         else {
-          const overview = await collectAiOverview(prompt.question, overviewConfig)
+          const remaining = deadlineAt-Date.now()-5_000
+          const overview = remaining<=0 ? {kind:'unavailable' as const,reason:'provider_unavailable' as const,retryAt:undefined}
+            : await collectAiOverview(prompt.question, {...config,...aioContext},fetch,AbortSignal.timeout(Math.min(30_000,remaining)))
           if (overview.kind === 'present') {
             responses.push({
               platform: AIO_PLATFORM,
@@ -277,24 +287,41 @@ export async function POST(req: NextRequest) {
               grounding: 'native',
               requestedModel: AIO_MODEL,
               providerEvidence: overview.evidence,
+              searchEvidence: overview.evidence.searchEvidence ?? undefined,
             })
           } else if (overview.kind === 'absent') {
             aioObservedAbsent = true
             // Record that the question was asked and Google showed nothing. The row
             // carries no answer, so no score counts it as a silent mention, but
             // coverage can report it and this prompt is not re-billed this week.
-            await sql`
-              insert into pulse_metrics(client_id,prompt_id,platform,question,scan_week,raw_answer,collection_outcome)
-              select ${clientId}, ${prompt.id}, ${AIO_PLATFORM}, ${prompt.question}, ${scanWeek}::date, null, 'declined'
-              where exists(select 1 from clients where id = ${clientId} and account_id = ${client.account_id})
-                and not exists (
-                  select 1 from pulse_metrics saved where saved.client_id = ${clientId} and saved.prompt_id = ${prompt.id}
-                    and saved.scan_week = ${scanWeek}::date and saved.platform = ${AIO_PLATFORM}
-                    and saved.collection_outcome = 'declined'
-                )
-            `
+            await sql.transaction([
+              sql`select id from clients where id = ${clientId} and account_id = ${client.account_id} for update`,
+              sql`insert into pulse_metrics(client_id,prompt_id,platform,question,scan_week,raw_answer,collection_outcome,collected_at,prompt_snapshot,requested_model,actual_model,provider_request_id,provider_usage,grounding,search_evidence)
+                select ${clientId}, ${prompt.id}, ${AIO_PLATFORM}, ${prompt.question}, ${scanWeek}::date, null, 'declined', now(),
+                   ${JSON.stringify({...promptSnapshot,aioContext})}::jsonb,${AIO_MODEL},${AIO_MODEL},${overview.receipt?.requestId??null},
+                   ${JSON.stringify({costUsd:overview.receipt?.costUsd??null,promptTokens:null,completionTokens:null})}::jsonb,'native',${JSON.stringify(overview.receipt?.searchEvidence??null)}::jsonb
+                where exists(select 1 from clients where id = ${clientId} and account_id = ${client.account_id})
+                  and exists (select 1 from pulse_legacy_aio_dispatch d where d.account_id=${client.account_id} and d.client_id=${clientId}::uuid and d.prompt_id=${prompt.id}::uuid and d.scan_week=${scanWeek}::date and d.token=${aioToken}::uuid and d.state='started')
+                  and not exists (
+                    select 1 from pulse_metrics saved where saved.client_id = ${clientId} and saved.prompt_id = ${prompt.id}
+                      and saved.scan_week = ${scanWeek}::date and saved.platform = ${AIO_PLATFORM}
+                      and (saved.collection_outcome = 'declined' or saved.raw_answer ~ '[^[:space:]]')
+                      and (saved.run_item_id is null or exists (
+                        select 1 from pulse_run_items i join pulse_runs r
+                          on r.id = i.run_id and r.account_id = i.account_id and r.client_id = i.client_id
+                        where i.id = saved.run_item_id and i.account_id = ${client.account_id}
+                          and i.client_id = ${clientId} and r.purpose = 'canonical'
+                      ))
+                  )
+                on conflict (client_id,prompt_id,platform,scan_week)
+                  where run_item_id is null and collection_outcome = 'declined' do nothing`,
+              finishLegacyAio(slot,aioToken),
+            ])
           }
-          else aioUnavailable = true
+          else {
+            aioUnavailable = true
+            await finishLegacyAio(slot,aioToken,overview.reason,overview.retryAt)
+          }
         }
       }
 
@@ -334,7 +361,7 @@ export async function POST(req: NextRequest) {
           delete from pulse_metrics
           where client_id = ${clientId} and prompt_id = ${prompt.id}
             and scan_week = ${scanWeek}::date and platform = ${response.platform}
-            and (raw_answer is null or raw_answer !~ '[^[:space:]]') and run_item_id is null
+            and collection_outcome = 'answered' and (raw_answer is null or raw_answer !~ '[^[:space:]]') and run_item_id is null
             and exists (select 1 from clients c where c.id = pulse_metrics.client_id and c.account_id = ${client.account_id})
         `,
           sql`
@@ -348,12 +375,13 @@ export async function POST(req: NextRequest) {
             ${analysis.brandMentioned}, ${analysis.sentiment}, ${analysis.mentionPosition},
             ${analysis.competitorsMentioned}::text[], ${scanWeek}::date,
             ${analysis.classificationStatus},${analysis.method},${analysis.version},${JSON.stringify(analysis.matchedText)}::jsonb,
-            ${response.providerCitations == null ? null : JSON.stringify(response.providerCitations)}::jsonb,${response.grounding ?? null},${response.searchEvidence?JSON.stringify(response.searchEvidence):null}::jsonb,${response.requestedModel??null},${response.providerEvidence?.actualModel??null},${response.providerEvidence?.requestId??null},${new Date().toISOString()}::timestamptz,${JSON.stringify({question:prompt.question,category:prompt.category,language:prompt.language??null,market:prompt.market??null,contextVersion:'2026-10-03.v1'})}::jsonb,${JSON.stringify({name:client.brand_name,aliases:client.brand_aliases,competitors:client.competitors})}::jsonb,${response.providerEvidence?JSON.stringify({promptTokens:response.providerEvidence.promptTokens,completionTokens:response.providerEvidence.completionTokens,costUsd:response.providerEvidence.costUsd}):null}::jsonb,${response.providerEvidence?.providerFinishReason??null},'2026-10-11.v1'
+            ${response.providerCitations == null ? null : JSON.stringify(response.providerCitations)}::jsonb,${response.grounding ?? null},${response.searchEvidence?JSON.stringify(response.searchEvidence):null}::jsonb,${response.requestedModel??null},${response.providerEvidence?.actualModel??null},${response.providerEvidence?.requestId??null},${new Date().toISOString()}::timestamptz,${JSON.stringify(response.platform===AIO_PLATFORM?{...promptSnapshot,aioContext}:promptSnapshot)}::jsonb,${JSON.stringify({name:client.brand_name,aliases:client.brand_aliases,competitors:client.competitors})}::jsonb,${response.providerEvidence?JSON.stringify({promptTokens:response.providerEvidence.promptTokens,completionTokens:response.providerEvidence.completionTokens,costUsd:response.providerEvidence.costUsd}):null}::jsonb,${response.providerEvidence?.providerFinishReason??null},'2026-10-11.v1'
           where exists(select 1 from clients where id = ${clientId} and account_id = ${client.account_id})
+            and (${response.platform!==AIO_PLATFORM} or exists (select 1 from pulse_legacy_aio_dispatch d where d.account_id=${client.account_id} and d.client_id=${clientId}::uuid and d.prompt_id=${prompt.id}::uuid and d.scan_week=${scanWeek}::date and d.token=${aioToken}::uuid and d.state='started'))
             and not exists (
               select 1 from pulse_metrics saved where saved.client_id = ${clientId} and saved.prompt_id = ${prompt.id}
                 and saved.scan_week = ${scanWeek}::date and saved.platform = ${response.platform}
-                and saved.raw_answer ~ '[^[:space:]]'
+                and (saved.raw_answer ~ '[^[:space:]]' or saved.collection_outcome = 'declined')
                 and (saved.run_item_id is null or exists (
                   select 1 from pulse_run_items i join pulse_runs r
                     on r.id = i.run_id and r.account_id = i.account_id and r.client_id = i.client_id
@@ -363,6 +391,7 @@ export async function POST(req: NextRequest) {
             )
           returning id
         `,
+          ...(response.platform===AIO_PLATFORM && aioToken ? [finishLegacyAio(slot,aioToken)] : []),
         ])
         if (!inserted.length) return 0
 

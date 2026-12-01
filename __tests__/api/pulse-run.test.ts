@@ -31,9 +31,10 @@ const mockSql = vi.fn((strings: TemplateStringsArray, ...params: unknown[]) => {
   if (lookupError && lookupError.test(text)) return Promise.reject(new Error('boom'))
   if (failOn && failOn.test(text)) return Promise.reject(new Error('write failed'))
 
+  if (/insert into pulse_legacy_aio_dispatch|update pulse_legacy_aio_dispatch/i.test(text)) return Promise.resolve([{token:'fixture-token'}])
   if (/as used/i.test(text)) return Promise.resolve([{used:0}])
   if (/from clients c/i.test(text)) return Promise.resolve(clientRow ? [clientRow] : [])
-  if (/from prompt_bank/i.test(text)) return Promise.resolve(promptRows)
+  if (/from prompt_bank/i.test(text)) return Promise.resolve(promptRows.map(prompt => ({ language: 'en', market: 'HK', ...prompt })))
   if (/as scan_week/i.test(text)) return Promise.resolve([{ scan_week: '2026-08-03' }])
   if (/insert into pulse_weekly_summary/i.test(text)) {
     return Promise.resolve([{ scan_week: '2026-08-03', platform: 'gemini-flash' },
@@ -55,9 +56,7 @@ const llm = vi.hoisted(() => ({
 }))
 const ledger = vi.hoisted(() => ({runPulseChunk:vi.fn()}))
 vi.mock('@/lib/pulse/runs/service',()=>ledger)
-// Google AI Overviews is collected outside the OpenRouter fan-out. These suites are
-// about the chat platforms, so it reports a configured account with no overview:
-// it writes nothing and is neither a failure nor an answer.
+// The separate Google collector records a confirmed no-overview observation in these chat fixtures.
 vi.mock('@/lib/pulse/aio', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/pulse/aio')>(),
   aiOverviewCollectorConfig: () => ({ login: 'fixture', credential: 'fixture', locationCode: 2344, languageCode: 'zh-TW' }),
@@ -115,7 +114,7 @@ const inserts = (table: string) => calls.filter(c => new RegExp(`insert into ${t
   // Answer rows only: a declined AI Overview writes an observation row in the same
   // table (migration 111) that carries no answer. Only pulse_metrics gets that filter —
   // the weekly rollup also names the column, and it is still an insert to count.
-  && !(table === 'pulse_metrics' && /collection_outcome/i.test(c.text)))
+  && !(table === 'pulse_metrics' && /insert into pulse_metrics\s*\([^)]*collection_outcome/i.test(c.text)))
 
 beforeEach(() => {
   process.env.CRON_SECRET = CRON_SECRET
@@ -262,7 +261,7 @@ describe('POST /api/pulse/run — entitlement', () => {
     // One observation, guarded so a retried chunk cannot stack duplicates and
     // inflate the coverage counters.
     // The outcome is literal SQL, not a bound value: find the row by it.
-    const declined = calls.filter(c => /insert into pulse_metrics/i.test(c.text) && /collection_outcome/.test(c.text))
+    const declined = calls.filter(c => /insert into pulse_metrics\([^)]*collection_outcome/i.test(c.text))
     expect(declined).toHaveLength(1)
     expect(declined[0]!.text).toMatch(/not exists/)
     // No answer, and the outcome is fixed in the statement rather than passed in.
@@ -366,8 +365,8 @@ describe('POST /api/pulse/run — writes', () => {
       expect(d.text).toContain('c.account_id =')
       expect(d.params).toContain('account-1')
     }
-    const delIndex = calls.findIndex(c => /for update/i.test(c.text))
-    const insIndex = calls.findIndex(c => /insert into pulse_metrics/i.test(c.text) && !/collection_outcome/i.test(c.text))
+    const delIndex = calls.findIndex(c => /from clients where id = \? and account_id = \? for update/i.test(c.text))
+    const insIndex = calls.findIndex(c => /insert into pulse_metrics/i.test(c.text) && !/insert into pulse_metrics\s*\([^)]*collection_outcome/i.test(c.text))
     expect(delIndex).toBeLessThan(insIndex)
     expect(calls[delIndex].params).toEqual(['client-1','account-1'])
   })
@@ -488,6 +487,7 @@ describe('POST /api/pulse/run — chunking', () => {
 
     expect(json).toMatchObject({ processed: 1, nextCursor: null })
     expect(llm.callMultiPlatform.mock.calls[0][0]).toEqual([
+      { role: 'system', content: 'Answer in en. Market context: HK.' },
       { role: 'user', content: 'Best AI SEO tools?' },
     ])
   })

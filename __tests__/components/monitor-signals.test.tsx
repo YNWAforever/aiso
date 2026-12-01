@@ -16,6 +16,10 @@ describe('MonitorSignals', () => {
     expect(html).toContain(copy.competitors.you.replace('{brand}', 'Example Brand'))
     expect(html).toContain(copy.competitors.share.replace('{n}', '50'))
     expect(html).toContain(copy.alerts.last.replace('{date}', '2026-09-29'))
+    expect(html).toContain(copy.evidence.title)
+    expect(html.indexOf(copy.evidence.title)).toBeLessThan(html.indexOf('id="alert-status-heading"'))
+    expect(html).toContain(`href="/${lang}/dashboard/client-a/observations?week=2026-09-28"`)
+    expect(html).toContain(copy.evidence.review)
   })
   it('describes fresh results by their week, never as a running schedule', () => {
     const html = renderWithIntl(<MonitorSignals view={monitorView('2026-10-19')} lang="en" now={now} />)
@@ -28,5 +32,13 @@ describe('MonitorSignals', () => {
     expect(html).toContain(en.pulseView.signals.platforms.empty)
     expect(html).toContain(en.pulseView.signals.competitors.empty)
     expect(html).not.toContain('data-testid="platform-dots"')
+  })
+  it('omits the evidence panel when the weekly read is unavailable', () => {
+    const { weekly: _weekly, ...withoutWeekly } = monitorView('2026-09-28')
+    const html = renderWithIntl(<MonitorSignals view={withoutWeekly} lang="en" now={now} />)
+    expect(html).not.toContain(en.pulseView.signals.evidence.title)
+    // The rest of the screen still renders: one failed read is not a blank page.
+    expect(html).toContain(en.pulseView.signals.alerts.title)
+    expect(html).toContain('ChatGPT')
   })
 })

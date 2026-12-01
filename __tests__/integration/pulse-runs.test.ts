@@ -3,7 +3,6 @@ import {neon} from '@neondatabase/serverless'
 import {randomUUID} from 'node:crypto'
 import {claimDueItems,commitAttempt,createOrResumeRun,readRunCoverage,recordClassification} from '@/lib/pulse/runs/store'
 import {processLeasedItem} from '@/lib/pulse/runs/service'
-import {modelVariantsFor,PLATFORM_KEYS} from '@/lib/openrouter'
 import {pulseManifestFor} from '@/lib/pulse/manifest'
 import {pulsePlatformsFor} from '@/lib/pulse/platforms'
 import {getPlanDefinition} from '@/lib/plans/catalog'
@@ -77,6 +76,17 @@ async function fixture(test:(scope:PulseScope)=>Promise<void>,promptCount=3){
 const runFor=(scope:PulseScope)=>createOrResumeRun(scope,{scanWeek:'2026-09-28',manifest})
 const claim=(scope:PulseScope,runId:string,limit=5)=>claimDueItems(scope,runId,{owner:'synthetic-worker',leaseUntil:new Date(Date.now()+60_000),limit})
 describe('T05 guarded Neon run ledger',()=>{
+  it('serializes concurrent compatibility and canonical claims for the same weekly AIO check',async()=>fixture(async scope=>{
+    const { claimLegacyAio } = await import('@/lib/pulse/legacy-aio-dispatch')
+    const [prompt] = await sql`select id from prompt_bank where client_id=${scope.clientId}`
+    const scanWeek = '2026-10-05'
+    const slot = { ...scope, promptId: String(prompt.id), scanWeek }
+    const [legacy, run] = await Promise.all([claimLegacyAio(slot), createOrResumeRun(scope,{scanWeek,manifest})])
+    expect([legacy,run].filter(Boolean)).toHaveLength(1)
+    expect(await claimLegacyAio(slot)).toBeNull()
+    expect((await createOrResumeRun(scope,{scanWeek,manifest}))?.id ?? null).toBe(run?.id ?? null)
+    expect(await claimLegacyAio({...slot,accountId:randomUUID()})).toBeNull()
+  },1))
   it('preserves provider citations through accepted attempt and tenant-scoped detail',async()=>fixture(async scope=>{
     const run=(await runFor(scope))!
     const [lease]=await claim(scope,run.id,1)
@@ -295,8 +305,8 @@ describe('T05 guarded Neon run ledger',()=>{
     try{
       const store=createNeonAlertStore(db())
       const snapshot=await store.loadSnapshot()
-      expect(snapshot.weeksByClient[scope.clientId][0].coverageComplete).toBe(false)
-      expect(await runAlertEvaluation({...store,upsertNotification:notification,sendAlertEmail:email})).toMatchObject({evaluated:0,incomplete:1,fired:0})
+      expect(snapshot.weeksByClient[scope.clientId][0].evidence).toMatchObject({ state: 'partial' })
+      expect(await runAlertEvaluation({...store,upsertNotification:notification,sendAlertEmail:email})).toMatchObject({evaluated:0,fired:0,skipped:{partial:1}})
       expect(notification).not.toHaveBeenCalled();expect(email).not.toHaveBeenCalled()
     }finally{vi.stubEnv('FEATURE_PULSE_ATTEMPTS','0')}
   }))
@@ -327,6 +337,11 @@ describe('T05 guarded Neon run ledger',()=>{
     const [declined]=await sql`select count(*)::int as n from pulse_metrics where client_id=${scope.clientId}
       and collection_outcome='declined' and raw_answer is null`
     expect(declined).toMatchObject({n:3})
+    const { readUserPulseRun } = await import('@/lib/pulse/runs/user-dispatch')
+    const { readMonitoringRun } = await import('@/lib/pulse/runs/read-view')
+    const owner = readMonitoringRun(await readUserPulseRun(scope, run.id))
+    expect(owner.coverage).toMatchObject({ expected: 15, succeeded: 12, absent: 3, pending: 0, failed: 0 })
+    expect(owner.questions!.flatMap(q => q.models).filter(m => m.state === 'no_overview' && m.observationId)).toHaveLength(3)
     await sql`delete from pulse_weekly_summary where client_id=${scope.clientId}`
   }))
   it('T07 backoff and maximum three attempts persist across consumers',async()=>fixture(async scope=>{

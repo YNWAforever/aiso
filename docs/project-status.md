@@ -191,8 +191,13 @@ producer (`POST /api/pulse/run`), the question bank (including AI question sugge
 `progress`, `recommendations`, restored 2026-08-23). Alert *evaluation*
 has an available producer route (scheduler source in `cloudflare/cron-worker/`) and
 emails threshold, week-over-week and recovery alerts, deduped to one per client, type and
-week, with in-app notifications written and readable. Migrations `033`–`035` gate its deploy (see
-[`docs/alert-evaluation-release.md`](alert-evaluation-release.md)). A fence is not a
+week, with in-app notifications written and readable. Since 2026-11-29 it decides from one
+canonical weekly record instead of a per-item answer count: a week with confirmed
+no-overviews is complete, retests never contribute, a week or comparison that cannot
+support an alert is named in a `skipped` breakdown, and `POST ?preview=1` returns the
+decisions without writing a notification, claiming email or sending
+([slice record](ux/2026-11-29-weekly-visibility-alerts.md)). Migrations `033`–`035` gate
+its deploy (see [`docs/alert-evaluation-release.md`](alert-evaluation-release.md)). A fence is not a
 gate — restoring one means adding a real auth/entitlement/ownership gate, not just deleting
 the `featureUnavailable` call. `lib/localTrust/guard.ts` is the shape to copy.
 

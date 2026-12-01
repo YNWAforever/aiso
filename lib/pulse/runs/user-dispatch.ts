@@ -10,6 +10,8 @@ import {isPromptLanguage,isPromptMarket} from '@/lib/prompts/context'
 import {currentScanWeek} from '@/lib/pulse/schedule'
 import {isoDate} from '@/lib/iso-date'
 import {derivePulseAvailability} from './availability'
+import {balanceRepairReady} from './queue'
+import {AIO_PLATFORM} from '../aio-keys'
 import { collectionReason } from './collection-reason'
 import {createOrResumeRun} from './store'
 import {coverageFromCounts,type PulseScope,type PulseIntent,type RunCoverage} from './schema'
@@ -33,20 +35,20 @@ export type UserPulseRun={id:string;week:string;purpose:'canonical'|'retest';sou
 export type PulseStartResult={run:UserPulseRun;coverage:RunCoverage}
 export async function readUserPulseRun(scope:PulseScope,runId:string):Promise<UserPulseRun|null>{
  const [row]=await db()`select r.id,r.scan_week,r.purpose,r.source_run_id,greatest(r.updated_at,max(i.updated_at)) as updated_at,jsonb_array_length(r.manifest->'items') as manifest_expected,
-   coalesce(jsonb_agg(jsonb_build_object('id',i.prompt_snapshot_id,'question',i.snapshot->>'question','model',i.model_id,
-     'state',case when i.status='queued' and i.next_attempt_at>now() then 'retry_wait' when i.status<>'succeeded' then i.status
+   coalesce(jsonb_agg(jsonb_build_object('id',i.prompt_snapshot_id,'question',i.snapshot->>'question','model',case when i.platform=${AIO_PLATFORM} then coalesce(a.actual_model,i.model_id) else i.model_id end,
+     'state',case when i.status='queued' and i.next_attempt_at>now() then 'retry_wait' when i.status='absent' then 'no_overview' when i.status<>'succeeded' then i.status
        when i.classification_status<>'classified' and i.classification_attempt_count>=3 and (i.classification_lease_until is null or i.classification_lease_until<now()) then 'unknown'
        when i.classification_status<>'classified' then 'assessing'
        when a.classification->>'brandMentioned'='true' then 'mentioned' when a.classification->>'brandMentioned'='false' then 'absent' else 'unknown' end,
      'observationId',m.id,'errorCode',case when i.status in ('failed','blocked','retry_wait') then a.error_code end)
      order by i.prompt_snapshot_id,i.model_id) filter(where i.id is not null),'[]'::jsonb) as question_models,
   count(i.id)::int as expected,count(i.id) filter(where i.status='running')::int as running,count(i.id) filter(where i.status='succeeded')::int as succeeded,
-  count(i.id) filter(where i.status='failed')::int as failed,count(i.id) filter(where i.status in ('queued','running','retry_wait'))::int as pending,
+  count(i.id) filter(where i.status='absent')::int as absent,count(i.id) filter(where i.status='failed')::int as failed,count(i.id) filter(where i.status in ('queued','running','retry_wait'))::int as pending,
   count(i.id) filter(where i.status='blocked')::int as blocked,count(i.id) filter(where i.status='succeeded' and i.classification_status='classified')::int as classified,
   count(i.id) filter(where i.status='succeeded' and i.classification_status='classified' and (a.classification->>'brandMentioned')::boolean)::int as mentioned,
   coalesce(array_agg(distinct a.error_code) filter(where a.error_code is not null and i.status<>'succeeded'),'{}'::text[]) as errors,
   bool_or((i.status in ('queued','retry_wait') and i.attempt_count<3) or (i.status='succeeded' and i.classification_status<>'classified' and i.classification_attempt_count<3)
-   or (i.status='blocked' and i.attempt_count<3 and a.error_code in ('PROVIDER_NOT_CONFIGURED','PLAN_HAS_NO_PLATFORMS'))) as retryable
+   or (i.status='blocked' and i.attempt_count<3 and (a.error_code in ('PROVIDER_NOT_CONFIGURED','PLAN_HAS_NO_PLATFORMS') or (i.platform=${AIO_PLATFORM} and a.error_code='PROVIDER_BALANCE_LOW')))) as retryable
   from pulse_runs r join clients c on c.id=r.client_id and c.account_id=r.account_id
   left join pulse_run_items i on i.run_id=r.id and i.account_id=r.account_id and i.client_id=r.client_id
   left join pulse_item_attempts a on a.item_id=i.id and a.account_id=r.account_id and a.client_id=r.client_id and a.attempt_number=i.attempt_count
@@ -63,7 +65,7 @@ export async function readUserPulseRun(scope:PulseScope,runId:string):Promise<Us
    and not exists(select 1 from pulse_legacy_classification_attempts j where j.account_id=${scope.accountId} and j.client_id=${scope.clientId}::uuid and j.observation_id=m.id and j.context->>'version'=${ANALYSIS_VERSION})
   order by m.id limit 1`
  if(Number(row.expected)!==Number(row.manifest_expected))throw new Error('PULSE_STATUS_UNAVAILABLE')
- const coverage=coverageFromCounts({expected:Number(row.expected),succeeded:Number(row.succeeded),failed:Number(row.failed),pending:Number(row.pending),blocked:Number(row.blocked),classified:Number(row.classified),mentioned:Number(row.mentioned)})
+ const coverage=coverageFromCounts({expected:Number(row.expected),succeeded:Number(row.succeeded),absent:Number(row.absent),failed:Number(row.failed),pending:Number(row.pending),blocked:Number(row.blocked),classified:Number(row.classified),mentioned:Number(row.mentioned)})
  if(coverage.status==='queued'&&Number(row.running)>0)coverage.status='running'
  // Safe categories only: never expose provider bodies, request IDs, credentials or arbitrary error strings.
  const codes=row.errors as string[]
@@ -83,13 +85,14 @@ export async function readUserPulseOptions(scope:PulseScope){
   sql`select (coalesce((select sum(reserved_units) from pulse_run_reservations where account_id=${scope.accountId} and scan_week=${week}::date),0)+coalesce((select sum(jsonb_array_length(r.manifest->'items')) from pulse_runs r where r.account_id=${scope.accountId} and r.scan_week=${week}::date and not exists(select 1 from pulse_run_reservations z where z.run_id=r.id and z.account_id=r.account_id)),0))::int as reserved`,
   sql`select id,scan_week,purpose from pulse_runs where account_id=${scope.accountId} and client_id=${scope.clientId}::uuid order by created_at desc,id desc limit 10`,
   sql`select id from pulse_runs where account_id=${scope.accountId} and client_id=${scope.clientId}::uuid and purpose='canonical' and scan_week=${week}::date`,
-  sql`select exists(select 1 from pulse_metrics m join clients c on c.id=m.client_id where c.id=${scope.clientId}::uuid and c.account_id=${scope.accountId} and m.run_item_id is null and m.scan_week=${week}::date and m.raw_answer ~ '[^[:space:]]') as present`,
+  sql`select exists(select 1 from pulse_metrics m join clients c on c.id=m.client_id where c.id=${scope.clientId}::uuid and c.account_id=${scope.accountId} and m.run_item_id is null and m.scan_week=${week}::date and (m.raw_answer ~ '[^[:space:]]' or m.collection_outcome='declined')) as present,
+    exists(select 1 from pulse_legacy_aio_dispatch d where d.account_id=${scope.accountId} and d.client_id=${scope.clientId}::uuid and d.scan_week=${week}::date) as dispatched`,
   sql`select m.id from pulse_metrics m join clients c on c.id=m.client_id where c.id=${scope.clientId}::uuid and c.account_id=${scope.accountId} and m.run_item_id is null and m.scan_week=${week}::date and m.raw_answer ~ '[^[:space:]]' and m.classification_status<>'classified' order by m.created_at,m.id limit 50`,
  ])
  if(!Number.isSafeInteger(Number(budget?.reserved))||Number(budget.reserved)<0)throw new Error('PULSE_BUDGET_UNAVAILABLE')
  const currentCanonicalId=canonical?.id??null
  const latest=runs[0]?await readUserPulseRun(scope,String(runs[0].id)):null
- const options={currentCanonicalId,legacyObservationIds:legacyRows.map(row=>String(row.id)),prompts:prompts.length,variants:variants.length,models:variants,expected:prompts.length*variants.length,contextConfirmed:prompts.length<=MAX_PROMPTS&&prompts.every(p=>isPromptLanguage(p.language)&&isPromptMarket(p.market)),remaining:Math.max(0,cap-Number(budget.reserved)),cap,week,latest,legacyCurrentWeek:legacy?.present===true,search:{requested:isFeatureEnabled('pulse_grounding')?'subject_to_allowance':'off',execution:'unknown',nativeVariants:variants.filter(v=>v.platform.startsWith('perplexity')).length},costEstimateUsd:null,nextDueAt:null,scheduleState:'unknown' as const,enabled:isFeatureEnabled('pulse_attempts')}
+ const options={currentCanonicalId,legacyObservationIds:legacyRows.map(row=>String(row.id)),prompts:prompts.length,variants:variants.length,models:variants,expected:prompts.length*variants.length,contextConfirmed:prompts.length<=MAX_PROMPTS&&prompts.every(p=>isPromptLanguage(p.language)&&isPromptMarket(p.market)),remaining:Math.max(0,cap-Number(budget.reserved)),cap,week,latest,legacyCurrentWeek:legacy?.present===true,legacyDispatchPending:!currentCanonicalId && legacy?.present!==true && legacy?.dispatched===true,search:{requested:isFeatureEnabled('pulse_grounding')?'subject_to_allowance':'off',execution:'unknown',nativeVariants:variants.filter(v=>v.platform.startsWith('perplexity')).length},costEstimateUsd:null,nextDueAt:null,scheduleState:'unknown' as const,enabled:isFeatureEnabled('pulse_attempts')}
  return{...options,availability:derivePulseAvailability(options)}
 }
 export async function startOrResumeUserPulse(scope:PulseScope,intent:PulseIntent):Promise<PulseStartResult>{
@@ -98,10 +101,13 @@ export async function startOrResumeUserPulse(scope:PulseScope,intent:PulseIntent
  if(!options.variants)throw new Error('PULSE_ENTITLEMENT_CHANGED')
  // An initial click with historical raw evidence must lead to classification-only repair, never recollection.
  if(intent.kind==='initial'&&options.legacyCurrentWeek&&!options.currentCanonicalId)throw new Error('PULSE_LEGACY_REPAIR_REQUIRED')
+ if(intent.kind==='initial'&&options.legacyDispatchPending)throw new Error('PULSE_LEGACY_DISPATCH_EXISTS')
  const source=intent.sourceRunId?await readUserPulseRun(scope,intent.sourceRunId):null
  if(intent.sourceRunId&&!source)throw new Error('PULSE_RUN_NOT_FOUND')
+ const checkBalance=intent.kind==='repair' && !!source?.retryable && source.reasons.includes('provider_balance_low')
+ const balanceReady=checkBalance && await balanceRepairReady(scope,source.id,options.models.map(m=>m.model),intent.intentKey)
  const requestHash=createHash('sha256').update(JSON.stringify(intent)).digest('hex')
- const run=await createOrResumeRun(scope,{scanWeek:intent.kind==='repair'?source!.week:options.week,manifest:options.models,intent,dispatch:{requestHash,reservationCap:options.cap}})
+ const run=await createOrResumeRun(scope,{scanWeek:intent.kind==='repair'?source!.week:options.week,manifest:options.models,intent,dispatch:{requestHash,reservationCap:options.cap,balanceReady,checkBalance}})
  if(!run)throw new Error('PULSE_RUN_NOT_FOUND')
  const result=await readUserPulseRun(scope,run.id)
  if(!result)throw new Error('PULSE_STATUS_UNAVAILABLE')

@@ -1,10 +1,22 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { WeeklyEvidence } from '@/lib/pulse/weekly-visibility'
 import {
   runAlertEvaluation,
   type AlertConfigWithClient,
   type AlertEvaluationPorts,
   type AlertSnapshot,
 } from '@/lib/alerts/evaluate'
+
+const complete = (overrides: Partial<WeeklyEvidence> = {}): WeeklyEvidence => ({
+  provenance: 'ledger', expected: 15, settled: 15, recorded: 15, answered: 12, noOverview: 3,
+  classified: 12, mentioned: 6, state: 'complete', ledgerMismatch: false, sample: 'sample-a', sampleSize: 15,
+  ...overrides,
+})
+
+const noSkips = {
+  partial: 0, unclassified: 0, no_answers: 0, mixed: 0, ledger_mismatch: 0, no_week: 0,
+  baseline_missing: 0, baseline_partial: 0, sample_changed: 0, platform_changed: 0,
+}
 
 const config = (overrides: Partial<AlertConfigWithClient> = {}): AlertConfigWithClient => ({
   id: 'alert-1',
@@ -23,8 +35,8 @@ const snapshot = (configs: AlertConfigWithClient[] = [config()]): AlertSnapshot 
   configs,
   weeksByClient: {
     'client-1': [
-      { client_id: 'client-1', scan_week: '2026-08-10', sov_score: 40 },
-      { client_id: 'client-1', scan_week: '2026-08-03', sov_score: 60 },
+      { client_id: 'client-1', scan_week: '2026-08-10', sov_score: 40, evidence: complete() },
+      { client_id: 'client-1', scan_week: '2026-08-03', sov_score: 60, evidence: complete() },
     ],
   },
   emailsByAccount: { 'account-1': 'owner@example.com' },
@@ -64,55 +76,79 @@ describe('a platform change', () => {
     // questions and scores 40%. That is the swap, not the brand losing visibility.
     const changed = snapshot()
     changed.weeksByClient['client-1'] = [
-      { client_id: 'client-1', scan_week: '2026-08-10', sov_score: 40, aio_first_week: '2026-08-10' },
-      { client_id: 'client-1', scan_week: '2026-08-03', sov_score: 60 },
+      { client_id: 'client-1', scan_week: '2026-08-10', sov_score: 40, evidence: complete(), aio_first_week: '2026-08-10' },
+      { client_id: 'client-1', scan_week: '2026-08-03', sov_score: 60, evidence: complete() },
     ]
     const { ports, order } = portsFor(changed)
     const result = await runAlertEvaluation(ports)
-    expect(result).toMatchObject({ platformChanged: 1, fired: 0, evaluated: 0 })
+    expect(result).toMatchObject({ skipped: { ...noSkips, platform_changed: 1 }, fired: 0, evaluated: 1 })
     expect(order).toEqual([])
   })
 
-  it('resumes comparing once a settled week has an earlier settled week', async () => {
-    const settled = snapshot()
-    settled.weeksByClient['client-1'] = [
-      { client_id: 'client-1', scan_week: '2026-08-17', sov_score: 40, aio_first_week: '2026-08-10' },
-      { client_id: 'client-1', scan_week: '2026-08-10', sov_score: 60, aio_first_week: '2026-08-10' },
-    ]
-    settled.currentScanWeek = '2026-08-17'
-    const result = await runAlertEvaluation(portsFor(settled).ports)
-    // The previous week is still the boundary, so this pair is skipped too…
-    expect(result).toMatchObject({ platformChanged: 1, fired: 0 })
-    const later = snapshot()
-    later.weeksByClient['client-1'] = [
-      { client_id: 'client-1', scan_week: '2026-08-24', sov_score: 40, aio_first_week: '2026-08-10' },
-      { client_id: 'client-1', scan_week: '2026-08-17', sov_score: 60, aio_first_week: '2026-08-10' },
-    ]
-    later.currentScanWeek = '2026-08-24'
-    // …and from the third week on, both sides are the new platform set.
-    const resumed = await runAlertEvaluation(portsFor(later).ports)
-    expect(resumed.fired).toBe(2)
-    expect(resumed.platformChanged).toBeUndefined()
+  it('compares the next two settled weeks on the new platform set', async () => {
+    const data = snapshot()
+    for (const week of data.weeksByClient['client-1']) week.aio_first_week = '2026-08-03'
+    const result = await runAlertEvaluation(portsFor(data).ports)
+    expect(result).toMatchObject({ skipped: noSkips, fired: 2, evaluated: 1 })
   })
 })
 
 describe('runAlertEvaluation', () => {
-  it('T07 partial Pulse coverage cannot produce a definite threshold or change alert',async()=>{
-    const data=snapshot()
-    data.weeksByClient['client-1'][0]={...data.weeksByClient['client-1'][0],coverageComplete:false}
-    const {ports}=portsFor(data)
-    expect(await runAlertEvaluation(ports)).toMatchObject({evaluated:0,fired:0,incomplete:1})
+  it.each([
+    ['partial', { state: 'partial', settled: 12 }],
+    ['unclassified', { state: 'unclassified', classified: 10 }],
+    ['no_answers', { state: 'no_answers', answered: 0, noOverview: 15, classified: 0, mentioned: 0 }],
+    ['mixed', { state: 'mixed', provenance: 'mixed', expected: null }],
+    ['ledger_mismatch', { state: 'partial', ledgerMismatch: true }],
+  ] as const)('counts %s once for the client and suppresses all deliveries', async (reason, evidence) => {
+    const data = snapshot([config(), config()])
+    data.weeksByClient['client-1'][0].evidence = complete(evidence)
+    const { ports } = portsFor(data)
+    expect(await runAlertEvaluation(ports)).toMatchObject({ processed: 1, evaluated: 0, fired: 0, skipped: { ...noSkips, [reason]: 1 } })
     expect(ports.sendAlertEmail).not.toHaveBeenCalled()
     expect(ports.upsertNotification).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['baseline_partial', { state: 'partial', settled: 12 }],
+    ['sample_changed', { sample: 'sample-b' }],
+  ] as const)('skips a comparison for %s and keeps the latest week evaluated', async (reason, evidence) => {
+    const data = snapshot()
+    data.weeksByClient['client-1'][1].evidence = complete(evidence)
+    expect(await runAlertEvaluation(portsFor(data).ports)).toMatchObject({ evaluated: 1, fired: 0, skipped: { ...noSkips, [reason]: 1 } })
+    data.weeksByClient['client-1'][0].sov_score = 65
+    data.weeksByClient['client-1'][1].sov_score = 40
+    expect(await runAlertEvaluation(portsFor(data).ports)).toMatchObject({ evaluated: 1, fired: 0 })
+  })
+
+  it('previews fired and skipped decisions with no notification or delivery writes', async () => {
+    const { ports } = portsFor(snapshot([config(), config({client_id: 'client-2'})]))
+    const result = await runAlertEvaluation(ports, { preview: true })
+    expect(result).toMatchObject({ processed: 2, evaluated: 1, fired: 2, emailed: 0, skipped: { ...noSkips, no_week: 1 }, decisions: [
+      { clientId: 'client-1', week: '2026-08-10', verdict: { week: { usable: true } }, fired: ['sov_threshold', 'sov_wow_drop'] },
+      { clientId: 'client-2', week: null, verdict: { week: { usable: false, reason: 'no_week' } }, fired: [] },
+    ] })
+    expect(ports.upsertNotification).not.toHaveBeenCalled()
+    expect(ports.claimEmailDelivery).not.toHaveBeenCalled()
+    expect(ports.releaseEmailDelivery).not.toHaveBeenCalled()
+    expect(ports.sendAlertEmail).not.toHaveBeenCalled()
+  })
+
   it('creates independent threshold and week-over-week actions for one client', async () => {
     const { ports } = portsFor()
 
     const result = await runAlertEvaluation(ports)
 
-    expect(result).toEqual({ processed: 1, stale: 0, evaluated: 1, fired: 2, emailed: 2, deferred: 0, emailFailures: 0, notificationFailures: 0 })
+    expect(result).toEqual({ skipped: noSkips, processed: 1, stale: 0, evaluated: 1, fired: 2, emailed: 2, deferred: 0, emailFailures: 0, notificationFailures: 0 })
     expect(ports.upsertNotification).toHaveBeenCalledTimes(2)
     expect(ports.sendAlertEmail).toHaveBeenCalledTimes(2)
+    expect(ports.upsertNotification).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('6 of 12 classified answers mentioned Acme; 12 of 15 checks had an answer; 3 had no AI Overview.'),
+    }))
+    expect(ports.sendAlertEmail).toHaveBeenCalledWith(expect.objectContaining({ week: '2026-08-10', evidence: complete(),
+      evidenceUrl: 'https://app.example/en/dashboard/client-1/observations?week=2026-08-10',
+      dashboardUrl: 'https://app.example/en/dashboard/client-1',
+    }))
     expect(ports.upsertNotification).toHaveBeenNthCalledWith(1, expect.objectContaining({ type: 'sov_threshold' }))
     expect(ports.upsertNotification).toHaveBeenNthCalledWith(2, expect.objectContaining({ type: 'sov_wow_drop' }))
   })
@@ -120,17 +156,14 @@ describe('runAlertEvaluation', () => {
   it('does not fire threshold, week-over-week, or recovery policies when the latest score is null', async () => {
     const data = snapshot()
     data.weeksByClient['client-1'] = [
-      { client_id: 'client-1', scan_week: '2026-08-10', sov_score: null },
-      { client_id: 'client-1', scan_week: '2026-08-03', sov_score: 60 },
+      { client_id: 'client-1', scan_week: '2026-08-10', sov_score: null, evidence: complete() },
+      { client_id: 'client-1', scan_week: '2026-08-03', sov_score: 60, evidence: complete() },
     ]
     const { ports } = portsFor(data)
 
     const result = await runAlertEvaluation(ports)
 
-    // evaluated: 0, not 1 -- a null latest score fails the check that gates
-    // `evaluated++`, same as a stale or no-weeks client. This client's alert
-    // policies were never assessed, so it must not count as evaluated.
-    expect(result).toEqual({ processed: 1, stale: 0, evaluated: 0, fired: 0, emailed: 0, deferred: 0, emailFailures: 0, notificationFailures: 0 })
+    expect(result).toEqual({ skipped: { ...noSkips, partial: 1 }, processed: 1, stale: 0, evaluated: 0, fired: 0, emailed: 0, deferred: 0, emailFailures: 0, notificationFailures: 0 })
     expect(ports.upsertNotification).not.toHaveBeenCalled()
     expect(ports.sendAlertEmail).not.toHaveBeenCalled()
   })
@@ -138,16 +171,14 @@ describe('runAlertEvaluation', () => {
   it('treats a null previous score as unknown instead of firing threshold, week-over-week, or recovery policies', async () => {
     const data = snapshot()
     data.weeksByClient['client-1'] = [
-      { client_id: 'client-1', scan_week: '2026-08-10', sov_score: 40 },
-      { client_id: 'client-1', scan_week: '2026-08-03', sov_score: null },
+      { client_id: 'client-1', scan_week: '2026-08-10', sov_score: 40, evidence: complete() },
+      { client_id: 'client-1', scan_week: '2026-08-03', sov_score: null, evidence: complete() },
     ]
     const { ports } = portsFor(data)
 
     const result = await runAlertEvaluation(ports)
 
-    // evaluated: 1 here, unlike the test above -- the LATEST score (40) is
-    // what gates evaluation; only the previous score is null.
-    expect(result).toEqual({ processed: 1, stale: 0, evaluated: 1, fired: 0, emailed: 0, deferred: 0, emailFailures: 0, notificationFailures: 0 })
+    expect(result).toEqual({ skipped: { ...noSkips, baseline_partial: 1 }, processed: 1, stale: 0, evaluated: 1, fired: 0, emailed: 0, deferred: 0, emailFailures: 0, notificationFailures: 0 })
     expect(ports.upsertNotification).not.toHaveBeenCalled()
     expect(ports.sendAlertEmail).not.toHaveBeenCalled()
   })
@@ -155,13 +186,13 @@ describe('runAlertEvaluation', () => {
   it('still fires a threshold action for a first observed below-threshold score when no previous week exists', async () => {
     const data = snapshot()
     data.weeksByClient['client-1'] = [
-      { client_id: 'client-1', scan_week: '2026-08-10', sov_score: 40 },
+      { client_id: 'client-1', scan_week: '2026-08-10', sov_score: 40, evidence: complete() },
     ]
     const { ports } = portsFor(data)
 
     const result = await runAlertEvaluation(ports)
 
-    expect(result).toEqual({ processed: 1, stale: 0, evaluated: 1, fired: 1, emailed: 1, deferred: 0, emailFailures: 0, notificationFailures: 0 })
+    expect(result).toEqual({ skipped: { ...noSkips, baseline_missing: 1 }, processed: 1, stale: 0, evaluated: 1, fired: 1, emailed: 1, deferred: 0, emailFailures: 0, notificationFailures: 0 })
     expect(ports.upsertNotification).toHaveBeenCalledWith(expect.objectContaining({ type: 'sov_threshold' }))
     expect(ports.sendAlertEmail).toHaveBeenCalledWith(expect.objectContaining({
       type: 'sov_threshold',
@@ -181,8 +212,8 @@ describe('runAlertEvaluation', () => {
       configs: [recoveryConfig],
       weeksByClient: {
         'client-recovery': [
-          { client_id: 'client-recovery', scan_week: '2026-08-10', sov_score: 50 },
-          { client_id: 'client-recovery', scan_week: '2026-08-03', sov_score: 45 },
+          { client_id: 'client-recovery', scan_week: '2026-08-10', sov_score: 50, evidence: complete() },
+          { client_id: 'client-recovery', scan_week: '2026-08-03', sov_score: 45, evidence: complete() },
         ],
       },
       emailsByAccount: { 'account-recovery': 'recovery@example.com' },
@@ -194,7 +225,7 @@ describe('runAlertEvaluation', () => {
 
     const result = await runAlertEvaluation(ports)
 
-    expect(result).toEqual({ processed: 1, stale: 0, evaluated: 1, fired: 1, emailed: 1, deferred: 0, emailFailures: 0, notificationFailures: 0 })
+    expect(result).toEqual({ skipped: noSkips, processed: 1, stale: 0, evaluated: 1, fired: 1, emailed: 1, deferred: 0, emailFailures: 0, notificationFailures: 0 })
     expect(ports.upsertNotification).toHaveBeenCalledTimes(1)
     expect(ports.sendAlertEmail).toHaveBeenCalledTimes(1)
     expect(ports.upsertNotification).toHaveBeenCalledWith(expect.objectContaining({ type: 'sov_recovery' }))
@@ -203,8 +234,8 @@ describe('runAlertEvaluation', () => {
 
   it('evaluates all actions before delivering them in deterministic order', async () => {
     const secondConfigWeeks = [
-      { client_id: 'client-2', scan_week: '2026-08-10', sov_score: 60 },
-      { client_id: 'client-2', scan_week: '2026-08-03', sov_score: 75 },
+      { client_id: 'client-2', scan_week: '2026-08-10', sov_score: 60, evidence: complete() },
+      { client_id: 'client-2', scan_week: '2026-08-03', sov_score: 75, evidence: complete() },
     ]
     const data: AlertSnapshot = {
       configs: [
@@ -219,8 +250,8 @@ describe('runAlertEvaluation', () => {
       ],
       weeksByClient: {
         'client-1': [
-          { client_id: 'client-1', scan_week: '2026-08-10', sov_score: 40 },
-          { client_id: 'client-1', scan_week: '2026-08-03', sov_score: 60 },
+          { client_id: 'client-1', scan_week: '2026-08-10', sov_score: 40, evidence: complete() },
+          { client_id: 'client-1', scan_week: '2026-08-03', sov_score: 60, evidence: complete() },
         ],
         'client-2': secondConfigWeeks,
       },
@@ -275,6 +306,7 @@ describe('runAlertEvaluation', () => {
     vi.mocked(ports.sendAlertEmail).mockRejectedValueOnce(new Error('email unavailable'))
 
     await expect(runAlertEvaluation(ports)).resolves.toEqual({
+      skipped: noSkips,
       processed: 1,
       stale: 0,
       evaluated: 1,
@@ -298,7 +330,7 @@ describe('runAlertEvaluation', () => {
 
     const result = await runAlertEvaluation(ports)
 
-    expect(result).toEqual({ processed: 1, stale: 0, evaluated: 1, fired: 2, emailed: 2, deferred: 0, emailFailures: 0, notificationFailures: 1 })
+    expect(result).toEqual({ skipped: noSkips, processed: 1, stale: 0, evaluated: 1, fired: 2, emailed: 2, deferred: 0, emailFailures: 0, notificationFailures: 1 })
     expect(ports.upsertNotification).toHaveBeenCalledTimes(2)
     expect(ports.sendAlertEmail).toHaveBeenCalledTimes(2)
   })
@@ -328,6 +360,7 @@ describe('runAlertEvaluation', () => {
     const result = await runAlertEvaluation(ports)
 
     expect(result).toEqual({
+      skipped: noSkips,
       processed: 1,
       stale: 1,
       evaluated: 0,
@@ -370,8 +403,8 @@ describe('runAlertEvaluation', () => {
       // Above threshold both weeks, and the week-over-week move (2 points) is
       // well under the 10-point wow_threshold from the default config -- no
       // threshold crossing, no wow drop, no recovery.
-      { client_id: 'client-1', scan_week: '2026-08-10', sov_score: 70 },
-      { client_id: 'client-1', scan_week: '2026-08-03', sov_score: 72 },
+      { client_id: 'client-1', scan_week: '2026-08-10', sov_score: 70, evidence: complete() },
+      { client_id: 'client-1', scan_week: '2026-08-03', sov_score: 72, evidence: complete() },
     ]
     const { ports } = portsFor(data)
 
@@ -396,10 +429,10 @@ describe('runAlertEvaluation', () => {
       configs: [staleConfig, freshConfig],
       weeksByClient: {
         // Rollup never landed this week for this client -- weeks[0] is last week's row.
-        'client-stale': [{ client_id: 'client-stale', scan_week: '2026-08-03', sov_score: 40 }],
+        'client-stale': [{ client_id: 'client-stale', scan_week: '2026-08-03', sov_score: 40, evidence: complete() }],
         'client-fresh': [
-          { client_id: 'client-fresh', scan_week: '2026-08-10', sov_score: 40 },
-          { client_id: 'client-fresh', scan_week: '2026-08-03', sov_score: 60 },
+          { client_id: 'client-fresh', scan_week: '2026-08-10', sov_score: 40, evidence: complete() },
+          { client_id: 'client-fresh', scan_week: '2026-08-03', sov_score: 60, evidence: complete() },
         ],
       },
       emailsByAccount: { 'account-stale': 'stale@example.com', 'account-fresh': 'fresh@example.com' },
@@ -417,6 +450,7 @@ describe('runAlertEvaluation', () => {
     // both the threshold-crossing and week-over-week policies -- fired/emailed
     // are 2, not 1, for that one fresh client's two independent alerts.
     expect(result).toEqual({
+      skipped: noSkips,
       processed: 2, stale: 1, evaluated: 1, fired: 2, emailed: 2, deferred: 0,
       emailFailures: 0, notificationFailures: 0,
     })
@@ -438,8 +472,8 @@ describe('runAlertEvaluation', () => {
     const data = snapshot(configs)
     for (const item of configs) {
       data.weeksByClient[item.client_id] = [
-        { client_id: item.client_id, scan_week: '2026-08-10', sov_score: 40 },
-        { client_id: item.client_id, scan_week: '2026-08-03', sov_score: 60 },
+        { client_id: item.client_id, scan_week: '2026-08-10', sov_score: 40, evidence: complete() },
+        { client_id: item.client_id, scan_week: '2026-08-03', sov_score: 60, evidence: complete() },
       ]
       data.emailsByAccount[item.client.account_id] = 'owner@example.com'
       data.dashboardUrlByClient[item.client_id] = 'https://app.example/d'

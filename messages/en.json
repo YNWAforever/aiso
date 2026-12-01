@@ -2554,7 +2554,7 @@
         "disabled": "Disabled.",
         "unknown": "The work status cannot currently be confirmed."
       },
-      "coverage": "Collected {succeeded}/{expected}; failed {failed}, pending {pending}, blocked {blocked}; classified {classified}.",
+      "coverage": "{settled}/{expected} checks completed. {succeeded} answers saved, {classified} assessed. {absent} searches showed no overview. Failed {failed}, pending {pending}, blocked {blocked}.",
       "lastComplete": "Record update time of the latest complete run",
       "nextDue": "Next scheduled work (Hong Kong)",
       "unknown": "Unconfirmed",
@@ -2759,6 +2759,34 @@
         "you": "{brand} (you)",
         "empty": "No answers to compare yet.",
         "share": "{n}% of answers"
+      },
+      "evidence": {
+        "title": "Weekly visibility record",
+        "week": "Week of {week}",
+        "firstWeek": "First recorded week of {week}",
+        "sample": "{mentioned} of {classified} classified answers mentioned {brand}{classified, plural, =0 {} other { ({rate})}}.",
+        "answers": "{answered} of {expected} checks had an answer{expected, plural, =0 {} other { ({coverage})}}.",
+        "legacyAnswers": "{answered, plural, one {# answer was recorded} other {# answers were recorded}}. The planned number of checks is unavailable.",
+        "noOverview": "{count, plural, one {# Google search showed no AI Overview} other {# Google searches showed no AI Overview}}.",
+        "compareUp": "Share of voice rose {points, plural, one {# percentage point} other {# percentage points}} from the week of {week}.",
+        "compareDown": "Share of voice fell {points, plural, one {# percentage point} other {# percentage points}} from the week of {week}.",
+        "compareFlat": "Share of voice was unchanged from the week of {week}.",
+        "alertOn": "{rule, select, sov {The share of voice alert threshold is {threshold}%.} other {The weekly drop alert threshold is {threshold, plural, one {# percentage point} other {# percentage points}}.}}",
+        "alertOff": "Weekly visibility alerts are off.",
+        "alertSuppressed": "Alert evaluation is unavailable for this week. {reason}",
+        "reasons": {
+          "partial": "Some checks are unfinished.",
+          "unclassified": "Some saved answers still need classification.",
+          "no_answers": "The checks finished without an answer to assess.",
+          "mixed": "This week combines older records and checks from a monitoring run, so the sample size is uncertain.",
+          "ledger_mismatch": "The recorded checks do not match the planned checks.",
+          "no_week": "No weekly record is available.",
+          "baseline_missing": "An earlier week is needed to measure a change.",
+          "baseline_partial": "The earlier week has insufficient evidence for a comparison.",
+          "sample_changed": "The questions, platforms or collection settings differ between these weeks.",
+          "platform_changed": "The two weeks span the switch to Google AI Overviews."
+        },
+        "review": "Review this week’s observations"
       },
       "alerts": {
         "title": "Alerts",
@@ -3050,6 +3078,11 @@
     "smeAnswersHint": "One card per question, with each platform result underneath.",
     "smeFilter": "Filters",
     "smeFilterActive": "Filtered",
+    "noOverview": "No AI Overview",
+    "noOverviewCount": "Searches without an AI Overview: {count}",
+    "noOverviewNote": "Google showed no AI Overview for this search. There was no answer to check for a brand mention.",
+    "aioLocation": "Search location code",
+    "aioLanguage": "Search language",
     "smeComplete": "Answer and brand check saved",
     "smeIncomplete": "Answer or brand check missing",
     "smeMentioned": "AI mentioned your brand",
@@ -3991,7 +4024,7 @@
   "maintenance": {
     "runTitle": "Collection work items",
     "runUnavailable": "The complete run record is unavailable. No work was changed.",
-    "runCounts": "Collected {succeeded}/{expected}; failed {failed}, pending {pending}, blocked {blocked}; classified {classified}.",
+    "runCounts": "{settled}/{expected} checks completed. {succeeded} answers saved, {classified} assessed. {absent} searches showed no overview. Failed {failed}, pending {pending}, blocked {blocked}.",
     "runFilters": "Work item filters",
     "filters": {
       "all": "All",
@@ -4005,6 +4038,7 @@
       "running": "Running",
       "retry_wait": "Waiting for retry",
       "succeeded": "Collected",
+      "absent": "Google showed no AI Overview",
       "failed": "Failed",
       "blocked": "Blocked"
     },
@@ -4203,7 +4237,8 @@
       "assessed": "Brand mentioned in {mentioned} of {assessed} assessed answers",
       "updated": "Last activity (UTC+8)",
       "open": "Open answer and sources",
-      "states": { "queued": "Queued", "running": "Collecting", "retry_wait": "Waiting to retry", "failed": "Failed", "blocked": "Blocked", "assessing": "Checking for a mention", "mentioned": "Brand mentioned", "absent": "Brand absent", "unknown": "Mention unclear" }
+      "openObservation": "Open search observation",
+      "states": { "queued": "Queued", "running": "Collecting", "retry_wait": "Waiting to retry", "failed": "Failed", "blocked": "Blocked", "assessing": "Checking for a mention", "mentioned": "Brand mentioned", "absent": "Brand absent", "no_overview": "Google showed no AI Overview", "unknown": "Mention unclear" }
     },
     "loading": "Reading monitoring status…",
     "unavailable": "Monitoring status is unavailable. Reload to recover the saved request.",
@@ -4212,16 +4247,16 @@
     "retest": "Start a separate retest",
     "setup": "Confirm questions and context",
     "disabled": "Monitoring is currently unavailable",
-    "workload": "{prompts} questions × {variants} model variants = {expected} answers",
+    "workload": "{prompts} questions × {variants} platforms = {expected} checks",
     "budget": "Remaining answer workload allowance: {remaining}",
     "cost": "Provider cost estimate unavailable. Collection, classification and search can incur model charges.",
     "search": "Optional web-search request: {requested}. Native-search models may also search; actual execution requires provider evidence.",
     "schedule": "Next scheduled run: weekly automatic schedule (checked daily)",
-    "collected": "Collected {collected}/{expected}",
+    "settled": "{settled} of {expected} checks completed. Google showed no AI Overview in {absent} searches.",
     "classified": "Classified {classified}/{collected} collected answers",
     "results": "Open answers and citations",
-    "legacy": "Saved historical answers are available. Repair their classification without collecting them again.",
-    "legacyLink": "Review saved answers",
+    "legacy": "Monitoring observations are already saved for this week.",
+    "legacyLink": "Review observations",
     "states": {
       "queued": "Queued",
       "running": "Running",
@@ -4234,6 +4269,16 @@
       "outcome_unknown": "The provider outcome is unknown. Automatic recollection is blocked to avoid another charge.",
       "provider_rate_limited": "The model provider has limited requests. Collection can resume after its waiting period.",
       "provider_not_configured": "The model provider is unavailable.",
+      "provider_balance_low": "The search provider has insufficient funds. Retry after funds are added.",
+      "provider_cost_limit": "The search provider reached its spending limit.",
+      "provider_authentication": "The search provider rejected the account credentials.",
+      "provider_unavailable": "The search provider could not complete the lookup.",
+      "provider_malformed": "The search provider returned an incomplete or unreadable result.",
+      "provider_rejected": "The search provider rejected the lookup.",
+      "provider_context": "This question’s market or language is unavailable for collection.",
+      "collection_deadline": "The collection window ended before the lookup started.",
+      "provider_timeout_unknown": "The search provider timed out. The outcome is unknown and automatic retries are paused.",
+      "provider_transport_unknown": "The connection to the search provider was interrupted. The outcome is unknown and automatic retries are paused.",
       "entitlement_changed": "The plan no longer allows this model.",
       "collection_failed": "Collection failed.",
       "classification_pending": "Saved answers still need classification."
@@ -4243,7 +4288,8 @@
       "PULSE_CONTEXT_UNCONFIRMED": "Confirm the language and market of active questions.",
       "PULSE_QUOTA_EXCEEDED": "The workload allowance is exhausted; no new work was created.",
       "PULSE_INTENT_CONFLICT": "This request has a conflicting identity. Reload to inspect the saved work.",
-      "PULSE_LEGACY_REPAIR_REQUIRED": "Repair the saved historical answers first.",
+      "PULSE_LEGACY_DISPATCH_EXISTS": "A Google AI Overview check has already started for this week. Its result is unconfirmed.",
+      "PULSE_LEGACY_REPAIR_REQUIRED": "Review the saved monitoring observations for this week.",
       "PULSE_ENTITLEMENT_CHANGED": "Your plan does not currently allow this monitoring."
     },
     "repairLegacy": "Repair saved answer classification",
@@ -4262,9 +4308,10 @@
       "context_missing": "Confirm question language and market",
       "quota_exceeded": "Insufficient answer quota",
       "existing_run": "This week already has a saved monitoring run",
-      "legacy_review_required": "Saved legacy answers require review before collection"
+      "legacy_dispatch_pending": "A Google AI Overview check has already started for this week. Its result is unconfirmed.",
+      "legacy_review_required": "This week already has monitoring observations"
     },
-    "retestWorkload": "A separate retest uses the saved run workload: {expected} answers.",
+    "retestWorkload": "A separate retest repeats the {expected} checks in the saved run.",
     "reviewQuestions": "Review tracking questions",
     "refresh": "Refresh saved status",
     "searchOff": "off",
@@ -4306,7 +4353,7 @@
         "queued": "Waiting to collect answers",
         "running": "Collecting answers",
         "partial": "Some answers or brand checks are missing",
-        "completed": "Answers and brand checks saved",
+        "completed": "Monitoring complete",
         "failed": "Answers could not be collected",
         "blocked": "Monitoring needs attention"
       },
@@ -4317,7 +4364,8 @@
         "context_missing": "Confirm the questions’ language and market",
         "quota_exceeded": "Not enough answer allowance",
         "existing_run": "Monitoring for this week already exists",
-        "legacy_review_required": "Review the saved historical answers before collecting more"
+        "legacy_dispatch_pending": "A Google AI Overview check has already started for this week. Its result is unconfirmed.",
+        "legacy_review_required": "Review this week’s saved monitoring observations"
       }
     }
   },
@@ -5009,6 +5057,7 @@
     "failed": "Notifications could not be loaded.",
     "retry": "Retry",
     "mark": "Mark all read",
+    "review": "Review this week’s observations",
     "writeFailed": "Notifications could not be marked as read."
   },
   "authFlow": {
@@ -5603,6 +5652,8 @@
     "visibility_rising": "Rising",
     "visibility_falling": "Falling",
     "visibility_platform": "Platform",
+    "aio_coverage": "{shown} of {recorded} recorded Google searches showed an AI Overview.",
+    "aio_no_searches": "No Google searches were recorded this month.",
     "visibility_rule_note": "A direction is only reported when at least three consecutive weeks moved the same way and each week had at least {answers} answers. Otherwise the weeks are not enough to claim movement.",
     "figures_pending": "Opening and closing figures are due to be recorded.",
     "opening_figures_pending": "Opening figures are due to be recorded.",

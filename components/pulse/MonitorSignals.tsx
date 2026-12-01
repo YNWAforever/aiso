@@ -1,4 +1,5 @@
 import { BellRing, BellOff, Radio } from 'lucide-react'
+import { WeeklyEvidence } from '@/components/pulse/WeeklyEvidence'
 import { PlatformDots } from '@/components/visuals/PlatformDots'
 import { RevealObserver } from '@/components/visuals/reveal/RevealObserver'
 import { buildCompetitorBars, buildPlatformGrid, monitorStatus } from '@/lib/view-models/monitor-signals'
@@ -77,6 +78,7 @@ export function MonitorSignals({ view, lang, now, showStatus = true }: { view: P
         </section>
       )}
 
+      <WeeklyEvidence view={view} lang={lang} />
       {alerts && (
         <section className={cn(panel, 'flex items-center gap-3')} aria-labelledby="alert-status-heading" data-testid="alert-status">
           {alerts.state === 'ready' && alerts.data.enabled

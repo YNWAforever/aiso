@@ -9,7 +9,7 @@ import {
 } from '@/lib/alerts/evaluate'
 import { appOrigin } from '@/lib/app-origin'
 import { isoDate } from '@/lib/iso-date'
-import {isFeatureEnabled} from '@/lib/flags'
+import { readWeeklyEvidence } from '@/lib/pulse/evidence-store'
 
 const PAGE_SIZE = 1000
 type Sql = NeonQueryFunction<false, false>
@@ -28,15 +28,6 @@ type AlertConfigRow = {
   joined_client_id: string
   joined_brand_name: string
   joined_account_id: string
-}
-
-type WeeklyRow = {
-  client_id: string
-  scan_week: string | Date
-  sov_score: number | string | null
-  coverageComplete?:boolean
-  /** First week this brand was measured on Google AI Overviews, if ever. */
-  aio_first_week?: string | Date | null
 }
 
 type EmailRow = {
@@ -73,51 +64,16 @@ async function loadSnapshot(sql: Sql): Promise<AlertSnapshot> {
     }
   }
 
-  const clientIds = [...new Set(configs.map(config => config.client_id))]
-  const accountIds = [...new Set(configs.map(config => config.client.account_id))]
-  const [weeklyRows, emailRows] = await Promise.all([
-    loadWeeklyRows(sql, clientIds),
-    loadEmailRows(sql, accountIds),
+  const clientsByAccount = new Map<string, Set<string>>()
+  for (const { client_id, client } of configs) {
+    const owned = clientsByAccount.get(client.account_id) ?? new Set<string>()
+    owned.add(client_id)
+    clientsByAccount.set(client.account_id, owned)
+  }
+  const [weeksByClient, emailRows] = await Promise.all([
+    loadAlertWeeks(sql, clientsByAccount),
+    loadEmailRows(sql, [...clientsByAccount.keys()]),
   ])
-
-  if(isFeatureEnabled('pulse_attempts')){
-    const completion=await sql`select r.client_id,r.scan_week,jsonb_array_length(r.manifest->'items') as expected,count(i.id)::int as actual,
-      count(i.id) filter(where i.status='succeeded')::int as succeeded,
-      count(i.id) filter(where i.status='succeeded' and i.classification_status='classified')::int as classified
-      from pulse_runs r join clients c on c.id=r.client_id and c.account_id=r.account_id left join pulse_run_items i on i.run_id=r.id and i.account_id=r.account_id and i.client_id=r.client_id
-      where c.id=any(${clientIds}::uuid[]) group by r.id,r.client_id,r.scan_week,r.manifest`
-    const byWeek=new Map(completion.map(row=>[`${row.client_id}:${isoDate(row.scan_week as string|Date,'')}`,row]))
-    for(const row of weeklyRows){
-      const proof=byWeek.get(`${row.client_id}:${isoDate(row.scan_week,'')}`)
-      row.coverageComplete=Boolean(proof&&Number(proof.expected)>0&&proof.expected===proof.actual&&proof.expected===proof.succeeded&&proof.classified===proof.succeeded)
-    }
-    for(const row of completion){
-      if(!weeklyRows.some(week=>week.client_id===row.client_id&&isoDate(week.scan_week,'')===isoDate(row.scan_week as string|Date,'')))
-        weeklyRows.push({client_id:String(row.client_id),scan_week:row.scan_week as string|Date,sov_score:null,coverageComplete:false})
-    }
-    weeklyRows.sort((a,b)=>isoDate(b.scan_week,'').localeCompare(isoDate(a.scan_week,'')))
-  }else{
-    // Compatibility/legacy summaries have no immutable manifest proof. They
-    // cannot establish either classified coverage or a definite alert.
-    for(const row of weeklyRows)row.coverageComplete=false
-  }
-
-  const weeksByClient: Record<string, AlertWeekSnapshot[]> = {}
-  for (const row of weeklyRows) {
-    const week = {
-      client_id: row.client_id,
-      // This value is the scan_week half of both dedup keys. The '' fallback
-      // is unreachable in practice -- pulse_weekly_summary.scan_week is
-      // `date not null` -- and deliberate: a missing value should degrade to
-      // a counted failure downstream, not a wrong-but-plausible date string.
-      scan_week: isoDate(row.scan_week, ''),
-      sov_score: row.sov_score === null ? null : Number(row.sov_score),
-      ...(row.aio_first_week == null ? {} : { aio_first_week: isoDate(row.aio_first_week, '') }),
-      ...(row.coverageComplete===undefined?{}:{coverageComplete:row.coverageComplete}),
-    }
-    weeksByClient[row.client_id] = [...(weeksByClient[row.client_id] ?? []), week]
-  }
-  for(const id of Object.keys(weeksByClient))weeksByClient[id]=weeksByClient[id].slice(0,2)
 
   return {
     configs,
@@ -191,72 +147,25 @@ async function loadConfigs(sql: Sql): Promise<AlertConfigWithClient[]> {
   return configs
 }
 
-async function loadWeeklyRows(sql: Sql, clientIds: string[]): Promise<WeeklyRow[]> {
-  return (await sql`
-    WITH latest_distinct_weeks AS (
-      SELECT DISTINCT ON (summary.client_id, summary.scan_week)
-        summary.client_id,
-        summary.scan_week,
-        summary.sov_score
-      FROM public.pulse_weekly_summary AS summary
-      WHERE summary.platform IS NULL
-        AND summary.client_id = ANY(${clientIds}::uuid[])
-      ORDER BY
-        summary.client_id,
-        summary.scan_week DESC,
-        summary.created_at DESC NULLS LAST,
-        summary.id DESC
-    ), ranked AS (
-      SELECT
-        latest_distinct_weeks.client_id,
-        latest_distinct_weeks.scan_week,
-        latest_distinct_weeks.sov_score,
-        row_number() OVER (
-          PARTITION BY latest_distinct_weeks.client_id
-          ORDER BY latest_distinct_weeks.scan_week DESC
-        ) AS row_number
-      FROM latest_distinct_weeks
-    )
-    SELECT client_id, scan_week, sov_score,
-      -- 111: the week the platform set changed, derived from the brand's own rows.
-      (SELECT min(m.scan_week) FROM public.pulse_metrics m
-        WHERE m.client_id = ranked.client_id AND m.platform = 'google-aio') AS aio_first_week
-    FROM ranked
-    WHERE row_number <= 2
-    ORDER BY client_id, row_number ASC
-  `) as WeeklyRow[]
+async function loadAlertWeeks(sql: Sql, clientsByAccount: Map<string, Set<string>>) {
+  const weeksByClient: Record<string, AlertWeekSnapshot[]> = {}
+  const accounts = [...clientsByAccount]
+  // Bound the number of concurrent account reads for the cross-account cron.
+  const batchSize = 8
+  for (let offset = 0; offset < accounts.length; offset += batchSize) {
+    await Promise.all(accounts.slice(offset, offset + batchSize).map(async ([accountId, clientIds]) => {
+      const records = await readWeeklyEvidence(sql, accountId, [...clientIds])
+      for (const [clientId, weeks] of records) {
+        weeksByClient[clientId] = weeks.map(({ week, score, evidence, aioFirstWeek }) => ({
+          client_id: clientId, scan_week: week, sov_score: score, evidence, aio_first_week: aioFirstWeek,
+        }))
+      }
+    }))
+  }
+  return weeksByClient
 }
 
-/**
- * The Monday that starts the current ISO week, as Postgres reckons it.
- *
- * Deliberately a database round-trip rather than a `new Date()` call: the rows
- * this is compared against were written by `computeWeeklySummary` using
- * `date_trunc('week', ...)` on the same server, and two clocks that disagree
- * would make a healthy client look stale (or worse, the reverse).
- *
- * Throws rather than falling back to `''` when the query returns no row --
- * deliberately the opposite choice from the `scan_week: isoDate(row.scan_week,
- * '')` fallback above, and the distinction is load-bearing. There, `''` flows
- * into an INSERT against `date`-typed columns, so it raises and is *counted*,
- * as a notification or email failure that surfaces as a 502. Here, `''` would
- * instead flow into the staleness guard's `latest.scan_week !==
- * snapshot.currentScanWeek` comparison: no client's latest week could ever
- * equal `''`, so every client would be silently skipped as stale --
- * `fired: 0`, with nothing in `emailFailures` or `notificationFailures` to
- * flag it. `evaluationStatus` would still catch it today, via `evaluated ===
- * 0` (a wholly stale run evaluates nobody), and return 502 rather than 200 --
- * but only because that guard exists. Throwing here surfaces the outage as a
- * loud 500 instead, one step earlier and without depending on that guard,
- * matching this store's existing contract test `'propagates weekly snapshot
- * read failures'`.
- *
- * `app/api/pulse/run/route.ts` (~line 146) runs the same
- * `date_trunc('week', now())::date` query, under a different alias, and
- * normalises the result with a bare `String()` rather than `isoDate()` -- the
- * locale-sentence bug fixed here in `d243eb5`. Left as a known duplication;
- * unifying the two call sites is a separate task.
- */
+/** Compare evidence dates to the same UTC week that the database uses to write rollups. */
 async function loadCurrentScanWeek(sql: Sql): Promise<string> {
   const rows = (await sql`
     SELECT date_trunc('week', now() at time zone 'UTC')::date AS current_scan_week

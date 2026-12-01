@@ -19,22 +19,17 @@ const item = (): LeasedItem => ({
   snapshot: { question: '灣仔酒店邊間最好？', language: 'zh-HK', market: 'HK', category: 'brand_query' },
   brand: { name: 'Hopewell Hotel', competitors: [], industry: null },
 })
-const serp = (items: unknown[], status = 200) => new Response(JSON.stringify({
-  status_code: 20000, tasks: [{ status_code: 20000, result: [{ items }] }],
-}), { status })
+const serp = (body: object) => Response.json({search_metadata:{status:'Success', id:'receipt'}, ...body})
 
 beforeEach(() => {
   persistence.commit.mockClear()
-  vi.stubEnv('DATAFORSEO_LOGIN', 'acct@example.test')
-  vi.stubEnv('DATAFORSEO_PASSWORD', 'credential')
+  vi.stubEnv('SERPAPI_API_KEY', 'unit-test')
 })
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals() })
 
 describe('a Google AI Overview item', () => {
   it('records a shown overview as an answer with its sources', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => serp([
-      { type: 'ai_overview', text: 'Hopewell Hotel 是灣仔的五星級酒店。', references: [{ url: 'https://hopewellhotel.com/', title: 'Hopewell Hotel' }] },
-    ])))
+    vi.stubGlobal('fetch', vi.fn(async () => serp({ai_overview:{text_blocks:[{snippet:'Hopewell Hotel 是灣仔的五星級酒店。'}],references:[{link:'https://hopewellhotel.com/',title:'Hopewell Hotel'}]}})))
     expect(await processLeasedItem(item(), Date.now() + 45_000)).toBe('committed')
     expect(persistence.commit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       kind: 'succeeded',
@@ -43,13 +38,13 @@ describe('a Google AI Overview item', () => {
   })
 
   it('records no overview as an absence, never as an answer or a failure', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => serp([{ type: 'organic' }])))
+    vi.stubGlobal('fetch', vi.fn(async () => serp({organic_results:[{position:1,title:'Hotel'}]})))
     await processLeasedItem(item(), Date.now() + 45_000)
-    expect(persistence.commit).toHaveBeenCalledWith(expect.anything(), { kind: 'absent' })
+    expect(persistence.commit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind:'absent',receipt:expect.objectContaining({requestId:'receipt'}) }))
   })
 
   it('blocks without credentials instead of reporting an absence', async () => {
-    vi.stubEnv('DATAFORSEO_PASSWORD', '')
+    vi.stubEnv('SERPAPI_API_KEY', '')
     const fetchImpl = vi.fn()
     vi.stubGlobal('fetch', fetchImpl)
     await processLeasedItem(item(), Date.now() + 45_000)
@@ -57,20 +52,53 @@ describe('a Google AI Overview item', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
-  it('retries a refused request as unavailable rather than absent', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 503 })))
-    await processLeasedItem(item(), Date.now() + 45_000)
-    expect(persistence.commit).toHaveBeenCalledWith(expect.anything(), { kind: 'failed', errorCode: 'AI_OVERVIEW_UNAVAILABLE' })
+  it.each([
+    [429,'Your account has run out of searches.','blocked','PROVIDER_BALANCE_LOW'],
+    [429,'Hourly throughput limit exceeded.','failed','PROVIDER_RATE_LIMITED'],
+    [401,'Invalid API key','blocked','AIO_AUTHENTICATION'],
+    [400,'Invalid location','blocked','AIO_REQUEST_REJECTED'],
+  ])('classifies HTTP %d %s as %s / %s',async(status,error,kind,errorCode)=>{
+    vi.stubGlobal('fetch',vi.fn(async()=>Response.json({error},{status:Number(status)})))
+    await processLeasedItem(item(),Date.now()+45_000)
+    expect(persistence.commit).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({kind,errorCode}))
   })
 
-  it('blocks an unpayable account instead of retrying it three times', async () => {
-    // Retrying cannot fill the balance, and a blocked item is terminal: retries
-    // would burn the run and dress an empty account up as a provider outage.
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(
-      JSON.stringify({ status_code: 40203, status_message: 'Not enough money on the balance' }),
-      { status: 402, headers: { 'Content-Type': 'application/json' } },
-    )))
-    await processLeasedItem(item(), Date.now() + 45_000)
-    expect(persistence.commit).toHaveBeenCalledWith(expect.anything(), { kind: 'blocked', errorCode: 'PROVIDER_BALANCE_LOW' })
+  it('collects a frozen DataForSEO item using SerpApi and preserves the actual provider receipt',async()=>{
+    const old=item(); old.model='dataforseo-google-aio'
+    vi.stubGlobal('fetch',vi.fn(async()=>serp({organic_results:[{title:'Hotel'}]})))
+    await processLeasedItem(old,Date.now()+45_000)
+    expect(persistence.commit).toHaveBeenCalledWith(old,expect.objectContaining({kind:'absent',receipt:expect.objectContaining({actualModel:AIO_MODEL})}))
+  })
+
+  it('blocks an ambiguous gateway failure after dispatch',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response('',{status:502})))
+    await processLeasedItem(item(),Date.now()+45_000)
+    expect(persistence.commit).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({kind:'blocked',errorCode:'AIO_TRANSPORT_OUTCOME_UNKNOWN'}))
+  })
+
+  it.each(['EU','global',null])('avoids spending on an unsupported context %s',async market=>{
+    const lookup=vi.fn(); vi.stubGlobal('fetch',lookup)
+    const lease=item();lease.snapshot.market=market
+    await processLeasedItem(lease,Date.now()+45_000)
+    expect(lookup).not.toHaveBeenCalled()
+    expect(persistence.commit).toHaveBeenCalledWith(lease,{kind:'blocked',errorCode:'AIO_CONTEXT_UNSUPPORTED'})
+  })
+
+  it('uses the frozen effective context and passes a bounded signal',async()=>{
+    const lookup=vi.fn(async(_url:unknown,_init:RequestInit)=>serp({organic_results:[{position:1,title:'Hotel'}]}));vi.stubGlobal('fetch',lookup)
+    const lease=item();lease.snapshot.aioContext={locationCode:2840,languageCode:'en'}
+    await processLeasedItem(lease,Date.now()+10_000)
+    const init=lookup.mock.calls[0][1]
+    const url=new URL(String(lookup.mock.calls[0][0]))
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({gl:'us',hl:'en',location:'United States'})
+    expect(init.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('aborts a lookup at the caller deadline without recollecting',async()=>{
+    const lookup=vi.fn(async(_url:unknown,init:RequestInit)=>new Promise<Response>((_resolve,reject)=>init.signal!.addEventListener('abort',()=>reject(init.signal!.reason),{once:true})))
+    vi.stubGlobal('fetch',lookup)
+    await processLeasedItem(item(),Date.now()+5_050)
+    expect(lookup).toHaveBeenCalledTimes(1)
+    expect(persistence.commit).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({kind:'blocked',errorCode:'AIO_TIMEOUT_OUTCOME_UNKNOWN'}))
   })
 })

@@ -3,7 +3,7 @@ import { db } from '@/lib/db'
 import { loadReportBranding } from '@/lib/reports/store'
 import type { ReportLocale } from '@/lib/reports/types'
 import type { BrandMonthPeriod } from '@/lib/brand-month/period'
-import { readBrandMonth, readMonthPulseWeeks } from '@/lib/brand-month/store'
+import { readBrandMonth, readMonthPulseWeeks, readMonthAiOverviews } from '@/lib/brand-month/store'
 import { buildMonthlyReportSnapshot, normalizeNarrative } from './snapshot'
 import { appendMonthlyReport, createMonthlyReport, loadMonthlyReport, loadOpenWorkItems, MonthlyReportExistsError, MonthlyReportSharingChangedError, MonthlyReportStaleError, publishMonthlyReport, revokeMonthlyReport, type MonthlyShareTarget } from './store'
 import { buildReportShareUrl, prepareReportShareUrl } from '@/lib/reports/share'
@@ -44,11 +44,13 @@ export async function draftMonthlyReport(input: {
   const existing = await loadMonthlyReport(accountId, clientId, period.month)
   if (input.baseVersionId !== undefined && input.baseVersionId !== (existing?.versionId ?? null)) return { state: 'stale' }
   if (narrative === null && existing) narrative = existing.snapshot.executiveSummary
+  const [pulseWeeks, aiOverview, openWorkItems] = await Promise.all([
+    readMonthPulseWeeks(accountId, clientId, period), readMonthAiOverviews(accountId, clientId, period), loadOpenWorkItems(accountId, clientId),
+  ])
   const snapshot = buildMonthlyReportSnapshot({
     locale, period, monthLabel: monthLabel(locale, period), branding,
     client: { name: String(client.brand_name ?? client.domain ?? ''), domain: String(client.domain ?? '') },
-    activity: month.activity, snapshots: month.snapshots, pulseWeeks: await readMonthPulseWeeks(accountId, clientId, period),
-    openWorkItems: await loadOpenWorkItems(accountId, clientId),
+    activity: month.activity, snapshots: month.snapshots, pulseWeeks, aiOverview, openWorkItems,
     narrative, now: input.now,
   })
   const write = { accountId, clientId, locale, narrative: snapshot.executiveSummary, snapshot, actorId: input.actorId }

@@ -7,8 +7,7 @@
  * dependency-free (no `server-only`, no `@/` imports) so that
  * `scripts/aio-probe.ts` can run it under plain Node before any plan changes.
  *
- * The response shape is parsed defensively: anything unexpected is treated as
- * "no AI Overview", never as an answer. An absent overview is a real, common
+ * A completed, readable search result is required to record an observation. An absent overview is a real, common
  * outcome (Google shows one only for some queries and markets) and is reported
  * as `absent`, distinct from a failed request.
  */
@@ -21,10 +20,11 @@ export const AIO_DEFAULT_LANGUAGE_CODE = 'zh-TW'
 
 export type AiOverviewReference = { url: string; domain: string | null; title: string | null }
 
+export type AiOverviewReceipt = { requestId?: string; costUsd?: number; httpStatus?: number; retryAt?: Date }
 export type AiOverviewResult =
-  | { status: 'present'; text: string; references: AiOverviewReference[] }
-  | { status: 'absent' }
-  | { status: 'failed'; reason: 'credentials_missing' | 'transport' | 'http' | 'task' | 'unparseable'; code?: number }
+  | ({ status: 'present'; text: string; references: AiOverviewReference[] } & AiOverviewReceipt)
+  | ({ status: 'absent' } & AiOverviewReceipt)
+  | ({ status: 'failed'; reason: 'credentials_missing' | 'timeout' | 'transport' | 'http' | 'task' | 'unparseable'; code?: number } & AiOverviewReceipt)
 
 export type AiOverviewConfig = { login: string; credential: string; locationCode: number; languageCode: string }
 
@@ -125,24 +125,51 @@ function textOf(item: Record<string, unknown>): string {
     .join('\n\n')
 }
 
+/** Only recognized Google organic result types can establish that an overview was absent. */
+const serpTypes = new Set([
+  'answer_box','app','carousel','multi_carousel','featured_snippet','google_flights','google_reviews','third_party_reviews',
+  'images','jobs','knowledge_graph','local_pack','hotels_pack','map','organic','paid','people_also_ask','related_searches',
+  'people_also_search','shopping','top_stories','twitter','video','events','recipes','top_sights','scholarly_articles',
+  'popular_products','questions_and_answers','find_results_on','stocks_box','commercial_units','local_services','google_hotels',
+  'math_solver','currency_box','product_considerations','short_videos','refine_products','perspectives','discussions_and_forums',
+  'compare_sites','refinement_chips','ai_overview',
+])
+
 /** Pure: a DataForSEO SERP response body → the AI Overview it contains, if any. */
-export function parseAiOverview(payload: unknown): AiOverviewResult {
+export function parseAiOverview(payload: unknown, expected?:Pick<AiOverviewConfig,'locationCode'|'languageCode'>): AiOverviewResult {
   const body = record(payload)
-  if (!body) return { status: 'failed', reason: 'unparseable' }
-  const task = record(list(body.tasks)[0])
-  if (!task) return { status: 'failed', reason: 'unparseable' }
-  const code = typeof task.status_code === 'number' ? task.status_code : 0
-  if (code !== 20000) return { status: 'failed', reason: 'task', code }
-  for (const result of list(task.result)) {
-    for (const raw of list(record(result)?.items)) {
-      const item = record(raw)
-      if (item?.type !== 'ai_overview') continue
-      const text = textOf(item)
-      if (!text) continue
-      return { status: 'present', text, references: referencesOf(item) }
-    }
+  const malformed = { status: 'failed', reason: 'unparseable' } as const
+  if (!body || typeof body.status_code !== 'number') return malformed
+  if (body.status_code !== 20000) return {status:'failed', reason:'task', code:body.status_code}
+  const tasks = list(body.tasks)
+  const task = record(tasks[0])
+  if (tasks.length !== 1 || !task || typeof task.status_code !== 'number') return malformed
+  const receipt: AiOverviewReceipt = {}
+  if (typeof task.id === 'string' && /^[a-zA-Z0-9-]{1,100}$/.test(task.id)) receipt.requestId = task.id
+  if (typeof task.cost === 'number' && Number.isFinite(task.cost) && task.cost >= 0) receipt.costUsd = task.cost
+  if (task.status_code !== 20000) return {status:'failed', reason:'task', code:task.status_code, ...receipt}
+  const results = list(task.result)
+  const serp = record(results[0])
+  if (expected && ((serp?.location_code !== undefined && serp.location_code !== expected.locationCode) ||
+      (serp?.language_code !== undefined && serp.language_code !== expected.languageCode))) return {...malformed,...receipt}
+  const items = list(serp?.items).map(record)
+  if (results.length !== 1 || !items.length || items.some(item => typeof item?.type !== 'string' || !/^[a-z][a-z0-9_]*$/.test(item.type)) ||
+      (serp?.items_count !== undefined && serp.items_count !== items.length)) return {...malformed, ...receipt}
+  if ((body.tasks_count !== undefined && body.tasks_count !== 1) || (body.tasks_error !== undefined && body.tasks_error !== 0) ||
+      (task.result_count !== undefined && task.result_count !== 1) || (serp?.type !== undefined && serp.type !== 'organic') ||
+      (serp?.item_types !== undefined && (!Array.isArray(serp.item_types) || !serp.item_types.every(type=>!!str(type))))) return {...malformed, ...receipt}
+  const overviews = items.filter(item => item?.type === 'ai_overview')
+  if (overviews.length > 1) return {...malformed, ...receipt}
+  const overview = overviews[0]
+  if (!overview) {
+    const types = items.map(item=>String(item?.type))
+    const declared = list(serp?.item_types)
+    if (types.some(type=>!serpTypes.has(type)) || (serp?.item_types !== undefined &&
+        (declared.some(type=>!types.includes(String(type))) || types.some(type=>!declared.includes(type))))) return {...malformed,...receipt}
+    return {status:'absent', ...receipt}
   }
-  return { status: 'absent' }
+  const text = textOf(overview)
+  return text ? {status:'present', text, references:referencesOf(overview), ...receipt} : {...malformed, ...receipt}
 }
 
 /** One billed SERP task. Never retries; the caller decides what a failure means. */
@@ -154,21 +181,32 @@ export async function fetchAiOverview(
 ): Promise<AiOverviewResult> {
   if (!config) return { status: 'failed', reason: 'credentials_missing' }
   const auth = Buffer.from(`${config.login}:${config.credential}`).toString('base64')
+  const budget = signal ? AbortSignal.any([signal, AbortSignal.timeout(AIO_TIMEOUT_MS)]) : AbortSignal.timeout(AIO_TIMEOUT_MS)
+  if (budget.aborted) return {status:'failed', reason:'timeout'}
   let response: Response
   try {
     response = await fetchImpl(AIO_SERP_URL, {
       method: 'POST',
       headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(buildAiOverviewBody(keyword, config)),
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(AIO_TIMEOUT_MS)]) : AbortSignal.timeout(AIO_TIMEOUT_MS),
+      signal: budget,
     })
   } catch {
-    return { status: 'failed', reason: 'transport' }
+    return { status: 'failed', reason: budget.aborted ? 'timeout' : 'transport' }
   }
-  if (!response.ok) return { status: 'failed', reason: 'http', code: response.status }
   let payload: unknown
-  try { payload = await response.json() } catch { return { status: 'failed', reason: 'unparseable' } }
-  return parseAiOverview(payload)
+  try { payload = await response.json() } catch {
+    if (budget.aborted) return {status:'failed',reason:'timeout',httpStatus:response.status}
+  }
+  const parsed = parseAiOverview(payload,config)
+  const retryHeader = response.headers.get('retry-after')?.trim()
+  const now = Date.now()
+  const retryTime = retryHeader && (/^\d+$/.test(retryHeader) ? now + Number(retryHeader)*1000 : Date.parse(retryHeader))
+  const retry = typeof retryTime === 'number' && Number.isFinite(retryTime) && retryTime > now && retryTime <= 8.64e15 ? {retryAt:new Date(retryTime)} : {}
+  if (!response.ok && !(parsed.status === 'failed' && parsed.reason === 'task')) {
+    return {status:'failed',reason:'http',code:response.status,httpStatus:response.status,...retry}
+  }
+  return {...parsed,httpStatus:response.status,...retry}
 }
 
 /** Which of the given names appear in the overview text (case-insensitive, exact substring). */
@@ -199,7 +237,7 @@ export async function checkCredentials(
   try {
     response = await fetchImpl(DATAFORSEO_USER_DATA_URL, {
       headers: { Authorization: `Basic ${auth}` },
-      signal: AbortSignal.timeout(AIO_TIMEOUT_MS),
+      signal: AbortSignal.timeout(5_000),
     })
   } catch {
     return { ok: false, status: null, code: null, message: 'transport' }
@@ -210,7 +248,11 @@ export async function checkCredentials(
   const code = typeof envelope?.status_code === 'number' ? envelope.status_code : null
   const message = str(envelope?.status_message) ?? ''
   if (!response.ok || code !== 20000) return { ok: false, status: response.status, code, message }
-  const result = record(list(record(list(envelope?.tasks)[0])?.result)[0])
-  const balance = record(result?.money)?.balance
-  return { ok: true, login: str(result?.login) ?? config.login, balance: typeof balance === 'number' ? balance : null }
+  const tasks = list(envelope?.tasks), task = record(tasks[0])
+  const rows = list(task?.result), result = record(rows[0])
+  if (tasks.length !== 1 || task?.status_code !== 20000 || rows.length !== 1 || result?.login !== config.login) {
+    return {ok:false,status:response.status,code:typeof task?.status_code === 'number' ? task.status_code : null,message:'invalid_account_response'}
+  }
+  const balance = record(result.money)?.balance
+  return { ok: true, login: config.login, balance: typeof balance === 'number' && Number.isFinite(balance) ? balance : null }
 }

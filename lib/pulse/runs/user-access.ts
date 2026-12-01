@@ -13,6 +13,6 @@ export async function authorizeUserPulse(clientId:string):Promise<{ok:true;scope
 }
 export function userPulseError(error:unknown){
  const message=error instanceof Error?error.message:''
- const status:Record<string,number>={PULSE_CONTEXT_UNCONFIRMED:409,PULSE_NOT_CONFIGURED:409,PULSE_QUOTA_EXCEEDED:429,PULSE_INTENT_CONFLICT:409,PULSE_RUN_NOT_FOUND:404,PULSE_ENTITLEMENT_CHANGED:403,PULSE_LEGACY_REPAIR_REQUIRED:409,PULSE_WORKER_DISABLED:503}
+ const status:Record<string,number>={PULSE_CONTEXT_UNCONFIRMED:409,PULSE_NOT_CONFIGURED:409,PULSE_QUOTA_EXCEEDED:429,PULSE_INTENT_CONFLICT:409,PULSE_RUN_NOT_FOUND:404,PULSE_ENTITLEMENT_CHANGED:403,PULSE_LEGACY_REPAIR_REQUIRED:409,PULSE_LEGACY_DISPATCH_EXISTS:409,PULSE_WORKER_DISABLED:503}
  return Response.json({error:status[message]?message:'PULSE_UNAVAILABLE'},{status:status[message]??503,headers:{'Cache-Control':'no-store'}})
 }

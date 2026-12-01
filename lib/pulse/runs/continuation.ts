@@ -2,6 +2,7 @@ import 'server-only'
 import { db } from '@/lib/db'
 import { isFeatureEnabled } from '@/lib/flags'
 import { isoDate } from '@/lib/iso-date'
+import { aiOverviewCollectorConfig, AIO_PLATFORM } from '../aio'
 import { hasDueItems, readPulseTarget, unblockConfiguredItems } from './queue'
 import { runPulseChunk } from './service'
 import { send } from '@vercel/queue'
@@ -26,7 +27,7 @@ export async function advanceAcceptedPulse(work: AcceptedPulse, batchNumber: num
   const batch = await runPulseChunk(work, {
     runId: run.id, scanWeek: run.scanWeek, platforms: run.allowedPlatforms, limit: 5, deadlineAt,
   })
-  if (!process.env.OPENROUTER_API_KEY || batchNumber >= MAX_CONTINUATION_BATCHES || batch.coverage.status === 'completed' || !await hasDueItems(run)) return
+  if ((!process.env.OPENROUTER_API_KEY && !(run.allowedPlatforms.includes(AIO_PLATFORM) && aiOverviewCollectorConfig())) || batchNumber >= MAX_CONTINUATION_BATCHES || batch.coverage.status === 'completed' || !await hasDueItems(run)) return
   await requestNextBatch(work, batchNumber + 1)
 }
 

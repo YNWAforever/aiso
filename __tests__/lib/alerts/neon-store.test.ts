@@ -3,6 +3,8 @@ import type { NeonQueryFunction } from '@neondatabase/serverless'
 import type { AlertNotificationInput } from '@/lib/alerts/evaluate'
 import { createNeonAlertStore } from '@/lib/alerts/neon-store'
 
+vi.mock('server-only', () => ({}))
+
 // Pin a positive-offset zone before the Date-valued fixture below is
 // constructed: at TZ=UTC (CI's default) a toISOString() implementation and a
 // local-components one agree exactly, so without this pin the regression
@@ -88,6 +90,7 @@ describe('createNeonAlertStore', () => {
         if (configCalls === 2) return [configRow('alert-1001')]
         return []
       }
+      if (normalized.includes('from pulse_runs r join clients')) return []
       if (normalized.includes('from public.pulse_weekly_summary')) {
         return [{ client_id: 'client-1', scan_week: '2026-08-08', sov_score: '40' }]
       }
@@ -121,10 +124,15 @@ describe('createNeonAlertStore', () => {
         configCalls += 1
         return configCalls === 1 ? [configRow()] : []
       }
+      if (normalized.includes('from pulse_runs r join clients')) return [{ client_id: 'client-1', scan_week: '2026-08-08', platform: null,
+        expected_items: 15, manifest_expected: 15, succeeded_items: 12, absent_items: 3, classified_items: 12 }]
       if (normalized.includes('from public.pulse_weekly_summary')) {
         return [
-          { client_id: 'client-1', scan_week: '2026-08-08', sov_score: '41.5' },
-          { client_id: 'client-1', scan_week: '2026-08-01', sov_score: null },
+          { client_id: 'client-1', scan_week: '2026-08-08', platform: null, sov_score: '50', total_queries: 12, brand_mentions: 6,
+            observed_queries: 15, collected_queries: 12, declined_queries: 3, successful_queries: 12, observed_brand_mentions: 6,
+            successful_platform_count: 3, sample: 'same-questions', sample_size: 15 },
+          { client_id: 'client-1', scan_week: '2026-08-01', platform: null, sov_score: null },
+          { client_id: 'client-1', scan_week: '2026-07-25', platform: null, sov_score: 31 },
         ]
       }
       if (normalized.includes('from public.profiles')) {
@@ -141,12 +149,16 @@ describe('createNeonAlertStore', () => {
     const profileSql = calls.find(call => call.text.toLowerCase().includes('from public.profiles'))
 
     expect(snapshot.weeksByClient['client-1']).toEqual([
-      { client_id: 'client-1', scan_week: '2026-08-08', sov_score: 41.5, coverageComplete:false },
-      { client_id: 'client-1', scan_week: '2026-08-01', sov_score: null, coverageComplete:false },
+      { client_id: 'client-1', scan_week: '2026-08-08', sov_score: 50, aio_first_week: null,
+        evidence: { provenance: 'ledger', expected: 15, settled: 15, recorded: 15, answered: 12, noOverview: 3,
+          classified: 12, mentioned: 6, state: 'complete', ledgerMismatch: false, sample: 'same-questions', sampleSize: 15 } },
+      { client_id: 'client-1', scan_week: '2026-08-01', sov_score: null, aio_first_week: null, evidence: expect.objectContaining({ state: 'empty' }) },
     ])
     expect(snapshot.emailsByAccount).toEqual({ 'account-1': 'owner@example.com' })
-    expect(weeklySql?.text).toMatch(/DISTINCT ON\s*\(summary\.client_id,\s*summary\.scan_week\)/i)
-    expect(weeklySql?.text).toMatch(/created_at DESC NULLS LAST,\s*summary\.id DESC/i)
+    expect(weeklySql?.params).toContain('account-1')
+    expect(weeklySql?.params).toContainEqual(['client-1'])
+    expect(weeklySql?.text).toMatch(/where m\.run_item_id is null or r\.purpose = 'canonical'/i)
+    expect(weeklySql?.text).toMatch(/rank <= 2/i)
     expect(profileSql?.text).toMatch(/neon_auth\."user"/i)
     expect(profileSql?.text).toMatch(/DISTINCT ON\s*\(p\.account_id\)/i)
     // A removed member must stop receiving the account's alerts (migration 049
@@ -154,6 +166,22 @@ describe('createNeonAlertStore', () => {
     // oldest active member rather than whoever has the lowest uuid.
     expect(profileSql?.text).toMatch(/p\.deactivated_at IS NULL/i)
     expect(profileSql?.text).toMatch(/ORDER BY p\.account_id ASC,\s*p\.created_at ASC/i)
+  })
+
+  it('passes each account only its own configured brands', async () => {
+    let configCalls = 0
+    const { sql, calls } = makeSql(({ text }) => {
+      if (text.includes('FROM public.alert_configs') && configCalls++ === 0) return [
+        configRow(), { ...configRow('alert-2'), client_id: 'client-2', joined_client_id: 'client-2', joined_account_id: 'account-2' },
+      ]
+      if (text.includes('current_scan_week')) return [{ current_scan_week: '2026-08-08' }]
+      return []
+    })
+    await createNeonAlertStore(sql).loadSnapshot()
+    const evidenceReads = calls.filter(call => call.text.includes('with owned as'))
+    expect(evidenceReads.map(({ params }) => params.slice(0, 2))).toEqual([
+      ['account-1', ['client-1']], ['account-2', ['client-2']],
+    ])
   })
 
   it('builds the dashboard link from the app origin, never from a raw env read', async () => {
@@ -167,6 +195,7 @@ describe('createNeonAlertStore', () => {
           configCalls += 1
           return configCalls === 1 ? [configRow()] : []
         }
+        if (normalized.includes('from pulse_runs r join clients')) return []
         if (normalized.includes('from public.pulse_weekly_summary')) return []
         if (normalized.includes('from public.profiles')) return []
         if (normalized.includes('current_scan_week')) return [{ current_scan_week: '2026-08-08' }]
@@ -197,6 +226,7 @@ describe('createNeonAlertStore', () => {
         configCalls += 1
         return configCalls === 1 ? [configRow()] : []
       }
+      if (normalized.includes('from pulse_runs r join clients')) return []
       if (normalized.includes('from public.pulse_weekly_summary')) {
         return [{ client_id: 'client-1', scan_week: new Date(2026, 7, 10), sov_score: '40' }]
       }
@@ -265,13 +295,14 @@ describe('createNeonAlertStore', () => {
         configCalls += 1
         return configCalls === 1 ? [configRow()] : []
       }
+      if (normalized.includes('from pulse_runs r join clients')) return []
       if (normalized.includes('from public.pulse_weekly_summary')) {
         throw new Error('snapshot unavailable')
       }
       // Must resolve, not fall through to the empty default: this test's
-      // failure has to come from loadWeeklyRows, not from loadCurrentScanWeek
-      // rejecting in the earlier Promise.all, which would abort loadSnapshot
-      // before loadWeeklyRows is ever called.
+      // failure has to come from the weekly evidence read, not from
+      // loadCurrentScanWeek rejecting in the earlier Promise.all, which would
+      // abort loadSnapshot before that read is ever called.
       if (normalized.includes('current_scan_week')) {
         return [{ current_scan_week: '2026-08-10' }]
       }

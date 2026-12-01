@@ -65,9 +65,9 @@ const CRON = 'c14-cron-secret-long-enough'
 // null`), and agent rows are filtered against the plan's platform_access —
 // 'gpt4o' is on Pro's list, 'chatgpt' is not, so a per-platform row or an
 // off-list platform makes these suites pass vacuously.
-const A_SOV = 11
-const B_SOV = 22
-const THRESHOLD = 50
+const A_SOV = 0
+const B_SOV = 50
+const THRESHOLD = 75
 
 async function currentScanWeek(): Promise<string> {
   const [row] = await sql`select date_trunc('week', now())::date::text as week`
@@ -138,15 +138,16 @@ beforeEach(async () => {
     `
     await sql`
       insert into pulse_weekly_summary (client_id, scan_week, platform, total_queries, brand_mentions, sov_score)
-      values (${client}::uuid, ${week}::date, null, 10, 1, ${sov})
+      values (${client}::uuid, ${week}::date, null, 2, ${account === B ? 1 : 0}, ${sov})
     `
     await sql`insert into prompt_bank(client_id,question,language,market)values(${client},'Synthetic question one','en','HK'),(${client},'Synthetic question two','en','HK')`
     const scope={accountId:account,clientId:client},run=(await createOrResumeRun(scope,{scanWeek:week,manifest:[{platform:'synthetic',model:'fixture'}]}))!
     expect(run).not.toBeNull()
     const leases=await claimDueItems(scope,run.id,{owner:'synthetic-alert',leaseUntil:new Date(Date.now()+60000),limit:2})
-    for(const lease of leases){
+    expect(leases).toHaveLength(2)
+    for (const [index, lease] of leases.entries()) {
       await commitAttempt(lease,{kind:'succeeded',evidence:{answer:'Synthetic complete answer',actualModel:'fixture',requestId:null,promptTokens:1,completionTokens:1,costUsd:null,httpStatus:200}})
-      await recordClassification(lease,{status:'classified',method:'synthetic',version:'fixture',brandMentioned:true,sentiment:'neutral',mentionPosition:0,competitorsMentioned:[]})
+      await recordClassification(lease,{status:'classified',method:'synthetic',version:'fixture',brandMentioned:account === B && index === 0,sentiment:'neutral',mentionPosition:account === B && index === 0 ? 0 : null,competitorsMentioned:[]})
     }
   }
 })
@@ -172,7 +173,8 @@ describe('alert evaluation across two accounts, on real rows', () => {
     await sql`delete from pulse_item_attempts where account_id=${A} and item_id=${item.id}`
     await sql`delete from pulse_run_items where account_id=${A} and id=${item.id}`
     const emails:AlertEmailInput[]=[]
-    await runAlertEvaluation({...createNeonAlertStore(sql),sendAlertEmail:async email=>{emails.push(email)}})
+    const result = await runAlertEvaluation({...createNeonAlertStore(sql),sendAlertEmail:async email=>{emails.push(email)}})
+    expect(result.skipped.ledger_mismatch).toBe(1)
     expect(emails.map(email=>email.to)).toEqual([B_EMAIL])
   })
   it('delivers each account\'s score only to that account', async () => {
@@ -184,6 +186,7 @@ describe('alert evaluation across two accounts, on real rows', () => {
 
     expect(result.evaluated).toBe(2)
     expect(result.fired).toBe(2)
+    expect(result.skipped.baseline_missing).toBe(2)
     expect(result.emailFailures + result.notificationFailures).toBe(0)
 
     // The export half: one email each, carrying its own account's number, to

@@ -3,12 +3,13 @@ import { isFeatureEnabled } from '@/lib/flags'
 import { resolveCommercialEntitlement, type CommercialAccount } from '@/lib/tier'
 import { randomUUID } from 'node:crypto'
 import { db } from '@/lib/db'
+import { AIO_PLATFORM, AIO_MODEL, AIO_LOCATIONS, AIO_LANGUAGES } from '../aio-keys'
 import { isoDate } from '@/lib/iso-date'
 import { MAX_PROMPTS, PULSE_ANSWER_MAX_TOKENS, pulseAnswerMaxTokens } from '@/lib/pulse/limits'
 import { coverageFromCounts, type AttemptOutput, type LeasedItem, type ModelVariant, type PulseRun, type PulseScope, type PulseIntent } from './schema'
 
 /** Noninteractive HTTP batch: lock first, then read a fresh snapshot. */
-export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: string; manifest: ModelVariant[];intent?:PulseIntent;dispatch?:{requestHash:string;reservationCap:number} }): Promise<PulseRun | null> {
+export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: string; manifest: ModelVariant[];intent?:PulseIntent;dispatch?:{requestHash:string;reservationCap:number;balanceReady?:boolean;checkBalance?:boolean} }): Promise<PulseRun | null> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.scanWeek) || !input.manifest.length || input.manifest.length > 5
     || new Set(input.manifest.map(v => v.model)).size !== input.manifest.length) throw new Error('Invalid manifest')
   const sql = db()
@@ -36,7 +37,7 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
           from competitors k where k.client_id=c.id and k.account_id=c.account_id and k.archived_at is null),'[]'::jsonb)),
         'policy',jsonb_build_object('maxAttempts',3,'maxOutputTokens',${PULSE_ANSWER_MAX_TOKENS}::int,'maxOutputTokensGeminiFlash',${pulseAnswerMaxTokens('gemini-flash')}::int,'maxClassificationAttempts',3,'maxAnalysisOutputTokens',300),
         'items',coalesce((select jsonb_agg(jsonb_build_object('promptId',p.id,'question',p.question,'category',p.category,
-          'language',p.language,'market',p.market,'contextVersion','2026-10-03.v1','sourceSchemaVersion','2026-10-11.v1','platform',v->>'platform','model',v->>'model') || case when ${includeMonitoring} and p.monitoring->>'locale'=p.language and p.monitoring->>'market'=p.market then jsonb_build_object('monitoring',p.monitoring,'contextVersion','2026-10-26.v1') else '{}'::jsonb end order by p.id,v->>'model')
+          'language',p.language,'market',p.market,'contextVersion','2026-10-03.v1','sourceSchemaVersion','2026-10-11.v1','platform',v->>'platform','model',v->>'model') || case when v->>'model'=${AIO_MODEL} then jsonb_build_object('aioContext',case when ${JSON.stringify(AIO_LOCATIONS)}::jsonb ? p.market and ${JSON.stringify(AIO_LANGUAGES)}::jsonb ? p.language then jsonb_build_object('locationCode',${JSON.stringify(AIO_LOCATIONS)}::jsonb->p.market,'languageCode',${JSON.stringify(AIO_LANGUAGES)}::jsonb->p.language) end) else '{}'::jsonb end || case when ${includeMonitoring} and p.monitoring->>'locale'=p.language and p.monitoring->>'market'=p.market then jsonb_build_object('monitoring',p.monitoring,'contextVersion','2026-10-26.v1') else '{}'::jsonb end order by p.id,v->>'model')
           from prompts p cross join jsonb_array_elements(${JSON.stringify(input.manifest)}::jsonb) v),'[]'::jsonb)) end as manifest
       from clients c where c.account_id = ${scope.accountId} and c.id = ${scope.clientId}::uuid
     ), candidate as (
@@ -48,6 +49,10 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
         when a.status in ('past_due','cancelled') then 'free'
         when a.plan in ('basic','pro','enterprise') and ((a.status='active' and length(a.stripe_subscription_id)>0) or a.trial_ends_at>now() or (a.status='trialing' and length(a.stripe_subscription_id)>0)) then a.plan else 'free' end as plan
       from accounts a where a.id=${scope.accountId}
+    ), legacy_activity as (
+      select exists(select 1 from pulse_metrics legacy where legacy.client_id=${scope.clientId}::uuid and legacy.scan_week=${input.scanWeek}::date and legacy.run_item_id is null and (legacy.raw_answer ~ '[^[:space:]]' or legacy.collection_outcome='declined')) as observed,
+        exists(select 1 from pulse_legacy_aio_dispatch d where d.account_id=${scope.accountId}
+          and d.client_id=${scope.clientId}::uuid and d.scan_week=${input.scanWeek}::date) as dispatched
     ), gate as (
       select case when not ${!!input.dispatch} then null
        when exists(select 1 from prior_intent where request_hash<>${input.dispatch?.requestHash??null}) then 'PULSE_INTENT_CONFLICT'
@@ -55,6 +60,8 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
        when not exists(select 1 from commercial where plan in ('basic','pro','enterprise','partner') and (plan<>'basic' or ${input.manifest.every(v=>v.platform==='gemini-flash')})) then 'PULSE_ENTITLEMENT_CHANGED'
        when ${input.intent?.kind??'initial'}='repair' and not exists(select 1 from candidate) then 'PULSE_RUN_NOT_FOUND'
        when ${input.intent?.sourceRunId??null}::uuid is not null and not exists(select 1 from pulse_runs source where source.id=${input.intent?.sourceRunId??null}::uuid and source.account_id=${scope.accountId} and source.client_id=${scope.clientId}::uuid) then 'PULSE_RUN_NOT_FOUND'
+       when ${purpose}='canonical' and not exists(select 1 from candidate) and (select observed from legacy_activity) then 'PULSE_LEGACY_REPAIR_REQUIRED'
+       when ${purpose}='canonical' and not exists(select 1 from candidate) and (select dispatched from legacy_activity) then 'PULSE_LEGACY_DISPATCH_EXISTS'
        when not exists(select 1 from candidate) and not exists(select 1 from snapshot where jsonb_array_length(manifest->'items')>0) then 'PULSE_NOT_CONFIGURED'
        when not exists(select 1 from candidate) and exists(select 1 from snapshot cross join jsonb_array_elements(manifest->'items') item where item->>'language' not in ('en','zh-HK') or item->>'language' is null or item->>'market' is null or item->>'market' not in ('HK','TW','SG','JP','KR','US','UK','EU','AU','CA','global')) then 'PULSE_CONTEXT_UNCONFIRMED'
        when not exists(select 1 from pulse_run_reservations z join candidate r on r.id=z.run_id where z.account_id=${scope.accountId})
@@ -65,7 +72,7 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
     ), created as (
       insert into pulse_runs(account_id,client_id,scan_week,manifest,purpose,intent_key,source_run_id)
       select ${scope.accountId},${scope.clientId}::uuid,${input.scanWeek}::date,manifest,${purpose},${input.intent?.intentKey??null},${input.intent?.sourceRunId??null}::uuid from snapshot
-      where (select reason from gate) is null and not exists(select 1 from jsonb_array_elements(manifest->'items') item where item->>'language' not in ('en','zh-HK') or item->>'language' is null or item->>'market' is null or item->>'market' not in ('HK','TW','SG','JP','KR','US','UK','EU','AU','CA','global')) and (${purpose}='retest' or not exists(select 1 from pulse_metrics legacy where legacy.client_id=${scope.clientId}::uuid and legacy.scan_week=${input.scanWeek}::date and legacy.run_item_id is null and legacy.raw_answer ~ '[^[:space:]]')) and not exists(select 1 from prior_intent) and ${input.intent?.kind??'initial'}<>'repair' and (${input.intent?.sourceRunId??null}::uuid is null or exists(select 1 from pulse_runs source where source.id=${input.intent?.sourceRunId??null}::uuid and source.account_id=${scope.accountId} and source.client_id=${scope.clientId}::uuid))
+      where (select reason from gate) is null and not exists(select 1 from jsonb_array_elements(manifest->'items') item where item->>'language' not in ('en','zh-HK') or item->>'language' is null or item->>'market' is null or item->>'market' not in ('HK','TW','SG','JP','KR','US','UK','EU','AU','CA','global')) and (${purpose}='retest' or not (select observed or dispatched from legacy_activity)) and not exists(select 1 from prior_intent) and ${input.intent?.kind??'initial'}<>'repair' and (${input.intent?.sourceRunId??null}::uuid is null or exists(select 1 from pulse_runs source where source.id=${input.intent?.sourceRunId??null}::uuid and source.account_id=${scope.accountId} and source.client_id=${scope.clientId}::uuid))
       on conflict do nothing returning *
     ), chosen as (
       select id,account_id,client_id,scan_week,manifest,purpose from created
@@ -83,9 +90,17 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
       on conflict(run_id) do nothing returning run_id
     ), intent_record as (
       insert into pulse_user_intents(account_id,client_id,intent_key,request_hash,run_id,kind)
-      select account_id,client_id,${input.intent?.intentKey??null},${input.dispatch?.requestHash??null},id,${input.intent?.kind??'initial'} from chosen where ${!!input.dispatch}
+      select account_id,client_id,${input.intent?.intentKey??null},${input.dispatch?.requestHash??null},id,${input.intent?.kind??'initial'} from chosen where ${!!input.dispatch && (!input.dispatch.checkBalance || input.dispatch.balanceReady === true)}
       on conflict(account_id,client_id,intent_key) do nothing returning run_id
-    ) select id,scan_week,manifest,purpose,null::text as reason from chosen
+    ), balance_recovery as (
+       update pulse_run_items i set status='queued',next_attempt_at=now(),updated_at=now()
+       from intent_record u where ${input.intent?.kind==='repair' && input.dispatch?.balanceReady===true}
+         and exists(select 1 from commercial where plan in ('pro','enterprise','partner'))
+         and i.run_id=u.run_id and i.account_id=${scope.accountId} and i.client_id=${scope.clientId}::uuid
+         and i.platform=${AIO_PLATFORM} and i.status='blocked' and i.attempt_count<3
+         and exists(select 1 from pulse_item_attempts a where a.item_id=i.id and a.account_id=i.account_id and a.client_id=i.client_id
+             and a.attempt_number=i.attempt_count and a.error_code='PROVIDER_BALANCE_LOW')
+     ) select id,scan_week,manifest,purpose,null::text as reason from chosen
       union all select null::uuid,null::date,null::jsonb,null::text,reason from gate where reason is not null`, 
   ])
   const row = results.at(-1)?.[0]
@@ -119,8 +134,8 @@ export async function claimDueItems(scope: PulseScope, runId: string, options: {
         lease_until = ${options.leaseUntil.toISOString()}::timestamptz,fence = fence + 1,attempt_count = attempt_count + 1,updated_at = now()
       where i.id in (select id from due) returning i.*
     ), attempts as (
-      insert into pulse_item_attempts(item_id,account_id,client_id,attempt_number,lease_token,fence,requested_model)
-      select id,account_id,client_id,attempt_count,lease_token,fence,model_id from claimed returning id,item_id
+      insert into pulse_item_attempts(item_id,account_id,client_id,attempt_number,lease_token,fence,requested_model,collector)
+      select id,account_id,client_id,attempt_count,lease_token,fence,model_id,case when platform=${AIO_PLATFORM} then 'serpapi' else 'openrouter_api' end from claimed returning id,item_id
     ) select i.*,a.id as attempt_id,r.scan_week,r.manifest->'brand' as brand
       from claimed i join attempts a on a.item_id = i.id join pulse_runs r on r.id = i.run_id`,
   ])
@@ -132,7 +147,8 @@ export async function claimDueItems(scope: PulseScope, runId: string, options: {
 /** Raw provider outcome and projection commit together, before classification. */
 export async function commitAttempt(lease: LeasedItem, output: AttemptOutput): Promise<'committed' | 'stale-lease' | 'already-recorded'> {
   const sql = db(), evidence = output.kind === 'succeeded' ? output.evidence : null
-  const retryAt = output.kind === 'failed' && output.httpStatus === 429 ? output.retryAt?.toISOString() ?? null : null
+  const receipt = output.kind === 'succeeded' ? output.evidence : output.receipt
+  const retryAt = output.kind === 'failed' && (output.httpStatus === 429 || output.errorCode === 'PROVIDER_RATE_LIMITED') ? output.retryAt?.toISOString() ?? null : null
   // An absence is neither a success nor a failure: it carries no provider error and
   // no prior answer, and it is terminal, so it must not look retryable.
   const failedOrBlocked = output.kind === 'failed' || output.kind === 'blocked'
@@ -146,16 +162,17 @@ export async function commitAttempt(lease: LeasedItem, output: AttemptOutput): P
     sql`select id from pulse_run_items where id = ${lease.id}::uuid and account_id = ${lease.accountId} and client_id = ${lease.clientId}::uuid for update`,
     sql`with current as (
       select * from pulse_run_items where id = ${lease.id}::uuid and account_id = ${lease.accountId} and client_id = ${lease.clientId}::uuid
-        and status = 'running' and lease_token = ${lease.token}::uuid and fence = ${lease.fence} and lease_until > now()
+        and run_id = ${lease.runId}::uuid and status = 'running'
+        and lease_token = ${lease.token}::uuid and fence = ${lease.fence} and lease_until > now()
     ), attempt as (
       update pulse_item_attempts a set collection_status = ${output.kind},accepted = true,finished_at = now(),
-        raw_answer = ${evidence?.answer ?? null},actual_model = ${evidence?.actualModel ?? null},provider_request_id = ${evidence?.requestId ?? null},
-        prompt_tokens = ${evidence?.promptTokens ?? null},completion_tokens = ${evidence?.completionTokens ?? null},cost_usd = ${evidence?.costUsd ?? null},
-        provider_citations = ${evidence?.providerCitations == null ? null : JSON.stringify(evidence.providerCitations)}::jsonb,
-        provider_finish_reason = ${evidence?.providerFinishReason ?? null},
-        grounding = ${evidence?.grounding ?? null},
-        search_evidence = ${evidence?.searchEvidence?JSON.stringify(evidence.searchEvidence):null}::jsonb,
-        http_status = ${evidence?.httpStatus ?? failureHttpStatus},
+        raw_answer = ${evidence?.answer ?? null},actual_model = ${receipt?.actualModel ?? null},provider_request_id = ${receipt?.requestId ?? null},
+        prompt_tokens = ${receipt?.promptTokens ?? null},completion_tokens = ${receipt?.completionTokens ?? null},cost_usd = ${receipt?.costUsd ?? null},
+        provider_citations = ${receipt?.providerCitations == null ? null : JSON.stringify(receipt.providerCitations)}::jsonb,
+        provider_finish_reason = ${receipt?.providerFinishReason ?? null},
+        grounding = ${receipt?.grounding ?? null},
+        search_evidence = ${receipt?.searchEvidence?JSON.stringify(receipt.searchEvidence):null}::jsonb,
+        http_status = ${receipt?.httpStatus ?? failureHttpStatus},
         error_code = ${errorCode}
       from current i where a.id = ${lease.attemptId}::uuid and a.item_id = i.id and a.lease_token = i.lease_token and a.fence = i.fence
         and a.collection_status = 'started' returning a.id
@@ -164,14 +181,14 @@ export async function commitAttempt(lease: LeasedItem, output: AttemptOutput): P
         when ${output.kind} = 'absent' then 'absent'
         when ${output.kind} = 'blocked' or ${unknownOutcome} then 'blocked' when attempt_count >= 3 then 'failed' else 'retry_wait' end,
         next_attempt_at = greatest(${retryAt}::timestamptz, now() + case attempt_count when 1 then interval '60 seconds' when 2 then interval '300 seconds' else interval '1800 seconds' end),
-        accepted_attempt_id = case when ${output.kind} = 'succeeded' then (select id from attempt) else null end,
+        accepted_attempt_id = case when ${output.kind} in ('succeeded','absent') then (select id from attempt) else null end,
         lease_token = null,lease_until = null,lease_owner = null,updated_at = now()
       where i.id in (select id from current) and exists(select 1 from attempt) returning i.*
     ), deferred as (
       update pulse_run_items i set next_attempt_at = greatest(i.next_attempt_at, (select next_attempt_at from accepted)), updated_at = now()
       where ${retryAt}::timestamptz is not null and exists(select 1 from accepted)
         and i.run_id = ${lease.runId}::uuid and i.account_id = ${lease.accountId} and i.client_id = ${lease.clientId}::uuid
-        and i.status in ('queued','retry_wait') and i.next_attempt_at < (select next_attempt_at from accepted)
+        and (i.platform=${AIO_PLATFORM})=(${lease.platform}=${AIO_PLATFORM}) and i.status in ('queued','retry_wait') and i.next_attempt_at < (select next_attempt_at from accepted)
     ), projection as (
       insert into pulse_metrics(client_id,prompt_id,platform,question,raw_answer,scan_week,run_item_id,provider_citations,grounding,search_evidence)
       select i.client_id,(select p.id from prompt_bank p where p.id = i.prompt_snapshot_id and p.client_id = i.client_id),
@@ -187,11 +204,16 @@ export async function commitAttempt(lease: LeasedItem, output: AttemptOutput): P
       select i.client_id,(select p.id from prompt_bank p where p.id = i.prompt_snapshot_id and p.client_id = i.client_id),
         i.platform,i.snapshot->>'question',null,r.scan_week,i.id,'declined'
       from accepted i join pulse_runs r on r.id = i.run_id where i.status = 'absent'
-      on conflict do nothing returning id
+      on conflict(run_item_id) where run_item_id is not null do nothing returning id
     ) select 'committed' as outcome from accepted
-      union all select case when accepted_attempt_id = ${lease.attemptId}::uuid then 'already-recorded' else 'stale-lease' end
-        from pulse_run_items where id = ${lease.id}::uuid and account_id = ${lease.accountId} and client_id = ${lease.clientId}::uuid
-        and not exists(select 1 from accepted)`,
+      union all select case when accepted_attempt_id = ${lease.attemptId}::uuid and exists (
+          select 1 from pulse_item_attempts receipt where receipt.id = ${lease.attemptId}::uuid
+            and receipt.item_id = ${lease.id}::uuid and receipt.account_id = ${lease.accountId} and receipt.client_id = ${lease.clientId}::uuid
+            and receipt.fence = ${lease.fence} and receipt.lease_token = ${lease.token}::uuid
+        ) then 'already-recorded' else 'stale-lease' end
+        from pulse_run_items where id = ${lease.id}::uuid and run_id = ${lease.runId}::uuid
+          and account_id = ${lease.accountId} and client_id = ${lease.clientId}::uuid
+          and not exists(select 1 from accepted)`,
   ])
   return (rows[0]?.outcome ?? 'stale-lease') as 'committed' | 'stale-lease' | 'already-recorded'
 }
@@ -237,6 +259,6 @@ export async function readRunCoverage(scope: PulseScope, runId: string) {
   const result = coverageFromCounts({ expected:Number(row.expected),succeeded:Number(row.succeeded),failed:Number(row.failed),pending:Number(row.pending),
     blocked:Number(row.blocked),absent:Number(row.absent),classified:Number(row.classified),mentioned:Number(row.mentioned) })
   await sql`update pulse_runs set status = ${result.status},updated_at = now()
-    where id = ${runId}::uuid and account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and status <> 'completed'`
+    where id = ${runId}::uuid and account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and status <> 'completed' and status <> ${result.status}`
   return result
 }
