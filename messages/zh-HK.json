@@ -4233,6 +4233,10 @@
     "title": "監測品牌",
     "questions": {
       "title": "各問題的監測進度",
+      "aiOverviewProviders": {
+        "serpapi-google-aio": "Google AI 摘要（SerpApi）",
+        "dataforseo-google-aio": "Google AI 摘要（DataForSEO）"
+      },
       "saved": "已保存 {saved}／{total} 份回答",
       "assessed": "已評估 {assessed} 份回答，其中 {mentioned} 份提及品牌",
       "updated": "最近更新（香港時間）",

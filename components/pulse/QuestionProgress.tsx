@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { observationsHref } from '@/lib/observations/links'
+import { AIO_MODEL, LEGACY_AIO_MODEL } from '@/lib/pulse/aio-keys'
 import { hasSavedAnswer } from '@/lib/pulse/runs/question-progress'
 import type { UserPulseRun } from '@/lib/pulse/runs/user-dispatch'
 import en from '@/messages/en.json'
@@ -21,7 +22,7 @@ export function QuestionProgress({ lang, clientId, run }: { lang: string; client
         <summary className="cursor-pointer py-3"><span className="font-medium">{q.question}</span><span className="block text-sm text-muted-foreground">{text.saved.replace('{saved}', String(saved)).replace('{total}', String(q.models.length))}</span></summary>
         {assessed > 0 && <p className="text-sm">{text.assessed.replace('{mentioned}',String(mentioned)).replace('{assessed}',String(assessed))}</p>}
         <ul className="divide-y">{q.models.map(m => <li key={m.model} className="flex flex-wrap items-center justify-between gap-x-3 py-2 text-sm">
-          <span className="break-words">{m.model} · {text.states[m.state]}</span>
+          <span className="break-words">{m.model === AIO_MODEL || m.model === LEGACY_AIO_MODEL ? text.aiOverviewProviders[m.model] : m.model} · {text.states[m.state]}</span>
           {m.reason && <span>{copy.reasons[m.reason]}</span>}
           {m.observationId && <Link className="inline-flex min-h-11 items-center underline" href={observationsHref(lang,clientId,{run:run.id,week:run.week,observation:m.observationId})}>{m.state === 'no_overview' ? text.openObservation : text.open}</Link>}
         </li>)}</ul>

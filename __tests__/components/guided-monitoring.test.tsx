@@ -49,6 +49,20 @@ describe('guided monitoring', () => {
     expect(html).toContain(copy.legacyLink)
     expect(html).not.toContain(copy.repairSummary)
   })
+  it.each(['en', 'zh-HK'])('names the Google AI Overview provider recorded for each attempt in %s', lang => {
+    const { aiOverviewProviders, states } = (lang === 'en' ? en : zh).runProgress.questions
+    const questions = [{ id: 'q1', question: 'Example question', models: [
+      { model: 'dataforseo-google-aio', state: 'blocked' as const, reason: 'provider_balance_low' as const, observationId: null },
+      { model: 'serpapi-google-aio', state: 'no_overview' as const, reason: null, observationId: 'obs' },
+      { model: 'openai/gpt-4o', state: 'mentioned' as const, reason: null, observationId: null },
+    ] }]
+    const html = render(lang, { run: { ...run, questions } })
+    expect(html).toContain(`${aiOverviewProviders['dataforseo-google-aio']} · ${states.blocked}`)
+    expect(html).toContain(`${aiOverviewProviders['serpapi-google-aio']} · ${states.no_overview}`)
+    expect(html).toContain(`openai/gpt-4o · ${states.mentioned}`)
+    expect(html).not.toContain('dataforseo-google-aio')
+    expect(html).not.toContain('serpapi-google-aio')
+  })
   it('shows saved partial counts, source-scoped results and honest reasons', () => {
     const html = render('en', { options: { ...options, currentCanonicalId: 'saved' }, run })
     expect(html).toContain('3 of 10 checks completed')
