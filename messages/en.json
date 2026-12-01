@@ -4233,6 +4233,10 @@
     "title": "Monitor your brand",
     "questions": {
       "title": "Progress by question",
+      "aiOverviewProviders": {
+        "serpapi-google-aio": "Google AI Overviews (SerpApi)",
+        "dataforseo-google-aio": "Google AI Overviews (DataForSEO)"
+      },
       "saved": "{saved} of {total} answers saved",
       "assessed": "Brand mentioned in {mentioned} of {assessed} assessed answers",
       "updated": "Last activity (UTC+8)",
