@@ -11,7 +11,7 @@ import {currentScanWeek} from '@/lib/pulse/schedule'
 import {isoDate} from '@/lib/iso-date'
 import {derivePulseAvailability} from './availability'
 import {balanceRepairReady} from './queue'
-import {AIO_MODEL} from '../aio-keys'
+import {AIO_PLATFORM} from '../aio-keys'
 import { collectionReason } from './collection-reason'
 import {createOrResumeRun} from './store'
 import {coverageFromCounts,type PulseScope,type PulseIntent,type RunCoverage} from './schema'
@@ -35,7 +35,7 @@ export type UserPulseRun={id:string;week:string;purpose:'canonical'|'retest';sou
 export type PulseStartResult={run:UserPulseRun;coverage:RunCoverage}
 export async function readUserPulseRun(scope:PulseScope,runId:string):Promise<UserPulseRun|null>{
  const [row]=await db()`select r.id,r.scan_week,r.purpose,r.source_run_id,greatest(r.updated_at,max(i.updated_at)) as updated_at,jsonb_array_length(r.manifest->'items') as manifest_expected,
-   coalesce(jsonb_agg(jsonb_build_object('id',i.prompt_snapshot_id,'question',i.snapshot->>'question','model',i.model_id,
+   coalesce(jsonb_agg(jsonb_build_object('id',i.prompt_snapshot_id,'question',i.snapshot->>'question','model',case when i.platform=${AIO_PLATFORM} then coalesce(a.actual_model,i.model_id) else i.model_id end,
      'state',case when i.status='queued' and i.next_attempt_at>now() then 'retry_wait' when i.status='absent' then 'no_overview' when i.status<>'succeeded' then i.status
        when i.classification_status<>'classified' and i.classification_attempt_count>=3 and (i.classification_lease_until is null or i.classification_lease_until<now()) then 'unknown'
        when i.classification_status<>'classified' then 'assessing'
@@ -48,7 +48,7 @@ export async function readUserPulseRun(scope:PulseScope,runId:string):Promise<Us
   count(i.id) filter(where i.status='succeeded' and i.classification_status='classified' and (a.classification->>'brandMentioned')::boolean)::int as mentioned,
   coalesce(array_agg(distinct a.error_code) filter(where a.error_code is not null and i.status<>'succeeded'),'{}'::text[]) as errors,
   bool_or((i.status in ('queued','retry_wait') and i.attempt_count<3) or (i.status='succeeded' and i.classification_status<>'classified' and i.classification_attempt_count<3)
-   or (i.status='blocked' and i.attempt_count<3 and (a.error_code in ('PROVIDER_NOT_CONFIGURED','PLAN_HAS_NO_PLATFORMS') or (i.model_id=${AIO_MODEL} and a.error_code='PROVIDER_BALANCE_LOW')))) as retryable
+   or (i.status='blocked' and i.attempt_count<3 and (a.error_code in ('PROVIDER_NOT_CONFIGURED','PLAN_HAS_NO_PLATFORMS') or (i.platform=${AIO_PLATFORM} and a.error_code='PROVIDER_BALANCE_LOW')))) as retryable
   from pulse_runs r join clients c on c.id=r.client_id and c.account_id=r.account_id
   left join pulse_run_items i on i.run_id=r.id and i.account_id=r.account_id and i.client_id=r.client_id
   left join pulse_item_attempts a on a.item_id=i.id and a.account_id=r.account_id and a.client_id=r.client_id and a.attempt_number=i.attempt_count

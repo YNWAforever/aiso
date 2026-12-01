@@ -12,6 +12,7 @@ import { groundingFor, webSearchAllowance } from '@/lib/pulse/grounding'
 import { pulseAnswerMaxTokens } from '@/lib/pulse/limits'
 import { aioErrorCodes, aioRetryable } from './collection-reason'
 import { aioContextFor, isSupportedAioContext } from '../aio-keys'
+import { currentPulseModel } from '../aio-keys'
 import { AIO_MODEL, aiOverviewCollectorConfig, collectAiOverview } from '@/lib/pulse/aio'
 
 export type CollectAnswer = (item: LeasedItem, signal: AbortSignal) => Promise<ProviderEvidence>
@@ -56,7 +57,7 @@ async function processAiOverviewItem(item: LeasedItem, deadlineAt: number) {
 export async function processLeasedItem(item: LeasedItem, deadlineAt: number, collector: CollectAnswer = collect) {
   // Google AI Overviews have no OpenRouter model: they are their own collector with
   // their own three outcomes, so they never reach the provider path below.
-  if (item.model === AIO_MODEL) return processAiOverviewItem(item, deadlineAt)
+  if (currentPulseModel(item.model) === AIO_MODEL) return processAiOverviewItem(item, deadlineAt)
   if(!isPromptLanguage(item.snapshot.language)||!isPromptMarket(item.snapshot.market))return commitAttempt(item,{kind:'blocked',errorCode:'PULSE_CONTEXT_UNCONFIRMED'})
   let evidence: ProviderEvidence
   if (!process.env.OPENROUTER_API_KEY && defaultCollectors.has(collector)) {
@@ -96,7 +97,7 @@ export async function runPulseChunk(scope: PulseScope, options: { scanWeek:strin
   const chunkCollector = collector ?? collectWith((await webSearchAllowance(db(),scope.accountId,run.scanWeek)).allowed)
   const items = await claimDueItems(scope,run.id,{owner:`http:${crypto.randomUUID()}`,leaseUntil:new Date(options.deadlineAt),limit:Math.min(5,Math.max(1,options.limit))})
   // Resumed manifests are immutable and can still include a previous plan's models.
-  const results = await Promise.allSettled(items.map(async item => {const live=await readPulseTarget(scope.clientId);const allowed=live?.accountId===scope.accountId&&allowedModels.has(item.model)&&pulseManifestFor(live.allowedPlatforms).some(v=>v.model===item.model);return allowed?processLeasedItem(item,options.deadlineAt,chunkCollector):commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})}))
+  const results = await Promise.allSettled(items.map(async item => {const live=await readPulseTarget(scope.clientId);const allowed=live?.accountId===scope.accountId&&allowedModels.has(currentPulseModel(item.model))&&pulseManifestFor(live.allowedPlatforms).some(v=>v.model===currentPulseModel(item.model));return allowed?processLeasedItem(item,options.deadlineAt,chunkCollector):commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})}))
   const live=await readPulseTarget(scope.clientId)
   if(live?.accountId===scope.accountId&&live.allowedPlatforms.length)await classifySavedAnswers(scope,run.id,options.deadlineAt)
   const coverage = await readRunCoverage(scope,run.id)

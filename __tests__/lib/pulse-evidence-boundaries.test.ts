@@ -37,7 +37,7 @@ vi.mock('@/lib/pulse/runs/classification', () => ({ classifySavedAnswers: async 
 // with no overview, so it is neither an answer nor a failure for these runs.
 vi.mock('@/lib/pulse/aio', async original => ({
   ...await original<typeof import('@/lib/pulse/aio')>(),
-  aiOverviewCollectorConfig: () => ({ login: 'fixture', credential: 'fixture', locationCode: 2344, languageCode: 'zh-TW' }),
+  aiOverviewCollectorConfig: () => ({ apiKey: 'fixture', locationCode: 2344, languageCode: 'zh-TW' }),
   collectAiOverview: async () => ({ kind: 'absent' as const }),
 }))
 vi.mock('@/lib/workspace/maintenance', () => ({ loadMaintenanceSnapshot: async () => null }))
@@ -356,13 +356,13 @@ describe('a Google AI Overview with no overview', () => {
 
   it('repairs a known balance refusal only after a successful free check, once per owner intent', async () => {
     const { startOrResumeUserPulse } = await import('@/lib/pulse/runs/user-dispatch')
-    const run = (await createOrResumeRun(scope, { scanWeek: WEEK, manifest: pulseManifestFor([AIO_PLATFORM]) }))!
+    const run = (await createOrResumeRun(scope, { scanWeek: WEEK, manifest: [{platform:AIO_PLATFORM, model:'dataforseo-google-aio'}] }))!
     const claim = () => claimDueItems(scope,run.id,{owner:'balance-fixture',limit:1,leaseUntil:new Date(Date.now()+60_000)})
     const block = async () => { const [item] = await claim(); expect(await commitAttempt(item,{kind:'blocked',errorCode:'PROVIDER_BALANCE_LOW'})).toBe('committed') }
     let balance = 0
     const preflight = vi.spyOn(globalThis,'fetch').mockImplementation(async url => {
-      expect(String(url)).toBe('https://api.dataforseo.com/v3/appendix/user_data')
-      return Response.json({ status_code:20000, tasks:[{status_code:20000, result:[{login:'fixture',money:{balance}}]}] })
+      expect(new URL(String(url)).origin + new URL(String(url)).pathname).toBe('https://serpapi.com/account.json')
+      return Response.json({total_searches_left:balance})
     })
     const repair = (intentKey:string) => startOrResumeUserPulse(scope,{kind:'repair',sourceRunId:run.id,intentKey})
     try {
@@ -488,7 +488,7 @@ describe('provider-specific recovery and legacy AIO receipts', () => {
       const chat=await claim();expect(chat.length).toBeGreaterThan(0);expect(chat.every(item=>item.model!==AIO_MODEL)).toBe(true)
       for(const item of chat) await commitAttempt(item,{kind:'blocked',errorCode:'PROVIDER_NOT_CONFIGURED'})
       vi.stubEnv('OPENROUTER_API_KEY','')
-      config.mockReturnValue({login:'fixture',credential:'fixture',locationCode:2344,languageCode:'en'})
+      config.mockReturnValue({apiKey:'fixture',locationCode:2344,languageCode:'en'})
       await unblockConfiguredItems({...target,allowedPlatforms:['gemini-flash']})
       expect(await claim()).toHaveLength(0)
       await unblockConfiguredItems(target)

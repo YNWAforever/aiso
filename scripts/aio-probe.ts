@@ -9,14 +9,16 @@
  * make visibility less accurate, not more.
  *
  *   npm run aio:probe -- --client <client uuid>          # dry run: lists questions, spends nothing
- *   npm run aio:probe -- --client <client uuid> --yes    # one billed DataForSEO task per question
+ *   npm run aio:probe -- --client <client uuid> --yes    # up to two SerpApi searches per question
  *
- * Reads DATABASE_URL (read-only SELECTs) and DATAFORSEO_LOGIN / DATAFORSEO_PASSWORD.
+ * Reads DATABASE_URL (read-only SELECTs) and SERPAPI_API_KEY.
  * Writes nothing. Prints no credential or connection string.
  */
 import { neon } from '@neondatabase/serverless'
 // @ts-expect-error -- node requires the extension, tsc forbids it
-import { aiOverviewConfig, checkCredentials, fetchAiOverview, namesMentioned } from '../lib/integrations/dataforseo/ai-overview.ts'
+import { aiOverviewConfig, remainingSearches, fetchAiOverview } from '../lib/integrations/serpapi/ai-overview.ts'
+// @ts-expect-error -- node requires the extension, tsc forbids it
+import { namesMentioned } from '../lib/integrations/dataforseo/ai-overview.ts'
 
 const MAX_QUESTIONS = 10
 
@@ -70,33 +72,18 @@ async function main(): Promise<number> {
   if (!questions.length) return 0
   if (!spend) {
     questions.forEach((q, i) => console.log(`  ${i + 1}. ${q}`))
-    console.log(`\nDry run. Re-run with --yes to spend ${questions.length} DataForSEO SERP task(s) with AI Overviews.`)
+    console.log(`\nDry run. Re-run with --yes to issue up to ${2 * questions.length} SerpApi search requests.`)
     return 0
   }
 
   const config = aiOverviewConfig(process.env)
-  if (!config) { console.error('DATAFORSEO_LOGIN / DATAFORSEO_PASSWORD are not set.'); return 2 }
-  // A free account read first: a rejected key must not be discovered by spending
-  // one SERP task per question, and must never be reported as "no AI Overview".
-  const credentials = await checkCredentials(config)
-  if (!credentials.ok) {
-    console.error(`\nDataForSEO rejected the credentials${credentials.status ? ` (HTTP ${credentials.status}` : ''}${credentials.code ? `/${credentials.code}` : ''}${credentials.status ? ')' : ''}: ${credentials.message}`)
-    console.error('Use the account email as DATAFORSEO_LOGIN and the API password from')
-    console.error('https://app.dataforseo.com/api-access as DATAFORSEO_PASSWORD.')
-    console.error('If that pair is right, the account may restrict API calls to listed IPs.')
+  if (!config) { console.error('SERPAPI_API_KEY is not configured.'); return 2 }
+  const credits = await remainingSearches(config)
+  if (credits === null || credits === 0) {
+    console.error(credits === null ? 'SerpApi account check failed.' : 'No SerpApi searches remaining.')
     return 1
   }
-  console.log(`Market: location ${config.locationCode}, language ${config.languageCode}`)
-  if (credentials.balance !== null) {
-    console.log(`Account ${credentials.login} · balance ${credentials.balance} USD\n`)
-    if (credentials.balance <= 0) {
-      // Every task below costs money; a zero balance refuses them one by one.
-      console.error('The balance is 0, so billed SERP tasks will be refused. Top up, then run this again.')
-      return 1
-    }
-  } else {
-    console.log(`Account ${credentials.login}\n`)
-  }
+  console.log(`Market: location ${config.locationCode}, language ${config.languageCode}. SerpApi searches remaining: ${credits}`)
 
   let present = 0, brandNamed = 0, competitorNamed = 0, failed = 0
   for (const [i, question] of questions.entries()) {
@@ -115,13 +102,11 @@ async function main(): Promise<number> {
       // A rejected credential is not a missing AI Overview. Every remaining task
       // would fail identically, and a "0 shown" summary would read as "Google
       // showed nothing" for questions that were never searched at all.
-      if (result.reason === 'http' && (result.code === 401 || result.code === 403)) {
-        console.error(`\nDataForSEO refused the credentials (HTTP ${result.code}) on question ${i + 1}.`)
-        console.error('Nothing was measured. Use the API password from https://app.dataforseo.com/api-access')
-        console.error('in DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD, then run this again.')
+      if (['authentication','balance','rate_limit'].includes(result.reason)) {
+        console.error(`SerpApi stopped on question ${i + 1}: ${result.reason}.`)
         return 1
       }
-      console.log(`${i + 1}. Request failed (${result.reason}${result.code ? ` ${result.code}` : ''})\n   ${question}`)
+      console.log(`${i + 1}. Request failed (${result.reason})\n   ${question}`)
     }
   }
   const answered = questions.length - failed

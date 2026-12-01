@@ -376,7 +376,7 @@ const PLATFORMS = [
 
 export const PLATFORM_KEYS = PLATFORMS.map(p => p.platform)
 
-// Google AI Overviews are collected through DataForSEO and are deliberately NOT
+// Google AI Overviews are collected through SerpApi and are deliberately NOT
 // part of this list: it is not an OpenRouter model, so the fan-out must never
 // include it. The Pulse manifest adds it separately (lib/pulse/manifest.ts).
 
@@ -414,7 +414,7 @@ export async function callMultiPlatform(
   options: { webSearch?: boolean } = {},
 ): Promise<PlatformAnswer[]> {
   // Only OpenRouter platforms; Google AI Overviews are collected by the Pulse
-  // producer through DataForSEO and never enter this fan-out.
+  // producer through SerpApi and never enter this fan-out.
   const selected = only ? PLATFORMS.filter(p => only.includes(p.platform)) : PLATFORMS
   // A fan-out is N calls for one unit of work, which no per-call ceiling bounds.
   // Reserved up front so an over-budget fan-out is never dispatched at all --

@@ -7,9 +7,15 @@
 /** Runtime key of the platform (see lib/pulse/platforms.ts). */
 export const AIO_PLATFORM = 'google-aio'
 /** Ledger identifier for a collector that is not an OpenRouter model. */
-export const AIO_MODEL = 'dataforseo-google-aio'
+export const AIO_MODEL = 'serpapi-google-aio'
+export const LEGACY_AIO_MODEL = 'dataforseo-google-aio'
 
-// DataForSEO Google SERP country location codes and supported Pulse languages.
+/** Existing frozen manifests keep their requested model when resumed with the current collector. */
+export function currentPulseModel(model: string) {
+  return model === LEGACY_AIO_MODEL ? AIO_MODEL : model
+}
+
+// Google Ads country location codes and supported Pulse languages.
 export const AIO_LOCATIONS: Readonly<Record<string, number>> = {HK:2344,TW:2158,SG:2702,JP:2392,KR:2410,US:2840,UK:2826,AU:2036,CA:2124}
 export const AIO_LANGUAGES: Readonly<Record<string, string>> = {en:'en','zh-HK':'zh-TW'}
 export type AioContext = {locationCode:number;languageCode:string}

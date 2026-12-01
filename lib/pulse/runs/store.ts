@@ -3,7 +3,7 @@ import { isFeatureEnabled } from '@/lib/flags'
 import { resolveCommercialEntitlement, type CommercialAccount } from '@/lib/tier'
 import { randomUUID } from 'node:crypto'
 import { db } from '@/lib/db'
-import { AIO_MODEL, AIO_LOCATIONS, AIO_LANGUAGES } from '../aio-keys'
+import { AIO_PLATFORM, AIO_MODEL, AIO_LOCATIONS, AIO_LANGUAGES } from '../aio-keys'
 import { isoDate } from '@/lib/iso-date'
 import { MAX_PROMPTS, PULSE_ANSWER_MAX_TOKENS, pulseAnswerMaxTokens } from '@/lib/pulse/limits'
 import { coverageFromCounts, type AttemptOutput, type LeasedItem, type ModelVariant, type PulseRun, type PulseScope, type PulseIntent } from './schema'
@@ -97,7 +97,7 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
        from intent_record u where ${input.intent?.kind==='repair' && input.dispatch?.balanceReady===true}
          and exists(select 1 from commercial where plan in ('pro','enterprise','partner'))
          and i.run_id=u.run_id and i.account_id=${scope.accountId} and i.client_id=${scope.clientId}::uuid
-         and i.model_id=${AIO_MODEL} and i.status='blocked' and i.attempt_count<3
+         and i.platform=${AIO_PLATFORM} and i.status='blocked' and i.attempt_count<3
          and exists(select 1 from pulse_item_attempts a where a.item_id=i.id and a.account_id=i.account_id and a.client_id=i.client_id
              and a.attempt_number=i.attempt_count and a.error_code='PROVIDER_BALANCE_LOW')
      ) select id,scan_week,manifest,purpose,null::text as reason from chosen
@@ -135,7 +135,7 @@ export async function claimDueItems(scope: PulseScope, runId: string, options: {
       where i.id in (select id from due) returning i.*
     ), attempts as (
       insert into pulse_item_attempts(item_id,account_id,client_id,attempt_number,lease_token,fence,requested_model,collector)
-      select id,account_id,client_id,attempt_count,lease_token,fence,model_id,case when model_id=${AIO_MODEL} then 'dataforseo_serp' else 'openrouter_api' end from claimed returning id,item_id
+      select id,account_id,client_id,attempt_count,lease_token,fence,model_id,case when platform=${AIO_PLATFORM} then 'serpapi' else 'openrouter_api' end from claimed returning id,item_id
     ) select i.*,a.id as attempt_id,r.scan_week,r.manifest->'brand' as brand
       from claimed i join attempts a on a.item_id = i.id join pulse_runs r on r.id = i.run_id`,
   ])
@@ -188,7 +188,7 @@ export async function commitAttempt(lease: LeasedItem, output: AttemptOutput): P
       update pulse_run_items i set next_attempt_at = greatest(i.next_attempt_at, (select next_attempt_at from accepted)), updated_at = now()
       where ${retryAt}::timestamptz is not null and exists(select 1 from accepted)
         and i.run_id = ${lease.runId}::uuid and i.account_id = ${lease.accountId} and i.client_id = ${lease.clientId}::uuid
-        and (i.model_id=${AIO_MODEL})=(${lease.model}=${AIO_MODEL}) and i.status in ('queued','retry_wait') and i.next_attempt_at < (select next_attempt_at from accepted)
+        and (i.platform=${AIO_PLATFORM})=(${lease.platform}=${AIO_PLATFORM}) and i.status in ('queued','retry_wait') and i.next_attempt_at < (select next_attempt_at from accepted)
     ), projection as (
       insert into pulse_metrics(client_id,prompt_id,platform,question,raw_answer,scan_week,run_item_id,provider_citations,grounding,search_evidence)
       select i.client_id,(select p.id from prompt_bank p where p.id = i.prompt_snapshot_id and p.client_id = i.client_id),

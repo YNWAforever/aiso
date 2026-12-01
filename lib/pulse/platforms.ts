@@ -35,7 +35,7 @@ export const ENTITLEMENT_TO_RUNTIME: Readonly<Record<string, string>> = {
   'perplexity-p': 'perplexity-sonar-pro',
   // No OpenRouter model serves Google AI Overviews. The runtime key exists so the
   // entitlement, the run ledger and the citation log can all name it; the answer
-  // comes from the DataForSEO SERP collector in lib/pulse/aio.ts, not from
+  // comes from the SerpApi SERP collector in lib/pulse/aio.ts, not from
   // callMultiPlatform — `modelVariantsFor(['google-aio'])` is deliberately empty.
   'google-aio': 'google-aio',
 }
@@ -52,7 +52,7 @@ export const RUNTIME_TO_CITATION: Readonly<Record<string, string>> = {
 
 /**
  * The full allowed set from the `ai_citation_log.platform` CHECK. `google_aio` is
- * emitted by the DataForSEO collector rather than an OpenRouter model, so it
+ * emitted by the SerpApi collector rather than an OpenRouter model, so it
  * reaches the log through `lib/pulse/aio.ts`.
  */
 export const CITATION_PLATFORMS: readonly string[] = [

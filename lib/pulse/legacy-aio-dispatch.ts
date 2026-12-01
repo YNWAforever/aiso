@@ -1,7 +1,7 @@
 import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { db } from '@/lib/db'
-import { AIO_PLATFORM, AIO_MODEL } from './aio-keys'
+import { AIO_PLATFORM } from './aio-keys'
 import type { PulseScope } from './runs/schema'
 import { aioErrorCodes, aioRetryable } from './runs/collection-reason'
 import type { AioFailure } from './aio'
@@ -17,7 +17,7 @@ export async function claimLegacyAio(slot:LegacyAioSlot):Promise<string|null> {
       where c.account_id=${accountId} and c.id=${clientId}::uuid and c.status='active' and p.id=${promptId}::uuid and p.is_active
       and not exists(select 1 from pulse_runs r join pulse_run_items i on i.run_id=r.id and i.account_id=r.account_id and i.client_id=r.client_id
         where r.account_id=c.account_id and r.client_id=c.id and r.purpose='canonical' and r.scan_week=${scanWeek}::date
-          and i.model_id=${AIO_MODEL} and i.prompt_snapshot_id=p.id)
+          and i.platform=${AIO_PLATFORM} and i.prompt_snapshot_id=p.id)
       and not exists(select 1 from pulse_metrics m where m.client_id=c.id and m.prompt_id=p.id and m.scan_week=${scanWeek}::date and m.platform=${AIO_PLATFORM}
         and m.run_item_id is null and (m.raw_answer ~ '[^[:space:]]' or m.collection_outcome='declined'))
       on conflict(account_id,client_id,prompt_id,scan_week) do update set token=excluded.token,attempts=d.attempts+1,state='started',
