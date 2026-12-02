@@ -31,6 +31,8 @@ async function renderPage(scan?: string): Promise<WizardProps> {
   return (element as ReactElement<WizardProps>).props
 }
 
+const scanId = '11111111-1111-4111-8111-111111111111'
+
 describe('onboarding page scan pre-fill', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -63,14 +65,20 @@ describe('onboarding page scan pre-fill', () => {
     expect(props.scanId).toBeUndefined()
   })
 
+  it('starts ordinary onboarding for a malformed scan link', async () => {
+    const props = await renderPage('missing-scan')
+    expect(sqlMock).not.toHaveBeenCalled()
+    expect(props.scanId).toBeUndefined()
+  })
+
   it('pre-fills brand, domain, industry and region from the scan', async () => {
     sqlMock.mockResolvedValue([{ domain: 'testbrand.com', industry: 'technology', region: 'HK' }])
 
-    const props = await renderPage('scan-1')
+    const props = await renderPage(scanId)
     expect(sqlMock.mock.calls[0].slice(1)).toEqual(expect.arrayContaining(['synthetic-account', false]))
 
     expect(props).toMatchObject({
-      scanId: 'scan-1',
+      scanId,
       initialDomain: 'testbrand.com',
       initialBrand: '',
       initialIndustry: 'technology',
@@ -81,10 +89,10 @@ describe('onboarding page scan pre-fill', () => {
   it('leaves fields blank when the scan id does not resolve to a row', async () => {
     sqlMock.mockResolvedValue([])
 
-    const props = await renderPage('missing-scan')
+    const props = await renderPage(scanId)
 
     expect(props).toMatchObject({
-      scanId: 'missing-scan',
+      scanId,
       initialBrand: '',
       initialDomain: '',
       initialIndustry: '',
@@ -96,10 +104,10 @@ describe('onboarding page scan pre-fill', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     sqlMock.mockRejectedValue(new Error('connection terminated'))
 
-    const props = await renderPage('scan-1')
+    const props = await renderPage(scanId)
 
     expect(props).toMatchObject({
-      scanId: 'scan-1',
+      scanId,
       initialBrand: '',
       initialDomain: '',
       initialIndustry: '',

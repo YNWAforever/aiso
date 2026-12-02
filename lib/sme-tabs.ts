@@ -6,6 +6,8 @@
  * an existing route, so no redirect, no new page and no behavioural change: the
  * legacy UI simply never renders the bar.
  */
+import { isViewableMonth } from '@/lib/brand-month/period'
+
 export type SmeSectionId = 'what_ai_says' | 'improve' | 'reports'
 
 export type SmeTabId =
@@ -37,11 +39,12 @@ function whatAiSaysTabs(base: string): SmeTab[] {
   ]
 }
 
-function improveTabs(base: string): SmeTab[] {
+function improveTabs(base: string, scanId?: string | null): SmeTab[] {
+  const selected = scanId ? `&scanId=${encodeURIComponent(scanId)}` : ''
   return [
-    { id: 'scan', labelKey: 'scan', href: `${base}?step=scan` },
-    { id: 'results', labelKey: 'results', href: `${base}?step=results` },
-    { id: 'suggestions', labelKey: 'suggestions', href: `${base}?step=improve` },
+    { id: 'scan', labelKey: 'scan', href: `${base}?step=scan${selected}` },
+    { id: 'results', labelKey: 'results', href: `${base}?step=results${selected}` },
+    { id: 'suggestions', labelKey: 'suggestions', href: `${base}?step=improve${selected}` },
     { id: 'todos', labelKey: 'todos', href: `${base}/tasks` },
   ]
 }
@@ -54,15 +57,16 @@ function improveTabs(base: string): SmeTab[] {
  * home), `step` is `?step=` when present, `accountBase` is the account-level
  * Reports queue (no brand id).
  */
-export function smeTabState(input: { base: string; segment: string; step: string | null; accountBase?: string }): SmeTabState | null {
-  const { base, segment, step, accountBase } = input
-  if (segment === 'reports' || segment.startsWith('reports/')) return { section: 'reports', active: 'shareable', tabs: reportsTabs(base, accountBase) }
-  if (segment === 'month' || segment === 'month/report') return { section: 'reports', active: 'monthly', tabs: reportsTabs(base, accountBase) }
+export function smeTabState(input: { base: string; segment: string; step: string | null; accountBase?: string; scanId?: string | null; month?: string | null }): SmeTabState | null {
+  const { base, segment, step, accountBase, scanId } = input
+  if (segment.startsWith('result/')) return { section: 'improve', active: 'results', tabs: improveTabs(base, scanId) }
+  if (segment === 'reports' || segment.startsWith('reports/')) return { section: 'reports', active: 'shareable', tabs: reportsTabs(base, accountBase, scanId) }
+  if (segment === 'month' || segment === 'month/report') return { section: 'reports', active: 'monthly', tabs: reportsTabs(base, accountBase, scanId, input.month) }
   if (segment === '') {
     if (step === 'monitor') return { section: 'what_ai_says', active: 'visibility', tabs: whatAiSaysTabs(base) }
     if (step === 'scan' || step === 'results' || step === 'improve') {
       const active: SmeTabId = step === 'scan' ? 'scan' : step === 'results' ? 'results' : 'suggestions'
-      return { section: 'improve', active, tabs: improveTabs(base) }
+      return { section: 'improve', active, tabs: improveTabs(base, scanId) }
     }
     return null
   }
@@ -70,15 +74,17 @@ export function smeTabState(input: { base: string; segment: string; step: string
   if (segment === 'citations') return { section: 'what_ai_says', active: 'citations', tabs: whatAiSaysTabs(base) }
   if (segment === 'competitors') return { section: 'what_ai_says', active: 'competitors', tabs: whatAiSaysTabs(base) }
   if (segment === 'prompts') return { section: 'what_ai_says', active: 'questions', tabs: whatAiSaysTabs(base) }
-  if (segment === 'opportunities') return { section: 'improve', active: 'suggestions', tabs: improveTabs(base) }
-  if (segment === 'tasks') return { section: 'improve', active: 'todos', tabs: improveTabs(base) }
+  if (segment === 'opportunities') return { section: 'improve', active: 'suggestions', tabs: improveTabs(base, scanId) }
+  if (segment === 'tasks') return { section: 'improve', active: 'todos', tabs: improveTabs(base, scanId) }
   return null
 }
 
-function reportsTabs(base: string, accountBase?: string): SmeTab[] {
+function reportsTabs(base: string, accountBase?: string, scanId?: string | null, month?: string | null): SmeTab[] {
+  const monthQuery = month && isViewableMonth(month, new Date()) ? `?m=${month}` : ''
+  const selected = scanId ? `?scanId=${encodeURIComponent(scanId)}` : ''
   return [
-    { id: 'shareable', labelKey: 'shareableReports', href: `${base}/reports` },
-    { id: 'monthly', labelKey: 'monthlyReport', href: `${base}/month` },
+    { id: 'shareable', labelKey: 'shareableReports', href: `${base}/reports${selected}` },
+    { id: 'monthly', labelKey: 'monthlyReport', href: `${base}/month${monthQuery}` },
     { id: 'allBrands', labelKey: 'allBrands', href: accountBase ?? `${base}/reports` },
   ]
 }

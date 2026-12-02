@@ -31,6 +31,7 @@ describe('T11 confirmed prompt context', () => {
   it('seed_payload_contains_context in the actual provider request', async () => {
     await generateOnboardingSeed(parseOnboardingInput({ brandName: 'Synthetic', language: 'zh-HK', market: 'HK' }))
     const request = provider.mock.calls.at(-1)?.[0] as { messages: { content: string }[] }
+    expect(request).toMatchObject({ model: 'anthropic/claude-haiku-4.5' })
     expect(request.messages[0].content).toContain('Language: zh-HK')
     expect(request.messages[0].content).toContain('Market: HK')
   })

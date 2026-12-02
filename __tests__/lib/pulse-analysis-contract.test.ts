@@ -54,6 +54,12 @@ describe('Pulse classifier provider contract',()=>{
       .toMatchObject({classificationStatus:'classified',method:'literal-absence',brandMentioned:false,sentiment:'unknown',matchedText:[],mentionPosition:null,providerUsage:null})
     expect(callOpenRouter).not.toHaveBeenCalled()
   })
+  it('shows the classifier evidence beyond the first 6000 characters',async()=>{
+    provider.reply=JSON.stringify({brand_mentioned:true,sentiment:'neutral',competitors_mentioned:[]})
+    const result=await analyseAnswer({answer:'Other hotels. '.repeat(600)+'Wynn Palace is recommended.',brandName:'Wynn Resort Macau',brandAliases:['Wynn Palace']})
+    expect(vi.mocked(callOpenRouter).mock.calls[0][0].messages.at(-1)?.content).toContain('Wynn Palace is recommended.')
+    expect(result.brandMentioned).toBe(true)
+  })
   it('keeps configured literal competitor evidence when the target spelling is absent',async()=>{
     expect(await analyseAnswer({answer:'HSBC is listed here. Invisible is not configured.',brandName:'AISO Dev Brand',competitors:[{name:'HSBC Holdings',aliases:['HSBC']}]}))
       .toMatchObject({classificationStatus:'classified',method:'literal-absence',brandMentioned:false,competitorsMentioned:['HSBC Holdings'],providerUsage:null})

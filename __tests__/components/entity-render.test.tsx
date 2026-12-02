@@ -24,7 +24,8 @@ const copyFor = (lang: string): EntityCopy => (lang === 'en' ? en : zh).entities
 const propsFor = (lang: string, state: string) => ({
   clientId,
   brandName: 'Example Brand',
-  initialEntity: state === 'saved' ? saved : null,
+  ...(state==='review' ? {lang,reviewCopy:{...(lang==='en'?en:zh).mentionReview,relationships:(lang==='en'?en:zh).brandAssistant}} : {}),
+  initialEntity: state === 'saved' || state==='review' ? saved : null,
   copy: copyFor(lang),
 })
 const render = (lang: string, state: string) =>
@@ -42,7 +43,7 @@ afterAll(async () => {
   mkdirSync(dir, { recursive: true })
   for (const lang of ['en', 'zh-HK']) {
     writeFileSync(join(dir, `${lang}-copy.json`), JSON.stringify(copyFor(lang)))
-    for (const state of ['empty', 'saved'])
+    for (const state of ['empty', 'saved', 'review'])
       writeFileSync(
         join(dir, `${lang}-${state}.html`),
         `<div id="root">${render(lang, state)}</div><script id="fixture-props" type="application/json">${JSON.stringify(propsFor(lang, state)).replace(/</g, '\\u003c')}</script>`,

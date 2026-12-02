@@ -12,7 +12,7 @@ export async function repairLegacyClassifications(scope:PulseScope,input:{observ
  if(!input.observationIds.length||input.observationIds.length>50||new Set(input.observationIds).size!==input.observationIds.length||input.observationIds.some(id=>!uuid.test(id))||!/^[a-zA-Z0-9:_-]{8,128}$/.test(input.intentKey)||input.deadlineAt<=Date.now()||input.deadlineAt>Date.now()+120000)throw new Error('INVALID_LEGACY_REPAIR')
  const sql=db()
  const rows=await sql`select m.id,m.raw_answer,m.classification_status,coalesce(e.display_name,c.brand_name) as brand_name,
-   coalesce(e.aliases,'[]'::jsonb) as brand_aliases,c.competitors
+   coalesce(e.aliases,'[]'::jsonb) as brand_aliases,coalesce(e.revision,0) as identity_revision,c.competitors
   from pulse_metrics m join clients c on c.id=m.client_id
   left join client_entities e on e.account_id=c.account_id and e.client_id=c.id
   where c.id=${scope.clientId}::uuid and c.account_id=${scope.accountId} and m.id=any(${input.observationIds}::uuid[]) and m.run_item_id is null`
@@ -23,7 +23,7 @@ export async function repairLegacyClassifications(scope:PulseScope,input:{observ
   if(row.classification_status==='classified'||typeof row.raw_answer!=='string'||!row.raw_answer.trim()){unchanged++;continue}
   if(Date.now()+16000>=input.deadlineAt){failed++;continue}
   const brandName=String(row.brand_name),brandAliases=Array.isArray(row.brand_aliases)?row.brand_aliases.filter((alias):alias is string=>typeof alias==='string'):[]
-  const token=randomUUID(),answer=row.raw_answer,answerHash=createHash('sha256').update(answer).digest('hex'),context={name:brandName,aliases:brandAliases,competitors:row.competitors??[],basis:'current-repair-context',schemaVersion:'2026-10-11.v1'}
+  const token=randomUUID(),answer=row.raw_answer,answerHash=createHash('sha256').update(answer).digest('hex'),context={name:brandName,aliases:brandAliases,revision:row.identity_revision,competitors:row.competitors??[],basis:'current-repair-context',schemaVersion:'2026-10-11.v1'}
   const [,claimed]=await sql.transaction([
    sql`select id from clients where id=${scope.clientId}::uuid and account_id=${scope.accountId} for no key update`,
    sql`insert into pulse_legacy_classification_attempts(account_id,client_id,observation_id,intent_key,answer_hash,context,lease_token,lease_until)

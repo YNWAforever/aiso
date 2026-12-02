@@ -1,12 +1,14 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { neon } from '@neondatabase/serverless'
 import { randomUUID } from 'node:crypto'
-import { completeOnboarding } from '@/lib/onboarding/service'
+import { completeOnboarding, resumeOnboardingQuestions } from '@/lib/onboarding/service'
 import { claimOnboardingSeed, commitOnboardingSeed, initializeOnboarding, readOnboardingProgress } from '@/lib/onboarding/store'
 import { parseOnboardingInput } from '@/lib/onboarding/schema'
+import { PROMPT_CATEGORIES } from '@/lib/prompts/categories'
 vi.mock('server-only', () => ({}))
 const auth = vi.hoisted(() => ({ profile: vi.fn() }))
-vi.mock('@/lib/auth', () => ({ getProfile: auth.profile }))
+vi.mock('@/lib/auth', () => ({ getProfile: auth.profile, requireAuth: auth.profile }))
+vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key }))
 import { GET as readPrompts, POST as addPrompt } from '@/app/api/dashboard/clients/[clientId]/prompts/route'
 import { PATCH as editPrompt } from '@/app/api/dashboard/clients/[clientId]/prompts/[promptId]/route'
 const sql = neon(process.env.TEST_DATABASE_URL!)
@@ -47,12 +49,15 @@ describe('T10 persistent onboarding resume through guarded HTTP SQL', () => {
   }))
   it.each(['en', 'zh-HK'] as const)('T11 API context round trip and legacy preservation %s', async language => fixture(async accountId => {
     const input = parseOnboardingInput({ intentKey: randomUUID(), brandName: 'Context synthetic', language, region: 'HK', market: 'HK' })
-    const generated = prompts.map(p => ({ ...p, language }))
+    const generated = prompts.map((p, index) => ({ ...p, category:PROMPT_CATEGORIES[Math.floor(index / 6)], language }))
     const result = await completeOnboarding({ accountId }, input, async confirmed => {
       expect(confirmed).toMatchObject({ language, market: 'HK' })
       return JSON.stringify(generated)
     })
     expect(result?.progress).toMatchObject({ prompts: 'ready', promptCount: 24 })
+    const active = await sql`select category, count(*)::int as n from prompt_bank p join clients c on c.id=p.client_id
+      where c.account_id=${accountId} and c.id=${result!.clientId} and is_active group by category order by category`
+    expect(active).toEqual(PROMPT_CATEGORIES.map((category, index) => ({ category, n:index < 2 ? 3 : 2 })))
     const params = { params: Promise.resolve({ clientId: result!.clientId }) }
     // Synthetic Pro entitlement adapter; no actual account upgrade/role change.
     auth.profile.mockResolvedValue({ account_id: accountId, accounts: { plan: 'pro', status: 'active', stripe_subscription_id: 'synthetic' } })
@@ -72,6 +77,38 @@ describe('T10 persistent onboarding resume through guarded HTTP SQL', () => {
     auth.profile.mockResolvedValue({ account_id: randomUUID(), accounts: { plan: 'pro', status: 'active', stripe_subscription_id: 'synthetic' } })
     expect((await readPrompts(new Request('http://synthetic'), params)).status).toBe(404)
     expect((await editPrompt(new Request('http://synthetic', { method: 'PATCH', body: JSON.stringify({ market: 'HK' }) }), item)).status).toBe(404)
+  }))
+  it('resumes a deferred brand after a refresh and retains the chosen market for later questions', async () => fixture(async accountId => {
+    const scope = { accountId }
+    const input = parseOnboardingInput({ intentKey:randomUUID(), brandName:'Deferred synthetic', region:'HK' })
+    const { clientId } = (await completeOnboarding(scope, input, null))!
+    const { loadOwnedWorkspace } = await import('@/lib/workspace/load-owned-workspace')
+    const basic = { account_id:accountId, accounts:{ plan:'basic', status:'active', stripe_subscription_id:'synthetic' } }
+    auth.profile.mockResolvedValue(basic)
+    const { saveEntity } = await import('@/lib/entities/store')
+    const identity = await saveEntity(accountId, clientId, null, { displayName:'New display name', aliases:['新品牌'], expectedRevision:0 })
+    expect(identity).toMatchObject({ displayName:'New display name', aliases:['新品牌'], revision:1 })
+    const { default: Page } = await import('@/app/[lang]/dashboard/[clientId]/prompts/page')
+    const { renderToStaticMarkup } = await import('react-dom/server')
+    const { createElement } = await import('react')
+    const { NextIntlClientProvider } = await import('next-intl')
+    const { default: messages } = await import('@/messages/en.json')
+    const page = await Page({ params:Promise.resolve({ lang:'en', clientId }), searchParams:Promise.resolve({}) })
+    const html = renderToStaticMarkup(createElement(NextIntlClientProvider, { locale:'en', messages, timeZone:'UTC', children:page }))
+    expect(html).toContain('New display name')
+    expect(html).toContain(messages.pulse.starter.start)
+    expect((await readOnboardingProgress(scope, input.intentKey))?.progress.prompts).toBe('pending')
+    const workspace = await loadOwnedWorkspace({ clientId, profile:basic })
+    expect(workspace?.setup?.data).toMatchObject({ active:0, canEditPrompts:false, unfinishedOnboarding:true })
+    const context = { language:'zh-HK' as const, market:'TW' }
+    const generate = vi.fn(async () => JSON.stringify([{ category:'brand_query', question:'品牌提供甚麼服務？', language:context.language }]))
+    await Promise.all([1,2].map(() => resumeOnboardingQuestions(scope, clientId, input.intentKey, context, generate)))
+    expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...context, region:'HK', brandName:'New display name', brandAliases:['新品牌'] }))
+    expect((await readOnboardingProgress(scope, input.intentKey))?.progress).toMatchObject({ prompts:'ready', promptCount:1 })
+    auth.profile.mockResolvedValue({ account_id: accountId, accounts: { plan:'pro', status:'active', stripe_subscription_id:'synthetic' } })
+    const added = await addPrompt(new Request('http://synthetic', { method:'POST', body:JSON.stringify({ category:'brand_query', question:'還有哪些服務？' }) }), { params:Promise.resolve({ clientId }) })
+    expect(added.status).toBe(201)
+    expect((await added.json()).prompt).toMatchObject(context)
   }))
   it('T11 missing confirmed language saves progress but spends no provider call', async () => fixture(async accountId => {
     const generate = vi.fn(async () => JSON.stringify(prompts))
@@ -151,6 +188,15 @@ describe('T10 persistent onboarding resume through guarded HTTP SQL', () => {
       count(*) filter (where source is null)::int as unrecorded
       from prompt_bank where client_id = ${initialized!.clientId}`
     expect(sources).toEqual({ profile: 1, unrecorded: 49 })
+  }))
+  it('saves approved names before seeding and preserves later settings edits on replay', async () => fixture(async accountId => {
+    const input=parseOnboardingInput({intentKey:randomUUID(),brandName:'Wynn',brandAliases:['Wynn Macau','永利皇宮']})
+    const first=(await initializeOnboarding({accountId},input))!
+    const read=()=>sql`select aliases,revision from client_entities where account_id=${accountId} and client_id=${first.clientId}`
+    expect(await read()).toEqual([{aliases:['Wynn Macau','永利皇宮'],revision:1}])
+    await sql`update client_entities set aliases='["Wynn Palace"]'::jsonb,revision=2 where account_id=${accountId} and client_id=${first.clientId}`
+    await initializeOnboarding({accountId},input)
+    expect(await read()).toEqual([{aliases:['Wynn Palace'],revision:2}])
   }))
   it('stores competitor websites as entities so citations can be attributed', async () => fixture(async accountId => {
     const input = parseOnboardingInput({ intentKey: randomUUID(), brandName: 'Synthetic competitors',

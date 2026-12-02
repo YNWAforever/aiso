@@ -87,17 +87,17 @@ export async function POST(
     // Read confirmed defaults and reject an already-full bank early. The write
     // rechecks capacity after taking the same client lock as onboarding seed.
     const owned = await sql`
-      select c.id, c.region,
-             (select draft->>'language' from onboarding_progress op where op.client_id = c.id and op.account_id = c.account_id) as prompt_language,
+      select c.id, op.draft->>'language' as prompt_language,
+             case when op.draft ? 'market' then op.draft->>'market' else c.region end as prompt_market,
              (select count(*)::int from prompt_bank b where b.client_id = c.id) as prompt_count
-      from clients c
+      from clients c left join onboarding_progress op on op.client_id = c.id and op.account_id = c.account_id
       where c.id = ${clientId} and c.account_id = ${access.accountId}
       limit 1
     `
-    const row = owned[0] as { prompt_count: number; prompt_language?: unknown; region?: unknown } | undefined
+    const row = owned[0] as { prompt_count: number; prompt_language?: unknown; prompt_market?: unknown } | undefined
     if (!row) return Response.json({ error: 'Not found' }, { status: 404 })
     let context
-    try { context = parsePromptContext(body, { language: row.prompt_language, market: row.region }) }
+    try { context = parsePromptContext(body, { language: row.prompt_language, market: row.prompt_market }) }
     catch { return Response.json({ error: 'Prompt language must be confirmed' }, { status: 400 }) }
     if (row.prompt_count >= MAX_PROMPTS) {
       // Refused rather than accepted-and-ignored: past this the weekly run

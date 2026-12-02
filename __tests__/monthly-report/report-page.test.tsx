@@ -45,15 +45,22 @@ const snapshot = (locale: 'en' | 'zh-HK', summary: string) => ({
   search: { opening: { state: 'not_connected' }, closing: { state: 'not_recorded' } }, nextMonth: { openWorkItems: [] },
   executiveSummary: summary, builtAt: 'x',
 })
-const render = async (m = '2026-11', lang: 'en' | 'zh-HK' = 'en') => {
+const render = async (m: string | null = '2026-11', lang: 'en' | 'zh-HK' = 'en') => {
   h.locale = lang
   return renderToStaticMarkup(
-    <NextIntlClientProvider locale={lang} messages={lang === 'zh-HK' ? zh : en} timeZone="UTC">{await MonthlyReportPage({ params: Promise.resolve({ lang, clientId: CLIENT }), searchParams: Promise.resolve({ m }) })}</NextIntlClientProvider>)
+    <NextIntlClientProvider locale={lang} messages={lang === 'zh-HK' ? zh : en} timeZone="UTC">{await MonthlyReportPage({ params: Promise.resolve({ lang, clientId: CLIENT }), searchParams: Promise.resolve(m === null ? {} : { m }) })}</NextIntlClientProvider>)
 }
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-05T00:00:00Z')); h.report = null; h.review = { current: null, earlier: null }; h.recorded = ['opening', 'closing'] })
 
 describe('monthly report page', () => {
+  it.each(['en', 'zh-HK'] as const)('opens the first draft from Today in the current Hong Kong month in %s', async lang => {
+    vi.setSystemTime(new Date('2026-11-30T17:00:00Z'))
+    const html = await render(null, lang)
+    expect(html).toContain(`href="/${lang}/dashboard/${CLIENT}/month?m=2026-12"`)
+    expect(html).toContain((lang === 'en' ? en : zh).monthlyReport.save)
+  })
+
   it.each(['en','zh-HK'] as const)('renders the frozen visibility threshold in the report locale without an ICU fallback %s', async locale => {
     h.report = { reportId: 'r1', status: 'draft', versionId: 'v2', versionNumber: 2, snapshot: { ...snapshot(locale, 'Recorded report'), visibility: { state: 'recorded', rule: 'fixture-frozen-rule', minAnswersPerWeek: 17, minDelta: 0.01, platforms: [] } } }
     const html = await render()

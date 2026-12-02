@@ -38,6 +38,23 @@ describe('TopBar', () => {
     expect(html).not.toContain(en.dashboard.shell.switch_brand)
   })
 
+  it('opens the sole brand’s workspace and account controls from the SME account home', () => {
+    const html = renderWithIntl(<TopBar lang="en" brands={[brands[0]!]} unreadCount={0} features={features} smeCopilot
+      profile={{ displayName: 'Owner', email: null, plan: 'pro', isAdmin: false }} />)
+    expect(crumbs(html)).toEqual([en.dashboard.shell.brands, 'Acme'])
+    expect(html).toContain('href="/en/dashboard?view=brands#portfolio-brands"')
+    expect(html).toContain('href="/en/dashboard/c1/entities"')
+    expect(html).toContain('href="/en/dashboard/billing"')
+  })
+
+  it('keeps the account menu available on the multi-brand portfolio', () => {
+    const html = renderWithIntl(<TopBar lang="en" brands={brands} unreadCount={0} features={features} smeCopilot
+      profile={{ displayName: 'Owner', email: null, plan: 'pro', isAdmin: false }} />)
+    expect(crumbs(html)).toEqual([en.dashboard.shell.brands])
+    expect(html).toContain('href="/en/dashboard/settings"')
+    expect(html).toContain('href="/en/dashboard/billing"')
+  })
+
   it('walks Brands › brand › section › page and marks the last crumb current', () => {
     nav.params = { lang: 'en', clientId: 'c1' }
     nav.pathname = '/en/dashboard/c1/work-items/w1/versions'

@@ -41,8 +41,7 @@ export function buildPublicResultSummary(
   const topIssueKey = resolution.ranked[0]?.checkKey ?? null
   const topIssueStatus = resolution.ranked[0]?.assessment ?? null
   const impact = computeImpact(results, {
-    score: scan.score,
-    grade: scan.grade ?? 'F',
+    score: display.score,
     industry: scan.industry,
     confirmedChecks: checks,
   })

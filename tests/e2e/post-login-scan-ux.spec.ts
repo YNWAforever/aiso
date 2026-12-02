@@ -6,13 +6,14 @@ import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
 const brand = '11111111-1111-4111-8111-111111111111'
+const resultId = '22222222-2222-4222-8222-222222222222'
 async function fixture(page: Page) {
   const dir = process.env.AISO_SCAN_UX_HTML_DIR
   if (!dir) throw new Error('Generate post-login component fixtures with AISO_SCAN_UX_HTML_DIR first')
   const js = readFileSync(join(dir, 'fixture.js'), 'utf8')
   await page.route('**/*', route => {
     const url = new URL(route.request().url())
-    if (url.origin !== 'https://scan-ux.fixture' || route.request().resourceType() !== 'document') return route.abort('blockedbyclient')
+    if (!['https://scan-ux.fixture', 'https://sme.scan-ux.fixture'].includes(url.origin) || route.request().resourceType() !== 'document') return route.abort('blockedbyclient')
     return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="${url.pathname.startsWith('/zh-HK/') ? 'zh-HK' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Scan UX fixture</title></head><body><div id="root"></div><script>${js}</script></body></html>` })
   })
 }
@@ -26,7 +27,7 @@ for (const lang of ['en', 'zh-HK'] as const) {
       const requests: unknown[] = []
       await page.route('**/api/scan', route => {
         requests.push(route.request().postDataJSON())
-        return route.fulfill({ json: { id: 'recovered-scan' } })
+        return route.fulfill({ json: { id: resultId } })
       })
       const recovery = `/${lang}/dashboard/${brand}?step=scan${scanQuery}&url=https%3A%2F%2Fbrand.invalid%2Flanding%3Fcampaign%3Dreport%26source%3Dold%23section`
       await page.goto(`https://scan-ux.fixture${recovery}`)
@@ -39,10 +40,23 @@ for (const lang of ['en', 'zh-HK'] as const) {
       await expect(page.getByRole('textbox', { name: copy.dashboard.scan_url })).toHaveValue('https://brand.invalid/landing?campaign=report&source=old#section')
       expect(requests).toHaveLength(0)
       await page.getByRole('button', { name: copy.dashboard.run_scan, exact: true }).click()
-      await expect(page).toHaveURL(`${base}?step=results&scanId=recovered-scan`)
+      await expect(page).toHaveURL(`${base}?step=results&scanId=${resultId}`)
       expect(requests).toEqual([{ url: 'https://brand.invalid/landing?campaign=report&source=old#section', industry: 'technology', region: 'HK', clientId: brand }])
     })
   }
+  test(`SME tabs keep the older scan through Improve and Reports in ${lang}`, async ({ page }) => {
+    await fixture(page)
+    const smeBase = `https://sme.scan-ux.fixture/${lang}/dashboard/${brand}`
+    await page.goto(`${smeBase}?step=results&scanId=older-scan`)
+    const improveTabs = page.getByRole('navigation', { name: copy.smeTabs.improve, exact: true })
+    await improveTabs.getByRole('link', { name: copy.smeTabs.suggestions }).click()
+    await expect(page).toHaveURL(`${smeBase}?step=improve&scanId=older-scan`)
+    await expect(page.getByRole('combobox', { name: copy.dashboard.choose_saved_scan })).toHaveValue('older-scan')
+    await improveTabs.getByRole('link', { name: copy.smeTabs.results }).click()
+    await page.getByRole('link', { name: copy.reports.create_share_report, exact: true }).click()
+    await page.getByRole('navigation', { name: copy.smeTabs.reports, exact: true }).getByRole('link', { name: copy.smeTabs.shareableReports }).click()
+    await expect(page).toHaveURL(`${smeBase}/reports?scanId=older-scan`)
+  })
   test(`selected scan survives Results, Improve, Report and re-login in ${lang}`, async ({ page }) => {
     await fixture(page)
     await page.goto(`${base}?step=results`)
@@ -97,13 +111,34 @@ for (const lang of ['en', 'zh-HK'] as const) {
     await page.getByRole('button', { name: copy.dashboard.open_selected_scan, exact: true }).click()
     await expect(page).toHaveURL(`${base}/reports/new?scanId=latest-scan`)
   })
+  test(`refresh after an unconfirmed first scan waits for a manual retry in ${lang}`, async ({ page }) => {
+    await fixture(page)
+    const requests: unknown[] = []
+    await page.route('**/api/scan', async route => {
+      requests.push(route.request().postDataJSON())
+      if (requests.length === 1) return route.abort('failed')
+      return route.fulfill({ json: { id: resultId } })
+    })
+    await page.goto(`${base}?step=scan&first=1&url=example.invalid%2Fshop`)
+    await expect(page.getByRole('alert')).toHaveText(copy.dashboard.scan_result_unconfirmed)
+    await page.reload()
+    await expect(page.getByRole('textbox', { name: copy.dashboard.scan_url })).toHaveValue('example.invalid/shop')
+    const submit = page.getByRole('button', { name: copy.dashboard.run_scan, exact: true })
+    await expect(submit).toBeEnabled()
+    expect(requests).toHaveLength(1)
+    await submit.click()
+    await expect(page).toHaveURL(`${base}?step=results&scanId=${resultId}`)
+    expect(requests).toEqual(Array(2).fill({ url: 'https://example.invalid/shop', industry: 'energy_utilities', region: 'SG', clientId: brand }))
+  })
   test(`rescan is ready, explicit, retryable and submits once in ${lang}`, async ({ page }) => {
     await fixture(page)
     const requests: unknown[] = []
     await page.route('**/api/scan', async route => {
       requests.push(route.request().postDataJSON())
       if (requests.length === 1) return route.fulfill({ status: 422, json: { error: 'SCAN_UNREACHABLE' } })
-      return route.fulfill({ json: { id: 'rescanned' } })
+      if (requests.length === 2) return route.fulfill({ status: 502, json: { error: 'SCAN_PAGE_UNAVAILABLE' } })
+      if (requests.length === 3) return route.fulfill({ json: { id: 'invalid' } })
+      return route.fulfill({ json: { id: resultId } })
     })
     await page.goto(`${base}?step=scan&scanId=older-scan&url=https%3A%2F%2Fexample.invalid%2Fguide`)
     const url = page.getByRole('textbox', { name: copy.dashboard.scan_url })
@@ -113,10 +148,16 @@ for (const lang of ['en', 'zh-HK'] as const) {
     expect(requests).toHaveLength(0)
     const submit = page.getByRole('button', { name: copy.dashboard.run_scan, exact: true })
     await submit.click()
-    await expect(page.getByText(copy.dashboard.scan_unreachable, { exact: true })).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveText(copy.dashboard.scan_unreachable)
     await expect(url).toHaveValue('https://example.invalid/guide')
+    await url.fill('example.invalid/guide')
+    await submit.click()
+    await expect(page.getByRole('alert')).toHaveText(copy.dashboard.scan_page_unavailable)
+    await submit.click()
+    await expect(page.getByRole('alert')).toHaveText(copy.dashboard.scan_result_unconfirmed)
+    await expect(url).toHaveValue('example.invalid/guide')
     await submit.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click() })
-    await expect(page).toHaveURL(`${base}?step=results&scanId=rescanned`)
-    expect(requests).toEqual(Array(2).fill({ url: 'https://example.invalid/guide', industry: 'technology', region: 'HK', clientId: brand }))
+    await expect(page).toHaveURL(`${base}?step=results&scanId=${resultId}`)
+    expect(requests).toEqual(Array(4).fill({ url: 'https://example.invalid/guide', industry: 'technology', region: 'HK', clientId: brand }))
   })
 }

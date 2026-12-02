@@ -17,7 +17,7 @@ const state = vi.hoisted(() => ({
 
 const getProfile = vi.hoisted(() => vi.fn(async () => state.profile))
 const consumeAuthenticatedScanQuota = vi.hoisted(() => vi.fn(async () => state.quota))
-const releaseAuthenticatedScanQuota = vi.hoisted(() => vi.fn(async () => undefined))
+const releaseAuthenticatedScanQuota = vi.hoisted(() => vi.fn(async () => 3))
 const consumePublicScanRateLimit = vi.hoisted(() => vi.fn(async () => ({
   allowed: true,
   remaining: 4,
@@ -43,8 +43,8 @@ vi.mock('@/lib/security/public-scan-rate-limit', () => ({
     'RateLimit-Reset': '600',
   }),
 }))
-vi.mock('@/lib/security/public-url', () => ({
-  PublicUrlError: class PublicUrlError extends Error {},
+vi.mock('@/lib/security/public-url', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/security/public-url')>()),
   fetchPublicUrl: (input: string | URL | Request, init?: RequestInit) => fetch(input, init),
 }))
 
@@ -110,14 +110,21 @@ describe('authenticated scan commercial entitlement', () => {
     vi.stubGlobal('fetch', fetchMock)
   })
 
-  it.each(['UNSAFE_URL', 'TOO_MANY_REDIRECTS', 'RESPONSE_TOO_LARGE'])('refunds a post-quota public URL refusal: %s', async code => {
+  it.each([
+    ['UNSAFE_URL', 400, 'URL must resolve to a public HTTP or HTTPS address'],
+    ['TOO_MANY_REDIRECTS', 502, 'SCAN_PAGE_UNAVAILABLE'],
+    ['RESPONSE_TOO_LARGE', 502, 'SCAN_PAGE_UNAVAILABLE'],
+    ['RESPONSE_INCOMPLETE', 502, 'SCAN_PAGE_UNAVAILABLE'],
+  ] as const)('reports and refunds a post-quota public URL refusal: %s', async (code, status, error) => {
     state.profile = { account_id: 'account-basic', accounts: paidAccount('basic') }
     const { PublicUrlError } = await import('@/lib/security/public-url')
-    fetchMock.mockRejectedValueOnce(new PublicUrlError('synthetic refusal', code as 'UNSAFE_URL'))
+    fetchMock.mockRejectedValueOnce(new PublicUrlError('synthetic refusal', code))
     const response = await scan()
-    expect(response.status).toBe(400)
+    expect(response.status).toBe(status)
+    expect(await response.json()).toEqual({ error })
+    expect(response.headers.get('RateLimit-Remaining')).toBe('3')
     expect(consumeAuthenticatedScanQuota).toHaveBeenCalledTimes(1)
-    expect(releaseAuthenticatedScanQuota).toHaveBeenCalledExactlyOnceWith('account-basic')
+    expect(releaseAuthenticatedScanQuota).toHaveBeenCalledExactlyOnceWith('account-basic', state.quota.resetAt)
   })
 
   it('refunds a Basic monthly scan when the site cannot be reached', async () => {
@@ -131,7 +138,7 @@ describe('authenticated scan commercial entitlement', () => {
 
     expect(response.status).toBe(422)
     expect(consumeAuthenticatedScanQuota).toHaveBeenCalledTimes(1)
-    expect(releaseAuthenticatedScanQuota).toHaveBeenCalledWith('account-basic')
+    expect(releaseAuthenticatedScanQuota).toHaveBeenCalledWith('account-basic', state.quota.resetAt)
   })
 
   it('refunds a Basic monthly scan when the page is not usable', async () => {
@@ -144,7 +151,19 @@ describe('authenticated scan commercial entitlement', () => {
     const response = await scan()
 
     expect(response.status).toBe(502)
-    expect(releaseAuthenticatedScanQuota).toHaveBeenCalledWith('account-basic')
+    expect(releaseAuthenticatedScanQuota).toHaveBeenCalledWith('account-basic', state.quota.resetAt)
+  })
+
+  it('releases the monthly scan when the homepage response body cannot be read', async () => {
+    state.profile = { account_id: 'account-basic', accounts: paidAccount('basic') }
+    const unreadable = new ReadableStream({ start(controller) { controller.error(new TypeError('interrupted body')) } })
+    fetchMock.mockResolvedValueOnce(new Response(unreadable, { headers: { 'content-type': 'text/html' } }))
+
+    const response = await scan()
+    expect(response.status).toBe(502)
+    expect(await response.json()).toEqual({ error: 'SCAN_PAGE_UNAVAILABLE' })
+    expect(releaseAuthenticatedScanQuota).toHaveBeenCalledExactlyOnceWith('account-basic', state.quota.resetAt)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('refunds nothing for a plan whose scans are not counted', async () => {

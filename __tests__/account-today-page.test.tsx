@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 vi.mock('server-only', () => ({}))
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), portfolio: vi.fn(), projectPortfolio: vi.fn(), workspace: vi.fn(), projectHome: vi.fn(), activation: vi.fn() }))
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), portfolio: vi.fn(), projectPortfolio: vi.fn(), workspace: vi.fn(), projectHome: vi.fn(), monthly: vi.fn(), activation: vi.fn() }))
 vi.mock('@/lib/auth', () => ({ requireAuth: mocks.auth }))
 vi.mock('@/lib/workspace/load-owned-portfolio', () => ({ loadOwnedPortfolio: mocks.portfolio }))
 vi.mock('@/lib/view-models/portfolio', () => ({ buildPortfolio: mocks.projectPortfolio }))
 vi.mock('@/lib/workspace/load-owned-workspace', () => ({ loadOwnedWorkspace: mocks.workspace }))
 vi.mock('@/lib/view-models/workspace-home', () => ({ buildWorkspaceHome: mocks.projectHome }))
+vi.mock('@/lib/monthly-report/store', () => ({ readCurrentMonthReportEntry: mocks.monthly }))
 vi.mock('@/lib/telemetry/activation', () => ({ readActivation: mocks.activation }))
 vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }))
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key }))
@@ -40,6 +41,8 @@ it('loads saved work once only in the authenticated one-brand SME Today branch',
   const page = await render()
   expect(page.type).toBe(BrandToday)
   expect(page.props).toMatchObject({ accountHome: true, lang: 'zh-HK' })
+  expect(mocks.monthly).not.toHaveBeenCalled()
+  expect(mocks.activation).not.toHaveBeenCalled()
   expect(mocks.workspace).toHaveBeenCalledExactlyOnceWith({ clientId: 'client-1', profile, scanId: undefined, withTaskCount: true, withSavedWork: true })
   expect(mocks.auth.mock.invocationCallOrder[0]).toBeLessThan(mocks.portfolio.mock.invocationCallOrder[0]!)
   expect(mocks.portfolio.mock.invocationCallOrder[0]).toBeLessThan(mocks.workspace.mock.invocationCallOrder[0]!)
@@ -51,6 +54,23 @@ it.each([[0, '1'], [2, '1'], [1, '0']] as const)('does not fan out workspace rea
   expect((await render()).type).toBe(PortfolioView)
   expect(mocks.workspace).not.toHaveBeenCalled()
   expect(mocks.projectHome).not.toHaveBeenCalled()
+})
+
+it('shows the account-owned current report on a paid one-brand Today', async () => {
+  mocks.auth.mockResolvedValue({ ...profile, accounts: { plan: 'pro', status: 'active', stripe_subscription_id: 'sub_fixture' } })
+  const report = { month: '2026-12', status: 'draft', versionNumber: 2 }
+  mocks.monthly.mockResolvedValue(report)
+  const page = await render()
+  expect(page.type).toBe(BrandToday)
+  expect(page.props).toMatchObject({ clientReportsOnline: true })
+  expect(mocks.monthly).toHaveBeenCalledExactlyOnceWith(profile.account_id, 'client-1')
+  expect(mocks.projectHome).toHaveBeenCalledWith({ client: { id: 'client-1' } }, report)
+})
+
+it('honours the explicit brand picker even when the account has one brand', async () => {
+  const page = await Page({ params: Promise.resolve({ lang: 'en' }), searchParams: Promise.resolve({ view: 'brands' }) })
+  expect(page.type).toBe(PortfolioView)
+  expect(mocks.workspace).not.toHaveBeenCalled()
 })
 
 it('stops before any portfolio or saved-work lookup when authentication fails', async () => {

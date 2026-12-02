@@ -146,6 +146,7 @@ describe('dashboard notification bell', () => {
 
     expect(bar?.props.unreadCount).toBe(3)
     expect(bar?.props.brands).toEqual([{ id: 'c1', name: 'Acme', domain: 'acme.test' }])
+    expect(findElementOfType<{ singleBrandId?: string }>(layout, DashboardSidebar)?.props.singleBrandId).toBe('c1')
   })
 
   it('preserves an unknown count and unknown brands without failing the page', async () => {

@@ -19,7 +19,7 @@ export async function repairSavedRunClassifications(scope:PulseScope,input:Input
  const rows=await sql`select m.id,i.id as item_id,i.accepted_attempt_id,i.classification_status,i.classification_attempt_count,i.classification_lease_until,
    a.raw_answer,a.classifier_version,r.manifest->'brand' as brand,r.scan_week,r.purpose,
     coalesce(e.display_name,r.manifest->'brand'->>'name') as brand_name,
-    coalesce(e.aliases,'[]'::jsonb) as brand_aliases
+    coalesce(e.aliases,'[]'::jsonb) as brand_aliases, coalesce(e.revision,0) as identity_revision
   from pulse_metrics m join pulse_run_items i on i.id=m.run_item_id and i.client_id=m.client_id
   join pulse_runs r on r.id=i.run_id and r.account_id=i.account_id and r.client_id=i.client_id
   join pulse_item_attempts a on a.id=i.accepted_attempt_id and a.item_id=i.id and a.account_id=i.account_id and a.client_id=i.client_id
@@ -63,7 +63,7 @@ export async function repairSavedRunClassifications(scope:PulseScope,input:Input
     where id=${claimed[0].id}::uuid and account_id=${scope.accountId} and client_id=${scope.clientId}::uuid and lease_token=${token}::uuid and status='started'`
    failed++;continue
   }
-  const serialized=JSON.stringify(result)
+  const serialized=JSON.stringify({...result,identity:{name:brandName,aliases:brandAliases,revision:row.identity_revision}})
   const [,committed]=await sql.transaction([
    sql`select id from pulse_run_items where id=${row.item_id}::uuid and run_id=${input.runId}::uuid and account_id=${scope.accountId} and client_id=${scope.clientId}::uuid for update`,
    sql`with eligible as (

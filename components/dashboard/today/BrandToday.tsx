@@ -13,7 +13,8 @@ import { SavedTaskLink } from '@/components/dashboard/SavedTaskLink'
 import { getCheckExplanations } from '@/lib/checkExplanations'
 import { relativeTime } from '@/lib/conversation-studio/thread-list'
 import type { SavedTaskRead } from '@/lib/conversation-studio/saved-task'
-import { buildTodayView } from '@/lib/view-models/today'
+import { buildTodayView, type TodayMetricState } from '@/lib/view-models/today'
+import { gettingStartedHref } from '@/lib/view-models/getting-started'
 import type { WorkspaceHome } from '@/lib/view-models/workspace-home'
 
 /**
@@ -65,15 +66,22 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
     ? new Intl.DateTimeFormat(lang, { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${view.monthlyReport.month}-01T00:00:00Z`))
     : null
   const statusLabel = view.monthlyReport
-    ? t(`metrics.${view.monthlyReport.status}`)
+    ? w(`monthlyReport.status.${view.monthlyReport.status}`)
     : null
 
-  const metricStateCopy: Record<string, string | null> = {
+  const metricStateCopy: Record<TodayMetricState, string | null> = {
+    ready: null,
     empty: t('metrics.empty'),
     locked: t('metrics.locked'),
     unknown: t('metrics.unavailable'),
-    error: t('metrics.unavailable'),
-    ready: null,
+    no_rate: t('metrics.noRate'),
+    scan_incomplete: t('metrics.scanIncomplete'),
+    partial: w('states.partial'),
+    pending: w('states.pending'),
+    running: w('states.running'),
+    failed: w('states.failed'),
+    blocked: w('states.blocked'),
+    not_configured: w('states.not_configured'),
   }
 
   return <main className="mx-auto w-full min-w-0 max-w-5xl break-words space-y-6 px-4 py-8 sm:px-6">
@@ -169,6 +177,7 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
           {metric.value != null
             ? <span className="mt-1 block truncate text-2xl font-black tabular-nums text-foreground">{metric.value}</span>
             : <span className="mt-2 block text-base font-semibold text-muted-foreground group-hover:text-foreground">{stateCopy ?? t('metrics.empty')}</span>}
+          {metric.state === 'partial' && metric.value && <span className="mt-0.5 block text-xs text-muted-foreground">{stateCopy}</span>}
           {metric.key === 'report' && metric.value && statusLabel && <span className="mt-0.5 block text-xs text-muted-foreground">{statusLabel}</span>}
         </Link>
       })}
@@ -178,7 +187,7 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
       {([
         { key: 'visibility', href: view.links.monitor, Icon: Radio },
         { key: 'improve', href: view.links.improve, Icon: Sparkles },
-        { key: 'report', href: view.links.reports, Icon: FileText },
+        { key: 'report', href: view.links.monthlyReport, Icon: FileText },
       ] as const).map(({ key, href, Icon }) => <Link
         key={key}
         href={href}
@@ -206,19 +215,13 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
         <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
       </summary>
       <ul className="mt-3 space-y-1">
-        {([
-          { key: 'brand', href: base },
-          { key: 'scan', href: `${base}?step=scan` },
-          { key: 'fixes', href: `${base}?step=improve` },
-          { key: 'questions', href: `${base}?step=monitor` },
-        ] as const).map(step => {
-          // Show progress: a finished step is a ticked line, not a link back to it.
-          const state = view.setup!.steps.find(item => item.key === step.key)?.state ?? 'todo'
+        {view.setup.steps.map(step => {
+          const { state } = step
           const title = w(`gettingStarted.steps.${step.key}.title`)
           return <li key={step.key}>
             {state === 'done'
               ? <span className="inline-flex min-h-11 items-center gap-2 text-sm text-muted-foreground"><CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-tone-success-fg" /><span className="line-through decoration-muted-foreground/40">{title}</span><span className="sr-only">: {w('gettingStarted.done')}</span></span>
-              : <Link aria-current={state === 'current' ? 'step' : undefined} className={`inline-flex min-h-11 items-center gap-2 text-sm underline decoration-primary/30 underline-offset-4 ${state === 'current' ? 'font-semibold text-primary-accessible' : 'text-foreground'}`} href={step.href}>
+              : <Link aria-current={state === 'current' ? 'step' : undefined} className={`inline-flex min-h-11 items-center gap-2 text-sm underline decoration-primary/30 underline-offset-4 ${state === 'current' ? 'font-semibold text-primary-accessible' : 'text-foreground'}`} href={gettingStartedHref(base, step.key)}>
                   <Circle aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />{title}
                 </Link>}
           </li>

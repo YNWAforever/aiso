@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { HomePage } from './pages/HomePage'
 import { TEST_SCAN_ID } from '../constants.js'
 import { E2E_FIXTURE_SCAN } from '@/lib/e2e-fixtures'
+import en from '@/messages/en.json'
 
 const STUB_SCAN_ID = TEST_SCAN_ID
 
@@ -31,13 +32,29 @@ test.describe('Scan to result journey', () => {
     await expect(home.urlInput).toBeVisible()
   })
 
-  test('entering a URL and submitting shows progress indicator', async ({ page }) => {
+  test('both homepage forms share one pending scan and unlock on failure', async ({ page }) => {
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    let requests = 0
+    await page.route('**/api/scan', async route => {
+      requests++
+      await held
+      await route.fulfill({ status: 502, json: { error: 'SCAN_PAGE_UNAVAILABLE' } })
+    })
     await home.goto()
-    await home.enterUrl('https://example.com')
-    await home.submitScan()
-    await expect(page.locator('text=Scanning, text=Analysing, [class*="animate-bounce"]').first())
-      .toBeVisible({ timeout: 5_000 })
-      .catch(() => undefined)
+    const inputs = page.getByRole('textbox', { name: en.home.website_url })
+    await inputs.first().fill('example.com')
+    await inputs.last().fill('another.example')
+    await page.locator('form').filter({ has: page.locator('input[name="url"]') }).evaluateAll(forms => {
+      for (const form of forms) (form as HTMLFormElement).requestSubmit()
+    })
+    await expect(home.scanStatus).toHaveText(en.home.scan_loading)
+    await expect(inputs.first()).toBeDisabled()
+    await expect(inputs.last()).toBeDisabled()
+    release()
+    await expect(home.scanStatus).toHaveText(en.home.scan_page_unavailable)
+    await expect(inputs.last()).toBeEnabled()
+    expect(requests).toBe(1)
   })
 
   test('after scan completes, page navigates to the fixture result', async ({ page }) => {
@@ -69,13 +86,11 @@ test.describe('Scan to result journey', () => {
     await expect(page.locator('input[type="email"]')).toBeVisible({ timeout: 8_000 })
   })
 
-  test('personalise panel reveals industry and region selects', async ({ page }) => {
+  test('personalise panel reveals industry and region selects', async () => {
     await home.goto()
-    const toggle = page.locator('button:has-text("Personalise"), button:has-text("personalise")').first()
-    if (await toggle.isVisible()) {
-      await toggle.click()
-      await expect(page.locator('select').first()).toBeVisible()
-    }
+    await home.personalizeButton.click()
+    await expect(home.industrySelect).toBeVisible()
+    await expect(home.regionSelect).toBeVisible()
   })
 })
 

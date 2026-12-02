@@ -87,7 +87,7 @@ for (const locale of A11Y_LOCALES) {
     await expect(page.getByTestId('check-heatmap').getByRole('button', { name: new RegExp(catalogs[locale].visuals.status.unknown) })).toHaveCount(20)
   })
 
-  test(`scan ${locale}: the live checklist shows checks running, never a verdict, until the result`, async ({ page }) => {
+  test(`scan ${locale}: the waiting view shows the scope of all checks until the result`, async ({ page }) => {
     let release: () => void = () => {}
     const answered = new Promise<void>(resolve => { release = resolve })
     await page.route('**/api/scan', async route => {
@@ -97,12 +97,14 @@ for (const locale of A11Y_LOCALES) {
     await page.goto(`/${locale}`, { waitUntil: 'networkidle' })
     await page.getByLabel(catalogs[locale].home.website_url).first().fill('https://example.com')
     await page.getByRole('button', { name: catalogs[locale].home.cta }).first().click()
-    const timeline = page.getByTestId('scan-timeline')
-    await expect(timeline).toBeVisible()
-    await expect(timeline.getByText(catalogs[locale].visuals.status.running).first()).toBeAttached()
-    for (const verdict of ['pass', 'warn', 'fail'] as const) {
-      await expect(timeline.getByText(catalogs[locale].visuals.status[verdict], { exact: false })).toHaveCount(0)
-    }
+    const scope = page.getByTestId('scan-scope')
+    const summary = scope.locator('summary')
+    await expect(summary).toHaveText(catalogs[locale].visuals.scanTimeline.scope)
+    await summary.focus()
+    await page.keyboard.press('Enter')
+    await expect(scope.locator('ul ul > li')).toHaveCount(20)
+    await expect(scope.getByText(catalogs[locale].checks.c20_chunkability, { exact: true })).toBeVisible()
+    await expect(page.getByText(catalogs[locale].home.scan_loading, { exact: true })).toBeVisible()
     release()
     await page.waitForURL(`**/result/${E2E_ASSESSED_SCAN_ID}`, { waitUntil: 'commit', timeout: 15_000 })
   })

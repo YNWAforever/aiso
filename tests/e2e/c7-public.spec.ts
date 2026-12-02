@@ -3,6 +3,7 @@ import { test, expect } from '@playwright/test'
 import en from '../../messages/en.json'
 import zhHK from '../../messages/zh-HK.json'
 import { TEST_SCAN_ID } from '../constants.js'
+import { E2E_ACCESS_DENIED_SCAN_ID } from '@/lib/e2e-fixtures'
 
 for (const locale of ['en', 'zh-HK'] as const) {
   const copy = locale === 'en' ? en : zhHK
@@ -36,6 +37,7 @@ for (const locale of ['en', 'zh-HK'] as const) {
     await expect(input).toBeFocused()
     await input.fill('example.com/path')
     const cases = [
+      [502, 'SCAN_PAGE_UNAVAILABLE', copy.home.scan_page_unavailable],
       [503, 'Authentication service unavailable', copy.home.scan_auth_unavailable],
       [503, 'Public scan temporarily unavailable', copy.home.scan_unavailable],
       [503, 'Authenticated scan quota unavailable', copy.home.scan_quota_unavailable],
@@ -61,6 +63,20 @@ for (const locale of ['en', 'zh-HK'] as const) {
     await submit.click()
     await expect(page.getByRole('status')).toHaveText(copy.home.scan_error_action)
     await expect(submit).toBeEnabled()
+  })
+
+  test(`a saved homepage denial opens its diagnostic and retry link ${locale}`, async ({ page }) => {
+    await page.route('**/api/**', route => route.abort())
+    await page.route('**/api/scan', route => route.fulfill({ json: { id: E2E_ACCESS_DENIED_SCAN_ID, score: null, grade: null } }))
+    await page.goto(`/${locale}/scan`)
+    await page.getByRole('textbox', { name: copy.home.website_url }).fill('example.com')
+    await page.locator('form button[type="submit"]').click()
+    await expect(page).toHaveURL(new RegExp(`/${locale}/result/${E2E_ACCESS_DENIED_SCAN_ID}$`))
+    const diagnostic = page.getByTestId('collection-failed')
+    await expect(diagnostic.getByRole('heading', { level: 1 })).toHaveText(copy.resultPage.collection_failed_title)
+    await expect(page.getByTestId('score-reveal')).toHaveCount(0)
+    await diagnostic.getByRole('link', { name: copy.resultPage.scan_another }).click()
+    await expect(page.getByRole('textbox', { name: copy.home.website_url })).toBeVisible()
   })
 
   test(`C7 malformed success stays retryable ${locale}`, async ({ page }) => {

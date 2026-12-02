@@ -2,7 +2,7 @@ import { buildScanEvidence } from '@/lib/scan-evidence'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CommercialAccount } from '@/lib/tier'
 
-const state = vi.hoisted(() => ({ calls: [] as { text: string; values: unknown[] }[], missing: false, failed: '', selectedMissing: false, dateRows: false, scanResults: {} as Record<string, unknown>, pulse: [] as Record<string, unknown>[], savedRows: [] as Record<string, unknown>[], agents: [{ platform: 'gemini', recommendation: 'Draft', created_at: '2026-09-01' }, { platform: 'gpt4o', recommendation: 'Paid draft', created_at: '2026-09-01' }] }))
+const state = vi.hoisted(() => ({ calls: [] as { text: string; values: unknown[] }[], missing: false, failed: '', selectedMissing: false, dateRows: false, unscored: false, scanResults: {} as Record<string, unknown>, pulse: [] as Record<string, unknown>[], savedRows: [] as Record<string, unknown>[], agents: [{ platform: 'gemini', recommendation: 'Draft', created_at: '2026-09-01' }, { platform: 'gpt4o', recommendation: 'Paid draft', created_at: '2026-09-01' }] }))
 vi.mock('server-only', () => ({}))
 const monitoringMock=vi.hoisted(()=>vi.fn())
 vi.mock('@/lib/pulse/runs/user-dispatch',()=>({readUserPulseOptions:monitoringMock}))
@@ -14,7 +14,7 @@ vi.mock('@/lib/db', () => ({ db: () => async (strings: TemplateStringsArray, ...
   if (text.includes('select w.id, w.title, w.check_key,')) return state.savedRows
   if (text.includes('select count(*)::int as n from evidence_work_items')) return [{ n: 0 }]
   if (text.includes('select r.id as run_id')) return []
-  if (text.includes('from prompt_bank')) return [{language:'en',market:'HK'}]
+  if (text.includes('left join prompt_bank p')) return [{ id:'prompt-a', language:'en', market:'HK', prompt_status:'ready' }]
   if (text.includes('agent_')) return state.agents
   if (text.includes('with recent_weeks')) {
     // Emulate the SQL window over 45 weeks: ascending-before-limit would lose the latest.
@@ -22,8 +22,8 @@ vi.mock('@/lib/db', () => ({ db: () => async (strings: TemplateStringsArray, ...
     return newestFirst ? state.pulse.slice(-40) : state.pulse.slice(0, 40)
   }
   if (text.includes('from pulse_metrics')) return []
-  if (text.includes('select id, domain')) return [{ id: 'scan-a', domain: 'example.com', score: state.dateRows ? '30' : 30, grade: 'F', created_at: state.dateRows ? new Date('2026-09-01T00:00:00Z') : '2026-09-01', evidence: state.scanResults.evidence }]
-  if (text.includes('from scans')) return state.selectedMissing ? [] : [{ id: 'scan-a', domain: 'example.com', score: state.dateRows ? '30' : 30, grade: 'F', created_at: state.dateRows ? new Date('2026-09-01T00:00:00Z') : '2026-09-01', results: state.scanResults, agent_status: 'complete' }]
+  if (text.includes('select id, domain')) return [{ id: 'scan-a', domain: 'example.com', score: state.unscored ? null : state.dateRows ? '30' : 30, grade: state.unscored ? null : 'F', created_at: state.dateRows ? new Date('2026-09-01T00:00:00Z') : '2026-09-01', evidence: state.scanResults.evidence }]
+  if (text.includes('from scans')) return state.selectedMissing ? [] : [{ id: 'scan-a', domain: 'example.com', score: state.unscored ? null : state.dateRows ? '30' : 30, grade: state.unscored ? null : 'F', created_at: state.dateRows ? new Date('2026-09-01T00:00:00Z') : '2026-09-01', results: state.scanResults, agent_status: 'complete' }]
   throw new Error('Unexpected query')
 } }))
 
@@ -34,7 +34,7 @@ const paid: CommercialAccount = { plan: 'enterprise', status: 'active', stripe_s
 const load = (account: CommercialAccount = paid, scanId?: string) => loadOwnedWorkspace({ clientId: 'client-a', profile: { account_id: 'account-a', accounts: account }, scanId })
 const pulseRow = (week: string, total: unknown = 2, successful: unknown = 2) => ({ scan_week: week, platform: null, total_queries: total, brand_mentions: 0, sov_score: 0, successful_queries: successful, observed_queries: 2, collected_queries: 2, observed_brand_mentions: 0, successful_platform_count: 1 })
 
-beforeEach(() => { monitoringMock.mockReset().mockRejectedValue(new Error('Synthetic monitoring unknown')); state.calls = []; state.missing = false; state.failed = ''; state.selectedMissing = false; state.dateRows = false; state.scanResults = {}; state.pulse = []; state.savedRows = [] })
+beforeEach(() => { monitoringMock.mockReset().mockRejectedValue(new Error('Synthetic monitoring unknown')); state.calls = []; state.missing = false; state.failed = ''; state.selectedMissing = false; state.dateRows = false; state.unscored = false; state.scanResults = {}; state.pulse = []; state.savedRows = [] })
 
 describe('owned workspace loader', () => {
   it('normalizes Neon numeric strings and preserves unknown nullable agent values',async()=>{
@@ -183,6 +183,15 @@ describe('owned workspace loader', () => {
     if (!progress) expect(dto.progress).toEqual([])
     if (!competitors) expect(dto.competitors).toEqual([])
     if (recs && (account.plan === 'basic' || 'override_plan' in account)) expect(dto.recommendations.map(row => row.platform)).toEqual(['gemini'])
+  })
+  it('loads a retained access denial in the brand overview and history', async () => {
+    state.unscored = true
+    state.scanResults = { evidence: buildScanEvidence({ requestedUrl: 'https://example.com', evaluatedUrl: 'https://example.com', industry: null, region: null, sitemapSource: 'unknown', checks: {}, observations: [{ check: 'page', collection: 'failed', httpStatus: 403, target: { origin: 'https://example.com' } }] }) }
+    const workspace = (await load())!
+    expect(workspaceOverview(workspace).latestScan).toMatchObject({ id: 'scan-a', score: null, grade: null })
+    const home = buildWorkspaceHome(workspace)
+    expect(home.siteHealth.data).toMatchObject({ displayState: 'failed', score: null })
+    expect(home.history.data?.[0]).toMatchObject({ displayState: 'failed', score: null })
   })
   it('normalizes driver Date timestamps and numeric scores without changing stored diagnostics', async () => {
     state.dateRows = true

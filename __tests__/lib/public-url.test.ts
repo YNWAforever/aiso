@@ -209,6 +209,17 @@ describe('public URL network boundary', () => {
     })
   })
 
+  it('identifies an interrupted download after the server sent its headers', async () => {
+    await withLoopbackServer((_req, res) => {
+      res.writeHead(200, { 'content-length': 100, 'content-type': 'text/html' })
+      res.write('<html>', () => res.destroy())
+    }, async port => {
+      await expect(__testOnlyRequestPinnedUrl(
+        new URL(`http://public.example:${port}`), {}, { address: '127.0.0.1', family: 4 }, 1024, 1000,
+      )).rejects.toMatchObject({ code: 'RESPONSE_INCOMPLETE' })
+    })
+  })
+
   it('aborts a pinned request after its timeout', async () => {
     await withLoopbackServer(() => {}, async port => {
       await expect(__testOnlyRequestPinnedUrl(

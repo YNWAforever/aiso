@@ -84,6 +84,13 @@ describe('workspace home presentation', () => {
     const without = renderWithIntl(<WorkspaceHome workspace={homeFixture()} lang="en" />, 'en')
     expect(without).not.toContain(en.workspaceHome.monthlyReport.title)
   })
+  it('keeps a failed report read visible with a link to the current editor', () => {
+    const workspace = homeFixture()
+    workspace.monthlyReport = 'unavailable'
+    const html = renderWithIntl(<WorkspaceHome workspace={workspace} lang="en" />, 'en')
+    expect(html).toContain(en.workspaceHome.states.error)
+    expect(html).toContain('href="/en/dashboard/client-a/month/report"')
+  })
   it('shows a revoked report as revoked rather than hiding the entry', () => {
     const workspace = homeFixture()
     workspace.monthlyReport = { month: '2026-11', status: 'revoked', versionNumber: 2 }

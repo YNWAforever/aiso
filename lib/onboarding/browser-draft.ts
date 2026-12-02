@@ -1,5 +1,5 @@
 'use client'
-const FIELD='__aisoOnboardingDrafts',REV='__aisoDraftRevision',CLEARED='__aisoDraftCleared',LIMIT=20000,SCOPES=8
+const FIELD='__aisoOnboardingDrafts',REV='__aisoDraftRevision',CLEARED='__aisoDraftCleared',LIMIT=128*1024,SCOPES=8
 const validKey=(key:string)=>key.startsWith('aiso:onboarding:')&&key.length<=200
 const object=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
 type Entry={value:string|null;revision:number}

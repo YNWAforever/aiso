@@ -9,9 +9,13 @@ export type AnswerAnalysisV2 = {
   /** Normalized literal excerpts, never consumer ranking. */
   matchedText:string[];mentionPosition:number|null;competitorsMentioned:string[]
 }
-// v6: the brand's configured aliases are first-class match forms; absence is
-// deterministic only when none of them appears.
-export const ANALYSIS_VERSION='2026-11-18.v6'
+// v7 uses visible answer text and includes context around late matches.
+export const ANALYSIS_VERSION='2026-12-02.v7'
+
+/** Mask link destinations while preserving source offsets and visible link labels. */
+export function visibleAnswerText(answer: string) {
+  return answer.replace(/^(?: {0,3})\[[^\]\n]+\]:[^\n]*|\]\((?:[^()\n]|\([^()\n]*\))*\)|<[^<>\n]+>|(?:https?:\/\/|www\.)[^\s<>\]）)]+/gim, match => ' '.repeat(match.length))
+}
 const normalize=(value:string)=>value.normalize('NFKC').normalize('NFC')
 const latinWord=(value:string|undefined)=>!!value&&/[\p{Script=Latin}\p{N}\p{M}_]/u.test(value)
 const latin=(value:string|undefined)=>!!value&&/\p{Script=Latin}/u.test(value)
@@ -44,7 +48,7 @@ function fold(text:string){
  * span, as written.
  */
 export function literalBrandEvidence(answer:string,brandName:string):{text:string;position:number}|null{
-  const text=normalize(answer),source=fold(text)
+  const text=normalize(answer),source=fold(visibleAnswerText(text))
   const words=fold(normalize(brandName)).folded.split(new RegExp(`${SEPARATORS}+`,'u')).filter(Boolean)
   if(!words.length)return null
   const first=words[0][0],last=words.at(-1)!.at(-1)
@@ -77,7 +81,7 @@ export function brandForms(brandName:string,brandAliases:readonly string[]=[]):s
   return forms
 }
 /** First configured spelling found in the answer, earliest source position wins across forms. */
-function literalBrandEvidenceAny(answer:string,forms:readonly string[]):{text:string;position:number}|null{
+export function literalBrandEvidenceAny(answer:string,forms:readonly string[]):{text:string;position:number}|null{
   let best:{text:string;position:number}|null=null
   for(const form of forms){
     const match=literalBrandEvidence(answer,form)

@@ -1,4 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
+import en from '../../messages/en.json'
+import zh from '../../messages/zh-HK.json'
 import AxeBuilder from '@axe-core/playwright'
 import { readFileSync } from 'node:fs'
 const clientId = '11111111-1111-4111-8111-111111111111'
@@ -50,6 +52,74 @@ async function fixture(
 
 const proof = { state: 'unverified', domain: 'proof.fixture', token: 'aiso-site-verification=0123456789abcdef0123456789abcdef', path: '/.well-known/aiso-site-verification.txt', lastCheckedAt: null, lastOutcome: null }
 for (const lang of ['en', 'zh-HK']) {
+  test(`reviews AI brand names before saving in ${lang}`, async ({page})=>{
+    const text=(lang==='zh-HK'?zh:en).mentionReview
+    const copy=await fixture(page,lang,'review')
+    const requests:string[]=[]
+    await page.route('**/mention-review*',route=>{
+      const action=route.request().method()==='GET'?'preview':route.request().postDataJSON().action
+      requests.push(action)
+      return route.fulfill({json:action==='preview'?{runId:clientId,runs:[{id:clientId,week:'2026-11-30',purpose:'canonical'}],revision:1,mentioned:0,affected:[clientId]}:{suggestions:[{name:'Wynn Palace',relationship:'property',quote:'Visit Wynn Palace.',sourceUrl:null,observation:clientId,matchingIds:[clientId],collision:false}]}})
+    })
+    await page.getByRole('button',{name:text.suggest}).click()
+    const name=page.getByRole('checkbox',{name:/Wynn Palace/})
+    await expect(name).not.toBeChecked();await name.check()
+    await expect(page.getByText(`${text.combined} 1`)).toBeVisible()
+    const aliases = page.getByLabel(copy.aliases, { exact:true })
+    await aliases.fill('Example alias\nTyped name')
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    await page.route('**/entity', async route => {
+      await held
+      return route.fulfill({ status:503, json:{} })
+    })
+    const saveStarted = page.waitForRequest('**/entity')
+    await page.getByRole('button', { name:copy.save, exact:true }).click()
+    await saveStarted
+    const add = page.getByRole('button', { name:text.add })
+    await expect(add).toBeDisabled()
+    release()
+    await expect(add).toBeEnabled()
+    await add.click()
+    await expect(aliases).toHaveValue('Example alias\nTyped name\nWynn Palace')
+    await expect(page.getByRole('button',{name:text.recheck})).toBeDisabled()
+    expect(requests).toEqual(['preview','suggest'])
+  })
+  test(`keeps AI names within the saved alias limit in ${lang}`, async ({ page }) => {
+    const text = (lang === 'zh-HK' ? zh : en).mentionReview
+    const copy = await fixture(page, lang, 'review')
+    const aliases = page.getByLabel(copy.aliases, { exact: true })
+    const existing = Array.from({ length: 19 }, (_, i) => `Local ${i + 1}`)
+    await aliases.fill(existing.join('\n'))
+    const candidates = ['ＬＯＣＡＬ １', 'New name', 'Another name'].map(name => ({
+      name, relationship: 'shortName', quote: `Known as ${name}.`, sourceUrl: null, observation: null, matchingIds: [], collision: false,
+    }))
+    await page.route('**/mention-review*', route => route.fulfill({ json: route.request().method() === 'GET'
+      ? { runId: null, runs: [], revision: 1, mentioned: 0, affected: [] } : { suggestions: candidates } }))
+    await page.getByRole('button', { name: text.suggest }).click()
+    const next = page.getByRole('checkbox', { name: /New name/ })
+    const another = page.getByRole('checkbox', { name: /Another name/ })
+    await next.check()
+    await expect(another).toBeDisabled()
+    await expect(page.getByText(text.aliasCapacity, { exact: true })).toBeVisible()
+    await expect(page.getByRole('checkbox', { name: /ＬＯＣＡＬ/ })).toHaveCount(0)
+    const add = page.getByRole('button', { name: text.add })
+    await aliases.fill([...existing, 'Manually added'].join('\n'))
+    await expect(add).toBeDisabled()
+    await aliases.fill(existing.join('\n'))
+    await add.click()
+    const savedAliases = [...existing, 'New name']
+    await expect(aliases).toHaveValue(savedAliases.join('\n'))
+    await expect(another).toBeDisabled()
+    const save = page.getByRole('button', { name: copy.save, exact: true })
+    await page.route('**/entity', route => {
+      expect(route.request().postDataJSON()).toMatchObject({ aliases: savedAliases, expectedRevision: 1 })
+      return route.fulfill({ json: { entity: { ...entity(2, 'Example identity'), aliases: savedAliases } } })
+    })
+    await save.click()
+    await expect(page.getByText(copy.saved, { exact: true })).toBeVisible()
+    await expect(aliases).toHaveValue(savedAliases.join('\n'))
+  })
   test(`verification gets content before probing in ${lang}`, async ({ page }) => {
     const copy = await fixture(page, lang, 'verification')
     const methods: string[] = []

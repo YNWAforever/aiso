@@ -1,7 +1,7 @@
 'use client'
 import {useEffect,useRef,useState} from 'react'
 import Link from 'next/link'
-import { monitoringHref, observationsHref } from '@/lib/observations/links'
+import { monitoringHref, monitoringRunLinks, observationsHref } from '@/lib/observations/links'
 import { QuestionProgress } from '@/components/pulse/QuestionProgress'
 import {GuidedRunProgress} from '@/components/pulse/GuidedRunProgress'
 import {derivePulseAvailability} from '@/lib/pulse/runs/availability'
@@ -108,6 +108,8 @@ function Progress({clientId,lang,smeCopilot=false,brandName,requestedRun,onCanon
  const retestReady=!!run&&Number.isSafeInteger(run.coverage.expected)&&run.coverage.expected>0&&!!options&&options.variants>0&&options.remaining>=run.coverage.expected
  const button='inline-flex min-h-11 items-center rounded-lg border border-dash-border px-4 py-2 font-semibold disabled:opacity-50'
  if(smeCopilot)return <GuidedRunProgress lang={lang} clientId={clientId} brandName={brandName} options={options} run={run} error={error} busy={busy} repairOutcome={repairOutcome} refresh={()=>setRevision(value=>value+1)} start={start} repair={repairLegacy} pinnedRun={!!requestedRun} returnTo={onCanonicalProgress ? monitoringHref(lang, clientId, requestedRun ?? run?.id) : undefined} />
+ const links = run && monitoringRunLinks(lang, clientId, run)
+ const currentHref = links && run?.id === options?.currentCanonicalId ? links.href : observationsHref(lang, clientId, { run: options?.currentCanonicalId ?? undefined, week: options?.week })
  return<section id="first-monitoring" className="my-6 space-y-3 rounded-xl border border-dash-border p-5" aria-busy={busy}>
   <h2 className="text-xl font-bold">{copy.title}</h2>
   {error&&<><p role="alert">{error}</p><button type="button" className={button} disabled={busy} onClick={()=>setRevision(value=>value+1)}>{copy.refresh}</button><Link className={button} href={`${base}/prompts`}>{copy.reviewQuestions}</Link></>}
@@ -119,12 +121,12 @@ function Progress({clientId,lang,smeCopilot=false,brandName,requestedRun,onCanon
    <p className="text-sm">{fill(copy.search,{requested:options.search.requested==='off'?copy.searchOff:copy.searchAllowance})}</p>
    <p className="text-sm">{copy.schedule}</p>
    {!!availability?.reasons.length&&<ul aria-label={copy.availabilityTitle} className="list-disc pl-5">{availability.reasons.map(reason=><li key={reason}>{copy.availabilityReasons[reason]}</li>)}</ul>}
-   {availability?.action==='view_existing'&&<Link className={button} href={options.currentCanonicalId?`${base}/observations?run=${encodeURIComponent(options.currentCanonicalId)}&week=${options.week}`:observationsHref(lang,clientId,{week:options.week})}>{copy.viewExisting}</Link>}
+   {availability?.action==='view_existing'&&<Link className={button} href={currentHref}>{copy.viewExisting}</Link>}
    {!error&&availability?.action==='wait'&&<button type="button" className={button} disabled={busy} onClick={()=>setRevision(value=>value+1)}>{copy.refresh}</button>}
    {availability?.action==='edit_prompts'&&<Link className={button} href={`${base}/prompts`}>{copy.setup}</Link>}
    {!options.enabled&&<p>{copy.disabled}</p>}
    {options.legacyCurrentWeek&&!run&&<p>{copy.legacy} <Link className="underline" href={observationsHref(lang,clientId,{week:options.week})}>{copy.legacyLink}</Link></p>}
-   {run&&<div aria-live="polite"><p>{run.purpose==='retest'?copy.retestScope:copy.canonicalScope} · {run.week}</p><p className="font-semibold">{copy.states[run.coverage.status]}</p><p>{fill(copy.settled,{settled:run.coverage.succeeded+(run.coverage.absent??0),expected:run.coverage.expected,absent:run.coverage.absent??0})}</p><p>{fill(copy.classified,{classified:run.coverage.classified,collected:run.coverage.succeeded})}</p>{run.reasons.map(reason=><p key={reason}>{copy.reasons[reason as keyof typeof copy.reasons]??copy.unavailable}</p>)}<Link className="inline-flex min-h-11 items-center underline" href={observationsHref(lang, clientId, { run: run.id, week: run.week, result: !run.coverage.succeeded && run.coverage.absent ? 'no_overview' : undefined })}>{!run.coverage.succeeded && run.coverage.absent ? copy.legacyLink : copy.results}</Link></div>}
+   {run&&<div aria-live="polite"><p>{run.purpose==='retest'?copy.retestScope:copy.canonicalScope} · {run.week}</p><p className="font-semibold">{copy.states[run.coverage.status]}</p><p>{fill(copy.settled,{settled:run.coverage.succeeded+(run.coverage.absent??0),expected:run.coverage.expected,absent:run.coverage.absent??0})}</p><p>{fill(copy.classified,{classified:run.coverage.classified,collected:run.coverage.succeeded})}</p>{run.reasons.map(reason=><p key={reason}>{copy.reasons[reason as keyof typeof copy.reasons]??copy.unavailable}</p>)}{links && <Link className="inline-flex min-h-11 items-center underline" href={links.href}>{links.kind === 'answers' ? copy.results : links.kind === 'absent' ? copy.legacyLink : copy.sme.viewRunStatus}</Link>}</div>}
    {run && <QuestionProgress lang={lang} clientId={clientId} run={run} />}
    <div className="flex flex-wrap gap-3">
     {!!options.legacyObservationIds.length&&<button className={button} disabled={busy||!!error||!options.enabled} onClick={()=>repairLegacy()}>{copy.repairLegacy}</button>}

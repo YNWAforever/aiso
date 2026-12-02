@@ -1,12 +1,11 @@
-import {normalizeCitationUrl} from '@/lib/citations/normalize'
-import {normalizeScanUrl} from '@/lib/scan-input'
-import {normalizeVerificationDomain} from '@/lib/domain-verification/schema'
+import { MAX_BRAND_NAME_LENGTH, normalizeEntityInput } from '@/lib/entities/schema'
+import { onboardingDomain } from './domain'
 import {readIndustry} from './industry'
 import { createHash } from 'node:crypto'
 import { isPromptCategory } from '@/lib/prompts/categories'
 import { isPromptLanguage, parsePromptContext, type PromptLanguage, type PromptContext } from '@/lib/prompts/context'
 import { MAX_COMPETITORS, MAX_NAME_LENGTH } from '@/lib/competitors/limits'
-import { competitorKey, competitorName } from './competitors'
+import { competitorKey, competitorName, competitorWebsite } from './competitors'
 
 export type OnboardingScope = { accountId: string }
 export type SeedPrompt = { category: string; question: string; language: string; market?: string | null }
@@ -14,6 +13,7 @@ export type SeedPrompt = { category: string; question: string; language: string;
 export type OnboardingCompetitorDomain = { name: string; domain: string }
 export type OnboardingInput = {
   intentKey: string; brandName: string; domain: string | null; industry: string | null; region: string | null;
+  brandAliases?: string[];
   description: string | null; competitors: string[]; competitorDomains: OnboardingCompetitorDomain[];
   scanId: string | null; clientId: string | null;
   language: PromptLanguage | null; market: string | null;
@@ -29,19 +29,19 @@ export const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
  * Unicode and refuse the brand itself. A name the classifier would never match
  * is a validation error, never stored and silently ignored.
  */
-function parseCompetitors(raw: unknown, brandName: string): string[] {
+function parseCompetitors(raw: unknown, brandNames: readonly string[]): string[] {
   if (raw === undefined) return []
   if (!Array.isArray(raw) || raw.length > MAX_COMPETITORS
     || raw.some(value => typeof value !== 'string' || !value.trim() || value.length > MAX_NAME_LENGTH)) {
     throw new Error('COMPETITORS_INVALID')
   }
-  const brand = competitorKey(brandName)
+  const ownNames = new Set(brandNames.map(competitorKey))
   const seen = new Set<string>()
   const competitors: string[] = []
   for (const value of raw) {
     const name = competitorName(value)
     const key = competitorKey(name)
-    if (key === brand) throw new Error('COMPETITORS_INVALID')
+    if (ownNames.has(key)) throw new Error('COMPETITORS_INVALID')
     if (seen.has(key)) continue
     seen.add(key)
     competitors.push(name)
@@ -49,10 +49,8 @@ function parseCompetitors(raw: unknown, brandName: string): string[] {
   return competitors
 }
 /**
- * Competitor websites, keyed by competitor name. A domain that is not the
- * brand's own, is unparseable, or names a competitor that was not supplied is
- * rejected rather than dropped: the array and the table must agree with what
- * the member sees, or a citation is silently attributed to nobody.
+ * Each website must identify one of the submitted competitors. Save its
+ * canonical hostname under the first spelling the member used for that name.
  */
 function parseCompetitorDomains(raw: unknown, competitors: readonly string[]): OnboardingCompetitorDomain[] {
   if (raw === undefined) return []
@@ -66,30 +64,27 @@ function parseCompetitorDomains(raw: unknown, competitors: readonly string[]): O
     if (typeof entry.name !== 'string' || typeof entry.domain !== 'string') throw new Error('COMPETITORS_INVALID')
     const key = competitorKey(competitorName(entry.name))
     const name = canonical.get(key)
-    if (!name || seen.has(key) || !entry.domain.trim() || entry.domain.length > 255) throw new Error('COMPETITORS_INVALID')
-    const normalized = normalizeVerificationDomain(entry.domain)
-    if (!normalized) throw new Error('COMPETITORS_INVALID')
+    const domain = competitorWebsite(entry.domain)
+    if (!name || seen.has(key) || !domain) throw new Error('COMPETITORS_INVALID')
     seen.add(key)
-    domains.push({ name, domain: normalized.replace(/^www\./, '') })
+    domains.push({ name, domain })
   }
   return domains
 }
 export function parseOnboardingInput(raw: Record<string, unknown>): OnboardingInput {
-  if (typeof raw.brandName !== 'string' || !raw.brandName.trim() || raw.brandName.length > 160) throw new Error('brandName required')
+  if (typeof raw.brandName !== 'string' || !raw.brandName.trim() || raw.brandName.length > MAX_BRAND_NAME_LENGTH) throw new Error('brandName required')
   const text = (key: string, max: number) => {
     if (raw[key] == null || raw[key] === '') return null
     if (typeof raw[key] !== 'string' || raw[key].length > max) throw new Error('Invalid onboarding input')
     return raw[key].normalize('NFC').trim() || null
   }
   const brandName = raw.brandName.normalize('NFC').trim(), domainInput = text('domain', 255)
-  const verifiedDomain=domainInput?normalizeVerificationDomain(normalizeScanUrl(domainInput)):null
-  const normalizedDomainUrl=verifiedDomain?normalizeCitationUrl('https://'+verifiedDomain):null
-  const domain=normalizedDomainUrl?new URL(normalizedDomainUrl).hostname:null
-  if(domainInput&&!domain)throw new Error('Invalid domain')
+  const domain = onboardingDomain(domainInput ?? '')
   const scanId = text('scanId', 36), clientId = text('clientId', 36)
   if ([scanId, clientId].some(id => id && !UUID.test(id))) throw new Error('Invalid onboarding input')
   const intentKey = text('intentKey', 128) ?? `legacy:${createHash('sha256').update(`${brandName.toLowerCase()}\n${domain ?? ''}`).digest('hex')}`
-  const competitors = parseCompetitors(raw.competitors, brandName)
+  const brandAliases = raw.brandAliases === undefined ? [] : normalizeEntityInput({ displayName: brandName, aliases: raw.brandAliases, expectedRevision: 0 }).aliases
+  const competitors = parseCompetitors(raw.competitors, [brandName, ...brandAliases])
   const competitorDomains = parseCompetitorDomains(raw.competitorDomains, competitors)
   // A legacy request may still save its brand. It cannot start a seed until
   // language is confirmed; missing context is not evidence of English.
@@ -98,7 +93,7 @@ export function parseOnboardingInput(raw: Record<string, unknown>): OnboardingIn
   const context = parsePromptContext({ language: raw.language ?? 'en', market: raw.market }, { market: region })
   return { intentKey, brandName, domain, scanId, clientId, industry: readIndustry(text('industry', 60)), region,
     language: raw.language === undefined ? null : context.language, market: context.market,
-    description: text('description', 4000), competitors, competitorDomains }
+    description: text('description', 4000), competitors, competitorDomains, ...(brandAliases.length ? { brandAliases } : {}) }
 }
 export function parseSeedPrompts(raw: string, context?: PromptContext): SeedPrompt[] {
   const match = raw.match(/\[[\s\S]*\]/)
@@ -115,10 +110,24 @@ export function parseSeedPrompts(raw: string, context?: PromptContext): SeedProm
     unique.set(seedKey(clean), clean)
   }
   if (!unique.size) throw new Error('ONBOARDING_SEED_INVALID')
-  return [...unique.values()].slice(0, 24)
+  // Active slots take the start of this list. Give each category a turn even when
+  // the provider returns its brand questions first and its discovery questions last.
+  const counts = new Map<string, number>()
+  const ranked = [...unique.values()].map(prompt => {
+    const position = counts.get(prompt.category) ?? 0
+    counts.set(prompt.category, position + 1)
+    return { prompt, position }
+  })
+  return ranked.sort((a, b) => a.position - b.position).slice(0, 24).map(item => item.prompt)
 }
 export function seedKey(prompt: SeedPrompt): string {
   return createHash('sha256').update(JSON.stringify(prompt)).digest('hex')
 }
 
-export function onboardingInputHash(input:OnboardingInput):string {const {intentKey:_intent,clientId:_client,...payload}=input;void _intent;void _client;return createHash('sha256').update(JSON.stringify(payload)).digest('hex')}
+export function onboardingInputHash(input: OnboardingInput): string {
+  // Preserve the original API field order when hashing a draft read back from JSONB.
+  const { brandName, domain, scanId, industry, region, language, market, description, competitors, competitorDomains, brandAliases } = input
+  const payload = { brandName, domain, scanId, industry, region, language, market, description, competitors,
+    competitorDomains: competitorDomains?.map(({ name, domain }) => ({ name, domain })), brandAliases }
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex')
+}

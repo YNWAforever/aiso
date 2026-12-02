@@ -7,10 +7,10 @@ const label = (copy: Copy, key: string, number = 1) => copy[key].replace('{numbe
 const question = (language: string, text = 'Can Acme help?') => ({ question: text, category: 'brand_query', language, market: 'HK' })
 const saved = (language: string, text: string) => ({ ...question(language, text), id: 'saved-1', client_id: 'client-1', is_active: true, created_at: '2026-10-12T00:00:00Z' })
 
-async function fixture(page: Page, lang: string) {
+async function fixture(page: Page, lang: string, view: 'suggestions' | 'starter' = 'suggestions') {
   const dir = process.env.PROMPT_BANK_HTML_DIR
   if (!dir) throw new Error('Real QuestionBankSection fixtures are required')
-  const html = readFileSync(dir + '/' + lang + '-suggestions.html', 'utf8')
+  const html = readFileSync(`${dir}/${lang}-${view}.html`, 'utf8')
   const js = readFileSync(dir + '/suggestions.js', 'utf8'), css = readFileSync(dir + '/build.css', 'utf8')
   const copy: Copy = JSON.parse(readFileSync(dir + '/' + lang + '-copy.json', 'utf8'))
   await page.route('**/*', route => route.abort())
@@ -32,6 +32,28 @@ async function generate(page: Page, copy: Copy, lang: string) {
 }
 
 for (const lang of ['en', 'zh-HK']) {
+  test('deferred starter questions require explicit language and market after a fresh visit ' + lang, async ({ page }) => {
+    const copy = await fixture(page, lang, 'starter')
+    const form = page.locator('form')
+    const submit = form.getByRole('button', { name: lang === 'en' ? 'Generate starter questions' : '生成首批問題' })
+    const submissions: string[] = []
+    await page.route('**/starter', async route => {
+      submissions.push(route.request().postData() ?? '')
+      await route.fulfill({ json: { saved:true } })
+    })
+    await submit.click()
+    await expect(form.locator('select:invalid')).toHaveCount(2)
+    await page.reload()
+    await page.waitForFunction(() => Boolean((window as Window & { suggestionFixtureReady?: boolean }).suggestionFixtureReady))
+    expect(submissions).toHaveLength(0)
+    await page.getByLabel(copy.qb_language).selectOption('zh-HK')
+    await page.getByLabel(copy.qb_market).selectOption('TW')
+    await submit.click()
+    await expect.poll(() => submissions.length).toBe(1)
+    expect(submissions[0]).toMatch(/name="language"\r?\n\r?\nzh-HK/)
+    expect(submissions[0]).toMatch(/name="market"\r?\n\r?\nTW/)
+  })
+
   test('suggestion dialog traps focus, announces generation errors and restores opener ' + lang, async ({ page }) => {
     const copy = await fixture(page, lang)
     const opener = page.getByRole('button', { name: copy.suggest_more, exact: true })

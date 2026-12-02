@@ -8,7 +8,7 @@ const clientId = '11111111-1111-4111-8111-111111111111'
 const nav = vi.hoisted(() => ({
   pathname: '/en/dashboard/11111111-1111-4111-8111-111111111111',
   search: new URLSearchParams(),
-  params: { lang: 'en', clientId: '11111111-1111-4111-8111-111111111111' },
+  params: { lang: 'en', clientId: '11111111-1111-4111-8111-111111111111' } as { lang: string; clientId: string; scanId?: string },
 }))
 
 vi.mock('next/navigation', () => ({
@@ -46,6 +46,49 @@ describe('SME section tabs', () => {
     expect(show({ pathname: `${base}/opportunities` })).toMatch(current(en.smeTabs.suggestions))
     expect(show({ pathname: `${base}/tasks` })).toMatch(current(en.smeTabs.todos))
     expect(show({ pathname: `${base}/tasks` })).toContain(`${base}?step=improve`)
+  })
+
+  it('retains the selected scan only on tabs that can open that scan', () => {
+    nav.pathname = base
+    nav.params = { lang: 'en', clientId }
+    nav.search = new URLSearchParams({ step: 'results', scanId: 'older-scan', url: 'https://example.test' })
+    const html = renderWithIntl(<SmeSectionTabs />)
+    for (const step of ['scan', 'results', 'improve']) expect(html).toContain(`href="${base}?step=${step}&amp;scanId=older-scan"`)
+    expect(html).toContain(`href="${base}/tasks"`)
+    expect(html).not.toContain('example.test')
+    nav.pathname = `${base}/reports/new`
+    const reports = renderWithIntl(<SmeSectionTabs />)
+    expect(reports).toContain(`href="${base}/reports?scanId=older-scan"`)
+    expect(reports).toContain(`href="${base}/month"`)
+    expect(reports).toContain('href="/en/dashboard/this-month"')
+  })
+
+  it('prioritizes the scan in the detail route over a stale query selection', () => {
+    nav.pathname = `${base}/result/route-scan`
+    nav.search = new URLSearchParams({ scanId: 'stale-scan' })
+    nav.params = { lang: 'en', clientId, scanId: 'route-scan' }
+    const html = renderWithIntl(<SmeSectionTabs />)
+    expect(html).toContain(`href="${base}?step=improve&amp;scanId=route-scan"`)
+    expect(html).toMatch(new RegExp(`<a[^>]*aria-current="page"[^>]*>${en.smeTabs.results}</a>`))
+    expect(html).not.toContain('stale-scan')
+  })
+
+  it.each(['month', 'month/report'])('keeps the chosen month when returning from %s', segment => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-12-01T12:00:00Z'))
+      nav.pathname = `${base}/${segment}`
+      nav.params = { lang: 'en', clientId }
+      nav.search = new URLSearchParams({ m: '2026-10' })
+      const html = renderWithIntl(<SmeSectionTabs />)
+      expect(html).toContain(`href="${base}/month?m=2026-10"`)
+      expect(html).toContain(`href="${base}/reports"`)
+      expect(html).toContain('href="/en/dashboard/this-month"')
+      nav.search.set('m', '2024-01')
+      expect(renderWithIntl(<SmeSectionTabs />)).toContain(`href="${base}/month"`)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('renders the Reports tabs and links the account queue', () => {

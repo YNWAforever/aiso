@@ -80,6 +80,15 @@ export interface NavFeatures {
 
 const BRAND_LIST = '#portfolio-brands'
 
+/** Opens the portfolio even when the default SME account home shows one brand’s Today. */
+export function smeBrandListHref(lang: string) {
+  return `/${lang}/dashboard?view=brands${BRAND_LIST}`
+}
+
+export function isAccountTodayPath(lang: string, pathname: string | null, view: string | null, smeCopilot: boolean) {
+  return smeCopilot && pathname?.replace(/\/$/, '') === `/${lang}/dashboard` && view !== 'brands'
+}
+
 /** The five brand destinations of the approved SME copilot IA. */
 const SME_BRAND_SECTIONS: SectionKey[] = ['today', 'chat', 'what_ai_says', 'improve', 'reports']
 
@@ -139,12 +148,7 @@ export function buildDashboardNav({ lang, clientId, features, scanId, includeHid
     ] },
   ]
   const visible = MONITOR_VISIBLE || includeHidden ? sections : sections.filter(section => section.key !== 'monitor')
-  if (!scanId) return visible
-  // Context belongs only to this brand. Account settings and brand-switch links
-  // deliberately start without it; the destination still validates ownership.
-  const withScan = (href: string) => href.startsWith(`${brand}?`) || href === `${brand}/reports`
-    ? `${href}${href.includes('?') ? '&' : '?'}scanId=${encodeURIComponent(scanId)}` : href
-  return visible.map(section => ({ ...section, href: withScan(section.href), items: section.items.map(item => ({ ...item, href: withScan(item.href) })) }))
+  return withSelectedScan(visible, brand, scanId)
 }
 
 /** The approved five-destination IA. Pure: no reads, no flags of its own. */
@@ -153,8 +157,11 @@ function smeNav({ lang, clientId, features, scanId, includeHidden, conversationS
   if (!clientId) {
     return [
       { key: 'today', labelKey: 'nav_today', descKey: 'nav_today_desc', href: root, needsBrand: false, items: [] },
-      { key: 'reports', labelKey: 'nav_reports', descKey: 'select_brand_first', href: root + BRAND_LIST, needsBrand: true, items: [] },
-      { key: 'account', labelKey: 'nav_account', descKey: 'nav_account_desc', href: `${root}/settings`, needsBrand: false, items: [] },
+      { key: 'reports', labelKey: 'nav_reports', descKey: 'select_brand_first', href: smeBrandListHref(lang), needsBrand: true, items: [] },
+      { key: 'account', labelKey: 'nav_account', descKey: 'nav_account_desc', href: `${root}/settings`, needsBrand: false, items: [
+        { key: 'account', labelKey: 'nav_account', href: `${root}/settings` },
+        { key: 'billing', labelKey: 'nav_billing', href: `${root}/billing` },
+      ] },
     ]
   }
   const brand = `${root}/${clientId}`
@@ -191,12 +198,22 @@ function smeNav({ lang, clientId, features, scanId, includeHidden, conversationS
     ] },
   ]
   const visible = includeHidden ? sections : sections.filter(section => (SME_BRAND_SECTIONS as SectionKey[]).includes(section.key))
-  if (!clientId || !scanId) return visible
-  // Same rule as the legacy IA: the selected scan rides along on brand tab
-  // links, never on the account menu or a brand switch.
-  const withScan = (href: string) => href.startsWith(`${brand}?`) || href === `${brand}/reports`
-    ? `${href}${href.includes('?') ? '&' : '?'}scanId=${encodeURIComponent(scanId)}` : href
-  return visible.map(section => ({ ...section, href: withScan(section.href), items: section.items.map(item => ({ ...item, href: withScan(item.href) })) }))
+  return withSelectedScan(visible, brand, scanId)
+}
+
+function withSelectedScan(sections: NavSection[], brand: string, scanId?: string | null): NavSection[] {
+  if (!scanId) return sections
+  const query = `scanId=${encodeURIComponent(scanId)}`
+  const scanPages = ['home', 'overview', 'scan', 'results', 'improve'].map(step => `${brand}?step=${step}`)
+  function withScan(href: string) {
+    if (href === `${brand}/reports`) return `${href}?${query}`
+    return scanPages.includes(href) ? `${href}&${query}` : href
+  }
+  return sections.map(section => ({
+    ...section,
+    href: withScan(section.href),
+    items: section.items.map(item => ({ ...item, href: withScan(item.href) })),
+  }))
 }
 
 const STEP_LOCATION: Record<string, [SectionKey, string | null]> = {

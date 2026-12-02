@@ -44,7 +44,17 @@ for (const lang of ['en', 'zh-HK'] as const) for (const width of [320, 390, 768,
         await page.keyboard.press('Tab')
         await expect(links.nth(1)).toBeFocused()
       }
+      const metrics = page.getByRole('region', { name: copy.eyebrow, exact: true })
+      const report = metrics.getByRole('link', { name: new RegExp(copy.metrics.report) })
       if (state === 'setup') {
+        const home = (lang === 'en' ? en : zh).workspaceHome
+        await expect(metrics.getByRole('link', { name: new RegExp(copy.metrics.visibility) })).toContainText(home.states.pending)
+        await expect(report).toHaveAttribute('href', `${base}/month/report`)
+        await expect(report).toContainText(copy.metrics.empty)
+        const setup = page.locator('details').filter({ has: page.locator('summary', { hasText: copy.setup.replace('{n}', '3') }) })
+        await setup.locator('summary').click()
+        await expect(setup.getByRole('link', { name: home.gettingStarted.steps.questions.title })).toHaveAttribute('href', `${base}/prompts`)
+        await expect(setup.getByRole('link', { name: home.gettingStarted.steps.fixes.title })).toHaveAttribute('href', `${base}/opportunities`)
         await expect(hero).toContainText(copy.firstTask.caption)
         await expect(hero).toContainText(copy.firstTask.why.questions)
         await expect(hero.getByRole('list', { name: copy.firstTask.pathLabel })).toBeVisible()
@@ -54,6 +64,8 @@ for (const lang of ['en', 'zh-HK'] as const) for (const width of [320, 390, 768,
         await expect(hero).not.toContainText(/verified|已驗證|verified_live/i)
       }
       if (state === 'unavailable') {
+        await expect(report).toContainText(copy.metrics.unavailable)
+        await expect(report).toHaveAttribute('href', `${base}/month/report`)
         await expect(hero).toContainText(copy.savedWork.unavailable)
         await expect(hero).not.toContainText('STALE PRIVATE TITLE')
         await expect(links.nth(1)).toHaveAttribute('href', `${base}/tasks`)

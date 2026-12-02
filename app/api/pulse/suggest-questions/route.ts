@@ -79,19 +79,19 @@ export async function POST(req: NextRequest) {
   let context: ReturnType<typeof parsePromptContext>
   try {
     const rows = await sql`
-      select brand_name, industry, region,
-        (select draft->>'language' from onboarding_progress op where op.client_id = clients.id and op.account_id = clients.account_id) as prompt_language
-      from clients
-      where id = ${clientId} and account_id = ${access.accountId}
+      select c.brand_name, c.industry, op.draft->>'language' as prompt_language,
+        case when op.draft ? 'market' then op.draft->>'market' else c.region end as prompt_market
+      from clients c left join onboarding_progress op on op.client_id = c.id and op.account_id = c.account_id
+      where c.id = ${clientId} and c.account_id = ${access.accountId}
       limit 1
     `
-    const client = rows[0] as { brand_name: string; industry: string | null; region?: unknown; prompt_language?: unknown } | undefined
+    const client = rows[0] as { brand_name: string; industry: string | null; prompt_market?: unknown; prompt_language?: unknown } | undefined
     // 404, not 403 — the id came from the caller, so confirming it exists would
     // tell them it belongs to somebody.
     if (!client) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     brandName = client.brand_name
     industry = client.industry
-    try { context = parsePromptContext(body, { language: client.prompt_language, market: client.region }) }
+    try { context = parsePromptContext(body, { language: client.prompt_language, market: client.prompt_market }) }
     catch { return NextResponse.json({ error: 'Invalid prompt context' }, { status: 400 }) }
 
     const existing = await sql`
@@ -107,11 +107,13 @@ export async function POST(req: NextRequest) {
     // cover how people actually ask: by brand, by market, and against rivals.
     // Both reads are account-scoped like the rest of this route.
     const entity = await sql`
-      select aliases from client_entities
+      select display_name, aliases from client_entities
       where client_id = ${clientId} and account_id = ${access.accountId}
       limit 1
     `
-    const rawAliases = (entity[0] as { aliases?: unknown } | undefined)?.aliases
+    const identity = entity[0] as { display_name: string; aliases: unknown } | undefined
+    brandName = identity?.display_name ?? brandName
+    const rawAliases = identity?.aliases
     aliases = (Array.isArray(rawAliases) ? rawAliases : [])
       .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
       .map(a => a.trim()).slice(0, 10)

@@ -1,5 +1,5 @@
 import { callOpenRouter, type JsonSchemaFormat } from '@/lib/openrouter'
-import {naiveAnalysis,literalAbsenceAnalysis,coerceAnalysis,type AnswerAnalysisV2,type CompetitorMatch} from './analysis-fallback'
+import {brandForms,literalBrandEvidenceAny,visibleAnswerText,naiveAnalysis,literalAbsenceAnalysis,coerceAnalysis,type AnswerAnalysisV2,type CompetitorMatch} from './analysis-fallback'
 export {naiveAnalysis} from './analysis-fallback'
 export type {AnswerAnalysisV2,CompetitorMatch} from './analysis-fallback'
 
@@ -58,6 +58,9 @@ export async function analyseAnswer(input: {
   const absent=literalAbsenceAnalysis(input.answer,input.brandName,competitors,brandAliases)
   if(absent)return absent
 
+  const visible = visibleAnswerText(input.answer.normalize('NFKC'))
+  const match = literalBrandEvidenceAny(visible, brandForms(input.brandName, brandAliases))
+  const start = Math.max(0, Math.min((match?.position ?? 0) - 2000, visible.length - 6000))
   let raw:string
   try {
     raw = await callOpenRouter({
@@ -85,7 +88,7 @@ export async function analyseAnswer(input: {
           role: 'user',
           content: `Brand: ${describeBrand(input.brandName, brandAliases)}\n`
             + `Known competitors: ${competitors.map(describeCompetitor).join(', ') || 'none given'}\n\n`
-            + `Answer:\n${input.answer.slice(0, 6000)}`,
+            + `Answer:\n${visible.slice(start, start + 6000)}`,
         },
       ],
     })

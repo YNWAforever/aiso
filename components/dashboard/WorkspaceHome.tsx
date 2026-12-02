@@ -73,7 +73,9 @@ export function WorkspaceHome({ workspace, lang }: { workspace: HomeDto; lang: s
     </header>
     <RevealObserver />
     {workspace.gettingStarted&&<GettingStarted model={workspace.gettingStarted} lang={lang} base={base} />}
-    {workspace.monthlyReport&&<div className="mb-8">
+    {workspace.monthlyReport === 'unavailable' ? <div className="mb-8 text-sm text-dash-muted">
+      <p>{copy.monthlyReport.title} · {copy.states.error}</p>{cardLink(`${base}/month/report`, copy.monthlyReport.open)}
+    </div> : workspace.monthlyReport && <div className="mb-8">
       <MonthlyReportEntry lang={lang} clientId={workspace.client.id} monthKey={workspace.monthlyReport.month}
         monthLabel={new Intl.DateTimeFormat(lang, { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${workspace.monthlyReport.month}-01T00:00:00Z`))}
         title={copy.monthlyReport.title} versionLabel={copy.monthlyReport.version.replace('{n}', String(workspace.monthlyReport.versionNumber))}

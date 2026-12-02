@@ -7,7 +7,7 @@ import {mergeCompetitorRefs,type CompetitorRef} from '@/lib/competitors/schema'
 import type {PulseScope} from './schema'
 
 export type ClassificationLease=PulseScope & {id:string;runId:string;attemptId:string;token:string;fence:number;
-  classificationAttemptId:string;answer:string;brandName:string;brandAliases:string[];competitors:CompetitorRef[]}
+  classificationAttemptId:string;answer:string;brandName:string;brandAliases:string[];identityRevision?:number;competitors:CompetitorRef[]}
 export async function claimClassifications(scope:PulseScope,runId:string,deadlineAt:number):Promise<ClassificationLease[]>{
   if(!Number.isFinite(deadlineAt)||deadlineAt<=Date.now()||deadlineAt>Date.now()+120_000)throw new Error('Invalid classification deadline')
   const sql=db(),token=randomUUID()
@@ -36,7 +36,7 @@ export async function claimClassifications(scope:PulseScope,runId:string,deadlin
       returning id,item_id
     ) select i.id,i.accepted_attempt_id,i.classification_fence,s.id as classification_attempt_id,a.raw_answer,
       coalesce(e.display_name,r.manifest->'brand'->>'name') as brand_name,
-      coalesce(e.aliases,'[]'::jsonb) as brand_aliases,
+      coalesce(e.aliases,'[]'::jsonb) as brand_aliases,coalesce(e.revision,0) as identity_revision,
       r.manifest->'brand' as brand from leased i join started s on s.item_id=i.id
       join pulse_item_attempts a on a.id=i.accepted_attempt_id join pulse_runs r on r.id=i.run_id
       left join client_entities e on e.account_id=i.account_id and e.client_id=i.client_id`,
@@ -46,7 +46,7 @@ export async function claimClassifications(scope:PulseScope,runId:string,deadlin
     const brandName=typeof row.brand_name==='string'&&row.brand_name.trim()?row.brand_name:String(manifestBrand.name??'')
     return {...scope,id:String(row.id),runId,attemptId:String(row.accepted_attempt_id),token,
       fence:Number(row.classification_fence),classificationAttemptId:String(row.classification_attempt_id),answer:String(row.raw_answer),
-      brandName,
+      brandName,identityRevision:Number(row.identity_revision ?? 0),
       brandAliases:Array.isArray(row.brand_aliases)?row.brand_aliases.filter((alias):alias is string=>typeof alias==='string'):[],
       // Manifests written before 061 carry only plain names; refs add the aliases.
       competitors:mergeCompetitorRefs(manifestBrand.competitors,
@@ -54,7 +54,7 @@ export async function claimClassifications(scope:PulseScope,runId:string,deadlin
   })
 }
 export async function commitClassification(item:ClassificationLease,result:AnswerAnalysisV2):Promise<boolean>{
-  const sql=db(),serialized=JSON.stringify(result)
+  const sql=db(),serialized=JSON.stringify({...result,identity:{name:item.brandName,aliases:item.brandAliases,revision:item.identityRevision ?? 0}})
   const [,rows]=await sql.transaction([
     sql`select id from pulse_run_items where id=${item.id}::uuid and account_id=${item.accountId} and client_id=${item.clientId}::uuid for update`,
     sql`with accepted as (

@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { Check } from 'lucide-react'
 import { Illustration, type IllustrationName } from '@/components/ui/illustration'
-import type { GettingStarted as Model, GettingStartedKey } from '@/lib/view-models/getting-started'
+import { gettingStartedHref, type GettingStarted as Model, type GettingStartedKey } from '@/lib/view-models/getting-started'
 import { cn } from '@/lib/utils'
 import en from '@/messages/en.json'
 import zhHK from '@/messages/zh-HK.json'
@@ -16,12 +16,6 @@ const ILLUSTRATION: Record<GettingStartedKey, IllustrationName> = { brand: 'bran
  */
 export function GettingStarted({ model, lang, base }: { model: NonNullable<Model>; lang: string; base: string }) {
   const copy = (lang === 'zh-HK' ? zhHK : en).workspaceHome.gettingStarted
-  const href: Record<GettingStartedKey, string> = {
-    brand: `${base}/entities`,
-    scan: `${base}?step=scan`,
-    fixes: `${base}/opportunities`,
-    questions: `${base}/prompts`,
-  }
   return (
     <section aria-labelledby="getting-started-heading" className="mb-8 rounded-2xl border border-dash-border bg-dash-surface p-5 shadow-sm sm:p-6" data-reveal data-testid="getting-started">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -55,7 +49,7 @@ export function GettingStarted({ model, lang, base }: { model: NonNullable<Model
               <h3 className={cn('text-sm font-bold', done ? 'text-dash-muted' : 'text-dash-text')}>{text.title}</h3>
               <p className="text-sm text-dash-muted">{text.body}</p>
               {current && (
-                <Link href={href[step.key]} className="mt-auto inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-3 text-sm font-bold text-primary-foreground hover:bg-primary-accessible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                <Link href={gettingStartedHref(base, step.key)} className="mt-auto inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-3 text-sm font-bold text-primary-foreground hover:bg-primary-accessible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
                   {text.cta}
                 </Link>
               )}

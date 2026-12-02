@@ -26,6 +26,7 @@ const GROUPS: Group[] = [
 export function ScanSummary({ scan }: Props) {
   const t = useTranslations('dashboard')
   const locale = useLocale()
+  if (scan.score === null) return <p className="text-sm text-dash-muted">{t('scan_collection_unknown_body')}</p>
   // Resolved once, not per check. Reading CHECK_EXPLANATIONS directly showed
   // English copy to zh-HK users even though the translations existed.
   const explanations = getCheckExplanations(locale)

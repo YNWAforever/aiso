@@ -35,6 +35,7 @@ describe('resumable onboarding API boundary', () => {
     {brandName:'Synthetic',description:'x'.repeat(4001)}, {brandName:'Synthetic',competitors:[42]},
     {brandName:'Synthetic',competitors:Array.from({length:11},(_,i)=>`Rival ${i}`)},
     {brandName:'Synthetic',competitors:['SYNTHETIC']},
+    {brandName:'Synthetic',brandAliases:['Studio'],competitors:['ＳＴＵＤＩＯ']},
     {brandName:'Synthetic',competitors:['Acme'],competitorDomains:[{name:'Acme',domain:'not a domain'}]},
     {brandName:'Synthetic',clientId:'invalid'}, {brandName:'Synthetic',scanId:'invalid'}])('rejects invalid input before effects: %j', async body => {
     expect((await POST(request(body))).status).toBe(400); expect(mocks.complete).not.toHaveBeenCalled()
@@ -44,11 +45,33 @@ describe('resumable onboarding API boundary', () => {
     expect(response.status).toBe(400)
     expect(await response.json()).toEqual({error:'COMPETITORS_INVALID'})
   })
-  it('passes normalised competitor websites to persistence', async () => {
+  it('accepts a pasted competitor page URL and passes only the host to persistence', async () => {
+    const website = 'https://www.Acme.com/' + 'pricing/'.repeat(55)
     expect((await POST(request({brandName:'Synthetic',competitors:['Acme'],
-      competitorDomains:[{name:'Acme',domain:'https://www.Acme.com/pricing'}]}))).status).toBe(200)
+      competitorDomains:[{name:'Acme',domain:website}]}))).status).toBe(200)
     expect(mocks.complete).toHaveBeenCalledWith({accountId:'synthetic-account'},
       expect.objectContaining({competitors:['Acme'],competitorDomains:[{name:'Acme',domain:'acme.com'}]}))
+  })
+  it('can defer questions for the same immutable profile and later request generation', async () => {
+    const body = {brandName:'Synthetic', language:'en', market:'HK', intentKey:'save-profile'}
+    expect((await POST(request({...body, deferQuestions:true}))).status).toBe(200)
+    expect((await POST(request(body))).status).toBe(200)
+    const [deferred, generate] = mocks.complete.mock.calls
+    expect(deferred).toEqual([...generate, null])
+    expect(deferred[1]).toMatchObject(body)
+    expect((await POST(request({...body, deferQuestions:'later'}))).status).toBe(400)
+    expect(mocks.complete).toHaveBeenCalledTimes(2)
+  })
+  it('accepts a full Traditional Chinese profile with aliases within the field limits', async () => {
+    const brandAliases = Array.from({length:20}, (_,i) => '店'.repeat(118) + String(i))
+    const body = {brandName:'品牌', description:'港'.repeat(4000), brandAliases}
+    expect(Buffer.byteLength(JSON.stringify(body))).toBeGreaterThan(16384)
+    expect((await POST(request(body))).status).toBe(200)
+    expect(mocks.complete).toHaveBeenCalledWith(expect.anything(), expect.objectContaining(body))
+  })
+  it('still rejects an oversized request before saving a brand', async () => {
+    expect((await POST(request({brandName:'Brand', extra:'x'.repeat(64 * 1024)}))).status).toBe(400)
+    expect(mocks.complete).not.toHaveBeenCalled()
   })
   it('rejects invalid JSON', async () => {
     expect((await POST(new NextRequest('https://example.test', {method:'POST',body:'{'}))).status).toBe(400)
@@ -122,4 +145,9 @@ describe('resumable onboarding API boundary', () => {
   })
 })
 
-it('returns a specific intent conflict without disclosing dependency details',async()=>{mocks.complete.mockRejectedValue(new Error('ONBOARDING_INTENT_CONFLICT'));const r=await POST(request({brandName:'Synthetic',intentKey:'intent'}));expect(r.status).toBe(409);expect(await r.json()).toEqual({error:'ONBOARDING_INTENT_CONFLICT'})});
+it.each(['ONBOARDING_INTENT_CONFLICT', 'ONBOARDING_COMPETITORS_CHANGED'])('returns the specific setup conflict %s', async code => {
+  mocks.complete.mockRejectedValue(new Error(code))
+  const response = await POST(request({brandName:'Synthetic', intentKey:'intent'}))
+  expect(response.status).toBe(409)
+  expect(await response.json()).toEqual({error:code})
+})

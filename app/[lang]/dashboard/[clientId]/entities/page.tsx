@@ -1,3 +1,5 @@
+import en from '@/messages/en.json'
+import zh from '@/messages/zh-HK.json'
 import { getTranslations } from 'next-intl/server'
 import { notFound, redirect } from 'next/navigation'
 import {
@@ -118,7 +120,7 @@ export default async function EntitiesPage({
           <p className="mt-1 text-sm leading-6 text-muted-foreground">{t('smeIntroBody')}</p>
         </div>
       </section>}
-      <EntityEditor
+      <EntityEditor lang={lang} reviewCopy={{...(lang==='zh-HK'?zh:en).mentionReview,relationships:(lang==='zh-HK'?zh:en).brandAssistant}}
         clientId={result.client.id}
         brandName={result.client.brand_name}
         initialEntity={result.entity}

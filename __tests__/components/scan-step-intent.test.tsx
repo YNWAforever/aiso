@@ -15,7 +15,7 @@ import { ScanStep } from '@/components/dashboard/ScanStep'
 beforeEach(() => {
   vi.clearAllMocks()
   h.query = new URLSearchParams('url=https%3A%2F%2Fexample.invalid')
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ id: 'new-scan' }) }))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ id: 'e2e00000-0000-4000-a000-000000000001' }) }))
 })
 it('does not auto-submit a URL when an explicit scan selection is missing or invalid', () => {
   h.query.set('scanId', 'missing-scan')
@@ -23,9 +23,10 @@ it('does not auto-submit a URL when an explicit scan selection is missing or inv
   expect(fetch).not.toHaveBeenCalled()
 })
 it('keeps the existing first-scan onboarding auto-submit', async () => {
-  ScanStep({ lang: 'en', clientId: 'brand-a', scan: null, scanHistory: [] })
-  await vi.waitFor(() => expect(h.push).toHaveBeenCalledWith('/en/dashboard/brand-a?step=results&scanId=new-scan'))
+  ScanStep({ lang: 'en', clientId: 'brand-a', scan: null, scanHistory: [], client: { domain: 'example.invalid', industry: 'Healthcare', region: 'SG' } })
+  await vi.waitFor(() => expect(h.push).toHaveBeenCalledWith('/en/dashboard/brand-a?step=results&scanId=e2e00000-0000-4000-a000-000000000001'))
   expect(fetch).toHaveBeenCalledTimes(1)
+  expect(fetch).toHaveBeenCalledWith('/api/scan', expect.objectContaining({ body: JSON.stringify({ url: 'https://example.invalid/', industry: 'medical', region: 'SG', clientId: 'brand-a' }) }))
 })
 it('does not auto-submit when the plan requires an upgrade', () => {
   ScanStep({ lang: 'en', clientId: 'brand-a', scan: null, scanHistory: [], quota: { kind: 'upgrade' } })

@@ -9,7 +9,8 @@ describe('private entity input', () => {
   it.each([
     {}, { displayName: '', aliases: [], expectedRevision: 0 },
     { displayName: 'x', aliases: [''], expectedRevision: 0 },
-    { displayName: 'x'.repeat(121), aliases: [], expectedRevision: 0 },
+    { displayName: 'x'.repeat(161), aliases: [], expectedRevision: 0 },
+    { displayName: 'Brand', aliases: ['x'.repeat(121)], expectedRevision: 0 },
     { displayName: 'x', aliases: Array(21).fill('a'), expectedRevision: 0 },
     { displayName: 'x', aliases: [42], expectedRevision: 0 },
     { displayName: 'x', aliases: [], expectedRevision: -1 },

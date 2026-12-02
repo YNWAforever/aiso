@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { MentionReview, type MentionReviewCopy } from '@/components/entities/MentionReview'
 import { Button } from '@/components/ui/button'
 import { normalizeEntityInput, type EntityDto } from '@/lib/entities/schema'
 
@@ -30,6 +31,8 @@ export type EntityCopy = Record<
 type Props = {
   clientId: string
   brandName: string
+  reviewCopy?: MentionReviewCopy
+  lang?: string
   initialEntity: EntityDto | null
   copy: EntityCopy
 }
@@ -66,7 +69,7 @@ function validEntity(value: unknown, clientId: string): value is EntityDto {
 export function EntityEditor(props: Props) {
   return <EditorSession key={props.clientId} {...props} />
 }
-function EditorSession({ clientId, brandName, initialEntity, copy }: Props) {
+function EditorSession({ clientId, brandName, initialEntity, copy, lang, reviewCopy }: Props) {
   const [entity, setEntity] = useState(initialEntity)
   const [name, setName] = useState(initialEntity?.displayName ?? brandName)
   const [aliases, setAliases] = useState(
@@ -291,6 +294,15 @@ function EditorSession({ clientId, brandName, initialEntity, copy }: Props) {
             )}
           </div>
         </form>
+        {lang && reviewCopy && (
+          <MentionReview key={entity?.revision ?? 0} copy={reviewCopy} clientId={clientId} lang={lang}
+            revision={entity?.revision ?? 0} dirty={dirty} editorLocked={!!busy || conflict}
+            displayName={name} aliases={aliases.split('\n').map(alias => alias.trim()).filter(Boolean)}
+            onAdd={names => {
+              setAliases(previous => [previous.trimEnd(), ...names].filter(Boolean).join('\n'))
+              setDirty(true)
+            }} />
+        )}
       </section>
     </main>
   )

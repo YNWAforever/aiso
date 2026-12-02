@@ -65,9 +65,16 @@ describe('post-login scan UX', () => {
     expect(html).toContain('value="https://brand.example/landing?campaign=report&amp;source=old#section"')
     expect(html).not.toContain('value="https://example.com/guide"')
   })
-  it('uses the saved brand domain and industry when there is no previous scan', () => {
-    const html = renderWithIntl(<ScanStep lang="en" clientId="brand-a" scan={null} scanHistory={[]} client={{ domain: 'example.com', industry: 'legal' }} />)
+  it.each([['energy_utilities', 'energy_utilities'], ['Healthcare', 'medical']])('prefills the saved brand region and industry %s on its first scan', (industry, code) => {
+    const html = renderWithIntl(<ScanStep lang="en" clientId="brand-a" scan={null} scanHistory={[]} client={{ domain: 'example.com', industry, region: 'SG' }} />)
     expect(html).toContain('value="https://example.com"')
-    expect(html).toContain('value="legal" selected=""')
+    expect(html).toContain(`value="${code}" selected=""`)
+    expect(html).toContain('value="SG" selected=""')
+  })
+  it('keeps past scans available when the monthly quota is exhausted', () => {
+    const html = renderWithIntl(<ScanStep lang="en" clientId="brand-a" scan={savedScan} scanHistory={choices} quota={{ kind: 'metered', remaining: 0, limit: 3 }} />)
+    expect(html).toContain(en.dashboard.upgrade.scansOutTitle)
+    expect(html).toContain(savedScan.domain)
+    expect(html).not.toContain('<form')
   })
 })

@@ -28,8 +28,17 @@ export async function readOnboardingProgress(scope: OnboardingScope, intentKey: 
 
 export async function initializeOnboarding(scope: OnboardingScope, input: OnboardingInput) {
   const sql = db()
+  const draft = JSON.stringify(input)
+  const hash = onboardingInputHash(input)
   const [, rows] = await sql.transaction([
-    sql`select id from accounts where id = ${scope.accountId} for update`,
+    // Serialize setup per account and take the same client lock as competitor Settings.
+    // The following statement gets a fresh snapshot after either earlier writer commits.
+    sql`with tenant as (select id from accounts where id=${scope.accountId} for no key update)
+      select tenant.id, target.id as client_id from tenant left join lateral (
+        select c.id from clients c where c.account_id=tenant.id and (c.id=${input.clientId}::uuid
+          or (${input.clientId}::uuid is null and lower(c.brand_name)=lower(${input.brandName}) and c.domain is not distinct from ${input.domain}))
+        order by c.created_at,c.id limit 1 for no key update
+      ) target on true`,
     sql`with previous as (
       select client_id,scan_id,case when intent_key=${input.intentKey} then request_hash else request_aliases->>${input.intentKey} end as request_hash,draft from onboarding_progress where account_id=${scope.accountId} and (intent_key=${input.intentKey} or request_aliases ? ${input.intentKey})
     ), existing as (
@@ -39,12 +48,21 @@ export async function initializeOnboarding(scope: OnboardingScope, input: Onboar
         or (not exists (select 1 from previous) and ${input.clientId}::uuid is null
           and lower(brand_name) = lower(${input.brandName}) and domain is not distinct from ${input.domain}))
       order by created_at, id limit 1
+    ), settings_list as (
+      select c.id, p.draft from existing join clients c on c.id=existing.id and c.account_id=${scope.accountId}
+      join onboarding_progress p on p.client_id=c.id and p.account_id=c.account_id
+      cross join lateral (select array(select jsonb_array_elements_text(p.draft->'competitors')) as names) old
+      where not exists (select 1 from previous) and not (
+        coalesce(c.competitors,'{}') @> old.names and coalesce(c.competitors,'{}') <@ old.names)
+    ), competitor_conflict as (
+      select id from settings_list where coalesce(draft->'competitors','[]') <> ${draft}::jsonb->'competitors'
+        or coalesce(draft->'competitorDomains','[]') <> ${draft}::jsonb->'competitorDomains'
     ), locked_context as (
-      select client_id from onboarding_progress where account_id=${scope.accountId} and client_id=(select id from existing) and not exists(select 1 from previous) and prompt_status in ('running','ready') and (draft-'intentKey'-'clientId')<>(${JSON.stringify(input)}::jsonb-'intentKey'-'clientId')
+      select client_id from onboarding_progress where account_id=${scope.accountId} and client_id=(select id from existing) and not exists(select 1 from previous) and prompt_status in ('running','ready') and (draft-'intentKey'-'clientId')<>(${draft}::jsonb-'intentKey'-'clientId')
     ), permitted as (
       select id from accounts where id = ${scope.accountId}
-        and not exists(select 1 from locked_context)
-        and not exists(select 1 from previous where request_hash is not null and request_hash <> ${onboardingInputHash(input)})
+        and not exists(select 1 from locked_context) and not exists (select 1 from competitor_conflict)
+        and not exists(select 1 from previous where request_hash is not null and request_hash <> ${hash})
         and (${input.scanId}::uuid is null or exists (select 1 from scans where id = ${input.scanId}::uuid and account_id = ${scope.accountId}
           and (client_id is null or client_id = coalesce((select client_id from previous), ${input.clientId}::uuid))))
         and (${input.clientId}::uuid is null or exists (
@@ -61,53 +79,115 @@ export async function initializeOnboarding(scope: OnboardingScope, input: Onboar
       from trial where not exists (select 1 from existing) and ${input.clientId}::uuid is null returning id
     ), chosen as (select id from existing union all select id from created), progress as (
       insert into onboarding_progress (account_id,intent_key,client_id,scan_id,draft,request_hash,request_aliases)
-      select ${scope.accountId}, ${input.intentKey}, chosen.id, ${input.scanId}::uuid, ${JSON.stringify(input)}::jsonb,${onboardingInputHash(input)},jsonb_build_object(${input.intentKey}::text,${onboardingInputHash(input)}::text)
+      select ${scope.accountId}, ${input.intentKey}, chosen.id, ${input.scanId}::uuid, ${draft}::jsonb,${hash},jsonb_build_object(${input.intentKey}::text,${hash}::text)
       from chosen join trial on true
-      on conflict (account_id, client_id) do update set draft = case when onboarding_progress.intent_key<>excluded.intent_key and onboarding_progress.prompt_status in ('pending','failed') then excluded.draft else onboarding_progress.draft end,request_hash=coalesce(onboarding_progress.request_hash,excluded.request_hash),request_aliases=onboarding_progress.request_aliases||excluded.request_aliases,
+      on conflict (account_id, client_id) do update set
+        draft = case when not exists (select 1 from previous) and onboarding_progress.prompt_status in ('pending','failed')
+          then excluded.draft else onboarding_progress.draft end,
+        request_hash = coalesce(onboarding_progress.request_hash, excluded.request_hash),
+        request_aliases = onboarding_progress.request_aliases || excluded.request_aliases,
         scan_id = coalesce(onboarding_progress.scan_id, excluded.scan_id), updated_at = now()
       returning *
+    ), accepted as (
+      -- A replay reads the current progress. Only a newly accepted draft can change brand details.
+      select p.* from progress p where not exists (select 1 from previous) and p.draft->>'intentKey' = ${input.intentKey}
+        and p.prompt_status in ('pending','failed')
+    ), prior_draft as (
+      -- Table reads in this statement see the snapshot from before the progress upsert.
+      select old.* from onboarding_progress old join accepted p using (account_id, client_id)
+      where old.account_id = ${scope.accountId}
+    ), updated_identity as (
+      update client_entities e set display_name=${input.brandName}, aliases=coalesce(${draft}::jsonb->'brandAliases','[]'),
+        revision=e.revision+1, updated_at=now()
+      from prior_draft old where e.client_id=old.client_id and e.account_id=old.account_id and e.updated_by is null
+        and e.display_name=old.draft->>'brandName' and e.aliases=coalesce(old.draft->'brandAliases','[]')
+        and (e.display_name,e.aliases) is distinct from (${input.brandName},coalesce(${draft}::jsonb->'brandAliases','[]'))
+    ), inserted_identity as (
+      insert into client_entities (client_id,account_id,display_name,aliases,revision)
+      select p.client_id,p.account_id,p.draft->>'brandName',p.draft->'brandAliases',1 from accepted p
+      where jsonb_array_length(p.draft->'brandAliases')>0
+        and not exists (select 1 from client_entities e where e.client_id=p.client_id and e.account_id=p.account_id)
+      on conflict (client_id) do nothing
+    ), prior_competitors as (
+      select old.account_id, old.client_id, n.name, site.domain
+      from prior_draft old cross join lateral jsonb_array_elements_text(old.draft->'competitors') as n(name)
+      left join lateral jsonb_to_recordset(old.draft->'competitorDomains') as site(name text, domain text) on site.name=n.name
+      where not exists (select 1 from settings_list)
+    ), reviewed_competitors as (
+      select p.account_id, p.client_id, n.name, n.position, site.domain
+      from accepted p cross join lateral jsonb_array_elements_text(p.draft->'competitors') with ordinality as n(name,position)
+      left join lateral jsonb_to_recordset(p.draft->'competitorDomains') as site(name text, domain text) on site.name=n.name
+      -- A previously stored website identifies an entity. Its disappearance from the live
+      -- table means Settings archived or renamed it. A stale draft must not re-add the name.
+      where not exists (select 1 from settings_list) and not exists (select 1 from prior_competitors old where old.account_id=p.account_id and old.client_id=p.client_id
+        and lower(old.name)=lower(n.name) and old.domain is not null
+        and not exists (select 1 from competitors k where k.account_id=p.account_id and k.client_id=p.client_id
+          and lower(k.name)=lower(n.name) and k.archived_at is null))
     ), updated_metadata as (
-      update clients c set brand_name=${input.brandName},domain=${input.domain},industry=${input.industry},region=${input.region},description=${input.description},competitors=${input.competitors}::text[] from progress p where c.id=p.client_id and c.account_id=p.account_id and c.account_id=${scope.accountId} and c.id=${input.clientId}::uuid and p.prompt_status in ('pending','failed') and (p.draft-'intentKey'-'clientId')=(${JSON.stringify(input)}::jsonb-'intentKey'-'clientId') returning c.id
+      update clients c set brand_name=${input.brandName}, domain=${input.domain}, industry=${input.industry},
+        region=${input.region}, description=${input.description}, competitors=case when exists (select 1 from settings_list)
+          then c.competitors else array(select r.name from reviewed_competitors r
+            where r.client_id=p.client_id and r.account_id=p.account_id order by r.position) end
+      from accepted p where c.id=p.client_id and c.account_id=p.account_id
+        and (c.id=${input.clientId}::uuid or exists (select 1 from prior_draft))
+    ), updated_competitors as (
+      update competitors k set name=coalesce(r.name,k.name),
+        domains=case when r.name is null then k.domains else array_remove(array[r.domain],null) end,
+        archived_at=case when r.name is null then now() end, updated_at=now()
+      from prior_competitors old left join reviewed_competitors r on r.client_id=old.client_id and r.account_id=old.account_id and lower(r.name)=lower(old.name)
+      where k.account_id=old.account_id and k.client_id=old.client_id and k.archived_at is null and k.name=old.name
+        and cardinality(k.aliases)=0 and k.domains=array_remove(array[old.domain],null)
+        and (r.name,r.domain) is distinct from (old.name,old.domain)
+    ), inserted_competitors as (
+      insert into competitors (account_id,client_id,name,domains)
+      select r.account_id,r.client_id,r.name,array[r.domain] from reviewed_competitors r
+      where r.domain is not null and not exists (select 1 from competitors k where k.account_id=r.account_id
+        and k.client_id=r.client_id and lower(k.name)=lower(r.name) and k.archived_at is null)
+      on conflict do nothing
     ), associated as (
       update scans set client_id = (select client_id from progress)
       where id = ${input.scanId}::uuid and account_id = ${scope.accountId}
         and (client_id is null or client_id = (select client_id from progress)) returning id
     ) select to_jsonb(progress) as progress,trial.trial_ends_at,null::text as reason from progress join trial on true
-    union all select null::jsonb,null::timestamptz,'intent_conflict' from previous where request_hash is not null and request_hash <> ${onboardingInputHash(input)}
-    union all select null::jsonb,null::timestamptz,'intent_conflict' from locked_context`,
-    // Competitor websites are stored as entities, not as the names-only array:
-    // an entity is what carries the domains citation attribution needs. Rows are
-    // created for the client the progress row just settled on, so a resumed or
-    // corrected setup writes them for the same brand. `on conflict do nothing`
-    // leaves an already-recorded competitor (and any dashboard edits to it) alone.
-    sql`insert into competitors (account_id, client_id, name, domains)
-      select p.account_id, p.client_id, d.name, array[d.domain]
-      from onboarding_progress p
-      cross join lateral jsonb_to_recordset(${JSON.stringify(input.competitorDomains)}::jsonb) as d(name text, domain text)
-      where p.account_id = ${scope.accountId}
-        and (p.intent_key = ${input.intentKey} or p.request_aliases ? ${input.intentKey})
-        and char_length(d.name) between 1 and 120 and char_length(d.domain) between 1 and 253
-      on conflict do nothing`,
+    union all select null::jsonb,null::timestamptz,'intent_conflict' from previous where request_hash is not null and request_hash <> ${hash}
+    union all select null::jsonb,null::timestamptz,'intent_conflict' from locked_context
+    union all select null::jsonb,null::timestamptz,'competitors_changed' from competitor_conflict`,
   ])
+  if (rows[0]?.reason === 'competitors_changed') throw new Error('ONBOARDING_COMPETITORS_CHANGED')
   if(rows[0]?.reason==='intent_conflict')throw new Error('ONBOARDING_INTENT_CONFLICT')
   return rows[0] ? dto({...rows[0].progress as Record<string,unknown>,trial_ends_at:rows[0].trial_ends_at} as ProgressRow) : null
 }
 
-export async function claimOnboardingSeed(scope: OnboardingScope, intentKey: string) {
+export async function readSavedQuestionSetup(scope: OnboardingScope, clientId: string) {
+  const [row] = await db()`select intent_key, draft, prompt_status from onboarding_progress
+    where account_id = ${scope.accountId} and client_id = ${clientId}::uuid`
+  return row ? { intentKey: row.intent_key as string, draft: row.draft as OnboardingInput,
+    status: row.prompt_status as OnboardingProgress['prompts'] } : null
+}
+
+export async function claimOnboardingSeed(scope: OnboardingScope, intentKey: string, requestKey = intentKey, revisedDraft?: OnboardingInput) {
   const sql = db(), token = randomUUID()
   const [, rows] = await sql.transaction([
     sql`select id from accounts where id=${scope.accountId} for update`,
     sql`update onboarding_progress set prompt_status = 'running', error_code = null,
-    lease_token = ${token}::uuid, lease_until = now() + interval '90 seconds', updated_at = now()
-    from clients c where onboarding_progress.account_id = ${scope.accountId} and intent_key = ${intentKey}
+    lease_token = ${token}::uuid, lease_until = now() + interval '90 seconds', updated_at = now(),
+    draft = coalesce(change.revised, draft), request_aliases = case when change.revised is null then request_aliases
+      else request_aliases || jsonb_build_object(change.revised->>'intentKey', ${revisedDraft ? onboardingInputHash(revisedDraft) : null}::text) end
+    from clients c left join client_entities e on e.client_id = c.id and e.account_id = c.account_id
+    cross join (select ${revisedDraft ? JSON.stringify(revisedDraft) : null}::jsonb as revised) change
+    where onboarding_progress.account_id = ${scope.accountId} and intent_key = ${intentKey}
       and c.id = onboarding_progress.client_id and c.account_id = onboarding_progress.account_id
-      and draft->>'language' in ('en','zh-HK') and draft->>'market' is not null
+      and (coalesce(draft->>'intentKey',intent_key) = ${requestKey}
+        or (change.revised is null and request_aliases->>${requestKey} = request_aliases->>coalesce(draft->>'intentKey',intent_key)))
+      and coalesce(change.revised,draft)->>'language' in ('en','zh-HK') and coalesce(change.revised,draft)->>'market' is not null
       and (prompt_status in ('pending','failed') or (prompt_status = 'running' and lease_until < now()))
-    returning client_id, draft, c.brand_name, c.domain, c.industry, c.region, c.description, c.competitors`,
+    returning onboarding_progress.client_id, draft, coalesce(e.display_name,c.brand_name) as brand_name,
+      coalesce(e.aliases,draft->'brandAliases','[]'::jsonb) as brand_aliases, c.domain, c.industry, c.region, c.description, c.competitors`,
   ])
   const row = rows[0]
   return row ? { token, clientId: row.client_id as string, input: { ...(row.draft as OnboardingInput),
-    brandName: row.brand_name as string, domain: row.domain as string | null, industry: row.industry as string | null,
+    brandName: row.brand_name as string, brandAliases: row.brand_aliases as string[],
+    domain: row.domain as string | null, industry: row.industry as string | null,
     region: row.region as string | null, description: row.description as string | null, competitors: row.competitors as string[] ?? [] } } : null
 }
 
@@ -120,9 +200,9 @@ export async function commitOnboardingSeed(scope: OnboardingScope, intentKey: st
       select client_id from onboarding_progress where account_id = ${scope.accountId} and intent_key = ${intentKey}
         and lease_token = ${token}::uuid and lease_until > now() and prompt_status = 'running' for update
     ), input as (
-      select cat, question, language, market, seed_key, row_number() over () as n from unnest(
+      select cat, question, language, market, seed_key, n from unnest(
         ${prompts.map(p => p.category)}::text[], ${prompts.map(p => p.question)}::text[],
-        ${prompts.map(p => p.language)}::text[], ${prompts.map(p => p.market ?? null)}::text[], ${prompts.map(seedKey)}::text[]) as t(cat, question, language, market, seed_key)
+        ${prompts.map(p => p.language)}::text[], ${prompts.map(p => p.market ?? null)}::text[], ${prompts.map(seedKey)}::text[]) with ordinality as t(cat, question, language, market, seed_key, n)
     ), inserted as (
       insert into prompt_bank (client_id, category, question, language, market, is_active, onboarding_seed_key, source)
       -- Q2 budget: only as many seeded questions start active as the brand has free active slots.

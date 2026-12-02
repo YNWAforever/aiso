@@ -1,27 +1,24 @@
 'use client'
-import { useEffect, useState } from 'react'
+
 import { useTranslations } from 'next-intl'
-import { ScanTimeline, type TimelineCheck } from '@/components/visuals/ScanTimeline'
-import { CHECK_SLOTS } from '@/lib/result/view-model'
-import { progressStatus } from '@/lib/result/scan-progress'
+import { SCAN_CHECK_GROUPS } from '@/lib/result/scan-progress'
 
-/**
- * The live checklist that replaces a spinner while a scan runs. Loaded only
- * when a scan starts (ScanForm imports it with next/dynamic), so the landing
- * page ships no animation code for it.
- */
-export default function ScanProgress({ score }: { score?: number | null }) {
+export default function ScanProgress() {
+  const t = useTranslations('visuals')
   const names = useTranslations('checks')
-  const [elapsed, setElapsed] = useState(0)
-
-  useEffect(() => {
-    const start = performance.now()
-    const id = window.setInterval(() => setElapsed(performance.now() - start), 250)
-    return () => window.clearInterval(id)
-  }, [])
-
-  const checks: TimelineCheck[] = CHECK_SLOTS.map(slot => ({
-    key: slot.key, label: names(slot.key), bucket: slot.bucket, status: progressStatus(slot.key, elapsed),
-  }))
-  return <ScanTimeline checks={checks} score={score} className="rounded-xl border border-border bg-neutral-1 p-4" />
+  return (
+    <details className="rounded-xl border border-border bg-neutral-1 px-4 text-sm" data-testid="scan-scope">
+      <summary className="cursor-pointer py-3 font-medium">{t('scanTimeline.scope')}</summary>
+      <ul className="grid gap-4 pb-4 sm:grid-cols-3">
+        {SCAN_CHECK_GROUPS.map(({ bucket, checks }) => (
+          <li key={bucket}>
+            <p className="font-semibold">{t(`pillars.${bucket}`)} ({checks.length})</p>
+            <ul className="mt-2 space-y-1 text-muted-foreground">
+              {checks.map(check => <li key={check.key}>{names(check.key)}</li>)}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
 }

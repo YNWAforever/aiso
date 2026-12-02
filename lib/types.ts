@@ -42,7 +42,7 @@ export interface Scan {
   id: string
   url: string
   domain: string
-  score: number
+  score: number | null
   grade?: string | null
   industry?: string | null
   region?: string | null
@@ -66,6 +66,7 @@ export interface Client {
   brand_name: string
   domain: string | null
   industry: string | null
+  region?: string | null
   competitors: string[]
   status: string
   created_at: string

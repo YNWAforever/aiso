@@ -32,15 +32,6 @@ export default async function DashboardLayout({
   // FEATURE_* env vars.
   const smeCopilot = isSmeCopilotUiEnabled()
 
-  // The brand is deliberately NOT resolved here. This layout sits at
-  // `dashboard/`, so it cannot see the `[clientId]` segment's params — a Next
-  // limitation, not an oversight. It used to reach for an `x-invoke-path`
-  // header instead, which Next 13 set and Next 16 does not; nothing in the app
-  // or the framework sets it, so the match never fired, brandName was always
-  // undefined, and the brand chip never rendered once. DashboardSidebar reads
-  // the id from useParams instead, which works because it renders inside the
-  // route rather than above it.
-
   let unreadCount: number | null = null
   try {
     const rows = await db()`
@@ -53,8 +44,8 @@ export default async function DashboardLayout({
     console.error('[dashboard] unread notification count failed:', error)
   }
 
-  // The brand list for the switcher and ⌘K. The current brand itself is read
-  // from the route by the top bar, for the same reason as above.
+  // Brand routes supply their own clientId. The single-brand Today at the account
+  // root uses this same account-owned list for the sidebar, switcher and search.
   let brands: OwnedBrand[] | null = null
   try {
     brands = await listOwnedBrands(profile.account_id)
@@ -69,7 +60,8 @@ export default async function DashboardLayout({
       banner={entitlement.source === 'trial' && trial.isTrial && !trial.isExpired && (
         <TrialBanner daysRemaining={trial.daysRemaining} lang={lang} />
       )}
-      sidebar={<DashboardSidebar profile={profile} entitlement={entitlement} conversationStudio={conversationStudio} smeCopilot={smeCopilot} />}
+      sidebar={<DashboardSidebar profile={profile} entitlement={entitlement} conversationStudio={conversationStudio} smeCopilot={smeCopilot}
+        singleBrandId={brands?.length === 1 ? brands[0]?.id : undefined} />}
       topbar={<TopBar lang={lang} brands={brands} unreadCount={unreadCount} features={entitlement.features} conversationStudio={conversationStudio} smeCopilot={smeCopilot}
         profile={{ displayName: profile.display_name ?? null, email: profile.email ?? null, isAdmin: profile.is_admin === true, plan: entitlement.plan }} />}>
         {children}
