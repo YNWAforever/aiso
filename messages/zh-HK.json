@@ -5166,6 +5166,7 @@
     "competitorLive": "✓ {domain} 可存取",
     "competitorLiveShort": "網站可存取",
     "competitorUnreachable": "未能連接 {domain}——競爭對手已儲存，但網站未經確認。",
+    "competitorUncheckedShort": "暫時無法檢查網站",
     "competitorUnreachableShort": "網站未能連接",
     "competitorDomainInvalid": "{domain} 不是有效的網站地址，因此未有儲存。",
     "competitorCheckLimited": "檢查次數過多，{domain} 已儲存但未即時確認。",

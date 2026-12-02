@@ -246,9 +246,11 @@ function WizardForm({
       if (body?.status === 'live') {
         setCompetitorChecks(prev => ({ ...prev, [name]: { status: 'live', title: typeof body.pageTitle === 'string' ? body.pageTitle : null } }))
         setCompetitorMessage({ text: t('competitorLive', { domain: target }), tone: 'ok' })
-      } else {
+      } else if (body?.status === 'unreachable') {
         setCompetitorChecks(prev => ({ ...prev, [name]: { status: 'unreachable' } }))
         setCompetitorMessage({ text: t('competitorUnreachable', { domain: target }), tone: 'warn' })
+      } else {
+        throw new Error('Unknown competitor check result')
       }
     } catch {
       if (stale()) return
@@ -611,7 +613,7 @@ function WizardForm({
                   {competitors.map(competitor => {
                     const domain = competitorDomains[competitor]
                     const check = competitorChecks[competitor]
-                    const failed = check?.status === 'unreachable' || check?.status === 'error'
+                    const failed = check?.status === 'unreachable'
                     return (
                       <span key={competitor} className={`inline-flex max-w-full items-center gap-1 text-xs border px-2 py-1 rounded-full font-medium ${failed ? 'bg-destructive/10 text-destructive border-destructive/20' : 'bg-primary/10 text-primary border-primary/20'}`}>
                         <span className="break-all">{competitor}</span>
@@ -620,7 +622,9 @@ function WizardForm({
                         {check && (
                           <span className="sr-only">
                             {check.status === 'checking' ? t('competitorCheckingShort')
-                              : check.status === 'live' ? t('competitorLiveShort') : t('competitorUnreachableShort')}
+                              : check.status === 'live' ? t('competitorLiveShort')
+                              : check.status === 'unreachable' ? t('competitorUnreachableShort')
+                              : t('competitorUncheckedShort')}
                           </span>
                         )}
                         <button type="button" onClick={() => removeCompetitor(competitor)} aria-label={t('removeCompetitor', { name: competitor })} className="shrink-0 min-h-6 min-w-6 inline-flex items-center justify-center hover:text-destructive transition">

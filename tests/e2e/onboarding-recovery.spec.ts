@@ -22,6 +22,28 @@ async function finalStep(page: Page, lang: string) {
   await page.locator('#onboarding-description').fill('Persistent synthetic draft')
 }
 for (const lang of ['en', 'zh-HK']) {
+  test(`competitor website checks distinguish unavailable checks from unreachable sites in ${lang}`, async ({ page }) => {
+    await openFixture(page, lang)
+    await finalStep(page, lang)
+    const checks = [
+      { name: 'Limited', status: 429, result: {} },
+      { name: 'Unknown', status: 200, result: {} },
+      { name: 'Unavailable', status: 503, result: {} },
+      { name: 'Offline', status: 200, result: { status: 'unreachable' } },
+    ]
+    for (const check of checks) {
+      await page.route('**/api/domain-check', route => route.fulfill({ status: check.status, json: check.result }), { times: 1 })
+      await page.locator('#onboarding-competitor').fill(check.name)
+      await page.locator('#onboarding-competitor-domain').fill(`${check.name.toLowerCase()}.test`)
+      await page.locator('#onboarding-competitor-domain').press('Enter')
+      const chip = page.getByRole('button', { name: new RegExp(check.name) }).locator('..')
+      const unchecked = lang === 'en' ? 'Website check unavailable' : '暫時無法檢查網站'
+      const unreachable = lang === 'en' ? 'Website unreachable' : '網站未能連接'
+      await expect(chip).toContainText(check.name === 'Offline' ? unreachable : unchecked)
+      await expect(chip).toContainText(`${check.name.toLowerCase()}.test`)
+    }
+  })
+
   test(`partial seed resumes the same intent and brand after reload in ${lang}`, async ({ page }) => {
     await openFixture(page, lang); await finalStep(page, lang)
     const clientId = '11111111-1111-4111-8111-111111111111'

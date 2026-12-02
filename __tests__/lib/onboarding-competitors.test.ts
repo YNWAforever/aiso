@@ -46,6 +46,15 @@ describe('addCompetitorNames', () => {
 })
 
 describe('mergeSuggestedCompetitors', () => {
+  it('skips confirmed brand aliases and only attaches usable competitor hosts', () => {
+    expect(mergeSuggestedCompetitors([], [
+      { name: 'ＡＣＭＥ', domain: 'acme.test' },
+      { name: 'Actual Rival', domain: 'https://www.rival.test/about' },
+      { name: 'Another Rival', domain: 'not a website' },
+    ], 'Acme Group', ['Acme'])).toEqual({
+      competitors: ['Actual Rival', 'Another Rival'], domains: { 'Actual Rival': 'rival.test' },
+    })
+  })
   it('adds confirmed proposals with their websites', () => {
     expect(mergeSuggestedCompetitors([], [
       { name: 'Semrush', domain: 'semrush.com' },

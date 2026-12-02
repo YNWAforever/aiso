@@ -1,3 +1,7 @@
+import { registrableDomain } from '@/lib/citations/normalize'
+import { normalizeVerificationDomain } from '@/lib/domain-verification/domain'
+import { normalizeScanUrl } from '@/lib/scan-input'
+
 import { MAX_COMPETITORS, MAX_NAME_LENGTH } from '@/lib/competitors/limits'
 
 /**
@@ -57,6 +61,19 @@ export function addCompetitorNames(
   return { competitors, problem }
 }
 
+/** The input can be a pasted page URL. Only the competitor's host is saved. */
+export function competitorWebsite(raw: string): string | null {
+  if (!raw.trim() || raw.length > 2048) return null
+  try {
+    let host = normalizeVerificationDomain(normalizeScanUrl(raw))
+    if (!host || host.length > 253) return null
+    const site = registrableDomain(host)
+    if (site.startsWith('invalid:')) return null
+    while (host.startsWith('www.') && host !== site) host = host.slice(4)
+    return host
+  } catch { return null }
+}
+
 /**
  * Applies the member's confirmed AI proposals to the list they already have.
  * Same rules as a manual add — brand excluded, de-duplicated case/width
@@ -69,19 +86,20 @@ export function mergeSuggestedCompetitors(
   existing: readonly string[],
   suggestions: readonly { name: string; domain?: string | null }[],
   brandName: string,
+  brandAliases: readonly string[] = [],
 ): { competitors: string[]; domains: Record<string, string> } {
-  const brand = competitorKey(brandName)
+  const ownNames = new Set([brandName, ...brandAliases].map(competitorKey))
   const competitors = [...existing]
   const known = new Map(competitors.map(name => [competitorKey(name), name]))
-  const domains: Record<string, string> = {}
+  const domains: Record<string, string> = Object.create(null)
   for (const suggestion of suggestions) {
     const name = competitorName(suggestion.name)
     const key = competitorKey(name)
-    if (!name || name.length > MAX_NAME_LENGTH || (brand && key === brand)) continue
+    if (!name || name.length > MAX_NAME_LENGTH || ownNames.has(key)) continue
     const listed = known.get(key) ?? (competitors.length < MAX_COMPETITORS ? name : null)
     if (!listed) continue
     if (!known.has(key)) { known.set(key, name); competitors.push(name) }
-    const domain = suggestion.domain?.trim()
+    const domain = suggestion.domain && competitorWebsite(suggestion.domain)
     if (domain) domains[listed] = domain
   }
   return { competitors, domains }

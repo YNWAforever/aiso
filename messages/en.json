@@ -5155,6 +5155,7 @@
     "competitorLive": "✓ {domain} is live",
     "competitorLiveShort": "Website is live",
     "competitorUnreachable": "We couldn't reach {domain}. The competitor is saved without a confirmed website.",
+    "competitorUncheckedShort": "Website check unavailable",
     "competitorUnreachableShort": "Website unreachable",
     "competitorDomainInvalid": "{domain} is not a valid website address, so it was not saved.",
     "competitorCheckLimited": "Too many checks right now. {domain} is saved without a live check.",
