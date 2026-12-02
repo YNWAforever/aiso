@@ -87,7 +87,8 @@ export default async function DashboardResultPage({
   if (!scan) notFound()
 
   const display = buildPublicResultSummary(scan)
-  if (display.score === null) return <main className="mx-auto max-w-2xl space-y-4 px-4 py-12">
+  const score = display.score
+  if (score === null) return <main className="mx-auto max-w-2xl space-y-4 px-4 py-12">
     <p>{scan.domain}</p>
     <h1>{(lang === 'zh-HK' ? zhMessages : enMessages).portfolio[display.collectionFailed ? 'scanIncomplete' : 'scanUnknown']}</h1>
     <Link href={`/${lang}/dashboard/${clientId}?step=scan&scanId=${encodeURIComponent(scanId)}`}>{t('dashboard.run_new_scan')}</Link>
@@ -95,9 +96,9 @@ export default async function DashboardResultPage({
   const s = scan
   const grade = s.grade ?? 'F'
   const gradeConfig = GRADE_CONFIG[grade] ?? GRADE_CONFIG['F']!
-  const scoreLabel = s.score >= 80
+  const scoreLabel = score >= 80
     ? t('result.score_good')
-    : s.score >= 50
+    : score >= 50
       ? t('result.score_ok')
       : t('result.score_bad')
 
@@ -132,7 +133,7 @@ export default async function DashboardResultPage({
     const w = geoWeights[i]!
     return acc + (q >= 60 ? w : q >= 30 ? w * 0.5 : 0)
   }, 0)
-  const coreScore = Math.max(0, s.score - geoScore)
+  const coreScore = Math.max(0, score - geoScore)
 
   // Pass/warn/fail counts
   const allChecks = [
@@ -140,7 +141,7 @@ export default async function DashboardResultPage({
     ...EXTENDED_CHECK_KEYS.map(k => (s.results as Record<string, unknown>)[k] as CheckResult | undefined).filter(Boolean),
     ...GEO_CHECK_KEYS.map(k => (s.results as Record<string, unknown>)[k] as CheckResult | undefined).filter(Boolean),
   ] as CheckResult[]
-  const { pass: passes, warn: warns, fail: fails, unknown } = buildPublicResultSummary(s).counts
+  const { pass: passes, warn: warns, fail: fails, unknown } = display.counts
 
   const pending = s.agent_status === 'pending' || s.agent_status === 'running'
 
@@ -188,7 +189,7 @@ export default async function DashboardResultPage({
       <main className="flex-1 max-w-2xl mx-auto px-6 py-8 w-full">
         {/* Score + Grade card */}
         <div className="rounded-xl border border-dash-border bg-dash-surface p-6 mb-6 flex items-center gap-5">
-          <ScoreRing score={s.score} />
+          <ScoreRing score={score} />
           <div className="flex-1">
             <p className="text-lg font-bold text-dash-text">{s.domain}</p>
             <p className="text-sm text-dash-muted">{t('result.score_label')} — {scoreLabel}</p>
@@ -229,7 +230,7 @@ export default async function DashboardResultPage({
               </div>
               <div className="border-t border-dash-border pt-2 flex items-center justify-between">
                 <span className="text-sm font-bold text-dash-text">{t('result.total_score')}</span>
-                <span className="text-sm font-black text-dash-text">{Math.round(s.score)}/100</span>
+                <span className="text-sm font-black text-dash-text">{Math.round(score)}/100</span>
               </div>
             </div>
           </div>

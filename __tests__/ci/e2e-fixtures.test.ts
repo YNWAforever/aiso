@@ -49,7 +49,7 @@ it('uses the real grade for the stored fractional fixture',()=>{
  const scan=getE2EScanFixture(E2E_FIXTURE_SCAN_ID)!
  expect(scan.score).toBe(63.5)
  expect(scan.grade).toBe('C')
- expect(scan.grade).toBe(assignGrade(scan.score))
+ expect(scan.grade).toBe(assignGrade(63.5))
 })
 
 it('fractional boundary fixtures are gated and carry the scorer grade',()=>{

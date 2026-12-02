@@ -9,6 +9,7 @@ import { buildDailyWorkSummary,type DailyWorkSummary } from './daily-work'
 import { buildOverviewStats, type OverviewStats } from './overview-stats'
 import { buildGettingStarted, type GettingStarted } from './getting-started'
 import type { TaskRow } from '@/lib/tasks/status'
+import type { ReportDisplayStatus } from '@/lib/reports/display-status'
 
 export type WorkspaceSection<T> = {
   state: 'ready' | 'locked' | PulseDisplayState
@@ -20,9 +21,10 @@ export type WorkspaceSection<T> = {
 /** The current month's saved deliverable, for the dashboard's one-line entry. */
 export type MonthlyReportHomeEntry = {
   month: string
-  status: 'draft' | 'published' | 'revoked'
+  status: ReportDisplayStatus
   versionNumber: number
 }
+export type MonthlyReportHomeRead = MonthlyReportHomeEntry | null | 'unavailable'
 export type WorkspaceHome = {
   client: WorkspaceClient
   /**
@@ -46,10 +48,9 @@ export type WorkspaceHome = {
   gettingStarted?: GettingStarted
   /**
    * This month's monthly report, when one has been saved. Null when none exists
-   * or the brand's plan has no online reports; the dashboard then shows no entry
-   * rather than an empty promise.
+   * or the plan has no online reports. A failed lookup returns 'unavailable'.
    */
-  monthlyReport?: MonthlyReportHomeEntry | null
+  monthlyReport?: MonthlyReportHomeRead
 }
 function section<T>(read: WorkspaceRead<unknown>, data: T | null, observedAt: string | null): WorkspaceSection<T> {
   const state = read.status === 'ok' ? data === null ? 'empty' : 'ready' : read.status
@@ -57,7 +58,7 @@ function section<T>(read: WorkspaceRead<unknown>, data: T | null, observedAt: st
 }
 
 /** Pure display adapter. It never recalculates historical diagnostics or asserts outcomes. */
-export function buildWorkspaceHome(workspace: OwnedWorkspace, monthlyReport: MonthlyReportHomeEntry | null = null): WorkspaceHome {
+export function buildWorkspaceHome(workspace: OwnedWorkspace, monthlyReport: MonthlyReportHomeRead = null): WorkspaceHome {
   const { scan, history, pulse, recommendations } = workspace
   const row = scan.data
   const persisted = row?.results?.pillarScores

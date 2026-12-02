@@ -6,16 +6,12 @@ import { useTranslations } from 'next-intl'
 import { smeSectionLabelKey, smeTabState } from '@/lib/sme-tabs'
 
 /**
- * Tab bar for the two consolidated SME destinations (What AI says / Improve).
- *
- * It renders only on paths that belong to one of them: every other dashboard
- * route (Today, Reports, Chat, account pages) returns null and stays untouched.
- * Rendered once by `DashboardChrome`, so the tab URLs need no page changes.
+ * DashboardChrome renders these tabs for What AI says, Improve and Reports.
  */
 export function SmeSectionTabs() {
   const pathname = usePathname() ?? ''
   const searchParams = useSearchParams()
-  const params = useParams<{ lang?: string; clientId?: string }>()
+  const params = useParams<{ lang?: string; clientId?: string; scanId?: string }>()
   const t = useTranslations('smeTabs')
   const lang = typeof params?.lang === 'string' ? params.lang : null
   const clientId = typeof params?.clientId === 'string' ? params.clientId : null
@@ -23,7 +19,8 @@ export function SmeSectionTabs() {
   const prefix = `/${lang}/dashboard/${clientId}`
   if (pathname !== prefix && !pathname.startsWith(`${prefix}/`)) return null
   const segment = pathname.slice(prefix.length).replace(/^\//, '')
-  const state = smeTabState({ base: prefix, segment, step: searchParams.get('step'), accountBase: `/${lang}/dashboard/this-month` })
+  const state = smeTabState({ base: prefix, segment, step: searchParams.get('step'), month: searchParams.get('m'),
+    scanId: params?.scanId ?? searchParams.get('scanId'), accountBase: `/${lang}/dashboard/this-month` })
   if (!state) return null
   return <nav aria-label={t(smeSectionLabelKey(state.section))} tabIndex={0} className="sticky top-0 z-20 overflow-x-auto border-b border-border bg-background/95 backdrop-blur focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
     <ul className="mx-auto flex w-full max-w-6xl gap-1 px-4 py-2 text-sm sm:px-6">

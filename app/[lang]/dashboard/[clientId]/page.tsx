@@ -8,9 +8,7 @@ import { loadOwnedWorkspace } from '@/lib/workspace/load-owned-workspace'
 import { buildWorkspaceHome } from '@/lib/view-models/workspace-home'
 import { buildTodayView } from '@/lib/view-models/today'
 import { loadSavedTaskThread, type SavedTaskRead } from '@/lib/conversation-studio/saved-task'
-import type { MonthlyReportHomeEntry } from '@/lib/view-models/workspace-home'
-import { currentMonthReport } from '@/lib/monthly-report/report-entry'
-import { listMonthlyReports } from '@/lib/monthly-report/store'
+import { readCurrentMonthReportEntry } from '@/lib/monthly-report/store'
 import { projectScanStatus } from '@/lib/view-models/scan-status'
 import { notFound, redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
@@ -130,13 +128,7 @@ export default async function DashboardPage({
     if (!owned) notFound()
     // This month's deliverable, when one exists. Best-effort: a report read must
     // never turn the workspace home into an error page.
-    let monthlyReport: MonthlyReportHomeEntry | null = null
-    if (features.client_reports_online) {
-      try {
-        const current = currentMonthReport(await listMonthlyReports(profile.account_id, clientId))
-        monthlyReport = current ? { month: current.month, status: current.status, versionNumber: current.versionNumber } : null
-      } catch { monthlyReport = null }
-    }
+    const monthlyReport = features.client_reports_online ? await readCurrentMonthReportEntry(profile.account_id, clientId) : null
     const workspace = buildWorkspaceHome(owned, monthlyReport)
     if (smeCopilot) {
       const chatEnabled = isConversationStudioEnabled(clientId)
@@ -190,7 +182,7 @@ export default async function DashboardPage({
 
   try {
     const clientRows = await sql`
-      select id, brand_name, domain, industry, competitors, status, created_at
+      select id, brand_name, domain, industry, competitors, status, created_at, region
       from clients
       where id = ${clientId} and account_id = ${profile.account_id}
       limit 1

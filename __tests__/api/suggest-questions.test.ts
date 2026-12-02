@@ -41,7 +41,7 @@ const post = (body: unknown = { clientId: 'client-1' }) =>
 beforeEach(() => {
   calls.length = 0
   lookupFails = false
-  clientRows = [{ brand_name: 'AcmeCo', industry: 'technology', prompt_language: 'en', region: 'HK' }]
+  clientRows = [{ brand_name: 'AcmeCo', industry: 'technology', prompt_language: 'en', prompt_market: 'HK' }]
   existingRows = [{ question: 'What is AcmeCo?' }]
   entityRows = []
   competitorRows = []
@@ -113,6 +113,12 @@ describe('POST /api/pulse/suggest-questions — generation', () => {
     expect(calls).toHaveLength(0)
   })
 
+  it('generates from the confirmed question market even when the registered region differs', async () => {
+    clientRows = [{ brand_name:'Studio HK', prompt_language:'zh-HK', prompt_market:'TW', region:'HK' }]
+    await post()
+    expect(llm.callOpenRouter.mock.calls[0][0].messages[0].content).toContain('Language: zh-HK\nMarket: TW')
+  })
+
   it('feeds the existing questions back so suggestions are new', async () => {
     await post()
     const prompt = llm.callOpenRouter.mock.calls[0][0].messages[0].content
@@ -122,10 +128,11 @@ describe('POST /api/pulse/suggest-questions — generation', () => {
   })
 
   it('asks for brand, market and competitor questions using the recorded names, account-scoped', async () => {
-    entityRows = [{ aliases: ['Acme', '  ', 42] }]
+    entityRows = [{ display_name: 'Acme Studio HK', aliases: ['Acme', '  ', 42] }]
     competitorRows = [{ name: 'RivalCorp' }, { name: 'OtherCo' }]
     await post()
     const prompt = llm.callOpenRouter.mock.calls[0][0].messages[0].content
+    expect(prompt).toContain('Brand: Acme Studio HK')
     expect(prompt).toContain('Other names customers use for the brand: Acme')
     expect(prompt).toContain('Known competitors: RivalCorp, OtherCo')
     expect(prompt).toContain('name a listed competitor')
@@ -139,7 +146,7 @@ describe('POST /api/pulse/suggest-questions — generation', () => {
   })
 
   it('merges legacy competitor names and skips duplicates, like the live list Pulse uses', async () => {
-    clientRows = [{ id: 'client-1', brand_name: 'AcmeCo', industry: 'technology', prompt_language: 'en', region: 'HK', competitors: ['rivalcorp', 'LegacyCo'] }]
+    clientRows = [{ id: 'client-1', brand_name: 'AcmeCo', industry: 'technology', prompt_language: 'en', prompt_market: 'HK', competitors: ['rivalcorp', 'LegacyCo'] }]
     competitorRows = [{ id: 'k1', name: 'RivalCorp', aliases: [], domains: [] }]
     await post()
     const prompt = llm.callOpenRouter.mock.calls[0][0].messages[0].content

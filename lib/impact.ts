@@ -39,8 +39,8 @@ export interface ImpactReport {
   platformVisibility: PlatformVisibility[]
   aiReadablePercent: number | null
   quickWins: QuickWin[]
-  projectedScore: number
-  projectedGrade: string
+  projectedScore: number | null
+  projectedGrade: string | null
   headlineStat: HeadlineStat
 }
 
@@ -165,7 +165,7 @@ function deriveQuickWins(checks: Record<string, unknown>): QuickWin[] {
 /* ── Main ────────────────────────────────────────────────────── */
 export function computeImpact(
   results: Record<string, unknown>,
-  opts: { score: number; grade?: string; industry?: string | null; confirmedChecks?: Record<string, unknown> },
+  opts: { score: number | null; grade?: string; industry?: string | null; confirmedChecks?: Record<string, unknown> },
 ): ImpactReport {
   let platformVisibility: PlatformVisibility[] = []
   let collectorAccess: CollectorAccess[] = []
@@ -183,6 +183,10 @@ export function computeImpact(
   try { aiReadablePercent  = deriveReadable(observed) }  catch { /* degrade */ }
   try { quickWins          = deriveQuickWins(checks) } catch { /* degrade */ }
 
+  const needsEvidence = { type: 'evidence_needed', text: 'More evidence is needed before estimating a fix or score improvement.' } as const
+  if (opts.score === null) {
+    return { benchmark: null, platformVisibility, collectorAccess, aiReadablePercent, quickWins, projectedScore: null, projectedGrade: null, headlineStat: needsEvidence }
+  }
   const score = Number.isFinite(opts.score) ? opts.score : 0
   const uplift = quickWins
     .filter(w => w.effort !== 'days')
@@ -195,7 +199,7 @@ export function computeImpact(
 
   let headlineStat: HeadlineStat
   if (resolution.state === 'insufficient-evidence') {
-    headlineStat = { type: 'evidence_needed', text: 'More evidence is needed before estimating a fix or score improvement.' }
+    headlineStat = needsEvidence
   } else if (blockedCount > 0) {
     headlineStat = {
       type: 'platforms_blocked',

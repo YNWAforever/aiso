@@ -60,7 +60,7 @@ describe('onboarding assistant provider request', () => {
     expect(request).toHaveBeenCalledTimes(1)
     expect(request.mock.calls[0][0]).toBe('https://openrouter.ai/api/v1/chat/completions')
     expect(JSON.parse(request.mock.calls[0][1].body)).toMatchObject({
-      model: 'anthropic/claude-haiku-4.5', max_tokens: 900,
+      model: 'anthropic/claude-haiku-4.5', max_tokens: 1550,
       provider: { require_parameters: true },
       response_format: { type: 'json_schema', json_schema: { name: 'brand_draft', strict: true } },
     })

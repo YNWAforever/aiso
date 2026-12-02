@@ -6,6 +6,7 @@ import { redactSecrets } from '@/lib/security/redact-secrets'
 import { cookies } from 'next/headers'
 import { CLAIM_INTENT_COOKIE, authorizedScanClaimIntent } from '@/lib/security/scan-claim-intent'
 import { OnboardingWizard } from '@/components/onboarding/OnboardingWizard'
+import { UUID } from '@/lib/onboarding/schema'
 
 export default async function OnboardingPage({
   params,
@@ -17,7 +18,7 @@ export default async function OnboardingPage({
   const { lang: requestedLang } = await params
   const lang = authLocale(requestedLang)
   const { scan } = await searchParams
-  const scanId = typeof scan === 'string' && scan.trim() ? scan : undefined
+  const scanId = typeof scan === 'string' && UUID.test(scan) ? scan : undefined
   const profile = await getProfile()
   if (!profile) {
     const destination=safeReturnTo(`/${lang}/onboarding${scanId?`?scan=${encodeURIComponent(scanId)}`:''}`,lang)

@@ -42,6 +42,7 @@ export function isVerificationToken(value: unknown): value is string {
 
 export { normalizeVerificationDomain } from './domain'
 
+
 /**
  * Line-equality, never substring.
  *

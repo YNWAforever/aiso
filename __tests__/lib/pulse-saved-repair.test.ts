@@ -16,6 +16,8 @@ vi.mock('@/lib/db',()=>{
  sql.transaction=(queries:{text:string;values:unknown[]}[])=>state.pg!.transaction(async tx=>{await tx.exec('set local role aeo_app');const rows=[];for(const q of queries)rows.push((await tx.query(q.text,q.values)).rows);return rows})
  return{db:()=>sql}
 })
+import {reassessIdentity} from '@/lib/pulse/runs/identity-repair'
+import {readReviewRun} from '@/lib/entities/review-run'
 import {repairLegacyClassifications} from '@/lib/pulse/runs/legacy-repair'
 import {db} from '@/lib/db'
 import {claimClassifications} from '@/lib/pulse/runs/classification'
@@ -38,7 +40,7 @@ beforeAll(async()=>{
  create role aeo_app nologin;
  grant usage on schema public to aeo_app;
  create table accounts(id uuid primary key);
- create table clients(id uuid primary key,account_id uuid references accounts(id),brand_name text,competitors text[],unique(id,account_id));
+ create table clients(id uuid primary key,account_id uuid references accounts(id),brand_name text,competitors text[],domain text,unique(id,account_id));
  create table prompt_bank(id uuid primary key);
 create table client_entities(client_id uuid primary key references clients(id),account_id uuid references accounts(id),
  display_name text not null,aliases jsonb not null default '[]'::jsonb,revision int not null default 1);
@@ -265,5 +267,49 @@ describe('saved canonical coverage when collection is paused',()=>{
   await state.pg!.query("insert into clients values($1,$2,'Legacy client','{}')",[legacyClient,account])
   const rows=await attachManifestCoverage(db(),account,[legacyClient],[{...observations()[0],client_id:legacyClient}])
   expect(projectObservedSummary(rows).coverage).toMatchObject({expected:null,collectionRate:null,provenance:'legacy'})
+ })
+})
+
+
+describe('owner-confirmed identity recheck',()=>{
+ async function seedIdentity(){
+  await state.pg!.query("insert into client_entities values($1,$2,'Wynn Resort Macau',$3,2)",[client,account,JSON.stringify(['Wynn Palace'])])
+  const verdict={method:'literal-absence',brandMentioned:false}
+  await state.pg!.query("update pulse_run_items set classification_status='classified'")
+  await state.pg!.query("update pulse_item_attempts set raw_answer='Consider Wynn Palace.',classification=$1,classifier_method='literal-absence'",[JSON.stringify(verdict)])
+  await state.pg!.query("update pulse_metrics set raw_answer='Consider Wynn Palace.',classification_status='classified',brand_mentioned=false")
+ }
+ const yes=()=>coerceAnalysis({brand_mentioned:true,sentiment:'neutral',competitors_mentioned:[]},'Consider Wynn Palace.','Wynn Resort Macau',[],['Wynn Palace'])!
+ it('previews old negatives, updates both projections once and preserves the prior verdict',async()=>{
+  await seedIdentity()
+  expect((await readReviewRun(scope,run)).affected).toEqual([observation])
+  const classify=vi.fn(async()=>yes())
+  await expect(reassessIdentity(scope,run,observation,2,classify)).resolves.toBe('reassessed')
+  await expect(reassessIdentity(scope,run,observation,2,classify)).resolves.toBe('unchanged')
+  expect(classify).toHaveBeenCalledTimes(1)
+  expect((await readReviewRun(scope,run)).affected).toEqual([])
+  expect((await state.pg!.query('select brand_mentioned from pulse_metrics')).rows).toEqual([{brand_mentioned:true}])
+  expect((await state.pg!.query('select context from pulse_legacy_classification_attempts')).rows[0]).toMatchObject({context:{identity:{revision:2},previous:{brandMentioned:false}}})
+ })
+ it('keeps uncertain identity out of the ordinary retry queue',async()=>{
+   await seedIdentity()
+   const uncertain=coerceAnalysis({brand_mentioned:null,sentiment:'unknown',competitors_mentioned:[]},'Consider Wynn Palace.','Wynn Resort Macau',[],['Wynn Palace'])!
+   expect(await reassessIdentity(scope,run,observation,2,async()=>uncertain)).toBe('uncertain')
+   expect((await state.pg!.query('select classification_next_at<=now() as due from pulse_run_items')).rows).toEqual([{due:false}])
+   expect((await state.pg!.query('select brand_mentioned from pulse_metrics')).rows).toEqual([{brand_mentioned:null}])
+ })
+ it('recovers a summary failure without duplicating classification',async()=>{
+   await seedIdentity();state.failSummaryWrites=1
+   const classify=vi.fn(async()=>yes())
+   await expect(reassessIdentity(scope,run,observation,2,classify)).rejects.toThrow('Injected summary write failure')
+   expect(await reassessIdentity(scope,run,observation,2,classify)).toBe('unchanged')
+   expect(classify).toHaveBeenCalledTimes(1)
+   expect((await state.pg!.query('select brand_mentions from pulse_weekly_summary where platform is null')).rows).toEqual([{brand_mentions:1}])
+ })
+ it('rejects a result if the owner changes the identity during classification',async()=>{
+  await seedIdentity()
+  const classify=async()=>{await state.pg!.query('update client_entities set revision=3');return yes()}
+  await expect(reassessIdentity(scope,run,observation,2,classify)).rejects.toThrow('REVIEW_FAILED')
+  expect((await state.pg!.query('select brand_mentioned from pulse_metrics')).rows).toEqual([{brand_mentioned:false}])
  })
 })

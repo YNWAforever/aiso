@@ -46,19 +46,19 @@ function groupByCategory(prompts: PromptBankItem[]): Record<string, PromptBankIt
 }
 
 const CONTROL = 'min-h-11 min-w-11 rounded-lg px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60'
-export function PromptContextFields({ language, market, disabled, onChange }: {
-  language: string; market: string | null; disabled?: boolean; onChange: (context: { language: string; market: string | null }) => void
+export function PromptContextFields({ language, market, disabled, required, onChange }: {
+  language: string; market: string | null; disabled?: boolean; required?: boolean; onChange: (context: { language: string; market: string | null }) => void
 }) {
   const t = useTranslations('pulse'), locale = useLocale(), id = useId()
   return <div className="flex w-full flex-wrap gap-2">
     <label className="min-w-0 flex-1 text-xs text-muted-foreground" htmlFor={`${id}-language`}>{t('qb_language')}
-      <select id={`${id}-language`} value={language} disabled={disabled} onChange={e => onChange({ language: e.target.value, market })} className={`${CONTROL} mt-1 w-full border border-border bg-background text-foreground`}>
+      <select id={`${id}-language`} name="language" required={required} value={language} disabled={disabled} onChange={e => onChange({ language: e.target.value, market })} className={`${CONTROL} mt-1 w-full border border-border bg-background text-foreground`}>
         {!isPromptLanguage(language) && <option value="">{t('qb_unknown_context')}</option>}
         <option value="en">English</option><option value="zh-HK">繁體中文（香港）</option>
       </select>
     </label>
     <label className="min-w-0 flex-1 text-xs text-muted-foreground" htmlFor={`${id}-market`}>{t('qb_market')}
-      <select id={`${id}-market`} value={market ?? ''} disabled={disabled} onChange={e => onChange({ language, market: e.target.value || null })} className={`${CONTROL} mt-1 w-full border border-border bg-background text-foreground`}>
+      <select id={`${id}-market`} name="market" required={required} value={market ?? ''} disabled={disabled} onChange={e => onChange({ language, market: e.target.value || null })} className={`${CONTROL} mt-1 w-full border border-border bg-background text-foreground`}>
         <option value="">{t('qb_unspecified_market')}</option>
         {PROMPT_MARKETS.map(m => <option key={m.value} value={m.value}>{locale === 'zh-HK' ? m.labelZh : m.labelEn}</option>)}
       </select>

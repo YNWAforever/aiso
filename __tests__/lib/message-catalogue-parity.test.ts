@@ -153,7 +153,7 @@ describe('the parity check cannot pass vacuously', () => {
     expect(Object.keys(load(DEFAULT)).sort()).toEqual([
       'accountUnlock', 'activation', 'adminDirectory',
       'alertFeedback', 'approverAccess', 'assets', 'auth', 'authFlow', 'billing', 'brandAssistant', 'changeSets', 'checkItem', 'checks', 'citations', 'closedLoopVisibility', 'combinedReport', 'competitors', 'conversationStudio', 'dashboard',
-      'delivery', 'designSystem', 'enterpriseOS', 'entities', 'errorPage', 'generatedWork', 'geoDetail', 'home', 'landing', 'maintenance', 'members', 'methodologyPage', 'month', 'monthQueue', 'monthlyReport', 'monthlyReview', 'nav',
+      'delivery', 'designSystem', 'enterpriseOS', 'entities', 'errorPage', 'generatedWork', 'geoDetail', 'home', 'landing', 'maintenance', 'members', 'mentionReview', 'methodologyPage', 'month', 'monthQueue', 'monthlyReport', 'monthlyReview', 'nav',
       'notFound', 'notificationBell', 'observations', 'onboardingSetup', 'onboardingWizard', 'opportunities', 'outcomeIntegrations', 'outcomes', 'pillarCards', 'planNames', 'portfolio', 'pricing',
       'publicPages', 'pulse', 'pulseView', 'reportBranding', 'reportPage', 'reports', 'result', 'resultPage', 'runProgress',
       'sampleReport', 'scanEvidence', 'scanPage', 'searchConsole', 'seo', 'settings', 'shareOfVoice', 'siteEditHandoff', 'smeTabs', 'sources', 'staffAccess', 'today', 'trustSignals', 'ui', 'unavailable',

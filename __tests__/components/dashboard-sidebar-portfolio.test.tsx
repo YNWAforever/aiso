@@ -4,11 +4,12 @@ import { renderToStaticMarkup } from 'react-dom/server'
 const nav = vi.hoisted(() => ({
   params: { lang: 'en' } as { lang: string; clientId?: string },
   step: 'improve' as string | null,
+  view: null as string | null,
   pathname: '/en/dashboard',
 }))
 vi.mock('next/navigation', () => ({
   useParams: () => nav.params,
-  useSearchParams: () => new URLSearchParams(nav.step ? { step: nav.step } : {}),
+  useSearchParams: () => new URLSearchParams({ ...(nav.step && { step: nav.step }), ...(nav.view && { view: nav.view }) }),
   usePathname: () => nav.pathname,
 }))
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }))
@@ -59,7 +60,19 @@ describe('dashboard sidebar on the brand portfolio', () => {
   beforeEach(() => {
     nav.params = { lang: 'en' }
     nav.step = 'improve'
+    nav.view = null
     nav.pathname = '/en/dashboard'
+  })
+
+  it('uses the sole active brand on Today and gives precedence to the explicit destination', () => {
+    const reports = () => links(renderToStaticMarkup(<DashboardSidebar profile={{}} entitlement={entitlement} smeCopilot singleBrandId="only-brand" />))
+      .find(link => link.label === 'nav_reports')?.href
+    expect(reports()).toBe('/en/dashboard/only-brand/reports')
+    nav.view = 'brands'
+    expect(reports()).toBe('/en/dashboard?view=brands#portfolio-brands')
+    nav.params = { lang: 'en', clientId: 'route-brand' }
+    nav.pathname = '/en/dashboard/route-brand'
+    expect(reports()).toBe('/en/dashboard/route-brand/reports')
   })
 
   // The portfolio page renders only the portfolio, whatever ?step= says. Its

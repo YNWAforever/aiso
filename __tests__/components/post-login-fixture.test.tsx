@@ -19,7 +19,7 @@ afterAll(async () => {
   const router = join(resolve(dir), 'router.ts')
   const auth = join(resolve(dir), 'auth.ts')
   const entry = join(resolve(dir), 'entry.tsx')
-  writeFileSync(router, `export const useRouter=()=>({push:url=>location.assign(url),replace:url=>location.assign(url)});export const useParams=()=>({lang:location.pathname.split('/')[1],clientId:${JSON.stringify(fixtureBrand)}});export const useSearchParams=()=>new URLSearchParams(location.search);`)
+  writeFileSync(router, `export const useRouter=()=>({push:url=>location.assign(url),replace:url=>location.assign(url)});export const useParams=()=>({lang:location.pathname.split('/')[1],clientId:${JSON.stringify(fixtureBrand)}});export const usePathname=()=>location.pathname;export const useSearchParams=()=>new URLSearchParams(location.search);`)
   writeFileSync(auth, `export const authClient={signOut:async()=>({error:null})};`)
   writeFileSync(entry, `import React from 'react';import{createRoot}from'react-dom/client';import{PostLoginScanFixture}from'@/tests/fixtures/post-login-scan';createRoot(document.getElementById('root')).render(React.createElement(PostLoginScanFixture,{href:location.href}));`)
   await build({ configFile: false, envDir: false, oxc: { jsx: { development: false } },

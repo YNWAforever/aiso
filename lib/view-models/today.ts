@@ -1,5 +1,5 @@
 import type { GettingStartedStep } from '@/lib/view-models/getting-started'
-import type { WorkspaceHome } from './workspace-home'
+import type { MonthlyReportHomeEntry, WorkspaceHome } from './workspace-home'
 import type { IllustrationName } from '@/components/ui/illustration'
 import { taskHref } from '@/lib/tasks/navigation'
 import type { TaskStatus } from '@/lib/tasks/status'
@@ -39,7 +39,7 @@ export type NextStepKey = keyof {
 }
 
 export type TodayMetricKey = 'visibility' | 'score' | 'report'
-export type TodayMetricState = 'ready' | 'empty' | 'error' | 'locked' | 'unknown'
+export type TodayMetricState = Exclude<WorkspaceHome['visibility']['state'], 'complete' | 'error'> | 'unknown' | 'no_rate' | 'scan_incomplete'
 export interface TodayMetric {
   key: TodayMetricKey
   /** Display value, or null when the honest answer is 未記錄／未能讀取. */
@@ -63,12 +63,13 @@ export interface TodayView {
   metrics: TodayMetric[]
   /** Number of unfinished first-run steps; the brand step is already satisfied. */
   setup: { remaining: number; currentKey: string; steps: GettingStartedStep[] } | null
-  monthlyReport: WorkspaceHome['monthlyReport']
+  monthlyReport: MonthlyReportHomeEntry | null
   links: {
     results: string | null
     monitor: string
     improve: string
     reports: string
+    monthlyReport: string
     scan: string
     roi: string
   }
@@ -93,7 +94,7 @@ export function buildTodayView(workspace: WorkspaceHome, input: { lang: string; 
   const step = workspace.nextStep
   // Retain the existing site-fix priority for generic monitoring/setup links.
   // Scoped saved-run links must continue to open that exact work, not a website fix.
-  const monitorBound = !!step && (step.href.includes('?step=monitor') || /\/(?:prompts|observations)$/.test(step.href))
+  const monitorBound = !!step && step.kind !== 'resume_questions' && (step.href.includes('?step=monitor') || /\/(?:prompts|observations)$/.test(step.href))
 
   let action: TodayAction
   let illustration: IllustrationName
@@ -130,7 +131,7 @@ export function buildTodayView(workspace: WorkspaceHome, input: { lang: string; 
   let firstTask: TodayFirstTask | null = null
   if (workspace.gettingStarted) {
     if (action.kind === 'fix') firstTask = { kind: 'first_change' }
-    else if (action.kind === 'next' && step?.kind === 'confirm_prompts') firstTask = { kind: 'questions' }
+    else if (action.kind === 'next' && (step?.kind === 'confirm_prompts' || step?.kind === 'resume_questions')) firstTask = { kind: 'questions' }
     else if (action.kind === 'next' && (step?.kind === 'start_run' || step?.kind === 'monitoring_status')) {
       firstTask = { kind: 'baseline', blocked: step.kind === 'monitoring_status' }
     }
@@ -142,24 +143,33 @@ export function buildTodayView(workspace: WorkspaceHome, input: { lang: string; 
     ? 'pulse'
     : action.kind === 'fix' || firstTask?.kind === 'first_change' ? 'improve' : null
 
+  const monitoring = workspace.visibility.state
+  const visibilityState: TodayMetricState = monitoring === 'complete' || monitoring === 'ready'
+    ? (visibility ? 'ready' : 'no_rate') : monitoring === 'error' ? 'unknown' : monitoring
+  const scoreState: TodayMetricState = health?.score != null ? 'ready'
+    : workspace.siteHealth.state === 'empty' ? 'empty' : health?.displayState === 'failed' ? 'scan_incomplete' : 'unknown'
+  const report = input.client_reports_online && workspace.monthlyReport !== 'unavailable' ? workspace.monthlyReport ?? null : null
+  const reportHref = input.client_reports_online
+    ? `${brand}/month/report${report ? `?m=${encodeURIComponent(report.month)}` : ''}`
+    : `${brand}/reports?kind=monthly`
   const metrics: TodayMetric[] = [
     {
       key: 'visibility',
-      value: visibility ? `${Number(visibility.sovScore.toFixed(1))}%` : null,
-      state: workspace.visibility.state === 'ready' || workspace.visibility.state === 'partial' ? 'ready' : workspace.visibility.state === 'error' ? 'unknown' : workspace.visibility.state === 'locked' ? 'locked' : 'empty',
+      value: visibility && (visibilityState === 'ready' || visibilityState === 'partial') ? `${Number(visibility.sovScore.toFixed(1))}%` : null,
+      state: visibilityState,
       href: `${brand}?step=monitor`,
     },
     {
       key: 'score',
       value: health && health.score !== null ? String(health.score) : null,
-      state: !health || health.score === null ? 'unknown' : 'ready',
-      href: health ? `${brand}?step=results&scanId=${encodeURIComponent(health.scanId)}` : `${brand}?step=results`,
+      state: scoreState,
+      href: health ? `${brand}?step=results&scanId=${encodeURIComponent(health.scanId)}` : `${brand}?step=${scoreState === 'empty' ? 'scan' : 'results'}`,
     },
     {
       key: 'report',
-      value: workspace.monthlyReport ? workspace.monthlyReport.month : null,
-      state: !input.client_reports_online ? 'locked' : workspace.monthlyReport ? 'ready' : 'empty',
-      href: workspace.monthlyReport ? `${brand}/month/report?m=${encodeURIComponent(workspace.monthlyReport.month)}` : `${brand}/reports`,
+      value: report?.month ?? null,
+      state: !input.client_reports_online ? 'locked' : workspace.monthlyReport === 'unavailable' ? 'unknown' : report ? 'ready' : 'empty',
+      href: reportHref,
     },
   ]
 
@@ -177,12 +187,13 @@ export function buildTodayView(workspace: WorkspaceHome, input: { lang: string; 
     illustration,
     metrics,
     setup,
-    monthlyReport: workspace.monthlyReport ?? null,
+    monthlyReport: report,
     links: {
       results: health ? `${brand}?step=results&scanId=${encodeURIComponent(health.scanId)}` : null,
       monitor: `${brand}?step=monitor`,
       improve: `${brand}?step=improve`,
       reports: `${brand}/reports`,
+      monthlyReport: reportHref,
       scan: `${brand}?step=scan`,
       roi: `${brand}?step=roi`,
     },

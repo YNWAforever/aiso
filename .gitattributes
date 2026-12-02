@@ -22,6 +22,9 @@ supabase/migrations/*.sql text eol=lf
 # happened.
 scripts/*.mjs text eol=lf
 
+# Bash executes these scripts directly from Windows checkouts mounted in Linux.
+n8n/*.sh text eol=lf
+
 # Audit attachments are immutable evidence: retain their verified source bytes.
 docs/remediation/2026-10-12/source/** -text
 docs/remediation/2026-10-13/handoff/** -text

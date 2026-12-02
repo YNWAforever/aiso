@@ -31,6 +31,7 @@ export type CallLabel =
   | 'fix.content_brief'
   | 'onboarding.seed_questions'
   | 'onboarding.brand_draft'
+  | 'brand.name_suggestions'
   | 'pulse.platform'
   | 'pulse.answer_analysis'
   | 'pulse.suggest_questions'

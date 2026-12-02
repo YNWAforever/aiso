@@ -27,6 +27,13 @@ for (const lang of ['en', 'zh-HK'] as const) for (const width of [375, 1440]) fo
       expect((await new AxeBuilder({ page }).analyze()).violations, state).toEqual([])
     }
 
+    await load('single-brand-today')
+    const brandMenu = page.getByRole('button', { name: copy.shell.brand_menu.replace('{name}', 'Example Brand') })
+    await expect(brandMenu).toBeVisible()
+    const reportLink = page.locator('aside nav a').filter({ hasText: copy.nav_reports })
+    await expect(reportLink).toHaveAttribute('href', `/${lang}/dashboard/11111111-1111-4111-8111-111111111111/reports`)
+    await expect(page.locator('aside nav a[aria-current="page"]')).toContainText(copy.nav_today)
+
     await load('tasks')
     const sidebar = page.getByRole('navigation', { name: copy.workspace_navigation })
     if (width < 768) {

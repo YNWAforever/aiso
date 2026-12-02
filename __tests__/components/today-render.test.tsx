@@ -76,6 +76,12 @@ describe('BrandToday', () => {
     expect(html).not.toContain('firstTask.pathLabel')
   })
 
+  it.each([[true, '/en/dashboard/c1/month/report'], [false, '/en/dashboard/c1/reports?kind=monthly']] as const)('links the report shortcut to the monthly destination for entitlement %s', async (clientReportsOnline, href) => {
+    const html = await render({ workspace: home(), lang: 'en', chatEnabled: true, clientReportsOnline })
+    const reportLink = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/g)?.find(link => link.includes('skills.report'))
+    expect(reportLink).toContain(`href="${href}"`)
+  })
+
   it('hides the composer when Chat is not enabled and marks the account home', async () => {
     const html = await render({ workspace: home(), lang: 'en', chatEnabled: false, clientReportsOnline: true, accountHome: true })
     expect(html).not.toContain('today-ask')

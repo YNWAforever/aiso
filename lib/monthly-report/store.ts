@@ -1,6 +1,9 @@
 import 'server-only'
 import { db } from '@/lib/db'
 import type { ReportLocale } from '@/lib/reports/types'
+import { reportDisplayStatus } from '@/lib/reports/display-status'
+import type { MonthlyReportHomeRead } from '@/lib/view-models/workspace-home'
+import { currentMonthReport } from './report-entry'
 import { MONTHLY_OPEN_ITEMS_MAX, parseMonthlyReportSnapshot, type MonthlyReportSnapshotV2 } from './snapshot'
 
 export type MonthlyReportRead = {
@@ -75,6 +78,18 @@ export async function listMonthlyReports(accountId: string, clientId: string): P
     publishedLocale: row.published_locale === 'zh-HK' ? 'zh-HK' : row.published_locale === 'en' ? 'en' : null,
     publishedAt: row.published_at ? iso(row.published_at) : null,
   }))
+}
+
+/** The optional deliverable on both the brand home and the single-brand account home. */
+export async function readCurrentMonthReportEntry(accountId: string, clientId: string): Promise<MonthlyReportHomeRead> {
+  try {
+    const row = currentMonthReport(await listMonthlyReports(accountId, clientId))
+    if (!row) return null
+    const status = reportDisplayStatus({ status: row.status, latestVersionNumber: row.versionNumber, publishedVersionNumber: row.publishedVersionNumber })
+    return { month: row.month, versionNumber: row.versionNumber, status }
+  } catch {
+    return 'unavailable'
+  }
 }
 
 /** This brand's monthly report for a month, with its latest version. Only `kind = 'monthly'` rows (098). */

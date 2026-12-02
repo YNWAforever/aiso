@@ -4,24 +4,9 @@ import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import type { ReportStatus } from '@/lib/reports/types'
+import { reportDisplayStatus, type ReportDisplayStatus } from '@/lib/reports/display-status'
 
-export type ReportDisplayStatus =
-  | 'draft'
-  | 'published'
-  | 'published_with_changes'
-  | 'revoked'
-
-export function reportDisplayStatus(report: {
-  status: ReportStatus
-  latestVersionNumber: number | null
-  publishedVersionNumber: number | null
-}): ReportDisplayStatus {
-  if (report.status === 'revoked') return 'revoked'
-  if (report.status === 'draft') return 'draft'
-  return report.latestVersionNumber !== report.publishedVersionNumber
-    ? 'published_with_changes'
-    : 'published'
-}
+export { reportDisplayStatus, type ReportDisplayStatus }
 
 export const STATUS_BADGE_COLOR_PAIRS = {
   draft: {

@@ -11,10 +11,14 @@ import { consumeScanClaimAttempt } from '@/lib/security/scan-claim-attempt'
 export const dynamic = 'force-dynamic'
 export async function POST(req: NextRequest) {
   let input: ReturnType<typeof parseOnboardingInput>
+  let deferQuestions: boolean
   try {
-    const raw = await readLimitedJson(req, 16384)
+    const raw = await readLimitedJson(req, 64 * 1024)
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid JSON')
-    input = parseOnboardingInput(raw as Record<string, unknown>)
+    const body = raw as Record<string, unknown>
+    if (body.deferQuestions !== undefined && typeof body.deferQuestions !== 'boolean') throw new Error('Invalid onboarding input')
+    deferQuestions = body.deferQuestions === true
+    input = parseOnboardingInput(body)
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : 'Invalid JSON' }, { status: 400 })
   }
@@ -60,11 +64,14 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const result = await completeOnboarding(scope, input)
+    // The generation choice applies to this request. The saved profile keeps its immutable identity.
+    const result = deferQuestions ? await completeOnboarding(scope, input, null) : await completeOnboarding(scope, input)
     if (!result) return NextResponse.json({ error: 'Onboarding target unavailable' }, { status: 404 })
     return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
-    if(error instanceof Error&&error.message==='ONBOARDING_INTENT_CONFLICT')return NextResponse.json({error:'ONBOARDING_INTENT_CONFLICT'},{status:409})
+    if (error instanceof Error && (error.message === 'ONBOARDING_INTENT_CONFLICT' || error.message === 'ONBOARDING_COMPETITORS_CHANGED')) {
+      return NextResponse.json({ error: error.message }, { status: 409 })
+    }
     if (error instanceof Error && error.message.includes('BRAND_LIMIT_REACHED')) {
       return NextResponse.json({ error: 'BRAND_LIMIT_REACHED' }, { status: 403 })
     }

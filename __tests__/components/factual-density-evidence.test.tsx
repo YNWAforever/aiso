@@ -55,7 +55,7 @@ describe('factual density evidence projections', () => {
     expect(html).toContain(lang === 'en' ? 'Unavailable' : '未能取得')
   })
   it('does not use malformed or legacy metrics for confirmed counts, top repair, or uplift', () => {
-    const evidence = buildScanEvidence({ ...input, checks: { c18_factual_density: { collection: 'complete', assessment: 'fail' } } })
+    const evidence = buildScanEvidence({ ...input, observations: [{ check: 'page', httpStatus: 200, collection: 'complete', target: { origin: 'https://example.com' } }], checks: { c18_factual_density: { collection: 'complete', assessment: 'fail' } } })
     for (const data of [unavailable, { ...observed, uniquenessStatus: undefined }, { ...observed, uniquenessScore: '50' }]) {
       const summary = buildPublicResultSummary({ id: 'synthetic', domain: 'example.com', score: 60, results: { evidence, c18_factual_density: { status: 'fail', message: 'factual_density_fail' }, c18_factual_density_data: data } as never })
       expect(summary.counts.fail).toBe(0)

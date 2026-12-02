@@ -1,20 +1,41 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('server-only', () => ({}))
-const h = vi.hoisted(() => ({ rows: [] as unknown[], calls: [] as { text: string; values: unknown[] }[] }))
+const h = vi.hoisted(() => ({ rows: [] as unknown[] | Error, calls: [] as { text: string; values: unknown[] }[] }))
 vi.mock('@/lib/db', () => ({
   db: () => (strings: TemplateStringsArray, ...values: unknown[]) => {
     h.calls.push({ text: strings.join('?'), values })
+    if (h.rows instanceof Error) return Promise.reject(h.rows)
     return Promise.resolve(h.rows)
   },
 }))
 
-import { listMonthlyReports } from '@/lib/monthly-report/store'
+import { listMonthlyReports, readCurrentMonthReportEntry } from '@/lib/monthly-report/store'
 
 const ACCOUNT = '10000000-0000-4000-8000-000000000001'
 const CLIENT = '30000000-0000-4000-8000-000000000001'
 
 beforeEach(() => { h.calls = []; h.rows = [] })
+
+it('distinguishes an absent monthly report from a failed home lookup', async () => {
+  expect(await readCurrentMonthReportEntry(ACCOUNT, CLIENT)).toBeNull()
+  h.rows = new Error('offline')
+  expect(await readCurrentMonthReportEntry(ACCOUNT, CLIENT)).toBe('unavailable')
+})
+
+describe('current report publication status', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-30T17:00:00Z'))
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it.each([[1, 'published_with_changes'], [2, 'published']] as const)('shows which version is shared when version %i is public', async (published, expected) => {
+    h.rows = [{ report_id: 'r1', month: '2026-12-01', status: 'published', version_id: 'v2', version_number: 2,
+      published_version_id: `v${published}`, published_version_number: published }]
+    expect(await readCurrentMonthReportEntry(ACCOUNT, CLIENT)).toEqual({ month: '2026-12', versionNumber: 2, status: expected })
+  })
+})
 
 describe('listMonthlyReports', () => {
   it('lists only monthly reports of this account and client, newest month first', async () => {

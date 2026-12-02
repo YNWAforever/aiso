@@ -1,4 +1,4 @@
-﻿'use client'
+'use client'
 
 import Link from 'next/link'
 import { useState } from 'react'
@@ -8,7 +8,7 @@ import { LogOut, Wrench, Brain, Settings, Lock, LayoutDashboard, MessageSquare, 
 import { planDisplayName } from '@/lib/format/plan-name'
 import type { CommercialEntitlement } from '@/lib/tier'
 import { ThemeToggle } from '@/components/dashboard/ThemeToggle'
-import { buildDashboardNav, locateDashboard, type SectionKey } from '@/lib/dashboard-nav'
+import { buildDashboardNav, isAccountTodayPath, locateDashboard, type SectionKey } from '@/lib/dashboard-nav'
 import { cn } from '@/lib/utils'
 import { Wordmark } from '@/components/brand/Wordmark'
 
@@ -25,11 +25,8 @@ type Props = {
     is_admin?: boolean
   }
   entitlement: CommercialEntitlement
-  /**
-   * Optional fallback only. The layout above cannot see the [clientId] segment,
-   * so nothing supplies this today — the id comes from useParams below.
-   */
-  brandId?: string
+  /** The account’s only active brand, if the layout could establish one. */
+  singleBrandId?: string
   /** Evaluated on the server; never read feature env vars in this component. */
   conversationStudio?: boolean
   /** Approved SME copilot IA: five destinations, account pages in the avatar menu. */
@@ -45,17 +42,15 @@ type Props = {
  * limit shows a lock but never blocks the link, because the page itself
  * carries the upgrade path.
  */
-export function DashboardSidebar({ profile, entitlement, brandId, conversationStudio = false, smeCopilot = false }: Props) {
+export function DashboardSidebar({ profile, entitlement, singleBrandId, conversationStudio = false, smeCopilot = false }: Props) {
   const t = useTranslations('dashboard')
   const [navigationOpen, setNavigationOpen] = useState(false)
   const params = useParams<{ lang: string; clientId?: string; scanId?: string }>()
   const searchParams = useSearchParams()
   const pathname = usePathname()
   const lang = params?.lang ?? 'en'
-  // Read the brand from the route rather than trusting the prop: a layout cannot
-  // see a child segment's params, but this client component renders inside the
-  // route, so useParams can.
-  const clientId = params?.clientId ?? brandId
+  const accountToday = isAccountTodayPath(lang, pathname, searchParams?.get('view') ?? null, smeCopilot)
+  const clientId = params?.clientId ?? (accountToday ? singleBrandId : undefined)
   const { plan, features } = entitlement
   const scanId = params?.scanId ?? searchParams?.get('scanId')
   const nav = buildDashboardNav({ lang, clientId, features, scanId, conversationStudio, smeCopilot })

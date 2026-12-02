@@ -63,8 +63,8 @@ vi.mock('@/lib/db', () => {
 })
 
 
-vi.mock('@/lib/security/public-url', () => ({
-  PublicUrlError: class PublicUrlError extends Error {},
+vi.mock('@/lib/security/public-url', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/security/public-url')>()),
   fetchPublicUrl: (input: string | URL | Request, init?: RequestInit) => fetch(input, init),
 }))
 vi.mock('@/lib/security/public-scan-rate-limit', () => ({
@@ -408,6 +408,24 @@ describe('POST /api/scan — full scan flow', () => {
     expect(stored.c19_topical_authority.diagnostic).toEqual({ collection: 'failed', reason: 'provider-fallback' })
   })
 
+  it.each([{ industry: 'unknown' }, { industry: {} }, { region: 'unknown' }])('rejects an unsupported scan context before starting collection: %o', async context => {
+    const { POST } = await import('@/app/api/scan/route')
+    const res = await POST(new NextRequest('http://localhost/api/scan', { method: 'POST', body: JSON.stringify({ url: 'example.com', ...context }) }))
+    expect(res.status).toBe(400)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(dbState.insertValues).toEqual([])
+  })
+
+  it('uses the normalized requested URL for redacted scope and the canonical codes for scoring', async () => {
+    const { POST } = await import('@/app/api/scan/route')
+    const res = await POST(new NextRequest('http://localhost/api/scan', { method: 'POST', body: JSON.stringify({ url: '  https://example.com/products?private  ', industry: ' Healthcare ', region: ' SG ' }) }))
+    expect(res.status).toBe(200)
+    expect(dbState.insertValues.slice(4, 6)).toEqual(['medical', 'SG'])
+    const { evidence } = JSON.parse(dbState.insertValues[3] as string)
+    expect(evidence.requested.origin).toBe('https://example.com')
+    expect(JSON.stringify(evidence)).not.toMatch(/products|private/)
+  })
+
   it('accepts a fully qualified host with a trailing dot', async () => {
     const { POST } = await import('@/app/api/scan/route')
     const res = await POST(new NextRequest('http://localhost/api/scan', { method: 'POST', body: JSON.stringify({ url: 'https://example.com./' }) }))
@@ -425,15 +443,37 @@ describe('POST /api/scan — full scan flow', () => {
     expect(dbState.insertValues).toEqual([])
   })
 
-  it('still scans a site that answers with an error status', async () => {
-    // A 403 to the scanner is exactly what the bot-access check exists to
-    // report, so an HTTP response of any status is scannable.
-    fetchMock.mockResolvedValueOnce(new Response('Forbidden', { status: 403 }))
+  it.each([401, 403, 429])('retains a diagnostic without grading an access-denied homepage (%s)', async status => {
+    vi.stubEnv('N8N_SCAN_WEBHOOK_URL', 'https://summary.example/fixture')
+    vi.stubEnv('N8N_SCAN_WEBHOOK_SECRET', 'x'.repeat(32))
+    const { createPublicUrlFetcher } = await import('@/lib/security/public-url')
+    fetchMock.mockImplementationOnce(createPublicUrlFetcher({
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      requestImpl: async () => new Response('<html>Access denied</html>', { status }),
+    }))
     const { POST } = await import('@/app/api/scan/route')
     const res = await POST(new NextRequest('http://localhost/api/scan', { method: 'POST', body: JSON.stringify({ url: 'https://example.com' }) }))
 
     expect(res.status).toBe(200)
-    expect(dbState.insertValues.length).toBeGreaterThan(0)
+    expect(await res.json()).toEqual({ id: 'scan-abc', score: null, grade: null })
+    expect(dbState.insertValues[2]).toBeNull()
+    expect(dbState.insertValues[6]).toBeNull()
+    const saved = JSON.parse(dbState.insertValues[3] as string)
+    expect(saved).not.toHaveProperty('trust_signals')
+    expect(saved.evidence.completedPages).toBe(0)
+    expect(saved.evidence.observations).toContainEqual(expect.objectContaining({ check: 'page', collection: 'failed', httpStatus: status }))
+    expect(afterState.callbacks).toHaveLength(0)
+  })
+
+  it('saves the other checks when one HTML parser throws synchronously', async () => {
+    const { checkHeadingStructure } = await import('@/lib/checks/headingStructure')
+    vi.mocked(checkHeadingStructure).mockImplementationOnce(() => { throw new Error('fixture parser failure') })
+    const { POST } = await import('@/app/api/scan/route')
+    const res = await POST(new NextRequest('http://localhost/api/scan', { method: 'POST', body: JSON.stringify({ url: 'https://example.com' }) }))
+    expect(res.status).toBe(200)
+    const result = JSON.parse(dbState.insertValues[3] as string)
+    expect(result.evidence.checks.c10_headings.collection).toBe('failed')
+    expect(result.c11_faq.message).toBe('faq_missing')
   })
 
   it('preserves a rejected check benchmark while recording failed collection', async () => {

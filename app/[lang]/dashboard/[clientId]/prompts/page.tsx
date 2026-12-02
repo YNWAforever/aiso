@@ -7,6 +7,8 @@ import { WhatAiSaysPage } from '@/components/dashboard/sme/WhatAiSaysPage'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { QuestionBankSection } from '@/components/pulse/QuestionBankSection'
+import { StarterQuestionForm } from '@/components/onboarding/StarterQuestionForm'
+import { finishStarterQuestions } from './actions'
 import { requireAuth } from '@/lib/auth'
 import { isSmeCopilotUiEnabled } from '@/lib/flags'
 import { db } from '@/lib/db'
@@ -31,9 +33,10 @@ export const dynamic = 'force-dynamic'
  * never re-read; both are fixed, so the full surface is live.
  */
 export default async function PromptsPage({
-  params,
+  params, searchParams,
 }: {
   params: Promise<{ lang: string; clientId: string }>
+  searchParams: Promise<{ starter?: string | string[] }>
 }) {
   const { lang, clientId } = await params
   // Normalised before requireAuth, which builds a redirect URL from it. The
@@ -46,16 +49,38 @@ export default async function PromptsPage({
 
   const sql = db()
   const clientRows = await sql`
-    select brand_name, region,
-      (select draft->>'language' from onboarding_progress op where op.client_id = clients.id and op.account_id = clients.account_id) as prompt_language
-    from clients
-    where id = ${clientId} and account_id = ${profile.account_id}
+    select coalesce(e.display_name, c.brand_name) as brand_name, op.draft->>'language' as prompt_language,
+      case when op.draft ? 'market' then op.draft->>'market' else c.region end as prompt_market,
+      coalesce(op.draft->>'intentKey', op.intent_key) as request_key, op.prompt_status,
+      (op.prompt_status = 'running' and op.lease_until > now()) as generating
+    from clients c left join onboarding_progress op on op.client_id = c.id and op.account_id = c.account_id
+    left join client_entities e on e.client_id = c.id and e.account_id = c.account_id
+    where c.id = ${clientId} and c.account_id = ${profile.account_id}
     limit 1
   `
-  const client = clientRows[0] as { brand_name: string; region?: string | null; prompt_language?: string | null } | undefined
+  const client = clientRows[0] as { brand_name: string; prompt_market: string | null; prompt_language: string | null;
+    prompt_status: 'pending' | 'failed' | 'running' | 'ready' | null; request_key: string | null; generating: boolean } | undefined
   // 404 rather than 403 — the id came from the caller, and confirming it exists
   // would tell them it belongs to somebody.
   if (!client) notFound()
+
+  const { starter } = await searchParams
+  const href = `/${locale}/dashboard/${clientId}/prompts`
+  const defaults = { language:client.prompt_language, market:client.prompt_market }
+  const setupKey = client.prompt_status && client.prompt_status !== 'ready' ? client.request_key : null
+  const returned = typeof starter === 'string' && ['ready', 'running', 'failed', 'changed', 'context', 'unavailable', 'status'].includes(starter)
+  let notice: 'ready' | 'running' | 'failed' | 'changed' | 'context' | 'unavailable' | null = null
+  if (client.prompt_status === 'ready' && returned) notice = 'ready'
+  else if (client.generating) notice = 'running'
+  else if (setupKey && (starter === 'changed' || starter === 'context' || starter === 'unavailable')) notice = starter
+  else if (client.prompt_status === 'failed') notice = 'failed'
+  const starterSetup = <>
+    {notice && <p role="status" className="mb-4 text-sm text-foreground">{t(`starter.${notice}`)}
+      {(notice === 'running' || notice === 'unavailable') && <a href={`${href}?starter=status`} className="ml-2 inline-flex min-h-11 items-center underline">{t('starter.refresh')}</a>}
+    </p>}
+    {setupKey && !client.generating && <StarterQuestionForm key={setupKey} brand={client.brand_name} defaults={defaults}
+      action={finishStarterQuestions.bind(null, locale, clientId, setupKey)} />}
+  </>
 
   // Editing is Pro+. Checked after ownership here, unlike the API: this page is
   // reached by navigation rather than by guessing ids, so an owner on a lower
@@ -63,7 +88,10 @@ export default async function PromptsPage({
   if (!entitlement.features.edit_prompts) {
     return (
       <WhatAiSaysPage title={t('qb_title')}>
-        <Card>
+        {starterSetup}
+        {setupKey || notice === 'ready' ? (
+          <Link className="inline-flex min-h-11 items-center underline" href={`/${locale}/dashboard/${clientId}?step=overview`}>{t('starter.back')}</Link>
+        ) : <Card>
           <CardContent className="p-8 text-center">
             <LockKeyhole className="mx-auto size-8 text-muted-foreground" aria-hidden="true" />
             <p className="mx-auto mt-4 max-w-lg text-sm leading-6 text-muted-foreground">
@@ -73,7 +101,7 @@ export default async function PromptsPage({
               <Link href={`/${locale}/pricing`}>{t('qb_see_plans')}</Link>
             </Button>
           </CardContent>
-        </Card>
+        </Card>}
       </WhatAiSaysPage>
     )
   }
@@ -98,7 +126,8 @@ export default async function PromptsPage({
         <Link className="inline-flex min-h-11 items-center rounded-lg border border-border px-4 text-sm font-medium" href={`/${locale}/dashboard/${encodeURIComponent(clientId)}?step=monitor#first-monitoring`}>{guided('backToMonitoring')}</Link>
       ) : undefined}
     >
-      <QuestionBankSection clientId={clientId} initialPrompts={prompts} isFirstTime={false} contextDefaults={{ language: client.prompt_language, market: client.region }} />
+      {starterSetup}
+      <QuestionBankSection clientId={clientId} initialPrompts={prompts} isFirstTime={false} contextDefaults={defaults} />
     </WhatAiSaysPage>
   )
 }

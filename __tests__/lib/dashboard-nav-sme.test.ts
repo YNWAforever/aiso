@@ -60,6 +60,9 @@ describe('SME copilot IA: destinations', () => {
     const nav = buildDashboardNav({ ...base, scanId: 's1' })
     expect(nav.find(section => section.key === 'improve')!.items.find(i => i.key === 'scan')!.href).toBe('/en/dashboard/c1?step=scan&scanId=s1')
     expect(nav.find(section => section.key === 'today')!.href).toBe('/en/dashboard/c1')
+    const monitoring = nav.find(section => section.key === 'what_ai_says')!
+    expect(monitoring.href).toBe('/en/dashboard/c1?step=monitor')
+    expect(monitoring.items.every(item => !item.href.includes('scanId='))).toBe(true)
   })
 })
 

@@ -3,6 +3,7 @@ import type { Scan } from '@/lib/types'
 import { assignGrade } from '@/lib/scoring'
 
 export const E2E_FIXTURE_SCAN_ID = 'e2e00000-0000-4000-a000-000000000001'
+export const E2E_ACCESS_DENIED_SCAN_ID = 'e2e00000-0000-4000-a000-000000000101'
 
 const pass = (message: string) => ({ status: 'pass' as const, message })
 const fail = (message: string) => ({ status: 'fail' as const, message })
@@ -68,6 +69,14 @@ export function getE2EScanFixture(id: string): Scan | null {
   if (process.env.E2E_FIXTURE_MODE !== '1') return null
   if (id === E2E_FIXTURE_SCAN_ID) return structuredClone(E2E_FIXTURE_SCAN)
   if (id === E2E_ASSESSED_SCAN_ID) return assessedScan()
+  if (id === E2E_ACCESS_DENIED_SCAN_ID) {
+    const scan = structuredClone(E2E_FIXTURE_SCAN)
+    scan.results.evidence = buildScanEvidence({
+      requestedUrl: scan.url, evaluatedUrl: scan.url, industry: null, region: null, sitemapSource: 'unknown', checks: {},
+      observations: [{ check: 'page', collection: 'failed', httpStatus: 403, target: { origin: scan.url } }],
+    })
+    return { ...scan, id, score: null, grade: null }
+  }
   const index = PRECISION_SCORES.findIndex((_, index) => id === precisionFixtureId(index))
   if (index < 0) return null
   const score = PRECISION_SCORES[index]

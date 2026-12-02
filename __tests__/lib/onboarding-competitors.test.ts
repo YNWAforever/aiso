@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_COMPETITORS, MAX_NAME_LENGTH } from '@/lib/competitors/limits'
-import { addCompetitorNames, competitorKey, mergeSuggestedCompetitors, splitCompetitorInput } from '@/lib/onboarding/competitors'
+import { addCompetitorNames, competitorKey, competitorWebsite, mergeSuggestedCompetitors, prepareCompetitorEntry, splitCompetitorInput } from '@/lib/onboarding/competitors'
 
 describe('splitCompetitorInput', () => {
   it('splits a pasted list on ASCII and full-width commas and newlines', () => {
@@ -25,6 +25,11 @@ describe('addCompetitorNames', () => {
   it('keeps the first spelling of a case/width-insensitive duplicate', () => {
     expect(addCompetitorNames([], 'Acme, ACME, ＡＣＭＥ', 'Brand').competitors).toEqual(['Acme'])
   })
+  it('revalidates existing rivals after changing the brand name or approving an alias', () => {
+    expect(prepareCompetitorEntry(['Studio'], '', '', 'ＳＴＵＤＩＯ')).toEqual({ problem: 'brand' })
+    expect(prepareCompetitorEntry(['Studio'], '', '', 'Workshops', ['studio'])).toEqual({ problem: 'brand' })
+    expect(prepareCompetitorEntry([], 'studio', '', 'Workshops', ['ＳＴＵＤＩＯ'])).toEqual({ problem: 'brand' })
+  })
   it('does not add the brand itself', () => {
     expect(addCompetitorNames([], 'ＡＣＭＥ', 'Acme')).toEqual({ competitors: [], problem: 'brand' })
   })
@@ -42,6 +47,30 @@ describe('addCompetitorNames', () => {
   })
   it('ignores an add that is already present', () => {
     expect(addCompetitorNames(['Acme'], 'acme', 'Brand')).toEqual({ competitors: ['Acme'], problem: null })
+  })
+})
+
+describe('preparing a competitor entry', () => {
+  it('requires one name for a website and keeps a pasted list available to correct', () => {
+    expect(prepareCompetitorEntry([], '', 'rival.test', 'Brand')).toEqual({ problem: 'websiteName' })
+    expect(prepareCompetitorEntry([], 'Rival A\nRival B', 'rival.test', 'Brand')).toEqual({ problem: 'websiteName' })
+    expect(prepareCompetitorEntry([], 'Rival A\nRival B', '', 'Brand')).toEqual({ problem: null, competitors: ['Rival A', 'Rival B'], website: null })
+    expect(prepareCompetitorEntry([], 'Rival A', 'not a domain', 'Brand')).toEqual({ problem: 'websiteInvalid' })
+  })
+  it('retains the part of a paste that fits and leaves the overflow editable', () => {
+    const existing = Array.from({ length: MAX_COMPETITORS - 1 }, (_, i) => `Rival ${i}`)
+    expect(prepareCompetitorEntry(existing, 'Rival 1\nFinal slot\nStill pending', '', 'Brand')).toEqual({
+      problem: 'limit', partial: { competitors: [...existing, 'Final slot'], remaining: ['Still pending'] },
+    })
+  })
+  it('uses the display spelling already on the list even at the limit', () => {
+    const existing = Array.from({ length: MAX_COMPETITORS }, (_, i) => `Rival ${i}`)
+    expect(prepareCompetitorEntry(existing, 'ＲＩＶＡＬ 0', 'https://www.rival.test/' + 'classes/'.repeat(48), 'Brand'))
+      .toEqual({ problem: null, competitors: existing, website: { name: 'Rival 0', domain: 'rival.test' } })
+  })
+  it.each([['www.www.rival.test', 'rival.test'], ['www.github.io', 'www.github.io'], ['www2.rival.test', 'www2.rival.test']])('preserves the same host on the server for %s', (raw, expected) => {
+    expect(competitorWebsite(raw)).toBe(expected)
+    expect(competitorWebsite(expected)).toBe(expected)
   })
 })
 

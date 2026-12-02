@@ -50,16 +50,16 @@ const tasks: TaskRow[] = [
   { id: 'a5', title: 'Answer the top buyer question on the home page', checkKey: null, status: 'draft', versionNumber: null, updatedAt: '2026-10-16T08:00:00.000Z' },
 ]
 
-function shell(lang: string, pathname: string, clientId: string | undefined, content: ReactElement) {
+function shell(lang: string, pathname: string, clientId: string | undefined, content: ReactElement, singleBrandToday = false) {
   nav.params = clientId ? { lang, clientId } : { lang }
   nav.pathname = pathname
   nav.step = null
   return renderWithIntl(
     <div className="flex h-screen flex-col overflow-hidden bg-background">
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
-        <DashboardSidebar profile={{ display_name: 'Fixture Owner' }} entitlement={entitlement} />
+        <DashboardSidebar profile={{ display_name: 'Fixture Owner' }} entitlement={entitlement} smeCopilot={singleBrandToday} singleBrandId={singleBrandToday ? CLIENT : undefined} />
         <div className="flex w-full min-w-0 flex-1 flex-col overflow-auto">
-          <TopBar lang={lang} brands={brands} unreadCount={2} features={entitlement.features} />
+          <TopBar lang={lang} brands={singleBrandToday ? brands.slice(0, 1) : brands} unreadCount={2} features={entitlement.features} smeCopilot={singleBrandToday} />
           {content}
         </div>
       </div>
@@ -83,6 +83,7 @@ const STATES = {
   'tasks-unavailable': (lang: string) => tasksPage(lang, null),
   monitor: (lang: string) => shell(lang, `/${lang}/dashboard/${CLIENT}`, CLIENT,
     <main className="mx-auto w-full min-w-0 max-w-4xl px-4 py-8 sm:px-6"><h1 className="mb-5 text-2xl font-bold">{(lang === 'en' ? en : zh).dashboard.step_monitor_title}</h1><MonitorSignals view={monitorView('2026-09-28')} lang={lang} now={new Date('2026-10-23T00:00:00Z')} /></main>),
+  'single-brand-today': (lang: string) => shell(lang, `/${lang}/dashboard`, undefined, <main><h1>Example Brand</h1></main>, true),
   portfolio: (lang: string) => shell(lang, `/${lang}/dashboard`, undefined, <main className="px-4 py-8"><h1>{(lang === 'en' ? en : zh).dashboard.shell.brands}</h1></main>),
 } as const
 

@@ -1,5 +1,6 @@
 import { getTranslations } from 'next-intl/server'
 import { ReportBrandingForm } from '@/components/reports/ReportBrandingForm'
+import { listOwnedBrands } from '@/lib/workspace/list-owned-brands'
 import { requireAuth } from '@/lib/auth'
 import { loadReportBranding } from '@/lib/reports/store'
 import Link from 'next/link'
@@ -42,6 +43,8 @@ export default async function SettingsPage({
   // second party available for approval, and AC-08 asks that of every account
   // rather than of paying ones. The account comes from the session profile —
   // this page never reads an account id from the URL.
+  const brands = await listOwnedBrands(profile.account_id).catch(() => null)
+  const mentionT = await getTranslations('mentionReview')
   const membership = await loadAccountMembers(profile.account_id)
   const searchConsoleOn = isFeatureEnabled('search_console')
   const searchConsoleEntitled = entitlement.features.search_console
@@ -117,6 +120,9 @@ export default async function SettingsPage({
 
   return (
     <SettingsView lang={lang} plan={plan} status={status} hasStripe={hasStripe} billingDetails={{ href: `/${lang}/dashboard/billing`, label: billingT('settings_link'), body: billingT('settings_body') }}>
+        {(!brands || brands.length>0) && <section className="rounded-xl border bg-card p-6"><h2 className="font-semibold">{mentionT('title')}</h2>
+          {brands ? <ul>{brands.map(b=><li key={b.id}><Link className="inline-flex min-h-11 items-center underline" href={`/${lang}/dashboard/${b.id}/entities`}>{b.name}</Link></li>)}</ul> : <p>{mentionT('error')}</p>}
+        </section>}
         <MembersPanel
           self={profile.id}
           limit={MAX_ACCOUNT_MEMBERS}

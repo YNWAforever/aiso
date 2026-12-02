@@ -55,8 +55,9 @@ function isScannableHost(hostname: string): boolean {
   const labels = (hostname.endsWith('.') ? hostname.slice(0, -1) : hostname).split('.')
   return labels.length >= 2 && labels.every(Boolean) && TLD.test(labels[labels.length - 1]!)
 }
-import type { ScanResults, IndustryCode, RegionCode } from '@/lib/types'
-import { normalizeScanUrl } from '@/lib/scan-input'
+import type { ScanResults } from '@/lib/types'
+import { normalizeScanUrl, readScanRegion } from '@/lib/scan-input'
+import { readIndustry } from '@/lib/onboarding/industry'
 import { assessTrustSignals } from '@/lib/trust-signals'
 
 // Re-exported for existing tests that import scoring from this route
@@ -79,10 +80,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid URL' }, { status: 400 })
   }
 
+  let requestedUrl: string
   let baseUrl: string
   let domain: string
   try {
-    const parsed = new URL(normalizeScanUrl(url))
+    requestedUrl = normalizeScanUrl(url)
+    const parsed = new URL(requestedUrl)
     if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) {
       return NextResponse.json({ error: 'URL must use HTTP or HTTPS without credentials' }, { status: 400 })
     }
@@ -106,6 +109,14 @@ export async function POST(req: NextRequest) {
   const parsedSitemapUrls = parseSitemapUrls(sitemapUrls)
   if (!parsedSitemapUrls.ok) {
     return NextResponse.json({ error: 'Invalid sitemapUrls' }, { status: 400 })
+  }
+
+  const industryInput = typeof industry === 'string' ? industry.trim() : industry
+  const regionInput = typeof region === 'string' ? region.trim() : region
+  const geoIndustry = industryInput == null || industryInput === '' ? 'general_b2c' : readIndustry(industryInput)
+  const geoRegion = regionInput == null || regionInput === '' ? 'global' : readScanRegion(regionInput)
+  if (!geoIndustry || !geoRegion) {
+    return NextResponse.json({ error: 'Invalid scan context' }, { status: 400 })
   }
 
   let profile: Awaited<ReturnType<typeof getProfile>> = null
@@ -165,9 +176,7 @@ export async function POST(req: NextRequest) {
 
   const entitlement = resolveCommercialEntitlement(profile?.accounts)
   let scanHeaders: Headers | undefined
-  // Set once a monthly scan has been spent, so a scan that turns out to have
-  // nothing to assess can give it back.
-  let quotaSpentBy: string | null = null
+  let reservation: { accountId: string; resetAt: number } | null = null
   if (!profile || (entitlement.plan === 'free' && !ownedClient)) {
     try {
       const decision = await consumePublicScanRateLimit(req)
@@ -194,7 +203,7 @@ export async function POST(req: NextRequest) {
           { status: 429, headers: scanHeaders },
         )
       }
-      quotaSpentBy = profile.account_id
+      reservation = { accountId: profile.account_id, resetAt: decision.resetAt }
     } catch (error) {
       console.error('[scan] authenticated quota failed:', (error as Error)?.message ?? String(error))
       return NextResponse.json({ error: 'Authenticated scan quota unavailable' }, { status: 503 })
@@ -211,9 +220,10 @@ export async function POST(req: NextRequest) {
   // given back. A failed refund is logged, not surfaced: the refusal is still
   // the true answer.
   const refuse = async (error: string, status: number) => {
-    if (quotaSpentBy) {
+    if (reservation) {
       try {
-        await releaseAuthenticatedScanQuota(quotaSpentBy)
+        const remaining = await releaseAuthenticatedScanQuota(reservation.accountId, reservation.resetAt)
+        scanHeaders = authenticatedScanQuotaHeaders({ allowed: true, remaining, resetAt: reservation.resetAt })
       } catch (releaseError) {
         console.error('[scan] quota refund failed:', (releaseError as Error)?.name ?? 'Error')
       }
@@ -229,7 +239,9 @@ export async function POST(req: NextRequest) {
     })
   } catch (error) {
     if (error instanceof PublicUrlError) {
-      return refuse('URL must resolve to a public HTTP or HTTPS address', 400)
+      return error.code === 'UNSAFE_URL'
+        ? refuse('URL must resolve to a public HTTP or HTTPS address', 400)
+        : refuse('SCAN_PAGE_UNAVAILABLE', 502)
     }
     // No HTTP response at all (DNS failure, refused connection, timeout): there
     // is no site to assess, so nothing is graded or saved.
@@ -246,17 +258,13 @@ export async function POST(req: NextRequest) {
     || (contentType && !['text/html', 'application/xhtml+xml', 'text/plain'].includes(contentType)))) {
     return refuse('SCAN_PAGE_UNAVAILABLE', 502)
   }
-  let readFailed = false
-  try {
-    html = await htmlRes.text()
-  } catch {
-    // The site answered but its body could not be read: still a site, so
-    // checks degrade on empty HTML as before.
-    capture.failedRead('page')
-    readFailed = true
-  }
-  if (!accessDenied && !readFailed && !html.trim()) {
-    return refuse('SCAN_PAGE_UNAVAILABLE', 502)
+  if (!accessDenied) {
+    try {
+      html = await htmlRes.text()
+    } catch {
+      return refuse('SCAN_PAGE_UNAVAILABLE', 502)
+    }
+    if (!html.trim()) return refuse('SCAN_PAGE_UNAVAILABLE', 502)
   }
 
   // Run all 16 checks (5 core + 11 extended) in parallel
@@ -272,15 +280,15 @@ export async function POST(req: NextRequest) {
       checkLlmsFullTxt(baseUrl, capture.forCheck('c6_llms_full_txt')),
       checkMcpCard(baseUrl, html, capture.forCheck('c7_mcp_card')),
       checkSitemap(baseUrl, capture.forCheck('c8_sitemap')),
-      // Extended — HTML parse (sync, wrapped so allSettled handles uniformly)
-      Promise.resolve(checkMetaDescription(html, baseUrl)),
-      Promise.resolve(checkHeadingStructure(html, baseUrl)),
-      Promise.resolve(checkFaqDetection(html, baseUrl)),
-      Promise.resolve(checkCanonical(html, baseUrl)),
-      Promise.resolve(checkServerText(html, baseUrl)),
-      Promise.resolve(checkInternalLinks(html, baseUrl)),
-      Promise.resolve(checkEntitySignals(html, baseUrl)),
-      Promise.resolve(checkContentFreshness(html, baseUrl)),
+      // Run each parser inside its promise so a synchronous exception affects only that check.
+      Promise.resolve().then(() => checkMetaDescription(html, baseUrl)),
+      Promise.resolve().then(() => checkHeadingStructure(html, baseUrl)),
+      Promise.resolve().then(() => checkFaqDetection(html, baseUrl)),
+      Promise.resolve().then(() => checkCanonical(html, baseUrl)),
+      Promise.resolve().then(() => checkServerText(html, baseUrl)),
+      Promise.resolve().then(() => checkInternalLinks(html, baseUrl)),
+      Promise.resolve().then(() => checkEntitySignals(html, baseUrl)),
+      Promise.resolve().then(() => checkContentFreshness(html, baseUrl)),
     ])
 
   const err = { status: 'fail' as const, message: 'check_error' }
@@ -312,9 +320,6 @@ export async function POST(req: NextRequest) {
 
   const score = calculateScore(results)   // 0–75 before GEO
 
-  // GEO checks — always run, default to general_b2c / global when not specified
-  const geoIndustry = ((industry as string | undefined) ?? 'general_b2c') as IndustryCode
-  const geoRegion   = ((region   as string | undefined) ?? 'global')       as RegionCode
   const geoContext  = { industry: geoIndustry, region: geoRegion, clientId: clientId }
 
   // Fetch sitemap URLs for c19 (Topical Authority) — reuse caller-supplied list or fetch /sitemap.xml
@@ -360,8 +365,9 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const totalScore = capScore(score + geoScore)
-  const grade = assignGrade(totalScore)
+  // The access diagnostic has a result ID, but an HTTP denial cannot establish a website grade.
+  const totalScore = accessDenied ? null : capScore(score + geoScore)
+  const grade = totalScore === null ? null : assignGrade(totalScore)
 
   // Dashboard behavior is enabled only for the already verified owned client.
   const isDashboardScan = !!ownedClient
@@ -370,7 +376,7 @@ export async function POST(req: NextRequest) {
     agent_progress: entitlement.features.agent_progress,
     agent_competitors: entitlement.features.agent_competitors,
   }
-  const queueAgentAnalysis = isDashboardScan
+  const queueAgentAnalysis = isDashboardScan && !accessDenied
     && Object.values(agentRequirements).some(Boolean)
 
   let scanId: string
@@ -385,7 +391,7 @@ export async function POST(req: NextRequest) {
       ...(html.trim() ? { trust_signals: assessTrustSignals(html, baseUrl) } : {}),
     }
     const evidence = buildScanEvidence({
-      requestedUrl: /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : 'https://' + url,
+      requestedUrl,
       evaluatedUrl: baseUrl, industry: geoIndustry, region: geoRegion,
       sitemapSource: parsedSitemapUrls.urls.length ? 'caller' : 'fetched',
       checks: capture.checks([c1,c2,c3,c4,c5,c6,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c17,c18,c19,c20], Object.keys(CHECK_VERSIONS) as EvidenceCheckKey[]),
@@ -401,7 +407,7 @@ export async function POST(req: NextRequest) {
       returning id
     `
     const inserted = rows[0] as { id: string } | undefined
-    if (!inserted) return NextResponse.json({ error: 'Insert returned no data' }, { status: 500 })
+    if (!inserted) return refuse('Insert returned no data', 500)
     scanId = inserted.id
   } catch (dbErr) {
     console.error('[scan] DB insert failed:', (dbErr as Error)?.message ?? String(dbErr))
@@ -468,7 +474,7 @@ export async function POST(req: NextRequest) {
   if (n8nWebhook && (!n8nSecret || n8nSecret.length < 32)) {
     console.error('[scan] n8n dispatch disabled: N8N_SCAN_WEBHOOK_SECRET must be at least 32 characters')
   }
-  if (n8nWebhook && secureN8nWebhook && n8nSecret && n8nSecret.length >= 32) {
+  if (!accessDenied && n8nWebhook && secureN8nWebhook && n8nSecret && n8nSecret.length >= 32) {
     const dispatch = async () => {
       try {
         await fetch(n8nWebhook, {

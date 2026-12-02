@@ -4,7 +4,7 @@ import { NextIntlClientProvider, createTranslator } from 'next-intl'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 vi.mock('next-intl/server', () => ({ getTranslations: async ({ locale, namespace }: { locale: string; namespace: string }) => createTranslator({ locale, messages: locale === 'zh-HK' ? zh : en, namespace: namespace as never }) }))
-vi.mock('@/components/home/ScanForm', () => ({ ScanForm: () => <form data-testid="scan-form" /> }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 import HomePage from '@/app/[lang]/(marketing)/page'
 
 const catalogs = { en, 'zh-HK': zh } as const
@@ -23,7 +23,7 @@ describe('landing page', () => {
     const copy = catalogs[lang].landing
     expect(html.match(/<h1/g)).toHaveLength(1)
     expect(html).toContain(copy.hero.title)
-    expect(html.match(/data-testid="scan-form"/g)).toHaveLength(2)
+    expect(html.match(/name="url"/g)).toHaveLength(2)
     for (const id of ['how-title', 'checks-title', 'compare-title', 'sample-title', 'pricing-title', 'faq-title', 'final-title']) expect(html).toContain(`id="${id}"`)
     expect(html).toContain('"@type":"FAQPage"')
     expect(html).toContain(copy.compare.illustration)

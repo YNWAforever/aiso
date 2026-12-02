@@ -9,7 +9,7 @@ for(const lang of ['en','zh-HK']){
   const bodies:Record<string,unknown>[]=[];await page.route('**/api/onboarding/complete',route=>{const body=route.request().postDataJSON();bodies.push(body);if(bodies.length===1)return route.abort('failed');return route.fulfill({json:{clientId:'11111111-1111-4111-8111-111111111111',progress:{brand:'ready',prompts:'ready',promptCount:24}}})})
   const submit=page.getByRole('button',{name:lang==='en'?'Go to my dashboard':'前往我的儀表板',exact:true});await submit.click();await expect(page.getByRole('alert')).toBeVisible();await page.locator('#onboarding-description').fill('Edits after lost response')
   await page.reload();await expect(page.locator('#onboarding-description')).toHaveValue('Edits after lost response')
-  await submit.click();await expect(page.getByRole('button',{name:lang==='en'?'Open workspace':'開啟工作區',exact:true})).toBeVisible();expect(bodies).toHaveLength(2);expect(bodies[1]).toEqual(bodies[0]);await expect(submit).toBeDisabled()
+  await submit.click();await expect(page.getByRole('button',{name:lang==='en'?'Open workspace':'開啟工作區',exact:true})).toBeVisible();expect(bodies).toHaveLength(2);expect(bodies[1]).toEqual({...bodies[0],deferQuestions:true});await expect(submit).toBeDisabled()
  })
  test('T36 frozen retest workload gates quota without sending a doomed request '+lang,async({page})=>{
   const dir=process.env.AISO_FIRST_PULSE_HTML_DIR;if(!dir)throw Error('Actual Pulse fixture required')

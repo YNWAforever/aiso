@@ -42,6 +42,14 @@ describe('buildTodayView', () => {
     expect(view.illustration).toBe('fixes')
   })
 
+  it('keeps unfinished starter questions reachable when a scan has findings', () => {
+    const nextStep = { kind:'resume_questions', labelKey:'configure', href:'/__locale__/dashboard/c1/prompts' } as const
+    const view = buildTodayView(home({ nextStep, priorities:{ primaryAction:fixPriority }, health,
+      gettingStarted:{ done:2, steps:[] } }), { lang:'zh-HK' })
+    expect(view.action).toMatchObject({ kind:'next', href:'/zh-HK/dashboard/c1/prompts' })
+    expect(view.firstTask).toEqual({ kind:'questions' })
+  })
+
   it('preserves the monitoring action and reason when there is no fix', () => {
     const view = buildTodayView(home({ nextStep: { kind: 'review_run', href: '/en/dashboard/c1/observations', labelKey: 'review', reasonKey: 'no_models' }, health }), { lang: 'en' })
     expect(view.action).toEqual({ kind: 'next', href: '/en/dashboard/c1/observations', labelKey: 'review', reasonKey: 'no_models' })
@@ -75,6 +83,33 @@ describe('buildTodayView', () => {
 
     const locked = buildTodayView(home({ visibility }), { lang: 'en', client_reports_online: false })
     expect(locked.metrics[2]).toMatchObject({ value: null, state: 'locked' })
+  })
+
+  it.each(['pending', 'running', 'blocked', 'failed', 'partial', 'not_configured'] as const)('keeps the %s monitoring status when there is no mention rate', state => {
+    const view = buildTodayView(home({ visibility: { ...visibility, state, data: null } }), { lang: 'en' })
+    expect(view.metrics[0]).toMatchObject({ state, value: null })
+  })
+
+  it('distinguishes a measured zero from a completed run without a classified answer', () => {
+    const zero = { ...visibility, state: 'complete' as const, data: { ...visibility.data!, sovScore: 0 } }
+    expect(buildTodayView(home({ visibility: zero }), { lang: 'en' }).metrics[0]).toMatchObject({ state: 'ready', value: '0%' })
+    expect(buildTodayView(home({ visibility: { ...zero, state: 'partial' } }), { lang: 'en' }).metrics[0]).toMatchObject({ state: 'partial', value: '0%' })
+    expect(buildTodayView(home({ visibility: { ...zero, data: null } }), { lang: 'en' }).metrics[0]).toMatchObject({ state: 'no_rate', value: null })
+  })
+
+  it('distinguishes a first scan from a read error and opens this month’s editor before the first draft', () => {
+    const view = buildTodayView(home(), { lang: 'zh-HK', client_reports_online: true })
+    expect(view.metrics[1]).toMatchObject({ state: 'empty', value: null, href: '/zh-HK/dashboard/c1?step=scan' })
+    expect(view.metrics[2]).toMatchObject({ state: 'empty', href: '/zh-HK/dashboard/c1/month/report' })
+    const unavailable = home({ monthlyReport: 'unavailable' })
+    expect(buildTodayView(unavailable, { lang: 'en', client_reports_online: true }).metrics[2]).toMatchObject({ state: 'unknown', href: '/en/dashboard/c1/month/report' })
+    expect(buildTodayView(unavailable, { lang: 'en', client_reports_online: false }).metrics[2]).toMatchObject({ state: 'locked', href: '/en/dashboard/c1/reports?kind=monthly' })
+  })
+
+  it('keeps a failed scan linked to its own result with an incomplete score', () => {
+    const incomplete = { ...health, data: { ...health.data!, displayState: 'failed' as const, score: null, grade: null } }
+    const view = buildTodayView(home({ health: incomplete }), { lang: 'en' })
+    expect(view.metrics[1]).toMatchObject({ state: 'scan_incomplete', value: null, href: '/en/dashboard/c1?step=results&scanId=s1' })
   })
 
   it('counts the unfinished setup steps that remain', () => {

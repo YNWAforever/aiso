@@ -18,6 +18,7 @@ export function ScanPicker({ lang, action, step, scans, selectedScanId, classNam
   // above the picker on the Improve page.
   const optionLabel = (scan: ScanChoice) => {
     const date = formatDisplayDate(scan.created_at, lang, { withTime: true })
+    if (scan.score === null) return date
     return `${date} · ${scan.score}${scan.grade ? ` (${scan.grade})` : ''}`
   }
   return (

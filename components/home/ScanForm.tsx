@@ -1,17 +1,19 @@
 'use client'
 
-import { useId, useRef, useState } from 'react'
+import { createContext, useContext, useId, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, LoaderCircle } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import { trackFunnelEvent } from '@/lib/funnel-client'
-import { normalizeScanUrl } from '@/lib/scan-input'
-import type { IndustryCode } from '@/lib/types'
+import { getScanResultId, normalizeScanUrl, SCAN_REGIONS } from '@/lib/scan-input'
+import { INDUSTRY_CODES } from '@/lib/onboarding/industry'
+
+export { getScanResultId } from '@/lib/scan-input'
 
 export type ScanFormProps = { lang: string }
 
-// Loaded when a scan starts: the hero ships no motion code for the checklist.
+// Load the full list of checks only after a visitor submits a scan.
 const ScanProgress = dynamic(() => import('@/components/scan/ScanProgress'), { ssr: false })
 
 export function normalizeSubmittedUrl(value: string): string {
@@ -20,14 +22,6 @@ export function normalizeSubmittedUrl(value: string): string {
 
 export function getScanSubmitLabelKey(hasFailed: boolean): 'cta' | 'retry_scan' {
   return hasFailed ? 'retry_scan' : 'cta'
-}
-
-export function getScanResultId(payload: unknown): string {
-  const id = payload && typeof payload === 'object' && 'id' in payload ? payload.id : undefined
-  if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
-    throw new Error('invalid_response')
-  }
-  return id
 }
 
 // Match only known API failures; never show server diagnostics to visitors.
@@ -50,23 +44,29 @@ export function getScanErrorKey(status: number, payload: unknown) {
   return 'scan_error_action'
 }
 
-const INDUSTRIES = [
-  'technology',
-  'finance',
-  'medical',
-  'legal',
-  'retail_ecommerce',
-  'education',
-  'real_estate',
-  'travel_hospitality',
-  'media_entertainment',
-  'manufacturing',
-  'energy_utilities',
-  'general_b2b',
-  'general_b2c',
-] as const satisfies readonly IndustryCode[]
+// The landing page has two forms. Both buttons share the same in-flight request lock.
+function useScanSubmission() {
+  const lock = useRef(false)
+  const [activeForm, setActiveForm] = useState<string | null>(null)
+  function begin(form: string) {
+    if (lock.current) return false
+    lock.current = true
+    setActiveForm(form)
+    return true
+  }
+  function finish() {
+    lock.current = false
+    setActiveForm(null)
+  }
+  return { activeForm, begin, finish }
+}
 
-const REGIONS = ['HK', 'TW', 'SG', 'JP', 'KR', 'US', 'UK', 'EU', 'AU', 'CA', 'global'] as const
+const PageScan = createContext<ReturnType<typeof useScanSubmission> | null>(null)
+
+export function ScanFormProvider({ children }: { children: ReactNode }) {
+  const submission = useScanSubmission()
+  return <PageScan.Provider value={submission}>{children}</PageScan.Provider>
+}
 
 const REGION_KEYS = {
   HK: 'hk',
@@ -96,15 +96,20 @@ export function ScanForm({ lang }: ScanFormProps) {
   const [industry, setIndustry] = useState('')
   const [region, setRegion] = useState('')
   const [isExpanded, setIsExpanded] = useState(false)
-  const [isSubmitting, setIsSubmitting] = useState(false)
   const [urlError, setUrlError] = useState('')
   const [status, setStatus] = useState('')
   const [statusIsError, setStatusIsError] = useState(false)
   const [hasFailed, setHasFailed] = useState(false)
-  const [finalScore, setFinalScore] = useState<number | null>(null)
+  const [openingResult, setOpeningResult] = useState(false)
+  const pageScan = useContext(PageScan)
+  const standaloneScan = useScanSubmission()
+  const submission = pageScan ?? standaloneScan
+  const isSubmitting = submission.activeForm === urlId
+  const busy = submission.activeForm !== null
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (busy) return
     if (hasFailed) trackFunnelEvent({ name: 'scan_retry_clicked', locale: lang === 'zh-HK' ? 'zh-HK' : 'en' })
     setUrlError('')
     setStatus('')
@@ -120,8 +125,8 @@ export function ScanForm({ lang }: ScanFormProps) {
       return
     }
 
-    setIsSubmitting(true)
-    setFinalScore(null)
+    if (!submission.begin(urlId)) return
+    setOpeningResult(false)
     setStatusIsError(false)
     setStatus(t('scan_loading'))
 
@@ -141,13 +146,12 @@ export function ScanForm({ lang }: ScanFormProps) {
         setStatusIsError(true)
         setStatus(t(getScanErrorKey(response.status, payload)))
         setHasFailed(true)
-        setIsSubmitting(false)
+        submission.finish()
         return
       }
       const data: unknown = await response.json()
       const id = getScanResultId(data)
-      const score = data && typeof data === 'object' && 'score' in data ? Number(data.score) : Number.NaN
-      if (Number.isFinite(score)) setFinalScore(score)
+      setOpeningResult(true)
       trackFunnelEvent({
         name: 'scan_completed',
         locale: lang === 'zh-HK' ? 'zh-HK' : 'en',
@@ -159,7 +163,7 @@ export function ScanForm({ lang }: ScanFormProps) {
       setStatusIsError(true)
       setStatus(t('scan_error_action'))
       setHasFailed(true)
-      setIsSubmitting(false)
+      submission.finish()
     }
   }
 
@@ -182,26 +186,26 @@ export function ScanForm({ lang }: ScanFormProps) {
             if (urlError) setUrlError('')
           }}
           placeholder={t('placeholder')}
-          disabled={isSubmitting}
+          disabled={busy}
           aria-invalid={Boolean(urlError)}
-          aria-describedby={urlError ? urlErrorId : undefined}
+          aria-describedby={urlErrorId}
           className="h-12 min-w-0 flex-1 rounded-xl border-2 border-border bg-card px-4 text-base text-foreground shadow-sm outline-none transition-shadow placeholder:text-muted-foreground focus:border-primary focus:ring-4 focus:ring-primary/15 disabled:cursor-wait disabled:opacity-70"
         />
         <button
           data-cta="primary"
           type="submit"
-          disabled={isSubmitting}
+          disabled={busy}
           className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground shadow-md shadow-primary/20 transition-transform hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:translate-y-0 disabled:cursor-wait disabled:opacity-70"
         >
           {isSubmitting ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : null}
-          {isSubmitting ? t('scanning') : t(getScanSubmitLabelKey(hasFailed))}
+          {busy ? t('scanning') : t(getScanSubmitLabelKey(hasFailed))}
         </button>
       </div>
-      <p id={urlErrorId} className="mt-2 min-h-6 text-sm font-medium text-destructive">
-        {urlError}
+      <p id={urlErrorId} className={`mt-2 min-h-6 text-sm ${urlError ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>
+        {urlError || t('scan_homepage_scope')}
       </p>
 
-      {isSubmitting && <ScanProgress score={finalScore} />}
+      {isSubmitting && !openingResult && <ScanProgress />}
 
       <button
         type="button"
@@ -228,11 +232,11 @@ export function ScanForm({ lang }: ScanFormProps) {
             name="industry"
             value={industry}
             onChange={(event) => setIndustry(event.target.value)}
-            disabled={isSubmitting}
+            disabled={busy}
             className="h-12 w-full rounded-xl border border-border bg-card px-3 text-sm text-foreground outline-none transition-shadow focus:border-primary focus:ring-4 focus:ring-primary/15"
           >
             <option value="">{t('select_not_specified')}</option>
-            {INDUSTRIES.map((value) => (
+            {INDUSTRY_CODES.map((value) => (
               <option key={value} value={value}>{t(value === 'energy_utilities' ? 'industry_energy' : `industry_${value}`)}</option>
             ))}
           </select>
@@ -246,11 +250,11 @@ export function ScanForm({ lang }: ScanFormProps) {
             name="region"
             value={region}
             onChange={(event) => setRegion(event.target.value)}
-            disabled={isSubmitting}
+            disabled={busy}
             className="h-12 w-full rounded-xl border border-border bg-card px-3 text-sm text-foreground outline-none transition-shadow focus:border-primary focus:ring-4 focus:ring-primary/15"
           >
             <option value="">{t('select_not_specified')}</option>
-            {REGIONS.map((value) => (
+            {SCAN_REGIONS.map((value) => (
               <option key={value} value={value}>{t(`region_${REGION_KEYS[value]}`)}</option>
             ))}
           </select>

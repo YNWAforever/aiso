@@ -1,5 +1,6 @@
 import { NextIntlClientProvider } from 'next-intl'
 import { ScanPicker } from '@/components/dashboard/ScanPicker'
+import { SmeSectionTabs } from '@/components/dashboard/shell/SmeSectionTabs'
 import { ResultsStep } from '@/components/dashboard/ResultsStep'
 import { ScanStep } from '@/components/dashboard/ScanStep'
 import { ImproveStep } from '@/components/dashboard/ImproveStep'
@@ -50,6 +51,7 @@ export function PostLoginScanFixture({ href }: { href: string }) {
       <h1>Post-login component fixture</h1>
       {url.pathname.endsWith('/auth/logout') ? <LogoutPage /> : url.pathname.endsWith('/auth/login') ?
         <a href={safeReturnTo(url.searchParams.get('next'), lang)}>Synthetic sign-in continuation</a> : <>
+          {url.hostname === 'sme.scan-ux.fixture' && <SmeSectionTabs />}
           <nav aria-label="Fixture workspace">{nav.filter(item => ['scan', 'reports'].includes(item.key)).flatMap<NavItem>(item => item.items.length ? item.items : [item]).map(item => <a key={item.key} href={item.href} className="mr-4 inline-flex min-h-11 items-center">{copy.dashboard[item.labelKey as keyof typeof copy.dashboard] as string}</a>)}
             <a href={`/${lang}/auth/logout?next=${encodeURIComponent(url.pathname + url.search)}`}>Fixture sign out</a>
           </nav>
@@ -57,7 +59,7 @@ export function PostLoginScanFixture({ href }: { href: string }) {
             <ScanPicker lang={lang} action={`${base}/reports/new`} scans={fixtureScans} selectedScanId={selected} />
             {selected && <ReportBuilder key={selected} lang={lang} clientId={fixtureBrand} scanId={scan.id} initialReport={null}
               initialSnapshot={sampleReportSnapshot(lang, { agency: 'Synthetic agency', brand: 'Synthetic brand', summary: 'Synthetic saved scan summary.', method: 'Synthetic evidence only.' })} />}
-          </> : step === 'scan' ? <ScanStep lang={lang} clientId={fixtureBrand} scan={scan} scanHistory={fixtureScans} /> : step === 'improve' ?
+          </> : step === 'scan' ? <ScanStep lang={lang} clientId={fixtureBrand} scan={url.searchParams.has('first') ? null : scan} scanHistory={url.searchParams.has('first') ? [] : fixtureScans} client={{ domain: 'example.invalid', industry: 'energy_utilities', region: 'SG' }} /> : step === 'improve' ?
             <ImproveStep scan={improveScan} features={features} recommendations={recommendations} progress={[]} competitors={[]} scanChoices={fixtureScans} /> : <>
               <ScanPicker lang={lang} action={base} step="results" scans={fixtureScans} selectedScanId={scan.id} />
               <ResultsStep scan={scan} lang={lang} clientId={fixtureBrand} />

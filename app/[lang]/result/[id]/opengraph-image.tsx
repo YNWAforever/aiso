@@ -33,7 +33,7 @@ export default async function Image({ params }: { params: Promise<{ lang: string
     const rows = await db()`select domain, score, grade, results, industry, region from scans where id = ${id} limit 1`
     const scan = rows[0] as { domain: string; score: string | number | null; grade: string | null; results: Scan['results']; industry: string | null; region: string | null } | undefined
     if (scan) {
-      const summary = buildPublicResultSummary({ ...scan, id, score: scan.score === null ? Number.NaN : Number(scan.score), results: scan.results ?? {} as Scan['results'] })
+      const summary = buildPublicResultSummary({ ...scan, id, score: scan.score === null ? null : Number(scan.score), results: scan.results ?? {} as Scan['results'] })
       domain = scan.domain
       collectionFailed = summary.collectionFailed
       score = summary.score

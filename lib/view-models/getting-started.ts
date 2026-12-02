@@ -17,6 +17,11 @@ export type GettingStartedKey = (typeof GETTING_STARTED_STEPS)[number]
 export type GettingStartedStep = { key: GettingStartedKey; state: 'done' | 'current' | 'todo' }
 export type GettingStarted = { steps: GettingStartedStep[]; done: number } | null
 
+export function gettingStartedHref(base: string, key: GettingStartedKey): string {
+  const path: Record<GettingStartedKey, string> = { brand: '/entities', scan: '?step=scan', fixes: '/opportunities', questions: '/prompts' }
+  return base + path[key]
+}
+
 type Read<T> = { status: 'ok' | 'error' | 'locked'; data: T } | undefined
 
 export function buildGettingStarted(input: {

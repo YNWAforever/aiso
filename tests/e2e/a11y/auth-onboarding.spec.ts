@@ -10,7 +10,7 @@ const COPY = {
     emailError: 'Could not send the magic link. Please try again.',
     brand: "What's your brand name?",
     steps: ['Set up your brand', 'Your website domain', 'Your industry & region', 'Tell AI what you do'],
-    continue: 'Continue', back: 'Back', industry: 'Industry (optional)', region: 'Region (optional)',
+    continue: 'Continue', back: 'Back', industry: 'Industry (optional)', region: 'Brand region (optional)', market: 'Question market',
     check: 'Check', liveTitle: '✓ Live — Example Domain',
     competitorWebsite: 'Competitor website (optional)', competitorLive: '✓ fixture.example is live',
     description: 'Brand description', competitors: 'Main competitors', finish: 'Go to my dashboard',
@@ -26,7 +26,7 @@ const COPY = {
     emailError: '無法發送登入連結，請再試一次。',
     brand: '你的品牌名稱是？',
     steps: ['設定你的品牌', '你的網站域名', '你的行業及地區', '讓 AI 了解你的業務'],
-    continue: '繼續', back: '返回', industry: '行業（可選）', region: '地區（可選）',
+    continue: '繼續', back: '返回', industry: '行業（可選）', region: '品牌所在地區（可選）', market: '問題市場',
     check: '檢查', liveTitle: '✓ 已連線 — Example Domain',
     competitorWebsite: '競爭對手網站（可選）', competitorLive: '✓ fixture.example 可存取',
     description: '品牌描述', competitors: '主要競爭對手', finish: '前往我的儀表板',
@@ -188,8 +188,11 @@ for (const locale of A11Y_LOCALES) {
     await expect(page.getByText(c.liveTitle, { exact: true })).toBeVisible()
     await firstControls[1].press('Enter')
     await expectStep(2)
-    await page.getByRole('combobox', { name: c.region, exact: true }).selectOption('HK')
     await page.getByRole('combobox', { name: c.industry, exact: true }).selectOption('technology')
+    const brandRegion = page.getByRole('combobox', { name: c.region, exact: true })
+    await brandRegion.selectOption('HK')
+    await page.getByRole('combobox', { name: c.market, exact: true }).selectOption('TW')
+    await expect(brandRegion).toHaveValue('HK')
     await activateButtonByKeyboard(page, c.continue)
     await expectStep(3)
     const competitor = page.getByRole('textbox', { name: new RegExp(c.competitors) })

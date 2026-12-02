@@ -7,9 +7,7 @@ import { buildPortfolio } from '@/lib/view-models/portfolio'
 import { buildWorkspaceHome } from '@/lib/view-models/workspace-home'
 import { buildTodayView } from '@/lib/view-models/today'
 import { loadSavedTaskThread, type SavedTaskRead } from '@/lib/conversation-studio/saved-task'
-import type { MonthlyReportHomeEntry } from '@/lib/view-models/workspace-home'
-import { currentMonthReport } from '@/lib/monthly-report/report-entry'
-import { listMonthlyReports } from '@/lib/monthly-report/store'
+import { readCurrentMonthReportEntry } from '@/lib/monthly-report/store'
 import { buildActivationProgress } from '@/lib/view-models/activation-progress'
 import { readActivation } from '@/lib/telemetry/activation'
 import { CLAIM_INTENT_COOKIE, verifyScanClaimIntent } from '@/lib/security/scan-claim-intent'
@@ -31,7 +29,10 @@ async function pendingClaimScanId(): Promise<string | null> {
   return verifyScanClaimIntent(token)?.scanId ?? null
 }
 
-export default async function DashboardPage({params}: {params:Promise<{lang:string}>}) {
+export default async function DashboardPage({ params, searchParams }: {
+  params: Promise<{ lang: string }>
+  searchParams?: Promise<{ view?: string | string[] }>
+}) {
   const {lang} = await params
   const profile = await requireAuth(lang)
   const t = await getTranslations({locale:lang,namespace:'portfolio'})
@@ -42,21 +43,14 @@ export default async function DashboardPage({params}: {params:Promise<{lang:stri
     return <LoadError title={t('loadErrorTitle')} body={t('loadErrorBody')} retryHref={`/${lang}/dashboard`} />
   }
   const portfolio = buildPortfolio(owned)
-  // Activation is secondary content: a failed read reports itself as unavailable
-  // rather than taking the portfolio down. `null` here means the read failed and
-  // nothing else — an account that has genuinely done nothing still reports 0/6.
-  let activation = null
-  try {
-    activation = await readActivation(profile.account_id)
-  } catch {
-    activation = null
-  }
   const creationControl = portfolio.capacity.state === 'known' && portfolio.capacity.canCreate === true ? <AddBrandWizard lang={lang}/> : null
   // SME copilot IA: an owner with one brand lands on that brand's Today instead
   // of a portfolio wall of one card. Two or more brands keep the portfolio.
   // Loads happen before any JSX so a failed read renders an error, never a
   // half-built tree (react-hooks/error-boundaries).
-  if (isSmeCopilotUiEnabled() && portfolio.clients.length === 1) {
+  const view = (await searchParams)?.view
+  const showBrandList = (Array.isArray(view) ? view[0] : view) === 'brands'
+  if (isSmeCopilotUiEnabled() && portfolio.clients.length === 1 && !showBrandList) {
     const client = portfolio.clients[0]!
     const entitlement = resolveCommercialEntitlement(profile.accounts)
     const todayT = await getTranslations({ locale: lang, namespace: 'today' })
@@ -64,13 +58,7 @@ export default async function DashboardPage({params}: {params:Promise<{lang:stri
     try {
       const owned = await loadOwnedWorkspace({ clientId: client.id, profile, scanId: undefined, withTaskCount: true, withSavedWork: true })
       if (owned) {
-        let monthlyReport: MonthlyReportHomeEntry | null = null
-        if (entitlement.features.client_reports_online) {
-          try {
-            const current = currentMonthReport(await listMonthlyReports(profile.account_id, client.id))
-            monthlyReport = current ? { month: current.month, status: current.status, versionNumber: current.versionNumber } : null
-          } catch { monthlyReport = null }
-        }
+        const monthlyReport = entitlement.features.client_reports_online ? await readCurrentMonthReportEntry(profile.account_id, client.id) : null
         workspace = buildWorkspaceHome(owned, monthlyReport)
       }
     } catch {
@@ -94,6 +82,7 @@ export default async function DashboardPage({params}: {params:Promise<{lang:stri
       />
     }
   }
+  const activation = await readActivation(profile.account_id).catch(() => null)
   return <PortfolioView portfolio={portfolio} lang={lang} creationControl={creationControl}
     activation={buildActivationProgress(activation)} firstRunScanId={await pendingClaimScanId()}/>
 }

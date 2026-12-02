@@ -25,12 +25,13 @@ const consumeFromNeon: DurableAuthenticatedScanCounter = async (accountId, limit
       select ${accountId}::uuid, month_start, 1 from current_month
       on conflict (account_id, month_start)
       do update set request_count = authenticated_scan_monthly_usage.request_count + 1
-      returning request_count, month_start
+      where authenticated_scan_monthly_usage.request_count < ${limit}
+      returning request_count
     )
-    select request_count <= ${limit} as allowed,
-      greatest(0, ${limit} - request_count)::int as remaining,
+    select consumed.request_count is not null as allowed,
+      coalesce(${limit} - consumed.request_count, 0)::int as remaining,
       extract(epoch from ((month_start + interval '1 month')::timestamp at time zone 'UTC'))::bigint as reset_at
-    from consumed
+    from current_month left join consumed on true
   `
   const row = rows[0] as {
     allowed: boolean
@@ -52,19 +53,28 @@ export function consumeAuthenticatedScanQuota(
   return consume(accountId, AUTHENTICATED_BASIC_SCAN_LIMIT)
 }
 
-/**
- * Gives back one scan consumed this month. Used when a scan that already spent
- * quota turns out to have nothing to assess (the site never responded): no
- * result is saved, so it must not cost one of the account's monthly scans.
- * Floors at zero and only touches the current UTC month, the one consumed.
- */
-export async function releaseAuthenticatedScanQuota(accountId: string): Promise<void> {
-  await db()`
-    update authenticated_scan_monthly_usage
-    set request_count = greatest(0, request_count - 1)
-    where account_id = ${accountId}::uuid
-      and month_start = date_trunc('month', now() at time zone 'UTC')::date
+/** Refund the original UTC billing month. The schema represents zero usage with no row. */
+export async function releaseAuthenticatedScanQuota(accountId: string, resetAt: number): Promise<number> {
+  const limit = AUTHENTICATED_BASIC_SCAN_LIMIT
+  const [row] = await db()`
+    with charged as (
+      select account_id, month_start, request_count from authenticated_scan_monthly_usage
+      where account_id = ${accountId}::uuid
+        and month_start = ((to_timestamp(${resetAt}) at time zone 'UTC') - interval '1 month')::date
+      for update
+    ), emptied as (
+      delete from authenticated_scan_monthly_usage u using charged c
+      where (u.account_id, u.month_start) = (c.account_id, c.month_start) and c.request_count = 1
+    ), reduced as (
+      update authenticated_scan_monthly_usage u
+      set request_count = least(c.request_count, ${limit}) - 1
+      from charged c
+      where (u.account_id, u.month_start) = (c.account_id, c.month_start) and c.request_count > 1
+      returning u.request_count
+    )
+    select ${limit}::int - coalesce((select request_count from reduced), 0) as remaining
   `
+  return Number(row.remaining)
 }
 
 export function authenticatedScanQuotaHeaders(

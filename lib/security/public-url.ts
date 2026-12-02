@@ -32,7 +32,7 @@ type PublicUrlFetcherOptions = {
 export class PublicUrlError extends Error {
   constructor(
     message: string,
-    readonly code: 'UNSAFE_URL' | 'TOO_MANY_REDIRECTS' | 'RESPONSE_TOO_LARGE',
+    readonly code: 'UNSAFE_URL' | 'TOO_MANY_REDIRECTS' | 'RESPONSE_TOO_LARGE' | 'RESPONSE_INCOMPLETE',
   ) {
     super(message)
     this.name = 'PublicUrlError'
@@ -196,8 +196,9 @@ const requestPinnedUrl: PublicUrlRequest = async (url, init, target, maxResponse
         }
         chunks.push(buffer)
       })
-      response.once('aborted', () => reject(new Error('Public URL response aborted')))
-      response.once('error', reject)
+      const incomplete = () => reject(new PublicUrlError('Public URL response was interrupted', 'RESPONSE_INCOMPLETE'))
+      response.once('aborted', incomplete)
+      response.once('error', incomplete)
       response.once('end', () => {
         const status = response.statusCode ?? 502
         const responseBody = [101, 204, 205, 304].includes(status) ? null : Buffer.concat(chunks)

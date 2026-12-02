@@ -3,6 +3,110 @@ import AxeBuilder from '@axe-core/playwright'
 import { openOnboardingComponent } from '../fixtures/onboarding-browser'
 
 for (const lang of ['en', 'zh-HK']) {
+  test(`interrupted review restores edits and choices before applying the AI draft (${lang})`, async ({ page }) => {
+    await openOnboardingComponent(page, lang)
+    let generations = 0
+    const completions: Record<string, unknown>[] = []
+    await page.route('**/api/onboarding/assist', route => {
+      generations++
+      return route.fulfill({ json: {
+        brandName: 'Studio', domain: 'studio.test', description: 'Design classes.', language: 'zh-HK', market: 'HK',
+        industry: 'education', sourceUrl: 'https://studio.test/', fetchedAt: '2026-12-01T00:00:00Z',
+        names: [{ name: '學堂', relationship: 'shortName', quote: 'Studio 學堂' }, { name: 'Studio Plus', relationship: 'product', quote: 'Studio Plus classes' }],
+        competitors: [{ name: 'Other Studio', domain: null }, { name: '學堂', domain: null }], evidence: [{ field: 'brandName', quote: 'Studio offers design classes.' }],
+      } })
+    })
+    await page.route('**/api/onboarding/complete', route => {
+      completions.push(route.request().postDataJSON())
+      return route.fulfill({ json: { clientId: '11111111-1111-4111-8111-111111111111', progress: { prompts: 'ready' } } })
+    })
+    await page.locator('#brand-assist-url').fill('studio.test')
+    await page.locator('#brand-assist-language').selectOption('zh-HK')
+    await page.locator('#brand-assist-market').selectOption('HK')
+    await page.getByRole('button', { name: lang === 'en' ? 'Draft my brand profile' : '草擬我的品牌資料' }).click()
+    await page.locator('#brand-draft-name').fill('Studio HK')
+    await page.locator('#brand-draft-description').fill('Edited workshop description')
+    await page.locator('fieldset').getByRole('checkbox', { name: /學堂/ }).check()
+    await page.getByRole('checkbox', { name: /Other Studio/ }).uncheck()
+    await page.reload()
+    await expect(page.locator('#brand-draft-name')).toHaveValue('Studio HK')
+    await expect(page.locator('#brand-draft-description')).toHaveValue('Edited workshop description')
+    const switchAccount = (id: string) => page.evaluate(account => {
+      if (!('aisoFixtureSwitchAccount' in window) || typeof window.aisoFixtureSwitchAccount !== 'function') throw new Error('Account switch fixture is unavailable')
+      window.aisoFixtureSwitchAccount(account)
+    }, id)
+    await switchAccount('synthetic-account-B')
+    await expect(page.locator('#brand-draft-name')).toHaveCount(0)
+    await expect(page.locator('#brand-assist-url')).toHaveValue('')
+    await switchAccount('synthetic-account')
+    await expect(page.locator('fieldset').getByRole('checkbox', { name: /學堂/ })).toBeChecked()
+    await expect(page.getByRole('checkbox', { name: /Studio Plus/ })).not.toBeChecked()
+    await expect(page.getByRole('checkbox', { name: /Other Studio/ })).not.toBeChecked()
+    await expect(page.getByText('Studio offers design classes.')).toBeVisible()
+    await expect(page.locator('#onboarding-brand')).toHaveValue('Synthetic Brand')
+    expect(completions).toHaveLength(0)
+    await page.getByRole('button', { name: lang === 'en' ? 'Use these details' : '使用這些資料' }).click()
+    await page.getByRole('button', { name: lang === 'en' ? 'Go to my dashboard' : '前往我的儀表板' }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-navigation', /dashboard/)
+    expect(generations).toBe(1)
+    expect(completions).toHaveLength(1)
+    expect(completions[0]).toMatchObject({ brandName: 'Studio HK', brandAliases: ['學堂'], description: 'Edited workshop description' })
+    expect(completions[0].competitors).toBeUndefined()
+  })
+  for (const keep of [false, true]) {
+    test(`changing the AI draft website lets the member ${keep ? 'keep' : 'replace'} earlier tracking details (${lang})`, async ({ page }) => {
+      await openOnboardingComponent(page, lang)
+      const submitted: Record<string, unknown>[] = []
+      await page.route('**/api/onboarding/assist', route => {
+        const { url } = route.request().postDataJSON()
+        const brand = url === 'first.test' ? 'First' : 'Second'
+        return route.fulfill({ json: { brandName: brand, domain: url, description: `${brand} classes`, industry: null,
+          language: 'en', market: 'HK', sourceUrl: `https://${url}/`, fetchedAt: '2026-12-01T00:00:00Z',
+          names: [
+            { name: `${brand} Studio`, relationship: 'shortName', quote: `${brand} Studio classes` },
+            { name: `${brand} Academy`, relationship: 'product', quote: `${brand} Academy courses` },
+          ],
+          competitors: [{ name: `${brand} Rival`, domain: null }] } })
+      })
+      await page.route('**/api/onboarding/complete', route => {
+        submitted.push(route.request().postDataJSON())
+        return route.fulfill({ json: { clientId: '11111111-1111-4111-8111-111111111111', progress: { prompts: 'ready' } } })
+      })
+      const generate = page.getByRole('button', { name: lang === 'en' ? 'Draft my brand profile' : '草擬我的品牌資料' })
+      await page.locator('#brand-assist-url').fill('first.test')
+      await page.locator('#brand-assist-language').selectOption('en')
+      await page.locator('#brand-assist-market').selectOption('HK')
+      await generate.click()
+      await page.getByRole('checkbox', { name: /First Studio/ }).check()
+      await page.getByRole('button', { name: lang === 'en' ? 'Use these details' : '使用這些資料', exact: true }).click()
+      const earlierNames = ['First Studio', 'Manual Name', ...Array.from({ length: 17 }, (_, i) => `Local ${i + 1}`)]
+      await page.locator('#onboarding-aliases').fill(earlierNames.join('\n'))
+      await page.locator('#onboarding-competitor').fill('Manual Rival')
+      const back = page.getByRole('button', { name: lang === 'en' ? 'Back' : '返回', exact: true })
+      await back.click()
+      await page.locator('#onboarding-region').selectOption('SG')
+      await back.click()
+      await back.click()
+      await page.locator('#brand-assist-url').fill('second.test')
+      await generate.click()
+      await page.getByRole('checkbox', { name: /Second Studio/ }).check()
+      const extra = page.getByRole('checkbox', { name: /Second Academy/ })
+      await extra.check()
+      await page.reload()
+      const keepEarlier = page.getByRole('button', { name: /Keep earlier names and competitors|保留之前的名稱和競爭對手/ })
+      const replace = page.getByRole('button', { name: /Replace earlier names and competitors|取代之前的名稱和競爭對手/ })
+      await expect(keepEarlier).toBeDisabled()
+      await expect(keepEarlier).toHaveAccessibleDescription(/20/)
+      await expect(replace).toBeEnabled()
+      if (keep) await extra.uncheck()
+      await (keep ? keepEarlier : replace).click()
+      await page.getByRole('button', { name: lang === 'en' ? 'Go to my dashboard' : '前往我的儀表板', exact: true }).click()
+      await expect.poll(() => submitted.length).toBe(1)
+      expect(submitted[0]).toMatchObject({ brandName: 'Second', domain: 'second.test', region: 'SG', market: 'HK',
+        brandAliases: keep ? [...earlierNames, 'Second Studio'] : ['Second Studio', 'Second Academy'],
+        competitors: keep ? ['First Rival', 'Second Rival', 'Manual Rival'] : ['Second Rival'] })
+    })
+  }
   test(`AI draft is editable, requires confirmation, and keeps chosen context (${lang})`, async ({ page }) => {
     await openOnboardingComponent(page, lang)
     const requests: Record<string, unknown>[] = [], completions: Record<string, unknown>[] = []
@@ -58,9 +162,11 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.locator('#onboarding-domain')).toHaveValue('example.test')
     await page.getByRole('button', { name: lang === 'en' ? 'Continue' : '繼續', exact: true }).click()
     await expect(page.locator('#onboarding-language')).toHaveValue('en')
-    await expect(page.locator('#onboarding-region')).toHaveValue('HK')
+    await expect(page.locator('#onboarding-market')).toHaveValue('HK')
+    await expect(page.locator('#onboarding-region')).toHaveValue('')
     await page.locator('#onboarding-language').selectOption('zh-HK')
-    await page.locator('#onboarding-region').selectOption('TW')
+    await page.locator('#onboarding-region').selectOption('SG')
+    await page.locator('#onboarding-market').selectOption('TW')
     await page.getByRole('button', { name: lang === 'en' ? 'Back' : '返回', exact: true }).click()
     await page.locator('#onboarding-domain').fill('changed.test')
     await page.getByRole('button', { name: lang === 'en' ? 'Back' : '返回', exact: true }).click()

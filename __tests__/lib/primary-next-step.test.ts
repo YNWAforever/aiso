@@ -24,6 +24,11 @@ describe('T33 primary action from confirmed monitoring and work state',()=>{
 })
 
 describe('a plan that cannot edit questions is never sent to a locked page', () => {
+  it('opens deferred starter questions on Basic after returning to the saved brand', () => {
+    const step = projectPrimaryNextStep({ lang: 'zh-HK', clientId: 'saved', daily: null,
+      setup: { active: 0, contextConfirmed: false, canEditPrompts: false, unfinishedOnboarding: true } })
+    expect(step).toMatchObject({ kind: 'resume_questions', labelKey: 'configure', href: '/zh-HK/dashboard/saved/prompts' })
+  })
   it('routes confirm_prompts to plans with a label that says why', () => {
     const step = projectPrimaryNextStep({ lang: 'en', clientId: 'c', setup: { active: 0, contextConfirmed: false, canEditPrompts: false }, daily: null })
     expect(step).toMatchObject({ kind: 'confirm_prompts', labelKey: 'configureNeedsPro', href: '/en/pricing' })

@@ -1,5 +1,7 @@
 import {test,expect,type Page} from '@playwright/test'
 import {readFileSync,existsSync} from 'node:fs'
+import en from '@/messages/en.json'
+import zh from '@/messages/zh-HK.json'
 const clientId='11111111-1111-4111-8111-111111111111',runId='22222222-2222-4222-8222-222222222222'
 const coverage=(classified=0,succeeded=0)=>({expected:5,succeeded,classified,failed:0,pending:5-succeeded,blocked:0,mentioned:0,status:classified===5?'completed':succeeded?'partial':'queued',coverage:succeeded/5,mentionRate:classified?0:null})
 for (const storage of ['available', 'unavailable']) {
@@ -37,6 +39,26 @@ async function fixture(page:Page,lang:string){
  const css=existsSync(`${dir}/build.css`)?readFileSync(`${dir}/build.css`,'utf8'):'';const js=readFileSync(`${dir}/fixture.js`,'utf8');await page.route('**/*',route=>route.abort());await page.route(`https://first-pulse.fixture/${lang}`,route=>route.fulfill({contentType:'text/html',body:`<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>First monitoring fixture</title><style>${css}</style></head><body><div id="root"></div><script>${js}</script></body></html>`}))
 }
 for(const lang of ['en','zh-HK']){
+ test(`monitoring links reflect the evidence saved for the run in ${lang}`, async ({ page }) => {
+   const copy = (lang === 'en' ? en : zh).runProgress
+   await fixture(page, lang)
+   for (const [status, counts, label, filter] of [
+     ['queued', {}, copy.sme.viewRunStatus, '&runStatus=pending#run-status'],
+     ['failed', { failed: 5 }, copy.sme.viewRunStatus, '&runStatus=failed#run-status'],
+     ['blocked', { blocked: 5 }, copy.sme.viewRunStatus, '&runStatus=failed#run-status'],
+     ['completed', { absent: 5 }, copy.legacyLink, '&result=no_overview'],
+     ['completed', { succeeded: 5, classified: 5 }, copy.results, ''],
+   ] as const) {
+     const saved = { ...coverage(), ...counts, pending: status === 'queued' ? 5 : 0, status }
+     const latest = { id: runId, week: '2026-10-05', purpose: 'canonical', coverage: saved, reasons: [], retryable: false }
+     const endpoint = `**/api/dashboard/clients/${clientId}/pulse-runs`
+     await page.route(endpoint, route => route.fulfill({ json: { prompts: 1, variants: 5, expected: 5, remaining: 0, contextConfirmed: true, week: latest.week, latest, legacyObservationIds: [], search: { requested: 'off' }, enabled: true } }))
+     await page.goto(`https://first-pulse.fixture/${lang}`)
+     await expect(page.getByRole('link', { name: label, exact: true })).toHaveAttribute('href', `/${lang}/dashboard/${clientId}/observations?run=${runId}&week=${latest.week}${filter}`)
+     if (label !== copy.results) await expect(page.getByRole('link', { name: copy.results, exact: true })).toHaveCount(0)
+     await page.unroute(endpoint)
+   }
+ })
  test(`lost response keeps intent, partial run recovers and classification controls completion in ${lang}`,async({page})=>{
   await fixture(page,lang)
   let run:Record<string,unknown>|null=null;const intents:string[]=[];let loseFirst=true

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { QuestionProgress } from '@/components/pulse/QuestionProgress'
 import { formatDisplayDate } from '@/lib/format/date'
-import { observationsHref, monitoringHref } from '@/lib/observations/links'
+import { observationsHref, monitoringHref, monitoringRunLinks } from '@/lib/observations/links'
 import { derivePulseAvailability } from '@/lib/pulse/runs/availability'
 import type { UserPulseRun } from '@/lib/pulse/runs/user-dispatch'
 import type { MonitoringOptions } from '@/lib/pulse/runs/read-view'
@@ -65,15 +65,9 @@ export function GuidedRunProgress({ lang, clientId, brandName, options, run, err
     else if (action === 'legacy') await repair()
     else await start(action)
   }
-  const runScope = run ? { run: run.id, week: run.week } : {}
   const settled = run ? fill(copy.settled, { settled: run.coverage.succeeded + (run.coverage.absent ?? 0), expected: run.coverage.expected, absent: run.coverage.absent ?? 0 }) : ''
-  const results = observationsHref(lang, clientId, { ...runScope, result: !run?.coverage.succeeded && run?.coverage.absent ? 'no_overview' : undefined })
-  const runStatus = observationsHref(lang, clientId, { ...runScope,
-    runStatus: run?.coverage.pending ? 'pending' : run?.coverage.failed || run?.coverage.blocked ? 'failed' : run?.coverage.status === 'completed' ? 'all' : 'unclassified',
-  }, '#run-status')
-  const hasObservations = !!run && (run.coverage.succeeded > 0 || (run.coverage.absent ?? 0) > 0)
-  const runLink = hasObservations ? results : runStatus
-  const runLabel = run?.coverage.succeeded ? c.viewAnswers : hasObservations ? copy.legacyLink : c.viewRunStatus
+  const links = run && monitoringRunLinks(lang, clientId, run)
+  const runLabel = links?.kind === 'answers' ? c.viewAnswers : links?.kind === 'absent' ? copy.legacyLink : c.viewRunStatus
   const currentResults = options?.currentCanonicalId
     ? observationsHref(lang, clientId, { run: options.currentCanonicalId, week: options.week })
     : observationsHref(lang, clientId, { week: options?.week })
@@ -107,13 +101,13 @@ export function GuidedRunProgress({ lang, clientId, brandName, options, run, err
       </div>}
       <div className="flex flex-wrap gap-3">
         {canStartNew ? <button type="button" className={button + ' bg-primary text-primary-foreground'} disabled={busy} onClick={e => request('initial', e.currentTarget)}>{c.start}</button>
-          : run ? <Link className={button + ' bg-primary text-primary-foreground'} href={runLink}>{runLabel}</Link>
+          : links ? <Link className={button + ' bg-primary text-primary-foreground'} href={links.href}>{runLabel}</Link>
           : availability?.action === 'view_existing' ? <Link className={button} href={currentResults}>{copy.viewExisting}</Link>
           : availability?.action === 'edit_prompts' ? <Link className={button} href={`${base}/prompts`}>{copy.setup}</Link>
           : <button type="button" className={button} disabled={busy} onClick={refresh}>{copy.refresh}</button>}
-        {run && canStartNew && <Link className={button} href={runLink}>{runLabel}</Link>}
-        {run && run.coverage.succeeded > 0 && run.coverage.status !== 'completed' &&
-          <Link className={button} href={runStatus}>{c.viewRunStatus}</Link>}
+        {links && canStartNew && <Link className={button} href={links.href}>{runLabel}</Link>}
+        {links?.kind === 'answers' && run?.coverage.status !== 'completed' &&
+          <Link className={button} href={links.statusHref}>{c.viewRunStatus}</Link>}
       </div>
       {run && <QuestionProgress lang={lang} clientId={clientId} run={run} />}
       {confirmation && <section ref={panel} tabIndex={-1} onKeyDown={event => { if (event.key === 'Escape' && !busy) { event.preventDefault(); cancel() } }} aria-labelledby="monitor-confirm-heading" className="space-y-3 rounded-xl border border-primary p-4 focus-visible:outline-2 focus-visible:outline-offset-2">
@@ -136,7 +130,7 @@ export function GuidedRunProgress({ lang, clientId, brandName, options, run, err
         {!!options.legacyObservationIds.length && <button type="button" className={button} disabled={!eligible('legacy')} onClick={e => request('legacy', e.currentTarget)}>{copy.repairLegacy}</button>}
         {run?.purpose === 'canonical' && run.coverage.status === 'completed' && run.coverage.succeeded > 0 && <button type="button" className={button} disabled={busy} onClick={() => void repair(run.id)}>{copy.repairSummary}</button>}
         {run?.coverage.status === 'completed' && <button type="button" className={button} disabled={!retestReady || busy} onClick={e => request('retest', e.currentTarget)}>{copy.retest}</button>}
-        {options.latest && options.latest.id !== run?.id && <Link className={button} href={observationsHref(lang, clientId, { run: options.latest.id, week: options.latest.week })}>{c.latest}</Link>}
+        {options.latest && options.latest.id !== run?.id && <Link className={button} href={monitoringRunLinks(lang, clientId, options.latest).href}>{c.latest}</Link>}
         {pinnedRun && <Link className={button} href={monitoringHref(lang, clientId)}>{c.showCurrentRun}</Link>}
         {!refreshIsPrimary && <button type="button" className={button} disabled={busy} onClick={refresh}>{copy.refresh}</button>}
       </div></details>

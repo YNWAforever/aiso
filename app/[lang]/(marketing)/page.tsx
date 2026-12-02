@@ -4,6 +4,7 @@ import { PRODUCT_FACTS } from '@/lib/product-facts'
 import { getMarketingAssistantList } from '@/lib/marketing/platforms'
 import { buildLocalizedMetadata, buildSoftwareApplicationJsonLd } from '@/lib/seo'
 import { Hero } from '@/components/marketing/landing/Hero'
+import { ScanFormProvider } from '@/components/home/ScanForm'
 import { ProofStrip } from '@/components/marketing/landing/ProofStrip'
 import { HowItWorks } from '@/components/marketing/landing/HowItWorks'
 import { WhatWeCheck } from '@/components/marketing/landing/WhatWeCheck'
@@ -60,15 +61,17 @@ export default async function HomePage({ params }: HomePageProps) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd).replace(/</g, '\\u003c') }}
       />
-      <Hero lang={lang} />
-      <ProofStrip />
-      <HowItWorks />
-      <WhatWeCheck />
-      <CompareSection />
-      <SampleReportPreview lang={lang} />
-      <PricingTable lang={lang} />
-      <Faq title={t('title')} items={faqs} />
-      <FinalCta lang={lang} />
+      <ScanFormProvider>
+        <Hero lang={lang} />
+        <ProofStrip />
+        <HowItWorks />
+        <WhatWeCheck />
+        <CompareSection />
+        <SampleReportPreview lang={lang} />
+        <PricingTable lang={lang} />
+        <Faq title={t('title')} items={faqs} />
+        <FinalCta lang={lang} />
+      </ScanFormProvider>
       <RevealObserver />
     </div>
   )

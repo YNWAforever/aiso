@@ -1,8 +1,7 @@
+import { MAX_COMPETITORS, MAX_NAME_LENGTH } from '@/lib/competitors/limits'
 import { registrableDomain } from '@/lib/citations/normalize'
 import { normalizeVerificationDomain } from '@/lib/domain-verification/domain'
 import { normalizeScanUrl } from '@/lib/scan-input'
-
-import { MAX_COMPETITORS, MAX_NAME_LENGTH } from '@/lib/competitors/limits'
 
 /**
  * Why an attempt to add competitor names stopped short of adding all of them.
@@ -41,12 +40,13 @@ export function addCompetitorNames(
   existing: readonly string[],
   raw: string,
   brandName: string,
+  brandAliases: readonly string[] = [],
 ): { competitors: string[]; problem: CompetitorInputProblem | null } {
-  const brand = competitorKey(brandName)
+  const brandNames = new Set([brandName, ...brandAliases].map(competitorKey).filter(Boolean))
   const incoming = splitCompetitorInput(raw).map(competitorName)
-  for (const name of incoming) {
+  for (const name of [...existing, ...incoming]) {
     if (name.length > MAX_NAME_LENGTH) return { competitors: [...existing], problem: 'too_long' }
-    if (brand && competitorKey(name) === brand) return { competitors: [...existing], problem: 'brand' }
+    if (brandNames.has(competitorKey(name))) return { competitors: [...existing], problem: 'brand' }
   }
   const competitors = [...existing]
   const seen = new Set(competitors.map(competitorKey))
@@ -61,6 +61,8 @@ export function addCompetitorNames(
   return { competitors, problem }
 }
 
+export type CompetitorEntryProblem = CompetitorInputProblem | 'websiteName' | 'websiteInvalid'
+
 /** The input can be a pasted page URL. Only the competitor's host is saved. */
 export function competitorWebsite(raw: string): string | null {
   if (!raw.trim() || raw.length > 2048) return null
@@ -72,6 +74,24 @@ export function competitorWebsite(raw: string): string | null {
     while (host.startsWith('www.') && host !== site) host = host.slice(4)
     return host
   } catch { return null }
+}
+
+/** The Add button and submitting an unfinished entry use the same rules. */
+export function prepareCompetitorEntry(existing: string[], names: string, website: string, brand: string, brandAliases: readonly string[] = []):
+  | { problem: CompetitorEntryProblem; partial?: { competitors: string[]; remaining: string[] } }
+  | { problem: null; competitors: string[]; website: { name: string; domain: string } | null } {
+  const incoming = splitCompetitorInput(names)
+  if (website.trim() && incoming.length !== 1) return { problem: 'websiteName' }
+  const result = addCompetitorNames(existing, names, brand, brandAliases)
+  if (result.problem === 'limit' && result.competitors.length > existing.length) {
+    const accepted = new Set(result.competitors.map(competitorKey))
+    return { problem: 'limit', partial: { competitors: result.competitors, remaining: incoming.filter(name => !accepted.has(competitorKey(name))) } }
+  }
+  if (result.problem) return { problem: result.problem }
+  if (!website.trim()) return { problem: null, competitors: result.competitors, website: null }
+  const name = result.competitors.find(listed => competitorKey(listed) === competitorKey(incoming[0]))
+  const domain = competitorWebsite(website)
+  return domain && name ? { problem: null, competitors: result.competitors, website: { name, domain } } : { problem: 'websiteInvalid' }
 }
 
 /**

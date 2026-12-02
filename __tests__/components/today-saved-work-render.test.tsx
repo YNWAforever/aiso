@@ -55,12 +55,16 @@ const fixtureStates = ['primary', 'setup', 'scoped', 'recorded', 'unavailable', 
 function fixture(state: typeof fixtureStates[number]): WorkspaceHome {
   const workspace = home({ savedWork: { status: 'ok', data: [task()] } })
   if (state === 'setup') {
+    workspace.visibility = { ...workspace.visibility, state: 'pending' }
     workspace.nextStep = { kind: 'confirm_prompts', labelKey: 'configure', href: '/__locale__/dashboard/c1/prompts' }
     workspace.gettingStarted = { done: 1, steps: [{ key: 'brand', state: 'done' }, { key: 'scan', state: 'current' }, { key: 'fixes', state: 'todo' }, { key: 'questions', state: 'todo' }] }
   }
   if (state === 'scoped') workspace.nextStep = { kind: 'review_run', labelKey: 'repair', href: '/__locale__/dashboard/c1/observations?run=saved&week=2026-11-09#run-status' }
   if (state === 'recorded') workspace.savedWork = { status: 'ok', data: [task('delivered')] }
-  if (state === 'unavailable') workspace.savedWork = { status: 'error', data: [task('approved', 'STALE PRIVATE TITLE')] }
+  if (state === 'unavailable') {
+    workspace.savedWork = { status: 'error', data: [task('approved', 'STALE PRIVATE TITLE')] }
+    workspace.monthlyReport = 'unavailable'
+  }
   if (state === 'empty') workspace.savedWork = { status: 'ok', data: [] }
   if (state === 'dedup') workspace.nextStep = { kind: 'review_work', labelKey: 'work', href: '/__locale__/dashboard/c1/opportunities?draft=work-1' }
   if (state === 'long') workspace.savedWork = { status: 'ok', data: [task('draft', '檢查並改善公開頁面 '.repeat(12) + 'VeryLongSavedTaskTitle'.repeat(8))] }
@@ -81,13 +85,21 @@ afterAll(async () => {
   mkdirSync(directory, { recursive: true })
   for (const lang of ['en', 'zh-HK']) for (const state of fixtureStates) {
     copy.lang = lang
-    const html = renderToStaticMarkup(await BrandToday({ workspace: fixture(state), lang, chatEnabled: false, clientReportsOnline: false }))
+    const html = renderToStaticMarkup(await BrandToday({ workspace: fixture(state), lang, chatEnabled: false, clientReportsOnline: state === 'setup' || state === 'unavailable' }))
     writeFileSync(join(directory, `${lang}-today-${state}.html`), html, 'utf8')
   }
 })
 
 describe.each(['en', 'zh-HK'])('saved-work hero with actual %s messages', lang => {
   beforeEach(() => { copy.lang = lang })
+
+  it('labels the latest monthly draft when an earlier version is shared', async () => {
+    const workspace = home({ monthlyReport: { month: '2026-12', status: 'published_with_changes', versionNumber: 2 } })
+    const html = renderToStaticMarkup(await BrandToday({ workspace, lang, chatEnabled: false, clientReportsOnline: true }))
+    const label = (lang === 'en' ? en : zh).workspaceHome.monthlyReport.status.published_with_changes
+    expect(html).toContain(label)
+    expect(html).toContain(`href="/${lang}/dashboard/c1/month/report?m=2026-12"`)
+  })
 
   it('keeps setup primary and provides exactly one saved-work continuation', async () => {
     const html = await hero(home({ nextStep: { kind: 'confirm_prompts', labelKey: 'configure', href: '/__locale__/dashboard/c1/prompts' }, savedWork: { status: 'ok', data: [task('in_review')] } }))
