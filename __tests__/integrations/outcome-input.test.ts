@@ -8,6 +8,14 @@ describe('outcome integration boundaries', () => {
   it('accepts compact canonical first-party measurements without visitor data', () => {
     expect(parseAnalyticsBatch({ events: [event] }, 'example.com', now)).toEqual({ events: [event] })
   })
+  it('distinguishes omitted goals from measured zeros and normalizes the key order', () => {
+    const parsed = parseAnalyticsBatch({ events: [{ ...event, goalConversions: { enquiries: 0, trials: 1 } }] }, 'example.com', now)
+    expect(Object.entries(parsed.events[0].goalConversions!)).toEqual([['trials', 1], ['enquiries', 0]])
+    expect(parsed.events[0].goalConversions).not.toHaveProperty('orders')
+  })
+  it.each([null, {}, [], { orders: null }, { sales: 1 }, { enquiries: -1 }, { orders: '1' }, { trials: 0.5 }, { orders: 2 }, { trials: 1, enquiries: 1 }])('rejects invalid or overlapping goal totals %j', goalConversions => {
+    expect(() => parseAnalyticsBatch({events:[{...event,goalConversions}]}, 'example.com',now)).toThrow('INVALID_OUTCOME_INPUT')
+  })
   it.each([null, [], { events: [] }, { accountId: 'foreign', events: [event] }, { events: [{ ...event, email: 'private@example.com' }] }, { events: [{ ...event, sessions: -1 }] }, { events: [{ ...event, conversions: '1' }] }, { events: [{ ...event, revenueMinor: Infinity }] }, { events: [{ ...event, occurredAt: '2027-01-01' }] }, { events: Array(101).fill(event) }])('refuses malformed or excessive measurement input %j', input => {
     expect(() => parseAnalyticsBatch(input, 'example.com', now)).toThrow('INVALID_OUTCOME_INPUT')
   })

@@ -71,6 +71,18 @@ it('renders only the owned brand shell when enabled', async () => {
   expect(mocks.panel).not.toHaveBeenCalled()
 })
 
+it('keeps an active owner’s pending page edit available when chat evidence cannot load', async () => {
+  const owned = [{ id: clientId, brand_name: 'Dogalicious', domain: 'example.com', status: 'active' }]
+  const next = { action: 'draft', id: '22222222-2222-4222-8222-222222222222', question: 'How much is delivery?' }
+  mocks.sql.mockResolvedValueOnce(owned).mockResolvedValueOnce([next])
+  expect((await render()).props.improvementHome).toEqual({ next })
+  mocks.sql.mockResolvedValueOnce(owned).mockResolvedValueOnce([next])
+  mocks.evidence.mockRejectedValueOnce(new Error('unavailable'))
+  expect(JSON.stringify(await render())).toContain(next.question)
+  mocks.sql.mockResolvedValueOnce([{ ...owned[0], status: 'inactive' }])
+  expect((await render()).props.improvementHome).toBeUndefined()
+})
+
 it('projects actual saved GSC binding status without metrics or provider reads', async () => {
   mocks.binding.mockResolvedValue({ connectionStatus: 'active', siteUrl: 'sc-domain:example.com', permissionLevel: 'siteOwner', boundDomain: 'example.com', currentDomain: 'example.com' })
   expect((await render()).props.sourceStatus).toBe('bound')

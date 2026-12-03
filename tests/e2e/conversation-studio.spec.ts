@@ -20,6 +20,16 @@ async function fixture(page: Page, lang: string, empty = false, scan = false, li
   // Block and record ALL attempted outbound requests, including provider URLs,
   // unexpected same-origin calls and browser-triggered source prefetches.
   await page.route('**/*', route => { requests.push(route.request().url()); return route.abort() })
+  const keywordRequests: string[] = []
+  await page.route('https://studio.fixture/api/dashboard/clients/*/studio/dataforseo', route => {
+    const { keyword } = route.request().postDataJSON()
+    keywordRequests.push(keyword)
+    return route.fulfill({ json: { snapshot: {
+      status: 'ok', keyword, locationPending: true, locationCode: 2344, languageCode: 'zh-TW',
+      week: { weekStart: '2026-11-02', timeZone: 'Asia/Hong_Kong', remaining: 19, cap: 20 },
+      items: [{ rank: 1, title: 'Bakery guide', url: 'https://bakery.example/guide', domain: 'bakery.example' }],
+    } } })
+  })
   await page.route(LIVE_ANSWER_ROUTE, route => {
     const body = route.request().postDataJSON()
     liveRequests.push(body)
@@ -63,7 +73,7 @@ async function fixture(page: Page, lang: string, empty = false, scan = false, li
     body: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Studio fixture</title><style>${css}</style></head><body><div id="root"></div><script>${js}</script></body></html>`,
   }))
   await page.goto(url)
-  return { copy: (lang === 'en' ? en : zh).conversationStudio, requests, liveRequests, liveAccepts, saveRequests }
+  return { copy: (lang === 'en' ? en : zh).conversationStudio, requests, liveRequests, liveAccepts, saveRequests, keywordRequests }
 }
 
 for (const lang of ['en', 'zh-HK']) {
@@ -104,6 +114,22 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.locator('.as-template')).toHaveCount(0)
     expect(requests).toEqual([])
   })
+  test(`keyword research uses the submitted question and shows the ranked source in ${lang}`, async ({ page }) => {
+    const { copy, keywordRequests, requests } = await fixture(page, lang)
+    const question = lang === 'en' ? 'Where can I buy sourdough?' : '哪裡可以買到酸種麵包？'
+    await page.getByRole('button', { name: copy.templates.competitors.label, exact: true }).click()
+    await page.locator('#studio-composer').fill(question)
+    expect(keywordRequests).toEqual([])
+    await page.locator('button[type="submit"]').click()
+
+    const snapshot = page.locator('section.as-note').filter({ hasText: copy.dfs.status.ok })
+    await expect(snapshot).toContainText(question)
+    expect(keywordRequests).toEqual([question])
+    expect(requests).toEqual([])
+    await snapshot.getByText(copy.dfs.items, { exact: true }).click()
+    await expect(snapshot.getByRole('link', { name: 'Bakery guide' })).toHaveAttribute('href', 'https://bakery.example/guide')
+  })
+
   test(`live Send shows separate unverified output, safe sources and partial failure in ${lang}`, async ({ page }) => {
     const { copy, requests, liveRequests } = await fixture(page, lang, false, false, 5)
     await expect(page.getByText(copy.live.badge, { exact: true })).toHaveCount(0)

@@ -44,7 +44,7 @@ HEADING: "${heading ?? 'Section'}", TARGET: ${targetLength}
 
 Rules:
 1. Direct answer in FIRST sentence
-2. Concrete data point in SECOND sentence
+2. Use concrete facts only when supported by the original and helpful to the reader. Preserve offer conditions, prices, qualifiers and uncertainty. Never invent a number or citation.
 3. Remove all dangling references (no "this", "above", "as mentioned")
 4. Each paragraph must stand alone
 5. Use lists where appropriate

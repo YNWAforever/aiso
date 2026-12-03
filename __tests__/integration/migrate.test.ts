@@ -27,6 +27,14 @@ describe('migration runner against a real branch', () => {
     expect(grants).toEqual({ can_claim: true, can_read: true, can_settle: true, can_reassign: false, can_delete: false })
   })
 
+  it('keeps the offer review writable and the scoped replacement link immutable', async () => {
+    const [grants] = await sql`select
+      has_column_privilege('aeo_app','public.studio_page_improvements','offer_review','UPDATE') as review,
+      has_column_privilege('aeo_app','public.studio_page_improvements','replaces_id','UPDATE') as relink,
+      to_regclass('public.studio_one_replacement_per_approval') is not null as indexed`
+    expect(grants).toEqual({ review: true, relink: false, indexed: true })
+  })
+
   it('creates the client report tables from 027', async () => {
     const rows = await sql`
       select table_name from information_schema.tables
@@ -113,6 +121,9 @@ describe('migration runner against a real branch', () => {
       'studio_drive_exports',
       'studio_firecrawl_brand_settings',
       'studio_live_weekly_usage',
+      'studio_offer_drift_days',
+      'studio_page_improvements',
+      'studio_section_rewrite_requests',
       'studio_staff_audit',
       'studio_staff_grants',
       'studio_thread_turns',

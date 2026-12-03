@@ -111,7 +111,7 @@ export function StudioReplyView({ reply, clientId, readOnly = false, number = 1,
           {t(ref.kind === 'pulse-metric' ? 'coverage.pulse' : 'coverage.scan')}
         </li>)}</ul>
         {/* Record ids are the audit trail, not reading material: kept, but behind a disclosure. */}
-        <details className="as-muted as-small"><summary>{t('evidence.technicalDetails')}</summary>
+        <details className="as-muted as-small"><summary>{t('technicalDetails')}</summary>
           <ul>{suggestion.evidenceRefs.map(ref => <li key={`${ref.kind}-${ref.id}-${ref.checkKey ?? ''}`} className="[overflow-wrap:anywhere]"><code>{ref.id}{ref.checkKey ? ` · ${ref.checkKey}` : ''}</code></li>)}</ul>
         </details>
         {suggestion.recordedAt && <p className="as-muted as-small">{t('recordedAt')}: <time dateTime={suggestion.recordedAt}>{studioDate(suggestion.recordedAt, lang, true)}</time></p>}

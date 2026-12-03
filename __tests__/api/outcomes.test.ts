@@ -37,6 +37,16 @@ describe('outcome connector and owned reads', () => {
     expect((await ingestOutcomeRequest(request(), 'analytics')).status).toBe(200)
     expect(h.ingest).toHaveBeenCalledWith(scope, [expect.objectContaining({ pageUrl: event.pageUrl })])
   })
+  it('accepts a signed goal breakdown and refuses guessed or overcounted goals before writing', async () => {
+    const goalConversions = { orders: 1, trials: 0 }
+    const body = JSON.stringify({events:[{...event,goalConversions}]})
+    expect((await ingestOutcomeRequest(request(body),'analytics')).status).toBe(200)
+    expect(h.ingest).toHaveBeenCalledWith(scope,[expect.objectContaining({goalConversions})])
+    h.ingest.mockClear()
+    const invalid = JSON.stringify({events:[{...event,goalConversions:{orders:1,enquiries:1}}]})
+    expect((await ingestOutcomeRequest(request(invalid),'analytics')).status).toBe(400)
+    expect(h.ingest).not.toHaveBeenCalled()
+  })
   it.each(['bad-signature', 'missing-key', 'wrong-scope', 'foreign-url', 'account-payload', 'malformed-json'])('refuses %s before rate reservation or writes', async scenario => {
     let req = request()
     if (scenario === 'bad-signature') req = request(undefined, 'v1=' + '0'.repeat(64))

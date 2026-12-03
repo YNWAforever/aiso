@@ -37,15 +37,30 @@ function time(value: unknown, now: Date): string {
   if (!raw.includes('T') || !Number.isFinite(parsed) || parsed > now.getTime() + 300_000 || parsed < now.getTime() - 90 * 86400000) invalid()
   return new Date(parsed).toISOString().replace('.000Z', 'Z')
 }
-export type AnalyticsEvent = { eventId: string; occurredAt: string; pageUrl: string; sessions: number; conversions: number; revenueMinor: number; currency: string }
+const conversionGoals = ['trials', 'orders', 'enquiries'] as const
+export type ConversionGoal = (typeof conversionGoals)[number]
+export type GoalConversions = Partial<Record<ConversionGoal, number>>
+function parseGoalConversions(raw: unknown, conversions: number): GoalConversions {
+  const values = object(raw, [...conversionGoals]), counts: GoalConversions = {}
+  let total = 0
+  for (const goal of conversionGoals) {
+    if (!Object.hasOwn(values, goal)) continue
+    counts[goal] = count(values[goal])
+    total += counts[goal]
+  }
+  if (!Object.keys(counts).length || total > conversions) invalid()
+  return counts
+}
+export type AnalyticsEvent = { eventId: string; occurredAt: string; pageUrl: string; sessions: number; conversions: number; revenueMinor: number; currency: string; goalConversions?: GoalConversions }
 export function parseAnalyticsBatch(raw: unknown, domain: string, now = new Date()): { events: AnalyticsEvent[] } {
   const body = object(raw, ['events'])
   if (!Array.isArray(body.events) || !body.events.length || body.events.length > 100) invalid()
   const events = body.events.map(rawEvent => {
-    const event = object(rawEvent, ['eventId', 'occurredAt', 'pageUrl', 'sessions', 'conversions', 'revenueMinor', 'currency'])
-    const currency = text(event.currency, 3)
+    const event = object(rawEvent, ['eventId', 'occurredAt', 'pageUrl', 'sessions', 'conversions', 'revenueMinor', 'currency', 'goalConversions'])
+    const currency = text(event.currency, 3), conversions = count(event.conversions)
     if (!/^[A-Z]{3}$/.test(currency)) invalid()
-    return { eventId: identifier(event.eventId), occurredAt: time(event.occurredAt, now), pageUrl: canonicalOutcomeUrl(event.pageUrl, domain), sessions: count(event.sessions), conversions: count(event.conversions), revenueMinor: count(event.revenueMinor), currency }
+    return { eventId: identifier(event.eventId), occurredAt: time(event.occurredAt, now), pageUrl: canonicalOutcomeUrl(event.pageUrl, domain), sessions: count(event.sessions), conversions, revenueMinor: count(event.revenueMinor), currency,
+      ...(Object.hasOwn(event, 'goalConversions') ? { goalConversions: parseGoalConversions(event.goalConversions, conversions) } : {}) }
   })
   if (new Set(events.map(event => event.eventId)).size !== events.length) invalid()
   return { events }

@@ -44,6 +44,8 @@ beforeAll(async () => {
   await h.pg.exec(readFileSync('supabase/migrations/071_outcome_integrations.sql', 'utf8'))
   await h.pg.exec(readFileSync('supabase/migrations/072_search_console_appearance.sql', 'utf8'))
   await h.pg.exec(readFileSync('supabase/migrations/073_outcome_alert_receipts.sql', 'utf8'))
+  for (const migration of ['115_studio_page_improvements', '116_studio_buyer_sections', '117_studio_offer_reviews', '118_studio_goal_results'])
+    await h.pg.exec(readFileSync(`supabase/migrations/${migration}.sql`, 'utf8'))
 })
 afterAll(async () => { await h.pg?.close() })
 beforeEach(async () => {
@@ -164,6 +166,23 @@ describe('real SQL outcome persistence and tenant boundaries', () => {
     await expect(store.ingestAnalytics(scope, [{ ...events[0], conversions: 99 }, { ...events[0], eventId: 'event:0002' }])).rejects.toThrow('OUTCOME_INTENT_CONFLICT')
     const rows = await h.pg!.query('select event_key,conversions from outcome_events')
     expect(rows.rows).toEqual([{ event_key: 'event:0001', conversions: 1 }])
+  })
+  it('replays historical hashes and refuses changed goal counts without inserting other batch members', async () => {
+    const event = events[0]
+    await h.pg!.query(`insert into outcome_events(account_id,client_id,event_key,payload_hash,kind,occurred_at,page_url,sessions,conversions,revenue_minor,currency)
+      values ($1,$2,$3,'067c501959da888d56eb09e215ebb9cc8825c923cde63bae2ac561bb424af8c5','analytics',$4,$5,3,1,500,'HKD')`,
+      [account,client,event.eventId,event.occurredAt,event.pageUrl])
+    expect(await store.ingestAnalytics(scope,[event])).toEqual({accepted:0,replayed:1})
+    const tagged = {...event,eventId:'event:goal:2',goalConversions:{orders:1,trials:0}}
+    expect(await store.ingestAnalytics(scope,[tagged])).toEqual({accepted:1,replayed:0})
+    expect(await store.ingestAnalytics(scope,[{...tagged,goalConversions:{trials:0,orders:1}}])).toEqual({accepted:0,replayed:1})
+    for(const changed of [{...event,goalConversions:{trials:0}}, {...tagged,goalConversions:{orders:1}}, {...tagged,goalConversions:{orders:0,trials:1}}]) {
+      await expect(store.ingestAnalytics(scope,[{...event,eventId:'event:new:3'},changed])).rejects.toThrow('OUTCOME_INTENT_CONFLICT')
+    }
+    expect((await h.pg!.query('select goal_conversions from outcome_events order by event_key')).rows).toEqual([{goal_conversions:null},{goal_conversions:{trials:0,orders:1}}])
+    for(const invalid of [{},null,{sales:1},{trials:1.5},{trials:-1},{trials:'0'},{trials:1,orders:1},{orders:1000000001}]) {
+      await expect(h.pg!.query('update outcome_events set goal_conversions=$1::jsonb where event_key=$2',[JSON.stringify(invalid),event.eventId])).rejects.toMatchObject({code:'23514'})
+    }
   })
   it('denies a foreign write/read even when the caller knows the client ID', async () => {
     await expect(store.ingestAnalytics(wrong, events)).rejects.toThrow('OUTCOME_NOT_FOUND')

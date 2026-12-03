@@ -69,6 +69,14 @@ Example body (replace the time with a recent timestamp):
 {"events":[{"eventId":"analytics:release-42:page-a:2026-10-25","occurredAt":"2026-10-25T00:00:00Z","pageUrl":"https://example.com/a","sessions":100,"conversions":4,"revenueMinor":12000,"currency":"HKD"}]}
 ```
 
+Studio can compare first trials, orders or qualified enquiries for a verified landing page. Map your own completed conversion events to `trials`, `orders` and `enquiries`. Count each conversion in at most one goal. The optional `goalConversions` object accepts any nonempty subset of these keys, with nonnegative whole counts whose sum is at most `conversions`.
+
+```json
+{"events":[{"eventId":"analytics:page-a:2026-10-26","occurredAt":"2026-10-26T00:00:00Z","pageUrl":"https://example.com/a","sessions":35,"conversions":4,"revenueMinor":12000,"currency":"HKD","goalConversions":{"trials":0,"orders":3}}]}
+```
+
+Here the connector observed zero trials and three orders. One of the four conversions has no reported goal, and the connector did not report qualified enquiries. Send explicit zeros on every measured UTC day, including quiet days. If a page has multiple aggregates on one day, each must supply the chosen goal for that day to count as covered. Studio compares the 14 complete UTC days on each side of first verification, excluding the verification day. It shows the difference when all 28 days report the chosen goal. Retrying an event with an added or edited goal breakdown changes its content and returns 409. Existing clients can continue submitting the original body.
+
 Use compact server-side daily/page aggregates. Do not send visitor IDs, cookies,
 email addresses, request headers, raw logs or arbitrary metadata. Unknown fields
 are rejected. Event IDs are unique within the credential's client scope; keep the

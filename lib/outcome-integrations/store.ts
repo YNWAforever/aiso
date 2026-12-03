@@ -13,19 +13,24 @@ const unavailable = (): never => { throw new OutcomeError('OUTCOME_UNAVAILABLE',
 
 export async function ingestAnalytics(scope: OutcomeScope, events: AnalyticsEvent[]) {
   const sql = db()
-  const input = events.map(event => ({ event_key: event.eventId, occurred_at: event.occurredAt, page_url: event.pageUrl,
-    sessions: event.sessions, conversions: event.conversions, revenue_minor: event.revenueMinor, currency: event.currency,
-    payload_hash: outcomeHash({ eventId: event.eventId, occurredAt: event.occurredAt, pageUrl: event.pageUrl, sessions: event.sessions, conversions: event.conversions, revenueMinor: event.revenueMinor, currency: event.currency }) }))
+  const input = events.map(event => {
+    // Keep the pre-118 key order and omit absent counts so existing receipts replay exactly.
+    const counts = event.goalConversions
+    const goals = counts && { trials: counts.trials, orders: counts.orders, enquiries: counts.enquiries }
+    const payload = { eventId: event.eventId, occurredAt: event.occurredAt, pageUrl: event.pageUrl, sessions: event.sessions, conversions: event.conversions, revenueMinor: event.revenueMinor, currency: event.currency, ...(goals ? {goalConversions: goals} : {}) }
+    return { event_key: event.eventId, occurred_at: event.occurredAt, page_url: event.pageUrl, sessions: event.sessions,
+      conversions: event.conversions, revenue_minor: event.revenueMinor, currency: event.currency, goal_conversions: goals, payload_hash: outcomeHash(payload) }
+  })
   // A separate lock statement gives the insert a fresh ReadCommitted snapshot.
   // The whole batch is refused on a changed replay; no partial new rows land.
   const [owned, written, saved] = await sql.transaction([
     sql`select id from clients where account_id=${scope.accountId}::uuid and id=${scope.clientId}::uuid for update`,
     sql`with input as (select * from jsonb_to_recordset(${JSON.stringify(input)}::jsonb)
-      as x(event_key text,occurred_at timestamptz,page_url text,sessions int,conversions int,revenue_minor bigint,currency text,payload_hash text)),
+      as x(event_key text,occurred_at timestamptz,page_url text,sessions int,conversions int,revenue_minor bigint,currency text,goal_conversions jsonb,payload_hash text)),
     clashes as (select 1 from outcome_events e join input i on i.event_key=e.event_key
       where e.account_id=${scope.accountId}::uuid and e.client_id=${scope.clientId}::uuid and e.payload_hash<>i.payload_hash)
-    insert into outcome_events(account_id,client_id,event_key,payload_hash,kind,occurred_at,page_url,sessions,conversions,revenue_minor,currency)
-    select ${scope.accountId}::uuid,c.id,i.event_key,i.payload_hash,'analytics',i.occurred_at,i.page_url,i.sessions,i.conversions,i.revenue_minor,i.currency
+    insert into outcome_events(account_id,client_id,event_key,payload_hash,kind,occurred_at,page_url,sessions,conversions,revenue_minor,currency,goal_conversions)
+    select ${scope.accountId}::uuid,c.id,i.event_key,i.payload_hash,'analytics',i.occurred_at,i.page_url,i.sessions,i.conversions,i.revenue_minor,i.currency,i.goal_conversions
       from input i cross join clients c where c.account_id=${scope.accountId}::uuid and c.id=${scope.clientId}::uuid and not exists(select 1 from clashes)
     on conflict(account_id,client_id,event_key) do nothing returning event_key`,
     sql`select event_key,payload_hash from outcome_events where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid

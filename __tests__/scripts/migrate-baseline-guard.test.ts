@@ -100,6 +100,7 @@ describe('migrationCreatedTables', () => {
 function allRelations() {
   return new Set([
     ...ALL_TABLES,
+    'studio_page_improvements', 'studio_section_rewrite_requests', 'studio_offer_drift_days',
     // Migrations 040 and 041 are authored contract fixtures, not part of the historical PG16 run.
     'client_entities', 'evidence_work_items',
     // 043 is authored only; this synthetic entry does not claim application.
@@ -182,6 +183,23 @@ describe('unappliedBaselineClaims', () => {
     const files = listMigrationFiles()
 
     expect(unappliedBaselineClaims(entries(files), allRelations())).toEqual([])
+  })
+
+  it('requires the 118 dated offer-change table to baseline Studio results', () => {
+    const table = 'studio_offer_drift_days'
+    const relations = allRelations()
+    relations.delete(table)
+    expect(unappliedBaselineClaims(entries(listMigrationFiles()), relations)).toEqual([
+      { filename: '118_studio_goal_results.sql', missing: [table] },
+    ])
+  })
+
+  it('requires the 117 unique replacement index to baseline linked approvals', () => {
+    const index = 'studio_one_replacement_per_approval'
+    const relations = allRelations()
+    relations.delete(index)
+    const claims = unappliedBaselineClaims(entries(listMigrationFiles()), relations)
+    expect(claims).toEqual([{ filename: '117_studio_offer_reviews.sql', missing: [index] }])
   })
 
   it('refuses to record 021 when the local_trust tables are absent', () => {
