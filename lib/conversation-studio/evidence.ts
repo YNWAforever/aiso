@@ -7,8 +7,10 @@ import { buildOwnedResultEvidence } from '@/lib/result-evidence'
 import type { StudioEvidence, StudioObservation } from './types'
 
 /** Read-only, account-scoped page snapshot. Never constructs a provider client. */
-export async function loadStudioEvidence(accountId: string, clientId: string): Promise<StudioEvidence | null> {
-  const snapshot = await loadObservationSnapshot(accountId, clientId, parseObservationQuery(new URLSearchParams('limit=8')))
+export async function loadStudioEvidence(accountId: string, clientId: string, week: string | null = null): Promise<StudioEvidence | null> {
+  const params = new URLSearchParams({ limit: '8' })
+  if (week) params.set('week', week)
+  const snapshot = await loadObservationSnapshot(accountId, clientId, parseObservationQuery(params))
   if (!snapshot) return null
   const details = await Promise.all(snapshot.items.map(item => loadObservationDetail(accountId, clientId, item.id)))
   const observations: StudioObservation[] = details.flatMap(item => item ? [{

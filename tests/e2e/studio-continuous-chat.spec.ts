@@ -139,8 +139,42 @@ for (const lang of ['en', 'zh-HK']) {
     expect(state.answers.at(-1)?.threadId).toBe(id)
     expect(state.answers.at(-1)?.position).toBe(2)
     expect(state.requests.some(request => request.method === 'PATCH')).toBe(false)
-    await expect(page.locator('.as-saved-context[open]')).toHaveCount(0)
+    await expect(page.locator('.as-turn-details')).toHaveCount(3)
+    await expect(page.locator('.as-turn-details[open]')).toHaveCount(0)
+    await expect(composer).toHaveAccessibleName(state.copy.followUpLabel)
     expect(state.unexpected).toEqual([])
+  })
+
+  test(`chat history shows the selected conversation and restores its draft in ${lang}`, async ({ page, isMobile }) => {
+    const { copy, answers } = await fixture(page, lang)
+    const composer = page.locator('#studio-composer')
+    const history = page.getByRole('navigation', { name: copy.recentThreadsTitle, exact: true })
+    const toggle = history.getByRole('button', { name: copy.recentThreadsTitle, exact: true })
+    const first = lang === 'en' ? 'Where did buyers find us?' : '顧客在哪裏找到我們？'
+    const second = lang === 'en' ? 'Which page needs an update?' : '哪一頁需要更新？'
+    await composer.fill(first)
+    await composer.press('Enter')
+    await expect(page.locator('.as-answer')).toContainText('MODEL REPLY 1')
+    const firstUrl = page.url()
+    if (isMobile) await toggle.click()
+    const firstRow = history.getByRole('button', { name: first, exact: false })
+    await expect(firstRow).toHaveAttribute('aria-current', 'true')
+    if (!isMobile) {
+      const left = await history.boundingBox(), chat = await page.getByRole('log').boundingBox()
+      expect(left!.x + left!.width).toBeLessThanOrEqual(chat!.x)
+    }
+    await composer.fill('follow-up draft')
+    await history.getByRole('button', { name: copy.newThread }).click()
+    await composer.fill(second)
+    await composer.press('Enter')
+    await expect(page.locator('.as-answer')).toContainText(second)
+    if (isMobile) await toggle.click()
+    await firstRow.click()
+    await expect(page).toHaveURL(firstUrl)
+    await expect(composer).toHaveValue('follow-up draft')
+    await expect(page.getByRole('log')).toContainText(first)
+    expect(answers).toHaveLength(2)
+    if (isMobile) await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   })
 
   test(`a late initial thread list cannot erase a newly persisted conversation in ${lang}`, async ({ page }) => {

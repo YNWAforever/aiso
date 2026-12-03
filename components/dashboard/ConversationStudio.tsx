@@ -2,13 +2,13 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Activity, ArrowLeft, ArrowUpRight, Ellipsis, FilePenLine, FileText, Globe2, Lock, NotebookPen, Paperclip, ScanSearch, Search, Send, Sparkles } from 'lucide-react'
-import { composeSavedReply } from '@/lib/conversation-studio/reply'
+import { Activity, ArrowLeft, ArrowUpRight, Ellipsis, FilePenLine, FileText, Globe2, NotebookPen, Paperclip, ScanSearch, Search, Send, Sparkles } from 'lucide-react'
+import { composeSavedReply, isWeeklyPulseQuestion } from '@/lib/conversation-studio/reply'
 import { composeBriefDraft } from '@/lib/conversation-studio/brief'
 import { type StudioEvidence, type StudioEvidenceTarget, type StudioInspectorReads, type StudioOpportunities } from '@/lib/conversation-studio/types'
-import { StudioReplyView } from './StudioReply'
+import { StudioNextAction, StudioPulseAnswer, StudioPulseExcerpts, StudioReplyView } from './StudioReply'
 import { StudioEvidenceInspector } from '@/components/dashboard/StudioEvidenceInspector'
-import { StudioLiveReplyView } from '@/components/dashboard/StudioLiveReply'
+import { StudioLiveActions, StudioLiveReplyView } from '@/components/dashboard/StudioLiveReply'
 import { StudioGscSnapshotView } from '@/components/dashboard/StudioGscSnapshot'
 import { StudioDfsSnapshotView } from '@/components/dashboard/StudioDfsSnapshot'
 import { StudioFirecrawlSnapshotView } from '@/components/dashboard/StudioFirecrawlSnapshot'
@@ -19,7 +19,7 @@ import type { StudioGscRead } from '@/lib/conversation-studio/gsc-types'
 import type { StudioDfsRead } from '@/lib/conversation-studio/dfs-types'
 import type { StudioFirecrawlRead } from '@/lib/conversation-studio/firecrawl-types'
 import { extractTurnUrl } from '@/lib/conversation-studio/firecrawl-url'
-import { buildExecutionPreview, studioResearchReads } from '@/lib/conversation-studio/execution-preview'
+import { studioResearchReads } from '@/lib/conversation-studio/execution-preview'
 import { STUDIO_PROMPT_LIMIT, type StudioAttachCandidate, type StudioLiveConfig, type StudioLiveReply } from '@/lib/conversation-studio/live-types'
 import { requestStudioAnswer } from '@/lib/conversation-studio/stream-client'
 import { StudioImprovementStart } from './StudioImprovementStart'
@@ -33,6 +33,7 @@ import { relativeTime } from '@/lib/conversation-studio/thread-list'
 import type { StudioThreadUpdateInput } from '@/lib/conversation-studio/threads-types'
 import Link from 'next/link'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { StudioChatHistory } from '@/components/dashboard/StudioChatHistory'
 import { StudioArchiveUndo } from '@/components/dashboard/StudioArchiveUndo'
 import { platformName } from '@/lib/brand-month/labels'
 import './conversation-studio.css'
@@ -52,9 +53,8 @@ function boundedTitle(value: string): string {
   return wordEnd > 0 ? clipped.slice(0, wordEnd) : clipped
 }
 
-export function StudioThreadHeader({ thread, attachment, onHome, originTitle, onOpenOrigin, onUpdate, onArchive, onArchived, homeLabel }: {
+export function StudioThreadHeader({ thread, onHome, originTitle, onOpenOrigin, onUpdate, onArchive, onArchived, homeLabel }: {
   thread: Pick<StudioThread, 'title' | 'goal' | 'week' | 'kind' | 'sourceTitle' | 'saveState' | 'visibility' | 'turnCount' | 'updatedAt' | 'branchOf'> & { pinned?: boolean; mine?: boolean }
-  attachment?: StudioAttachCandidate | null
   onHome: () => void
   originTitle?: string | null
   onOpenOrigin?: () => void
@@ -66,13 +66,11 @@ export function StudioThreadHeader({ thread, attachment, onHome, originTitle, on
   homeLabel?: string
 }) {
   const t = useTranslations('conversationStudio')
-  const lang = useLocale()
   const [renaming, setRenaming] = useState(false)
   const [titleDraft, setTitleDraft] = useState(thread.title)
   const [actionFailed, setActionFailed] = useState(false)
   const [confirmingArchive, setConfirmingArchive] = useState(false)
   const menuSummary = useRef<HTMLElement>(null)
-  const when = relativeTime(thread.updatedAt, new Date(), lang)
   async function patch(next: StudioThreadUpdateInput) {
     if (!onUpdate) return false
     setActionFailed(false)
@@ -81,8 +79,9 @@ export function StudioThreadHeader({ thread, attachment, onHome, originTitle, on
     return ok
   }
   return <header className="space-y-3">
-    <div className="flex flex-wrap items-start justify-between gap-2">
+    <div className="flex items-center gap-2">
       <button type="button" onClick={onHome} className="as-button inline-flex items-center gap-2 px-3"><ArrowLeft className="size-4" aria-hidden="true" />{homeLabel ?? t('title')}</button>
+      <div className="min-w-0 flex-1"><h1 className="as-thread-heading" title={thread.title}>{thread.title}</h1></div>
       {onUpdate && thread.mine && <details className="as-thread-menu">
         <summary ref={menuSummary} className="as-button inline-flex items-center justify-center px-3" aria-label={t('threadActions.label')}><Ellipsis className="size-4" aria-hidden="true" /></summary>
         <div role="group" aria-label={t('threadActions.label')} className="as-thread-menu-panel" onClick={event => event.currentTarget.closest('details')?.removeAttribute('open')}>
@@ -92,7 +91,6 @@ export function StudioThreadHeader({ thread, attachment, onHome, originTitle, on
           <button type="button" onClick={() => setConfirmingArchive(true)}>{t('threadActions.archive')}</button>
         </div>
       </details>}
-      {onUpdate && !thread.mine && <span className="as-badge">{t('sharedReadOnlyBody')}</span>}
     </div>
     <ConfirmDialog open={confirmingArchive} onOpenChange={setConfirmingArchive} destructive returnFocusRef={menuSummary}
       title={t('threadActions.archiveConfirmTitle')} description={t('threadActions.archiveConfirmBody', { title: thread.title })}
@@ -109,19 +107,13 @@ export function StudioThreadHeader({ thread, attachment, onHome, originTitle, on
       <button type="submit" className="as-button as-primary inline-flex min-h-11 items-center px-3 text-sm" disabled={!titleDraft.trim()}>{t('threadActions.save')}</button>
       <button type="button" className="as-button inline-flex min-h-11 items-center px-3 text-sm" onClick={() => setRenaming(false)}>{t('threadActions.cancel')}</button>
     </form>}
-    <div className="as-section-heading"><p className="as-eyebrow">{t(thread.kind === 'brief' ? 'briefEyebrow' : 'discussionEyebrow')}</p><div className="flex flex-wrap gap-2">{/* One status badge: never "Private to you" on a shared or a teammate's thread. */}<span className="as-badge">{t(thread.saveState === 'failed' ? 'saveUnknownLabel' : thread.saveState !== 'persisted' ? 'temporaryLabel' : thread.visibility === 'shared' || thread.mine === false ? 'sharedLabel' : 'privateLabel')}</span>{thread.pinned && <span className="as-badge">{t('pinnedLabel')}</span>}</div></div>
-    <h1 className="as-thread-heading" title={thread.title}>{thread.title}</h1>
-    {(when || thread.turnCount) && <p className="as-muted as-small">{thread.turnCount ? `${t('turnCount', { count: thread.turnCount })}${when ? ' · ' : ''}` : ''}{when}</p>}
+    {thread.saveState !== 'persisted' && <span className="as-badge">{t(thread.saveState === 'failed' ? 'saveUnknownLabel' : 'temporaryLabel')}</span>}
+    {thread.saveState === 'persisted' && (thread.visibility === 'shared' || thread.mine === false) && <span className="as-badge">{t(thread.mine === false ? 'sharedReadOnlyBody' : 'sharedLabel')}</span>}
+    {thread.pinned && <span className="as-badge">{t('pinnedLabel')}</span>}
     {thread.branchOf && (originTitle && onOpenOrigin
       ? <button type="button" onClick={onOpenOrigin} className="as-button inline-flex min-h-11 items-center gap-2 px-3 text-sm">{t('branchedFrom', { title: originTitle })}</button>
       : <span className="as-badge">{t('branchedFromUnknown')}</span>)}
-    {thread.branchOf && <p className="as-muted as-small [overflow-wrap:anywhere]">{thread.goal}</p>}
-    <div className="flex flex-wrap gap-2" aria-label={t('threadScope')}>
-      <span className="as-badge">{t('localeBadge')}</span>
-      {thread.week && <span className="as-badge">{t('savedWeek', { week: thread.week })}</span>}
-      {attachment && <span className="as-badge">{t('attach.badge')} · {attachment.label}</span>}
-    </div>
-    {thread.sourceTitle && <div className="as-note space-y-1 [overflow-wrap:anywhere]"><p>{t('briefContext', { title: thread.sourceTitle })}</p><p>{thread.goal}</p><p>{t('briefTemporary')}</p></div>}
+    {!thread.branchOf && thread.sourceTitle && <p className="as-muted as-small [overflow-wrap:anywhere]">{t('briefContext', { title: thread.sourceTitle })}</p>}
   </header>
 }
 
@@ -171,7 +163,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
   const conversationPending = Boolean(current?.turns.some(turn => turn.live?.pending || turn.answerState === 'pending'))
   const carriedDraft = useRef('')
   const carriedTask = useRef<StudioHomeTemplate | null>(null)
-  const conversationEnd = useRef<HTMLDivElement>(null)
+  const latestAnswer = useRef<HTMLDivElement>(null)
   const answerAbort = useRef<AbortController | null>(null)
   const stopRequested = useRef(false)
 
@@ -210,16 +202,9 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
     try { window.localStorage.setItem(lastThreadKey, currentId); setLastThreadId(currentId) } catch { /* Storage unavailable. */ }
   }, [lastThreadKey, currentId, currentSaveState, currentMine])
 
-  const latestTurn = current?.turns.at(-1)
-  useEffect(() => {
-    const end = conversationEnd.current
-    if (!end) return
-    // The sibling composer sticks over the viewport; reserve its actual height
-    // so an end anchor inside the viewport cannot leave the latest reply covered.
-    const composerHeight = composer.current?.closest('form')?.getBoundingClientRect().height ?? 0
-    end.style.scrollMarginBottom = `${Math.ceil(composerHeight) + 16}px`
-    end.scrollIntoView({ block: 'nearest' })
-  }, [latestTurn?.id, latestTurn?.live, latestTurn?.saveState])
+  const onThread = Boolean(activeId)
+  const turnsLoaded = current?.turnsLoaded
+  const latestTurnId = current?.turns.at(-1)?.id
   // A branch's origin may no longer be in this list (archived, or another member's
   // private thread that was unshared); then the origin is shown without a link.
   const branchOrigin = current?.branchOf ? threads.find(thread => thread.id === current.branchOf!.threadId) ?? null : null
@@ -237,8 +222,14 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
   const basePath = clientId ? `/${language}/dashboard/${encodeURIComponent(clientId)}` : null
   const actionPanel = useStudioActions({ clientId, brandName, brandDomain, features, evidence, enabled: smeCopilot && !staffView })
 
+  // Anchor once at the beginning of a new or reopened answer. Streaming, saving
+  // and settling the same turn must leave a reader's scroll position alone.
   useLayoutEffect(() => {
-    if (previousNavigation.current !== navigationVersion || activeId !== null) {
+    if (onThread && !turnsLoaded) return
+    if (latestAnswer.current) {
+      latestAnswer.current.focus({ preventScroll: true })
+      latestAnswer.current.scrollIntoView({ block: 'start' })
+    } else if (previousNavigation.current !== navigationVersion || focusBriefStart.current) {
       composer.current?.focus()
       if (focusBriefStart.current && composer.current) {
         composer.current.setSelectionRange(0, 0)
@@ -247,7 +238,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
       }
     }
     previousNavigation.current = navigationVersion
-  }, [activeId, navigationVersion])
+  }, [latestTurnId, navigationVersion, onThread, turnsLoaded])
 
   function openHome() { setInspection(null); setAttachment(null); setActiveId(null) }
   function openThread(id: string) { setInspection(null); selectThread(id) }
@@ -329,7 +320,6 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
       setNewDraft('')
       setNewTemplate(null)
     }
-    composer.current?.focus()
     function applyGsc(next: StudioGscRead) {
       setThreads(previous => previous.map(thread => thread.turns.some(item => item.id === turn.id)
         ? { ...thread, turns: thread.turns.map(item => item.id === turn.id ? { ...item, gsc: next } : item) }
@@ -490,10 +480,6 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
     composer.current?.focus()
   }
 
-  const preview = buildExecutionPreview({ clientId, staffView, sourceStatus, prompt: draft, task: current ? current.template : newTemplate, live: liveReady, platforms, liveExhausted })
-  const previewReads = [preview.savesTurn && t('execution.readsSaved'), preview.readsSearchDemand && t('execution.readsSearchDemand'), preview.readsKeywordDemand && t('execution.readsKeywordDemand'), preview.readsPublicPage && t('execution.readsPublicPage')].filter(Boolean).join(' · ')
-  const executionPreview = t('execution.preview', { reads: previewReads || t('execution.readsNothing'), live: preview.liveAnswers })
-
   /** One-tap skill card: the tap sends, so it never needs a second Send. */
   function skillButton(key: StudioHomeTemplate) {
     const Icon = templateIcons[key]
@@ -522,7 +508,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
           <span className="as-badge">{t('attach.badge')} · {attachment.label}</span>
           <button type="button" onClick={() => setAttachment(null)} className="as-button px-2 text-sm">{t('attach.clear')}</button>
         </>}
-        {!smeCopilot && <span className="as-badge">{t('localeBadge')}</span>}
+        {home && !smeCopilot && <span className="as-badge">{t('localeBadge')}</span>}
         {live && <details className="as-platform-picker">
           <summary>{t('live.selector', { count: platforms.length })}</summary>
           <fieldset className="space-y-2" disabled={busy || !liveAvailable}>
@@ -550,14 +536,8 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
           </li>)}</ul>}
     </div>}
     {!live && attachment && <p className="as-muted as-small">{t('attach.savedNote')}</p>}
-    {live && liveRemaining !== null && <p className="as-muted as-small">{t('live.remainingComposer', { count: liveRemaining, cap: live.cap })}</p>}
     {live && !liveReady && <p role="status" className="as-note">{t(liveExhausted || liveRemaining === 0 ? 'live.savedOnly' : !live.platforms.length ? 'live.upgrade' : liveAvailable ? 'live.selectPlatform' : 'live.disabled')}</p>}
-    {liveReady && smeCopilot && <p className="as-muted as-small">{executionPreview}</p>}
-    {liveReady && !smeCopilot && <p className="as-muted as-small">{t('live.usesQuota', { count: platforms.length, cap: live!.cap })}</p>}
-    {!live && !smeCopilot && !staffView && <p className="as-note">{t('featureShellNote')}</p>}
-    {!live && smeCopilot && <p className="as-muted as-small">{executionPreview}</p>}
-    <p id="studio-composer-help" className="as-muted as-small">{t(live ? 'live.composerHelp' : 'composerHelp')}</p>
-    {live && !home && (current?.turns.length ?? 0) > 0 && <p className="as-muted as-small">{t('live.continuityNote')}</p>}
+    <p id="studio-composer-help" className="as-muted as-small">{t('composerHelp')}</p>
     {confirmingLive && live && <div role="group" aria-label={t('live.confirmTitle')} className="as-note space-y-2">
       <p className="font-semibold">{t('live.confirmTitle')}</p>
       <p>{t('live.confirmCost', { count: platforms.length, cap: live.cap })}</p>
@@ -568,17 +548,6 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
     </div>}
   </form>
 
-  const scopeNote = <details className="as-note as-disclosure">
-    <summary>{t('scopeNote')}</summary>
-    <div className="space-y-2 pb-3">
-      <p>{t(live ? 'live.notice' : 'savedNotice')}</p>
-      {live && <><p>{t('live.unverified')}</p><p>{t('live.temporaryCap')}</p></>}
-      <p>{t('honesty.noEstimatedNumbers')}</p>
-      <p>{t('honesty.mentionsCoverage')}</p>
-      <p>{t('honesty.missingIsNotZero')}</p>
-    </div>
-  </details>
-
   const visibleThreads = threads.filter(thread => !thread.archived)
   const lastThread = lastThreadId ? visibleThreads.find(thread => thread.id === lastThreadId) ?? null : null
   function threadMeta(thread: StudioThread): string {
@@ -586,40 +555,26 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
     const turns = thread.turnCount ?? thread.turns.length
     return [when, turns ? t('turnCount', { count: turns }) : null].filter(Boolean).join(' · ')
   }
-  const continueSection = <section aria-labelledby="studio-continue-title" className="space-y-3">
-    <div className="as-section-heading">
-      <h2 id="studio-continue-title">{t('continueTitle')}</h2>
-      {basePath && !staffView && <Link href={`${basePath}/studio/threads`} className="underline">{t('allThreads')}</Link>}
+  const continueSection = lastThread ? <button type="button" onClick={() => openOtherThread(lastThread.id)} className="as-thread as-resume flex w-full items-center justify-between gap-3 text-left">
+    <span className="min-w-0"><span className="as-badge">{t('resumeLast')}</span><span className="mt-1 block truncate font-semibold">{lastThread.title}</span><span className="as-muted as-small block">{threadMeta(lastThread)}</span></span>
+    <ArrowUpRight className="size-4 shrink-0" aria-hidden="true" />
+  </button> : smeCopilot && hydrated && !readFailed && visibleThreads.length === 0 && <section className="space-y-2" aria-labelledby="studio-examples-title">
+    <h2 id="studio-examples-title">{t('examplesTitle')}</h2>
+    <div className="flex flex-wrap gap-2">
+      {(['exampleOne', 'exampleTwo', 'exampleThree'] as const).map(key => <button key={key} type="button" onClick={() => { updateDraft(t(key)); composer.current?.focus() }} className="as-button px-3 text-left">{t(key)}</button>)}
     </div>
-    {lastThread && <button type="button" onClick={() => openOtherThread(lastThread.id)} className="as-thread as-resume flex w-full items-center justify-between gap-3 text-left">
-      <span className="min-w-0"><span className="as-badge">{t('resumeLast')}</span><span className="mt-1 block truncate font-semibold">{lastThread.title}</span><span className="as-muted as-small block">{threadMeta(lastThread)}</span></span>
-      <ArrowUpRight className="size-4 shrink-0" aria-hidden="true" />
-    </button>}
-    {readFailed ? <p className="as-note">{t('readUnavailable')}</p> : !hydrated ? <p className="as-muted" aria-busy="true">{t('loadingThreads')}</p> : visibleThreads.length === 0 ? <div className="space-y-3">
-      <p className="as-muted">{t('threadsEmpty')}</p>
-      {smeCopilot && <div className="space-y-2" aria-label={t('examplesTitle')}>
-        <p className="as-small font-semibold">{t('examplesTitle')}</p>
-        <div className="flex flex-wrap gap-2">
-          {(['exampleOne', 'exampleTwo', 'exampleThree'] as const).map(key => <button key={key} type="button" onClick={() => { updateDraft(t(key)); composer.current?.focus() }} className="as-button px-3 text-left">{t(key)}</button>)}
-        </div>
-      </div>}
-    </div> : <ul className="as-continue-list">
-      {visibleThreads.filter(thread => thread.id !== lastThread?.id).slice(0, 6).map(thread => <li key={thread.id}>
-        <button type="button" onClick={() => openOtherThread(thread.id)} className="as-thread flex w-full items-center justify-between gap-3 text-left">
-          <span className="min-w-0"><span className="block truncate font-semibold">{thread.title}</span><span className="as-muted as-small block">{threadMeta(thread)}{thread.pinned ? ` · ${t('pinnedLabel')}` : ''}{thread.visibility === 'shared' ? ` · ${t('sharedLabel')}` : ''}</span>{thread.goal !== thread.title && <span className="sr-only">{thread.goal}</span>}</span>
-          <ArrowUpRight className="size-4 shrink-0" aria-hidden="true" />
-        </button>
-      </li>)}
-    </ul>}
-    {visibleThreads.length > (lastThread ? 7 : 6) && basePath && <p className="as-small"><Link href={`${basePath}/studio/threads`} className="underline">{t('allThreads')}</Link></p>}
   </section>
 
+  const showChatHistory = !staffView && (smeCopilot || !embedded)
   return (
     <main id={embedded ? undefined : "aiso-studio"} className={embedded ? "as-page space-y-6" : "mx-auto w-full min-w-0 max-w-6xl space-y-6"}>
       {!embedded && <div className="as-topbar">
         <p className="as-breadcrumb"><span>{brandName}</span><span aria-hidden="true">/</span><span>{t(home ? 'title' : 'discussionTitle')}</span></p>
-        <span className="as-locale"><Globe2 className="size-3.5 shrink-0" aria-hidden="true" />{t('localeLabel')}</span>
+        {home && <span className="as-locale"><Globe2 className="size-3.5 shrink-0" aria-hidden="true" />{t('localeLabel')}</span>}
       </div>}
+      <div className={showChatHistory ? 'as-chat-layout' : undefined}><div className={showChatHistory ? 'as-chat-columns' : undefined}>
+      {showChatHistory && <StudioChatHistory base={basePath ? `${basePath}/studio` : undefined} activeId={activeId} onSelect={openOtherThread} onNew={() => { setNewDraft(''); setNewTemplate(null); openHome(); requestAnimationFrame(() => composer.current?.focus()) }} />}
+      <div className="min-w-0">
       {home && activeId ? <section className="as-empty space-y-3" aria-busy={!selectionError}>
         <h1>{t('discussionTitle')}</h1>
         <p role={selectionError ? 'alert' : 'status'}>{t(selectionError ? 'readUnavailable' : 'loadingThreads')}</p>
@@ -688,9 +643,8 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
             </li>)}
           </ul>
         </details>}
-        {scopeNote}
       </div> : <div id="studio-discussion" className={`space-y-5${inspectedTurn ? ' as-inspector-open' : ''}`}>
-        <StudioThreadHeader thread={current} attachment={attachment} onHome={openHome} originTitle={branchOrigin?.title ?? null} onOpenOrigin={branchOrigin ? () => openOtherThread(branchOrigin.id) : undefined} onUpdate={current.mine && !staffView ? async patch => (await updateThread(current.id, patch)).ok : undefined} onArchive={() => archiveThread(current.id, current.title)} onArchived={openHome} homeLabel={smeCopilot ? t('sections.backToChat') : undefined} />
+        <StudioThreadHeader thread={current} onHome={openHome} originTitle={branchOrigin?.title ?? null} onOpenOrigin={branchOrigin ? () => openOtherThread(branchOrigin.id) : undefined} onUpdate={current.mine && !staffView ? async patch => (await updateThread(current.id, patch)).ok : undefined} onArchive={() => archiveThread(current.id, current.title)} onArchived={openHome} homeLabel={smeCopilot ? t('sections.backToChat') : undefined} />
         {current.saveState === 'failed' && <div role="alert" className="as-note space-y-2">
           <p>{t(current.saveError === 'STUDIO_THREAD_FULL' ? (unsavedThread ? 'saveLimits.threads' : 'saveLimits.turns') : unsavedThread ? 'saveLimits.unconfirmed' : 'saveFailed')}</p>
           {(unsavedThread || current.saveError === 'STUDIO_THREAD_FULL') && <div className="flex flex-wrap gap-2">
@@ -699,59 +653,79 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
           </div>}
         </div>}
         <h2 className="sr-only">{t('conversationLabel')}</h2>
-        {/* Reserve the rail column only when the rail renders; one thread used to leave an empty 240px gap. */}
-        <div className={`as-discussion-grid${!staffView && visibleThreads.length > 1 ? ' as-has-rail' : ''}`}>
+        <div className="as-discussion-grid">
         <div role="log" aria-label={t('conversationLabel')} aria-live="polite" className="as-conversation space-y-8">
           {!current.turnsLoaded && !current.turnsError && <p className="as-muted as-small">{t('loadingThreads')}</p>}
           {current.turnsError && <p role="alert" className="as-note">{t('readUnavailable')} <button type="button" className="as-button px-3" onClick={() => void refreshThread(current.id)}>{t('retry')}</button></p>}
-          {current.turns.map(({ id, prompt, reply, task, live: liveTurn, gsc, dfs, firecrawl, attached, receipts, saveState: turnSaveState, position }, index) => <div key={id} className="space-y-5">
-            <div className="as-question p-4">
-              <p className="as-muted as-small mb-2 font-semibold">{t('youLabel')}</p>
-              <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{prompt}</p>
-              {attached && <p className="as-muted as-small mt-2">{t('attach.badge')} · {attached.label}{!live ? ` — ${t('attach.savedNote')}` : ''}</p>}
+          {current.turns.map(({ id, prompt, reply, task, live: liveTurn, gsc, dfs, firecrawl, attached, receipts, saveState: turnSaveState, position }, index) => {
+            const openEvidence = (trigger: HTMLButtonElement, target: StudioEvidenceTarget = 'saved') => setInspection({ navigationVersion, turnId: id, target, trigger })
+            const pulse = reply.template === 'pulse' || isWeeklyPulseQuestion(prompt)
+            const hasModelAnswer = Boolean(liveTurn?.reply?.answers.some(answer => answer.coverage === 'present' && answer.answer))
+            const actionClient = staffView || !current.mine ? undefined : clientId
+            const canBranch = turnSaveState === 'saved' && current.mine && !staffView
+            const saved = turnSaveState !== 'failed'
+            const awaitingPulse = pulse && !reply.weeklyPulse && turnSaveState === undefined && Boolean(clientId)
+            const observed = reply.observations.length
+            const model = liveTurn?.reply
+            const partialOriginal = pulse && Object.values(liveTurn?.stream ?? {}).some(Boolean)
+            const hasDetails = saved && !awaitingPulse && Boolean(observed || reply.scan || reply.researchSteps.length || reply.opportunities?.suggestions.length || model?.answers.length || partialOriginal || attached || receipts?.length || gsc || dfs || firecrawl)
+            const savedProps = { prompt, reply, clientId: actionClient, readOnly: !actionClient, evidence: evidenceForHomeTask(evidence, task), id: `studio-${current.id}-${index}`, number: index + 1, gsc, dfs, firecrawl, onOpenEvidence: openEvidence }
+            const canExport = clientId && current.mine && !staffView && current.saveState === 'persisted' && turnSaveState === 'saved' && position !== undefined && (features?.platform_access?.length ?? 1) > 0
+            const secondaryActions = (canBranch || canExport) && <div className="as-result-actions">
+              {canBranch && <button type="button" className="as-button px-3" onClick={() => branchThread(current, current.turns[index])}>{t('branchBrief')}</button>}
+              {canExport && <StudioSaveToDocs clientId={clientId} threadId={current.id} position={position} />}
             </div>
-            <div className="as-answer space-y-3">
-            {!liveTurn && <p className="as-answer-label"><Sparkles className="size-4" aria-hidden="true" />{t('answerLabel')}</p>}
-            <StudioTurnTrace attached={attached} gsc={gsc} dfs={dfs} firecrawl={firecrawl} live={liveTurn} receipts={receipts} />
-            <StudioAttachedSource attached={attached} liveAttachment={liveTurn?.reply?.attachment ?? null} documents={inspector.documents} />
-            {task && <div className="as-note space-y-1">
-              <p>{t(`templates.${task}.limit`)}</p>
-            </div>}
-            <div className="min-w-0 space-y-4">
-              {turnSaveState === 'failed' && <p role="alert" className="as-note">{t(current.saveError ? 'messageNotSent' : 'messageUnconfirmed')}</p>}
-              {liveTurn && <StudioLiveReplyView {...liveTurn} number={index + 1} cap={live?.cap} refreshing={busy || refreshingThreadId === current.id} onRefresh={current.mine ? () => void refreshThread(current.id) : undefined} onOpenEvidence={(trigger, target = 'saved') => setInspection({ navigationVersion, turnId: id, target, trigger })} onStop={live?.streaming && liveTurn.pending && busy ? stopAnswer : undefined} onRetry={current.mine && liveTurn.error && liveTurn.error !== 'STUDIO_QUOTA_EXCEEDED' ? () => retryPrompt(prompt, task ?? null) : undefined} />}
-              {turnSaveState !== 'failed' && <details className={liveTurn ? 'as-saved-context as-saved-context-quiet' : 'as-note as-saved-context'} open={!liveTurn}>
-                <summary>{t('savedContextDetails')}</summary>
-              <StudioReplyView clientId={clientId} readOnly={staffView || !current.mine} reply={reply} evidence={evidenceForHomeTask(evidence, task)} id={`studio-${current.id}-${index}`} number={index + 1} liveEnabled={Boolean(live)} gsc={gsc} dfs={dfs} firecrawl={firecrawl} onBranchBrief={turnSaveState === 'saved' ? () => branchThread(current, current.turns[index]) : undefined} onOpenEvidence={(trigger, target = 'saved') => setInspection({ navigationVersion, turnId: id, target, trigger })} />
-              {/* This existing export saves the stored summary, not the model reply. */}
-              {clientId && current.mine && !staffView && current.saveState === 'persisted' && turnSaveState === 'saved' && position !== undefined
-                && (features?.platform_access?.length ?? 1) > 0 && <StudioSaveToDocs clientId={clientId} threadId={current.id} position={position} />}
-              </details>}
-              <StudioGscSnapshotView gsc={gsc} />
-              <StudioDfsSnapshotView dfs={dfs} />
-              <StudioFirecrawlSnapshotView firecrawl={firecrawl} />
+            return <div key={id} className="space-y-5">
+              <div className="as-question p-4">
+                <p className="as-muted as-small mb-2 font-semibold">{t('youLabel')}</p>
+                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{prompt}</p>
+                {attached && <p className="as-muted as-small mt-2">{t('attach.badge')} · {attached.label}{!live ? ` — ${t('attach.savedNote')}` : ''}</p>}
+              </div>
+              <div ref={index === current.turns.length - 1 ? latestAnswer : undefined} tabIndex={-1} role="group" aria-label={t('answerLabel')} className="as-answer space-y-3">
+                {!liveTurn && <p className="as-answer-label"><Sparkles className="size-4" aria-hidden="true" />{t('answerLabel')}</p>}
+                <div className="min-w-0 space-y-4">
+                  {turnSaveState === 'failed' && <p role="alert" className="as-note">{t(current.saveError ? 'messageNotSent' : 'messageUnconfirmed')}</p>}
+                  {awaitingPulse && !liveTurn && <p role="status" className="as-note">{t('loadingPulseEvidence')}</p>}
+                  {saved && pulse && !awaitingPulse && <StudioPulseAnswer reply={reply} clientId={actionClient} />}
+                  {liveTurn && <StudioLiveReplyView {...liveTurn} number={index + 1} cap={live?.cap} feedbackOnly={pulse} showActions={false}
+                    refreshing={busy || refreshingThreadId === current.id} onRefresh={current.mine ? () => void refreshThread(current.id) : undefined}
+                    onStop={live?.streaming && liveTurn.pending && busy ? stopAnswer : undefined}
+                    onRetry={current.mine && liveTurn.error && liveTurn.error !== 'STUDIO_QUOTA_EXCEEDED' ? () => retryPrompt(prompt, task ?? null) : undefined} />}
+                  {!pulse && hasModelAnswer && <StudioNextAction reply={reply} clientId={actionClient} onOpenEvidence={openEvidence} />}
+                  {saved && !pulse && (!liveTurn || (!liveTurn.pending && !hasModelAnswer)) && <StudioReplyView {...savedProps} part="primary" />}
+                  {gsc && !gsc.snapshot && <StudioGscSnapshotView gsc={gsc} />}
+                  {dfs && !dfs.snapshot && <StudioDfsSnapshotView dfs={dfs} />}
+                  {firecrawl && !firecrawl.snapshot && <StudioFirecrawlSnapshotView firecrawl={firecrawl} />}
+                  {hasDetails ? <details className="as-turn-details">
+                    <summary>{observed ? t('viewObservations', { count: observed }) : t('viewTurnDetails')}</summary>
+                    <div className="space-y-4">
+                      {pulse && <StudioPulseExcerpts reply={reply} onOpenEvidence={openEvidence} />}
+                      {pulse && (hasModelAnswer || partialOriginal) && <section className="space-y-2">
+                        <h3>{t('pulseAnswer.originalReply')}</h3>
+                        <StudioLiveReplyView stream={liveTurn?.stream} reply={model && { ...model, answers: model.answers.filter(answer => answer.coverage === 'present' && answer.answer) }} number={index + 1} showActions={false} />
+                      </section>}
+                      {model && <StudioLiveActions reply={model} onOpenEvidence={openEvidence} />}
+                      {!pulse && <StudioReplyView {...savedProps} part="details" />}
+                      <StudioTurnTrace attached={attached} gsc={gsc} dfs={dfs} firecrawl={firecrawl} live={liveTurn} receipts={receipts} />
+                      <StudioAttachedSource attached={attached} liveAttachment={model?.attachment ?? null} documents={inspector.documents} />
+                      {gsc?.snapshot && <StudioGscSnapshotView gsc={gsc} />}
+                      {dfs?.snapshot && <StudioDfsSnapshotView dfs={dfs} />}
+                      {firecrawl?.snapshot && <StudioFirecrawlSnapshotView firecrawl={firecrawl} />}
+                      {secondaryActions}
+                    </div>
+                  </details> : secondaryActions}
+                </div>
+              </div>
             </div>
-            </div>
-          </div>)}
-          <div ref={conversationEnd} aria-hidden="true" />
+          })}
         </div>
-        {!staffView && visibleThreads.length > 1 && <aside className="as-thread-rail" aria-labelledby="studio-rail-title">
-          <h2 id="studio-rail-title" className="as-muted as-small font-semibold">{t('recentThreadsTitle')}</h2>
-          <ul>{visibleThreads.filter(thread => thread.id !== current.id).slice(0, 6).map(thread => <li key={thread.id}>
-            <button type="button" className="as-thread w-full px-2 text-left" onClick={() => openOtherThread(thread.id)}><span className="block truncate">{thread.title}</span><span className="as-muted as-small block">{threadMeta(thread)}</span></button>
-          </li>)}</ul>
-          {basePath && <Link href={`${basePath}/studio/threads`} className="as-small block px-2 underline">{t('allThreads')}</Link>}
-        </aside>}
         {inspection && inspectedTurn && <StudioEvidenceInspector reply={inspectedTurn.reply} evidence={evidenceForHomeTask(evidence, inspectedTurn.task)} liveReply={inspectedTurn.live?.reply} liveEnabled={Boolean(live)} gsc={inspectedTurn.gsc} dfs={inspectedTurn.dfs} firecrawl={inspectedTurn.firecrawl} reads={inspector} sourceStatus={sourceStatus} searchConsoleOffered={searchConsoleOffered} prompt={inspectedTurn.prompt} target={inspection.target} trigger={inspection.trigger} onClose={() => setInspection(null)} />}
         </div>
-        {current.mine ? composerForm : <p className="as-note">{t('sharedReadOnlyBody')}</p>}
-        {scopeNote}
+        {current.mine && composerForm}
       </div>}
+      </div>
+      </div></div>
       <div className="as-toast" role="status" aria-live="polite" aria-atomic="true">{feedback && feedback.threadId === activeId && <span key={feedback.id}>{t(feedback.key)}</span>}</div>
-      <footer className="as-divider space-y-2 pt-4">
-        <p className="as-small flex items-center gap-2 font-semibold"><Lock className="size-4 shrink-0" aria-hidden="true" />{t(current && (!current.mine || current.visibility === 'shared') ? 'sharedLabel' : 'privateLabel')}</p>
-        <p className="as-muted as-small">{t('privacyBody')}</p>
-      </footer>
     </main>
   )
 }

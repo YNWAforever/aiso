@@ -21,6 +21,11 @@ import { StudioConnectAssistant } from '@/components/dashboard/StudioConnectAssi
 import { StudioSectionHeader } from '@/components/dashboard/StudioSectionHeader'
 import type { NavFeatures } from '@/lib/dashboard-nav'
 
+// The list may hydrate after Next.js has already tried to focus the fragment.
+function focusLinkedSearch(input: HTMLInputElement | null) {
+  if (input && window.location.hash === `#${input.id}`) input.focus()
+}
+
 export function StudioThreads({ clientId, showTabs = false }: { clientId: string; showTabs?: boolean }) {
   const t = useTranslations('conversationStudio')
   const lang = useLocale()
@@ -63,12 +68,13 @@ export function StudioThreads({ clientId, showTabs = false }: { clientId: string
     const summary = details?.querySelector('summary')
     if (summary instanceof HTMLElement) summary.focus()
   }
-  return <main className="as-page space-y-6"><StudioSectionHeader clientId={clientId} active="threads" showTabs={showTabs} title={t('threadsTitle')} description={t('views.threads.description')} />
+  return <main className="as-page space-y-6"><StudioSectionHeader clientId={clientId} active="threads" showTabs={showTabs} title={t('threadsTitle')} />
     <div className="flex flex-wrap items-end gap-3">
       <button type="button" className="as-button as-primary px-4" onClick={() => { session.setActiveId(null); session.setNewDraft(''); session.setNewTemplate(null); router.push(base) }}>{t('newThread')}</button>
       {session.hydrated && !session.readFailed && listed.length > 0 && <div className="min-w-0 flex-1 space-y-1">
         <label htmlFor="studio-thread-search" className="as-muted as-small block font-semibold">{t('threadSearch.label')}</label>
-        <input id="studio-thread-search" type="search" value={query} onChange={event => setQuery(event.target.value)} className="as-search block w-full min-w-0" />
+        <input ref={focusLinkedSearch} id="studio-thread-search" type="search" aria-describedby={session.historyTruncated ? 'studio-thread-search-scope' : undefined} value={query} onChange={event => setQuery(event.target.value)} className="as-search block w-full min-w-0" />
+        {session.historyTruncated && <p id="studio-thread-search-scope" className="as-small as-muted">{t('historySearchScope')}</p>}
       </div>}
     </div>
     {session.hydrated && !session.readFailed && listed.length > 0 && <p className="as-small as-muted">{query.trim() ? t('threadSearch.resultCount', { count: visible.length }) : t('threadsCount', { count: listed.length })}</p>}

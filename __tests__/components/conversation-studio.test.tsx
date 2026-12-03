@@ -22,15 +22,15 @@ import { StudioConnections, StudioDocuments } from '@/components/dashboard/Studi
 import { StudioReplyView, StudioSavedEvidence } from '@/components/dashboard/StudioReply'
 import { StudioLiveReplyView, StudioLiveEvidence } from '@/components/dashboard/StudioLiveReply'
 
-it.each(['en', 'zh-HK'])('renders saved-evidence scope with templates, composer and temporary threads in %s', lang => {
+it.each(['en', 'zh-HK'])('renders templates and a composer without recurring scope and privacy notices in %s', lang => {
   const copy = (lang === 'en' ? en : zh).conversationStudio
   const html = renderWithIntl(<ConversationStudio brandName="Example Brand" evidence={emptyStudioEvidence} />, lang)
   expect(html).toContain(copy.title)
   expect(html).toContain('Example Brand')
-  expect(html).toContain(copy.threadsEmpty)
-  expect(html).toContain(copy.privacyBody)
-  expect(html).toContain(copy.savedNotice)
-  expect(html).toContain(copy.featureShellNote)
+  expect(html).toContain(copy.recentThreadsEmpty)
+  for (const removed of [copy.privacyBody, copy.privateLabel, copy.scopeNote, copy.savedNotice, copy.featureShellNote, copy.honesty.noEstimatedNumbers, copy.honesty.mentionsCoverage, copy.honesty.missingIsNotZero]) {
+    expect(html).not.toContain(removed.replaceAll("'", '&#x27;'))
+  }
   expect(html).toContain('<textarea')
   for (const key of STUDIO_TEMPLATES) expect(html).toContain(copy.templates[key].label)
   expect(html).not.toContain('<form action=')
@@ -43,14 +43,13 @@ it.each(['en', 'zh-HK'])('starts on home with six tasks, five filters and no con
   expect(html).toContain('disabled=""') // Choose documents disabled without clientId (no brand context)
   expect(html).not.toMatch(/Harbour Home|Harbour Tea|WI-DEMO/)
 })
-it.each(['en', 'zh-HK'])('renders the SME copilot landing with one-tap skills, one execution preview and no filters in %s', lang => {
+it.each(['en', 'zh-HK'])('renders the SME copilot landing with one-tap skills and no model or quota notices in %s', lang => {
   const copy = (lang === 'en' ? en : zh).conversationStudio
   const html = renderWithIntl(<ConversationStudio brandName="Example Brand" evidence={emptyStudioEvidence} smeCopilot />, lang)
   expect(html).toContain(copy.copilotTitle)
   expect(html).toContain(copy.copilotDescription.replace(/'/g, '&#x27;'))
   expect(html).toContain(copy.oneTapHint)
-  // One preview line states what Send will read; the legacy scattered cap notes are gone.
-  expect(html).toContain(copy.execution.preview.replace('{reads}', copy.execution.readsNothing).replace('{live}', '0'))
+  expect(html).not.toContain(copy.execution.preview.replace('{reads}', copy.execution.readsNothing).replace('{live}', '0'))
   expect(html).not.toContain(copy.featureShellNote)
   // The five filter chips do not exist on the copilot landing.
   expect(html).not.toContain('aria-pressed')
@@ -61,7 +60,7 @@ it.each(['en', 'zh-HK'])('renders the SME copilot landing with one-tap skills, o
   expect(html.indexOf(copy.templates.pulse.label)).toBeLessThan(more)
   expect(html.indexOf(copy.templates.improve.label)).toBeLessThan(more)
   expect(html.indexOf(copy.templates.brief.label)).toBeGreaterThan(more)
-  expect(html).toContain(copy.savedNotice)
+  expect(html).not.toContain(copy.savedNotice)
 })
 it('keeps secondary Studio destinations reachable from the copilot landing without a rail', () => {
   const copy = en.conversationStudio
@@ -106,8 +105,8 @@ it.each(['en', 'zh-HK'])('renders insufficient and evidenced replies with honest
   expect(emptyPanel).toContain(copy.noSources)
   expect(emptyPanel).toContain(copy.status.missing)
   expect(emptyPanel).toContain(copy.status.unsupported)
-  const answer = renderWithIntl(<StudioReplyView id="saved" evidence={savedStudioEvidence} reply={composeSavedReply('pulse', 'pulse', savedStudioEvidence)} />, lang)
-  const provenance = renderWithIntl(<StudioSavedEvidence id="saved" evidence={savedStudioEvidence} reply={composeSavedReply('pulse', 'pulse', savedStudioEvidence)} />, lang)
+  const answer = renderWithIntl(<StudioReplyView id="saved" evidence={savedStudioEvidence} reply={composeSavedReply('brief', 'brief', savedStudioEvidence)} />, lang)
+  const provenance = renderWithIntl(<StudioSavedEvidence id="saved" evidence={savedStudioEvidence} reply={composeSavedReply('brief', 'brief', savedStudioEvidence)} />, lang)
   expect(answer).not.toContain(savedStudioEvidence.observations[0].id)
   expect(answer).not.toContain(copy.coverageMeaning)
   const html = answer + provenance
@@ -120,13 +119,11 @@ it.each(['en', 'zh-HK'])('renders insufficient and evidenced replies with honest
   expect(html).toContain('2026-10-27T03:00:00Z')
   expect(html).toContain('<h3>Which bakery offers sourdough?</h3>')
   expect(html).toContain(copy.open)
-  const research = html.match(/<details class="as-research">(.*?)<\/details>/s)![1]
+  const research = html.match(/<section class="as-research"[^>]*>(.*?)<\/section>/s)![1]
   expect(research).toContain(copy.stepsTitle)
   expect(research.match(/<li>/g)).toHaveLength(3)
   expect(research).not.toMatch(/DataForSEO|Firecrawl|GSC/)
-  const emptyResearch = empty.match(/<details class="as-research">(.*?)<\/details>/s)![1]
-  expect(emptyResearch).toContain(copy.noSteps)
-  expect(emptyResearch).not.toContain('<li>')
+  expect(empty).not.toContain('class="as-research"')
   expect(html).not.toContain('Live answers with evidence are coming in Stage B')
   const scanData = { ...emptyStudioEvidence, scan: savedStudioScan }
   const scanHtml = renderWithIntl(<StudioReplyView id="scan" evidence={scanData} reply={composeSavedReply('brief', 'brief', scanData)} />, lang)
@@ -134,19 +131,19 @@ it.each(['en', 'zh-HK'])('renders insufficient and evidenced replies with honest
   const scanProvenance = renderWithIntl(<StudioSavedEvidence id="scan" evidence={scanData} reply={composeSavedReply('brief', 'brief', scanData)} />, lang)
   expect(scanProvenance).toContain(savedStudioScan!.id)
   expect(scanHtml).toContain('c1_robots')
-  expect(scanHtml.match(/<details class="as-research">(.*?)<\/details>/s)![1]).not.toContain('2026-10-26')
+  expect(scanHtml.match(/<section class="as-research"[^>]*>(.*?)<\/section>/s)![1]).not.toContain('2026-10-26')
 })
 
 it.each(['en', 'zh-HK'])('renders thread scope and brief context without invented dates or documents in %s', lang => {
   const copy = (lang === 'en' ? en : zh).conversationStudio
   const thread = { title: 'Source goal', goal: 'Original question', kind: 'research' as const, week: '2026-10-26', saveState: 'persisted' as const, visibility: 'private' as const, branchOf: null }
   const html = renderWithIntl(<StudioThreadHeader thread={thread} onHome={() => {}} />, lang)
-  expect(html).toContain(copy.discussionEyebrow)
-  expect(html).toContain(copy.privateLabel)
+  expect(html).not.toContain(copy.discussionEyebrow)
+  expect(html).not.toContain(copy.privateLabel)
   expect(html).not.toContain(copy.temporaryLabel)
   expect(html).toContain('<h1 class="as-thread-heading" title="Source goal">Source goal</h1>')
-  expect(html).toContain(copy.localeBadge)
-  expect(html).toContain(copy.savedWeek.replace('{week}', thread.week))
+  expect(html).not.toContain(copy.localeBadge)
+  expect(html).not.toContain(copy.savedWeek.replace('{week}', thread.week))
   expect(html).not.toMatch(/28 days|產品資料|Selected documents/)
   const brief = renderWithIntl(<StudioThreadHeader thread={{ ...thread, kind: 'brief', week: null, sourceTitle: 'Source discussion' }} onHome={() => {}} />, lang)
   const unsaved = renderWithIntl(<StudioThreadHeader thread={{ ...thread, saveState: 'failed' }} onHome={() => {}} />, lang)
@@ -154,10 +151,12 @@ it.each(['en', 'zh-HK'])('renders thread scope and brief context without invente
   expect(unsaved).not.toContain(copy.privateLabel)
   const localOnly = renderWithIntl(<StudioThreadHeader thread={{ ...thread, saveState: 'unsaved' }} onHome={() => {}} />, lang)
   expect(localOnly).toContain(copy.temporaryLabel)
-  expect(brief).toContain(copy.briefEyebrow)
-  expect(brief).toContain('Original question')
+  expect(brief).not.toContain(copy.briefEyebrow)
+  expect(brief).not.toContain('Original question')
   expect(brief).toContain('Source discussion')
-  expect(brief).toContain(copy.briefTemporary)
+  expect(brief).not.toContain(copy.briefTemporary)
+  const shared = renderWithIntl(<StudioThreadHeader thread={{ ...thread, mine: false, visibility: 'shared' }} onHome={() => {}} />, lang)
+  expect(shared).toContain(copy.sharedReadOnlyBody)
   expect(brief).not.toContain('2026-10-26')
 })
 
@@ -213,13 +212,13 @@ it.each(['en', 'zh-HK'])('shows the attached source version, or that the saved p
   expect(renderWithIntl(<StudioAttachedSource attached={null} documents={documents} />, lang)).not.toContain(copy.title)
 })
 
-it.each(['en', 'zh-HK'])('keeps result destinations in the supplied brand and omits them without brand context in %s', lang => {
+it.each(['en', 'zh-HK'])('links weekly Pulse answers to the brand’s report and omits the generic menu in %s', lang => {
   const copy = (lang === 'en' ? en : zh).conversationStudio
   const reply = composeSavedReply('pulse', 'pulse', savedStudioEvidence)
   for (const clientId of ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']) {
     const html = renderWithIntl(<StudioReplyView clientId={clientId} id="saved" evidence={savedStudioEvidence} reply={reply} />, lang)
-    for (const destination of ['opportunities', 'reports', 'studio/tools']) expect(html).toContain(`href="/${lang}/dashboard/${clientId}/${destination}"`)
-    for (const label of [copy.destinations.opportunities, copy.destinations.reports, copy.viewTools]) expect(html).toContain(label)
+    expect(html).toContain(`href="/${lang}/dashboard/${clientId}/studio/weekly"`)
+    for (const label of [copy.destinations.opportunities, copy.destinations.reports, copy.viewTools]) expect(html).not.toContain(label)
     // Preserve the dashboard's hidden Monitor section and existing authority gates.
     expect(html).not.toMatch(/step=monitor|\/admin|\/dashboard\/settings/)
   }
@@ -289,7 +288,7 @@ it.each(['en', 'zh-HK'])('renders empty and pending opportunity reads without in
   }
 })
 
-it.each(['en', 'zh-HK'])('renders live disabled/plan states and safe, unverified output in %s', lang => {
+it.each(['en', 'zh-HK'])('renders actionable live status and safe source links without model boilerplate in %s', lang => {
   const studioCopy = (lang === 'en' ? en : zh).conversationStudio
   const copy = studioCopy.live
   const ui = (cap: number, platforms = ['gemini-flash']) => renderWithIntl(<ConversationStudio brandName="Brand" clientId="brand-id" evidence={emptyStudioEvidence} live={{ cap, platforms }} />, lang)
@@ -297,7 +296,9 @@ it.each(['en', 'zh-HK'])('renders live disabled/plan states and safe, unverified
   expect(ui(2)).toContain('/>Gemini</label>')
   expect(ui(2)).not.toContain('/>ChatGPT</label>')
   expect(ui(2, [])).toContain(copy.upgrade)
-  expect(ui(2)).toContain(copy.temporaryCap)
+  for (const removed of [copy.temporaryCap, copy.notice, copy.unverified, copy.usesQuota.replace('{count}', '1').replace('{cap}', '2')]) {
+    expect(ui(2)).not.toContain(removed.replaceAll("'", '&#x27;'))
+  }
   expect(ui(0)).not.toContain(studioCopy.featureShellNote)
   const reply = { quota: { cap: 10, remaining: 9, scope: 'brand' }, answers: [{
     platform: 'gemini-flash', coverage: 'present', answer: '<script>unsafe</script>', model: 'mock-model',
@@ -307,8 +308,9 @@ it.each(['en', 'zh-HK'])('renders live disabled/plan states and safe, unverified
   }] } as const
   const result = { ...reply, answers: reply.answers.map(answer => ({ ...answer, citations: [...answer.citations] })) }
   const html = renderWithIntl(<><StudioLiveReplyView reply={result} /><StudioLiveEvidence reply={result} id="live" /></>, lang)
-  expect(html).toContain(copy.unverified)
-  expect(html).toContain(copy.unverifiedTitle)
+  expect(html).not.toContain(copy.unverified)
+  expect(html).not.toContain(copy.unverifiedTitle)
+  expect(html).toContain(copy.title)
   expect(html).toContain('as-live-result')
   expect(html).toContain(copy.searchUnknown)
   expect(html).toContain('mock-model')

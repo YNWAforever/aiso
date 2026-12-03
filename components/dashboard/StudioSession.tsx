@@ -135,6 +135,7 @@ function useSessionState(clientId?: string, initialDraft = '') {
   const [busy, setBusy] = useState(false)
   const [hydrated, setHydrated] = useState(!clientId)
   const [readFailed, setReadFailed] = useState(false)
+  const [historyTruncated, setHistoryTruncated] = useState(false)
   const [refreshingThreadId, setRefreshingThreadId] = useState<string | null>(null)
   const [readErrorId, setReadErrorId] = useState<string | null>(null)
   const [locationReady, setLocationReady] = useState(!clientId)
@@ -153,6 +154,7 @@ function useSessionState(clientId?: string, initialDraft = '') {
     void fetchStudioThreads(clientId).then(result => {
       if (cancelled) return
       if (!result.ok) { setReadFailed(true); setHydrated(true); return }
+      setHistoryTruncated(result.data.truncated)
       const records = result.data.threads.map(fromRecord)
       setThreads(previous => {
         // A late initial GET must not delete a thread created or edited while it ran.
@@ -363,7 +365,7 @@ function useSessionState(clientId?: string, initialDraft = '') {
   return { threads, setThreads, activeId: navigation.activeId, navigationVersion: navigation.version,
     setActiveId: (activeId: string | null) => { setNavigation(previous => ({ activeId, version: previous.version + 1 })); setFeedback(null) },
     selectThread, refreshThread: (id: string) => loadThread(id, true), refreshingThreadId,
-    selectionError: readErrorId === navigation.activeId, saveThread, saveTurn, saveLive, updateThread, archiveThread, undoArchive, archivedUndo, loadArchived, restoreArchived, dismissArchivedUndo: () => setArchivedUndo(null), hydrated, readFailed,
+    selectionError: readErrorId === navigation.activeId, saveThread, saveTurn, saveLive, updateThread, archiveThread, undoArchive, archivedUndo, loadArchived, restoreArchived, dismissArchivedUndo: () => setArchivedUndo(null), hydrated, readFailed, historyTruncated,
     feedback, setFeedback, newDraft, setNewDraft, newTemplate, setNewTemplate, busy,
     allocateId, allocateThreadId,
     isInFlight: () => inFlight.current,

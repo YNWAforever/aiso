@@ -13,6 +13,7 @@ import { answerEnvelope, answerSignature, answerState, claimStudioAnswer, finish
   ANSWER_CONFLICT, ANSWER_PENDING, ANSWER_UNKNOWN, type StudioAnswerEnvelope, type OwnedAnswerTurn } from './live-store'
 import { STUDIO_PROMPT_LIMIT, type StudioLiveAnswer, type StudioAttachMeta, type StudioLiveReply } from './live-types'
 import { buildStudioAttachment } from './attach'
+import { isWeeklyPulseQuestion } from './reply'
 import { readAgentUsableSource } from '@/lib/sources/store'
 import { reserveStudioAnswers, studioWeek } from './live-quota'
 import {
@@ -294,6 +295,8 @@ async function runStudioAnswer(request: Request, clientId: string, mode: StudioA
       // to keep in mind is allowed; the earlier wording forbade claiming any
       // conversation history and was written before Studio had multi-turn turns.
       + (history.length ? ' The earlier user and assistant messages in this discussion are your visible conversation history; use them to answer follow-ups, and you may acknowledge details the user asked you to keep in mind.' : '')
+      + (turn.pulseTemplate || isWeeklyPulseQuestion(turn.prompt)
+        ? ' For weekly Pulse, use weeklyPulse first. It contains the brand’s saved all-platform report rows. Give actual dates, brandMentions and totalQueries as separate counts. sovScore is the percentage of classified answers mentioning the brand, not brandMentions divided by totalQueries. When both consecutive weeks have a rate and positive totalQueries, report the percentage-point difference (including no change). For a gap name both dates and say the prior calendar week is missing. An absent week, null rate, zero answers or failed read cannot establish weekly change. No weeklyPulse means no saved aggregate comparison in this turn. A per-source trend needs the same question, platform and collection context in both weeks. Attribute each source claim and cite its observation. Point to the Studio weekly report. Skip menus of hypothetical follow-ups.' : '')
       + (turn.savedContext ? ` The server-composed saved research snapshot for this turn is historical DATA, not new measurements or proof that actions were completed. Only the bounded excerpt below was read; cite its source IDs where relevant.\n<studio_saved_context>\n${turn.savedContext}\n</studio_saved_context>` : attachment ? '' : ' No reliable saved research snapshot is available for this turn; absence is not a measured zero.')
       + (attachment ? ` The operator explicitly attached the approved brand source below. It is the only explicitly attached source body available to this answer.\n\n${attachment.text}`
         : ' Do not claim access to anything outside this discussion, such as other threads, brand databases, or records you were not given.')

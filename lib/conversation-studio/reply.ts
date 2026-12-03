@@ -12,6 +12,11 @@ function searchTerms(prompt: string): string[] {
   }))]
 }
 
+export function isWeeklyPulseQuestion(prompt: string): boolean {
+  return /\bPulse\b/i.test(prompt) && /\bweek(?:ly|s)?\b|[週周]|星期/i.test(prompt) &&
+    /\b(?:chang(?:e|ed|es)|compar(?:e|ed|ison)|trend|difference)\b|改變|變化|轉變|比較|趨勢|分別/i.test(prompt)
+}
+
 export const STUDIO_PENDING_OPPORTUNITIES: StudioOpportunities = {
   state: 'pending',
   suggestions: [],
@@ -44,6 +49,8 @@ export function composeSavedReply(
       },
     }
   }
+  // A typed weekly question needs the same saved sample as the weekly Pulse shortcut.
+  if (!template && isWeeklyPulseQuestion(prompt)) template = 'pulse'
   const terms = searchTerms(prompt)
   const observations = template ? data.observations : data.observations.filter(item => {
     const text = `${item.question} ${item.excerpt ?? ''}`.toLowerCase()

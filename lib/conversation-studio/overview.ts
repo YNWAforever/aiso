@@ -19,7 +19,7 @@ import type { StudioOpportunities } from './types'
  */
 type Section<T> = { status: 'ok'; data: T } | { status: 'empty' | 'unavailable' }
 
-export type StudioWeek = { week: string; sovScore: number; brandMentions: number; totalQueries: number }
+export type StudioWeek = { week: string; sovScore: number | null; brandMentions: number; totalQueries: number }
 export type StudioOverview = {
   visibility: Section<{ sovScore: number; brandMentions: number; totalQueries: number; platformCount: number; week: string }>
   /** Weekly rollup rows (all platforms), newest first; at most 12. */
@@ -34,17 +34,20 @@ const fail = (name: string) => { console.error(`[studio-overview] ${name} read f
 const iso = (value: unknown) => value instanceof Date ? value.toISOString() : String(value)
 
 /** Weekly rollup rows (all platforms) for one owned brand, newest first. */
-export async function loadStudioWeeks(accountId: string, clientId: string): Promise<StudioOverview['weeks']> {
+export async function loadStudioWeeks(accountId: string, clientId: string, throughWeek: string | null = null): Promise<StudioOverview['weeks']> {
   try {
     // Tenancy inside the statement: the client must be this account's.
     const rows = await db()`
       select to_char(s.scan_week, 'YYYY-MM-DD') as scan_week, s.sov_score, s.brand_mentions, s.total_queries
       from pulse_weekly_summary s join clients c on c.id = s.client_id
       where s.client_id = ${clientId}::uuid and c.account_id = ${accountId}::uuid and s.platform is null
+        and s.scan_week <= coalesce(${throughWeek}::date, 'infinity'::date)
       order by s.scan_week desc limit ${WEEK_LIMIT}`
     const parsed = rows.flatMap(row => {
-      const sov = Number(row.sov_score), mentions = Number(row.brand_mentions), total = Number(row.total_queries)
-      return typeof row.scan_week === 'string' && [sov, mentions, total].every(Number.isFinite) && total >= 0 && mentions >= 0 && mentions <= total
+      const sov = row.sov_score == null ? null : Number(row.sov_score)
+      const mentions = Number(row.brand_mentions), total = Number(row.total_queries)
+      return typeof row.scan_week === 'string' && row.brand_mentions != null && row.total_queries != null &&
+        (sov === null || (Number.isFinite(sov) && sov >= 0 && sov <= 100)) && Number.isSafeInteger(mentions) && Number.isSafeInteger(total) && mentions >= 0 && mentions <= total
         ? [{ week: row.scan_week, sovScore: sov, brandMentions: mentions, totalQueries: total }] : []
     })
     return parsed.length ? { status: 'ok', data: parsed } : { status: 'empty' }

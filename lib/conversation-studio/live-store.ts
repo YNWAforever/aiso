@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { StudioBrandAccess } from './threads'
 import type { StudioLiveReply } from './live-types'
 import { parseStudioReceipts } from './receipts'
+import { pulseChange, readWeeklyPulse } from './weekly-view'
 
 /** Stored only in the existing bounded live JSON column; never a browser capability. */
 export type StudioAnswerEnvelope = {
@@ -15,7 +16,7 @@ export type StudioAnswerEnvelope = {
   error?: string
   status?: number
 }
-export type OwnedAnswerTurn = { id: string; prompt: string; live: unknown; savedContext: string | null }
+export type OwnedAnswerTurn = { id: string; prompt: string; live: unknown; savedContext: string | null; pulseTemplate: boolean }
 export const ANSWER_PENDING = 'STUDIO_ANSWER_PENDING'
 export const ANSWER_UNKNOWN = 'STUDIO_ANSWER_UNKNOWN'
 export const ANSWER_CONFLICT = 'STUDIO_ANSWER_CONFLICT'
@@ -63,10 +64,17 @@ export async function readOwnedAnswerTurn(access: StudioBrandAccess, threadId: s
   // and unavailable context are not promoted to verified brand facts. This is
   // the immutable current turn's already-read data, never a fresh tool request.
   const receipts = parseStudioReceipts(row.receipts)
-  const saved = receipts?.some(receipt => receipt.kind === 'compose') && row.reply && typeof row.reply === 'object'
-    ? JSON.stringify(row.reply) : null
+  let saved: string | null = null
+  if (receipts?.some(receipt => receipt.kind === 'compose') && row.reply && typeof row.reply === 'object') {
+    // PostgreSQL may reorder JSONB keys. Keep the two dated totals ahead of long source extracts.
+    const { weeklyPulse, ...rest } = row.reply
+    const snapshot = readWeeklyPulse(weeklyPulse)
+    const change = snapshot?.status === 'ready' ? pulseChange(snapshot.current, snapshot.previous) : null
+    saved = JSON.stringify({ weeklyPulse: snapshot, weeklyChangeInPercentagePoints: change?.consecutive ? change.delta : undefined, ...rest })
+  }
   const savedContext = saved ? `${saved.slice(0, 4_000)}${saved.length > 4_000 ? '\n[Saved record excerpt truncated at 4,000 characters.]' : ''}` : null
-  return { id: String(row.id), prompt: String(row.prompt), live: row.live ?? null, savedContext }
+  return { id: String(row.id), prompt: String(row.prompt), live: row.live ?? null, savedContext,
+    pulseTemplate: Boolean(saved && row.reply.template === 'pulse') }
 }
 
 /** One short CAS statement commits the claim before quota reservation or external work. */

@@ -510,6 +510,30 @@ it('uses bounded owned server-composed facts as data without launching another s
   expect(outbound).toHaveBeenCalledTimes(1)
   expect(mocks.sql.mock.calls.some(call => call[0].join('').includes('from client_sources'))).toBe(false)
 })
+it('grounds the weekly Pulse answer in the dated sample and requires a matched baseline for a trend', async () => {
+  const question = 'Based on saved Pulse observations, what changed this week?'
+  mocks.prompts.set(position, question)
+  mocks.savedReply = { template: 'pulse', observations: [
+    { id: 'loaves', scanWeek: '2026-10-26', excerpt: 'Cove Bakery bakes rye loaves.' },
+    { id: 'order-page', scanWeek: '2026-10-26', excerpt: 'Cove Bakery lists rye on its order page.' },
+    { id: 'long-extract', excerpt: 'A'.repeat(5_000) },
+  ], weeklyPulse: { status: 'ready', selectedWeek: '2026-10-26',
+    current: { week: '2026-10-26', sovScore: 50, brandMentions: 15, totalQueries: 44 },
+    previous: { week: '2026-10-19', sovScore: 37.5, brandMentions: 9, totalQueries: 27 } } }
+  mocks.savedReceipts = [{ kind: 'compose', id: null, records: 2, truncated: false, digest: 'a'.repeat(64) }]
+  expect((await send(body(['gemini-flash'], { prompt: question }))).status).toBe(200)
+  const system = JSON.parse((outbound.mock.calls[0][1] as RequestInit).body as string).messages[0].content as string
+  expect(system).toContain('same question, platform and collection context')
+  expect(system).toContain('including no change')
+  expect(system).toContain('cite its observation')
+  expect(system).toContain('Cove Bakery bakes rye loaves.')
+  expect(system).toContain('Cove Bakery lists rye on its order page.')
+  expect(system).toContain('"weeklyChangeInPercentagePoints":12.5')
+  expect(system).toContain('"week":"2026-10-19"')
+  expect(system).toContain('brand’s saved all-platform report rows')
+  expect(system).toContain('not brandMentions divided by totalQueries')
+  expect(system).toContain('Studio weekly report')
+})
 it('does not promote legacy browser-composed cards without receipts to verified saved facts', async () => {
   mocks.savedReply = { observations: [{ excerpt: 'UNVERIFIED LEGACY CLAIM' }] }
   expect((await send()).status).toBe(200)

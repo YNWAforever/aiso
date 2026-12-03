@@ -30,8 +30,8 @@ export function StudioTurnTrace(turn: Props) {
   const steps = traceSteps(turn)
   const pending = steps.some(step => step.status === 'pending')
   const receipts = turn.receipts ?? []
-  return <details className="as-trace">
-    <summary>{t(pending ? 'trace.summaryRunning' : 'trace.summary', { count: steps.length })}</summary>
+  return <section className="as-trace">
+    <h3 className="as-small font-semibold">{t(pending ? 'trace.summaryRunning' : 'trace.summary', { count: steps.length })}</h3>
     <ol className="as-trace-steps">
       {steps.map(({ key, status }) => {
         const Icon = icons[status]
@@ -57,5 +57,5 @@ export function StudioTurnTrace(turn: Props) {
         </li>)}
       </ul>
     </div>}
-  </details>
+  </section>
 }

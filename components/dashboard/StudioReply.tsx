@@ -11,20 +11,9 @@ import type { StudioGscRead } from '@/lib/conversation-studio/gsc-types'
 import type { StudioDfsRead } from '@/lib/conversation-studio/dfs-types'
 import type { StudioFirecrawlRead } from '@/lib/conversation-studio/firecrawl-types'
 import { composeConclusion } from '@/lib/conversation-studio/conclusion'
+import { isWeeklyPulseQuestion } from '@/lib/conversation-studio/reply'
+import { pulseChange, readWeeklyPulse, weekPercent, type WeeklyPulse } from '@/lib/conversation-studio/weekly-view'
 import { buildWorkItemDraftBody, readSavedDraftId, workItemDraftErrorKey } from '@/lib/conversation-studio/work-item-draft'
-
-function StudioResultLinks({ clientId }: { clientId: string }) {
-  const lang = useLocale()
-  const t = useTranslations('conversationStudio')
-  const nav = buildDashboardNav({ lang, clientId: encodeURIComponent(clientId), features: {} })
-  const opportunities = nav.find(section => section.key === 'scan')?.items.find(item => item.key === 'opportunities')
-  const reports = nav.find(section => section.key === 'reports')
-  return <div className="as-result-actions">
-    {opportunities && <Link href={opportunities.href} prefetch={false} className="as-button gap-2 px-3">{t('destinations.opportunities')}<ArrowUpRight className="size-4 shrink-0" aria-hidden="true" /></Link>}
-    {reports && <Link href={reports.href} prefetch={false} className="as-button gap-2 px-3">{t('destinations.reports')}<ArrowUpRight className="size-4 shrink-0" aria-hidden="true" /></Link>}
-    <Link href={`/${lang}/dashboard/${encodeURIComponent(clientId)}/studio/tools`} prefetch={false} className="as-button gap-2 px-3">{t('viewTools')}<ArrowUpRight className="size-4 shrink-0" aria-hidden="true" /></Link>
-  </div>
-}
 
 type DraftSaveState = { status: 'idle' | 'saving' | 'saved' | 'error' | 'changed'; draftId?: string; error?: string }
 
@@ -73,9 +62,111 @@ function OpportunityDraftAction({ clientId, suggestion, locale }: { clientId: st
   </div>
 }
 
+function actionableSuggestion(reply: StudioReply) {
+  if (reply.template !== 'opportunity' || reply.opportunities?.state !== 'ready') return undefined
+  return reply.opportunities.suggestions.find(item => item.evidenceRefs.length > 0 && (item.savedDraftId ||
+    (item.savedState === 'unsaved' && item.saveAvailability === 'available')))
+}
+
+export function StudioNextAction({ reply, clientId, onOpenEvidence }: {
+  reply: StudioReply; clientId?: string; onOpenEvidence?: OpenStudioEvidence
+}) {
+  const t = useTranslations('conversationStudio.answerAction')
+  const locale = useLocale()
+  const suggestion = actionableSuggestion(reply)
+  if (suggestion && clientId) return <div className="space-y-2">
+    <p className="font-semibold">{suggestion.title}</p><p>{suggestion.action}</p>
+    <OpportunityDraftAction key={suggestion.fingerprint} suggestion={suggestion} clientId={clientId} locale={locale} />
+  </div>
+  if (clientId && reply.scan?.id && reply.scan.evidence.checks.some(check => check.collection === 'complete') &&
+      (reply.template === 'brief' || reply.template === 'report')) {
+    const nav = buildDashboardNav({ lang: locale, clientId: encodeURIComponent(clientId), scanId: reply.scan.id, features: {} })
+    const href = reply.template === 'report' ? nav.find(section => section.key === 'reports')?.href
+      : nav.find(section => section.key === 'scan')?.items.find(item => item.key === 'results')?.href
+    if (href) return <Link href={href} prefetch={false} className="as-button inline-flex items-center gap-2 px-3">
+      {t(reply.template === 'report' ? 'report' : 'scan')}<ArrowUpRight className="size-4" aria-hidden="true" />
+    </Link>
+  }
+  const index = reply.observations.findIndex(record => record.excerpt?.trim())
+  if (index < 0 || !onOpenEvidence) return null
+  const record = reply.observations[index]
+  return <button type="button" className="as-button px-3" aria-haspopup="dialog" onClick={event => onOpenEvidence(event.currentTarget, `source-${index}`)}>
+    {t('observation', { platform: platformName(record.platform), question: record.question })}
+  </button>
+}
+
 const DFS_RAN = new Set(['ok', 'empty'])
 
-export function StudioReplyView({ reply, clientId, readOnly = false, number = 1, gsc, dfs, firecrawl, onBranchBrief, onOpenEvidence }: { reply: StudioReply; clientId?: string; /** R3 A1 staff view: no draft saving and no links into the viewer's own dashboard. */ readOnly?: boolean; evidence: StudioEvidence; id: string; number?: number; liveEnabled?: boolean; gsc?: StudioGscRead; dfs?: StudioDfsRead; firecrawl?: StudioFirecrawlRead; onBranchBrief?: () => void; onOpenEvidence?: OpenStudioEvidence }) {
+function WeeklyPulseFigures({ snapshot }: { snapshot: WeeklyPulse }) {
+  const t = useTranslations('conversationStudio.pulseAnswer')
+  const locale = useLocale()
+  if (snapshot.status !== 'ready') {
+    const message = snapshot.status === 'unavailable' ? t('unavailable') : snapshot.selectedWeek
+      ? t('noCurrent', { week: studioDate(snapshot.selectedWeek, locale) }) : t('noReports')
+    return <p className="as-conclusion-headline">{message}</p>
+  }
+  const { current, previous } = snapshot
+  const change = pulseChange(current, previous)
+  let headline = t('noPrevious')
+  if (previous) {
+    if (!change) headline = t('noRate')
+    else if (!change.consecutive) headline = t('gap')
+    else if (change.delta === 0) headline = t('flat', { rate: weekPercent(current)! })
+    else headline = t(change.delta > 0 ? 'up' : 'down', { points: Math.abs(change.delta) })
+  }
+  return <><p className="as-conclusion-headline">{headline}</p>
+    {[current, ...(previous ? [previous] : [])].map(row => {
+      const period = t(!snapshot.selectedWeek && row === current ? 'latestWeek' : 'weekLabel', { week: studioDate(row.week, locale) })
+      const rate = weekPercent(row)
+      const counts = { period, total: row.totalQueries, mentions: row.brandMentions }
+      return <p key={row.week}>{row.totalQueries === 0 ? t('zeroAnswers', { period }) :
+        rate === null ? t('withoutRate', counts) : t('withRate', { ...counts, rate })}</p>
+    })}</>
+}
+
+/** Older turns use only the observations that were retained with them. */
+export function StudioPulseAnswer({ reply, clientId }: {
+  reply: StudioReply; clientId?: string; onOpenEvidence?: OpenStudioEvidence
+}) {
+  const t = useTranslations('conversationStudio.pulseAnswer')
+  const locale = useLocale()
+  const records = reply.observations
+  const weeks = new Set(records.map(record => record.scanWeek))
+  const week = records[0]?.scanWeek
+  const snapshot = readWeeklyPulse(reply.weeklyPulse)
+  const classified = records.filter(item => item.result === 'success' && typeof item.brandMentioned === 'boolean')
+  return <div className="as-conclusion min-w-0 space-y-2 [overflow-wrap:anywhere]">
+    {snapshot ? <WeeklyPulseFigures snapshot={snapshot} /> : <p className="as-conclusion-headline">{!records.length ? t('empty') : weeks.size === 1 && week
+      ? t('oneWeek', { count: records.length, week: studioDate(week, locale) }) : t('unmatched')}</p>}
+    {snapshot?.status !== 'ready' && classified.length > 0 && <p>{t('mentions', { mentioned: classified.filter(item => item.brandMentioned).length, classified: classified.length })}</p>}
+    {snapshot?.status !== 'ready' && records.length > classified.length && <p>{t('unclassified', { count: records.length - classified.length })}</p>}
+    {clientId && <Link href={`/${locale}/dashboard/${encodeURIComponent(clientId)}/studio/weekly`} prefetch={false}
+      className="as-button as-primary inline-flex items-center gap-2 px-3">{t('weekly')}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>}
+  </div>
+}
+
+export function StudioPulseExcerpts({ reply, onOpenEvidence }: { reply: StudioReply; onOpenEvidence?: OpenStudioEvidence }) {
+  const t = useTranslations('conversationStudio.pulseAnswer')
+  const records = reply.observations
+  const examples = records.flatMap((record, index) => {
+    const excerpt = record.excerpt?.trim()
+    if (!excerpt) return []
+    const characters = Array.from(excerpt)
+    return [{ record, index, excerpt: characters.length > 140 ? `${characters.slice(0, 140).join('')}…` : excerpt }]
+  }).slice(0, 2)
+  return <>
+    {examples.length > 0 && <ul className="space-y-1">{examples.map(({ record, index, excerpt }) => <li key={record.id}>
+      {t('quote', { platform: platformName(record.platform), question: record.question, excerpt })}{' '}
+      {onOpenEvidence && <button type="button" className="underline" aria-haspopup="dialog"
+        aria-label={t('source', { number: index + 1, platform: platformName(record.platform) })}
+        onClick={event => onOpenEvidence(event.currentTarget, `source-${index}`)}>[{index + 1}]</button>}
+    </li>)}</ul>}
+    {onOpenEvidence && records.length > examples.length && <button type="button" className="as-button px-3" aria-haspopup="dialog"
+      onClick={event => onOpenEvidence(event.currentTarget, 'saved')}>{t('allSources', { count: records.length })}</button>}
+  </>
+}
+
+export function StudioReplyView({ reply, clientId, prompt = '', pulseAnswerShown = false, nextActionShown = false, readOnly = false, number = 1, part, gsc, dfs, firecrawl, onBranchBrief, onOpenEvidence }: { reply: StudioReply; part?: 'primary' | 'details'; clientId?: string; prompt?: string; pulseAnswerShown?: boolean; nextActionShown?: boolean; /** R3 A1 staff view: no draft saving and no links into the viewer's own dashboard. */ readOnly?: boolean; evidence: StudioEvidence; id: string; number?: number; liveEnabled?: boolean; gsc?: StudioGscRead; dfs?: StudioDfsRead; firecrawl?: StudioFirecrawlRead; onBranchBrief?: () => void; onOpenEvidence?: OpenStudioEvidence }) {
   const t = useTranslations('conversationStudio.evidence')
   const studio = useTranslations('conversationStudio')
   const lang = useLocale()
@@ -83,19 +174,28 @@ export function StudioReplyView({ reply, clientId, readOnly = false, number = 1,
   const dfsRan = Boolean(dfs?.snapshot && DFS_RAN.has(dfs.snapshot.status))
   // Only a scrape that actually returned (ok/empty) claims a research step.
   const firecrawlRan = Boolean(firecrawl?.snapshot && DFS_RAN.has(firecrawl.snapshot.status) && firecrawl.snapshot.url)
+  if (reply.template === 'pulse' || isWeeklyPulseQuestion(prompt)) {
+    return <article aria-label={t('replyLabel')} className="as-saved-reply space-y-3">
+      {!pulseAnswerShown && part !== 'details' && <StudioPulseAnswer reply={reply} clientId={readOnly ? undefined : clientId} />}
+      {part !== 'primary' && onBranchBrief && <button type="button" className="as-button px-3" onClick={onBranchBrief}>{studio('branchBrief')}</button>}
+    </article>
+  }
   const conclusion = composeConclusion(reply)
   return <article aria-label={t('replyLabel')} className="as-saved-reply min-w-0 space-y-3 [overflow-wrap:anywhere]">
     {/* R2: conclusion first, counted from this reply's own saved records. */}
     {/* A plain block, not a named region: several answers on one page would repeat the landmark. */}
-    <div className="as-conclusion space-y-2">
+    {part !== 'details' && <><div className="as-conclusion space-y-2">
       <h3 className="as-result-kicker">{studio('conclusion.title')}</h3>
-      <p className="as-conclusion-headline">{studio(`conclusion.${conclusion.headline.key}`, conclusion.headline.values)}</p>
+      <p className="as-conclusion-headline">{opportunityTask && reply.opportunities?.state !== 'ready'
+        ? studio(`templates.opportunity.${reply.opportunities?.state ?? 'pending'}`) : studio(`conclusion.${conclusion.headline.key}`, conclusion.headline.values)}</p>
       {conclusion.findings.length > 0 && <ol className="list-decimal space-y-1 pl-5">{conclusion.findings.map(line => <li key={line.key}>{studio(`conclusion.${line.key}`, line.values)}</li>)}</ol>}
     </div>
-    <details className="as-research">
-      <summary>{t('stepsTitle')}</summary>
-      {reply.researchSteps.length || gsc?.snapshot?.window || dfsRan || firecrawlRan ? <ol className="list-decimal space-y-2 pb-3 pl-5">{reply.researchSteps.map(step => <li key={step.kind}>{step.kind === 'loadWeek' ? t('stepLoad', { week: step.week, count: step.count }) : step.kind === 'loadOpportunities' ? studio('templates.opportunity.stepLoad', { count: step.count }) : t(step.kind === 'selectRecords' ? 'stepSelect' : 'stepCompose')}</li>)}{gsc?.snapshot?.window && <li>{studio('gsc.researchStep', gsc.snapshot.window)}</li>}{dfsRan && dfs?.snapshot && <li>{studio('dfs.researchStep', { keyword: dfs.snapshot.keyword ?? '' })}</li>}{firecrawlRan && firecrawl?.snapshot?.url && <li>{studio('firecrawl.researchStep', { url: firecrawl.snapshot.url })}</li>}</ol> : <p className="as-muted pb-3">{t('noSteps')}</p>}
-    </details>
+    {!nextActionShown && <StudioNextAction reply={reply} clientId={readOnly ? undefined : clientId} onOpenEvidence={onOpenEvidence} />}</>}
+    {part !== 'primary' && <>
+    {Boolean(reply.researchSteps.length || gsc?.snapshot?.window || dfsRan || firecrawlRan) && <section className="as-research">
+      <h3>{t('stepsTitle')}</h3>
+      <ol className="list-decimal space-y-2 pb-3 pl-5">{reply.researchSteps.map(step => <li key={step.kind}>{step.kind === 'loadWeek' ? t('stepLoad', { week: step.week, count: step.count }) : step.kind === 'loadOpportunities' ? studio('templates.opportunity.stepLoad', { count: step.count }) : t(step.kind === 'selectRecords' ? 'stepSelect' : 'stepCompose')}</li>)}{gsc?.snapshot?.window && <li>{studio('gsc.researchStep', gsc.snapshot.window)}</li>}{dfsRan && dfs?.snapshot && <li>{studio('dfs.researchStep', { keyword: dfs.snapshot.keyword ?? '' })}</li>}{firecrawlRan && firecrawl?.snapshot?.url && <li>{studio('firecrawl.researchStep', { url: firecrawl.snapshot.url })}</li>}</ol>
+    </section>}
     <section className="as-result space-y-3">
     <p className="as-result-kicker">{t('savedSummary')}</p>
     <h3>{opportunityTask ? studio('templates.opportunity.label') : t(reply.status === 'evidenced' ? 'savedSummary' : 'insufficient')}</h3>
@@ -115,12 +215,13 @@ export function StudioReplyView({ reply, clientId, readOnly = false, number = 1,
           <ul>{suggestion.evidenceRefs.map(ref => <li key={`${ref.kind}-${ref.id}-${ref.checkKey ?? ''}`} className="[overflow-wrap:anywhere]"><code>{ref.id}{ref.checkKey ? ` · ${ref.checkKey}` : ''}</code></li>)}</ul>
         </details>
         {suggestion.recordedAt && <p className="as-muted as-small">{t('recordedAt')}: <time dateTime={suggestion.recordedAt}>{studioDate(suggestion.recordedAt, lang, true)}</time></p>}
-        {clientId && !readOnly && <OpportunityDraftAction clientId={clientId} suggestion={suggestion} locale={lang} />}
+        {clientId && !readOnly && suggestion !== actionableSuggestion(reply) && <OpportunityDraftAction clientId={clientId} suggestion={suggestion} locale={lang} />}
       </li>)}</ul> : <p className="as-note">{studio(`templates.opportunity.${reply.opportunities.state}`)}</p>}
     </>}
     {reply.template === 'report' && <p className="as-badge">{t('reportDraft')}</p>}
     <div className="as-result-actions">{!opportunityTask && <button type="button" className="as-button px-3" onClick={event => onOpenEvidence?.(event.currentTarget)} aria-haspopup="dialog">{t('open')}</button>}{onBranchBrief && <button type="button" className="as-button as-primary px-3" onClick={onBranchBrief}>{studio('branchBrief')}</button>}</div>
-    {clientId && !readOnly && <StudioResultLinks clientId={clientId} />}
+    {opportunityTask && reply.opportunities?.state === 'ready' && clientId && !readOnly && <Link href={`/${lang}/dashboard/${encodeURIComponent(clientId)}/opportunities`}
+      prefetch={false} className="as-button inline-flex items-center gap-2 px-3">{studio('destinations.opportunities')}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>}
     </section>
     {reply.observations.length > 0 && <>
       <p className="as-muted as-small">{t('selected', { count: reply.observations.length })}</p>
@@ -135,6 +236,7 @@ export function StudioReplyView({ reply, clientId, readOnly = false, number = 1,
     </>}
     {reply.scan && <ScanEvidencePanel evidence={reply.scan.evidence} ariaLabel={t('scanReplyLabel', { number })} />}
     {reply.scan && <button type="button" className="as-button px-3" onClick={event => onOpenEvidence?.(event.currentTarget, 'scan')} aria-haspopup="dialog">{t('open')}</button>}
+    </>}
   </article>
 }
 
@@ -158,6 +260,7 @@ export function StudioSavedEvidence({ reply, evidence, id, liveEnabled = false }
         {reply.observations.length === 0 && !reply.scan && <p>{t('noSources')}</p>}
         <ul className="space-y-4">{reply.observations.map((item, index) => <li id={`${id}-source-${index}`} tabIndex={-1} key={item.id} className="as-divider space-y-1 pt-3">
           <p>[{index + 1}] {platformName(item.platform)} · {studioDate(item.scanWeek, lang)}</p><p>{item.question}</p>
+          {item.excerpt && <blockquote className="whitespace-pre-wrap border-l-2 pl-3">{item.excerpt}</blockquote>}
           <details className="as-muted as-small"><summary>{t('technicalDetails')}</summary><p className="[overflow-wrap:anywhere]">{t('observationId')}: {item.id}</p></details>
           <p>{t('recordedAt')}: {date(item.recordedAt)} · {t('collectedAt')}: {date(item.collectedAt)}</p>
           <p>{t('model')}: {item.model ?? t('unknown')} · {t('market')}: {item.market ?? t('unknown')}</p>

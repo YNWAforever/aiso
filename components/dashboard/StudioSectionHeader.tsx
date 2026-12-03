@@ -27,7 +27,7 @@ export function StudioSectionHeader({ clientId, active, title, description, acti
   clientId: string
   active: StudioSectionView
   title: string
-  description: string
+  description?: string
   action?: ReactNode
   showTabs?: boolean
 }) {
@@ -37,7 +37,7 @@ export function StudioSectionHeader({ clientId, active, title, description, acti
   return <header className="space-y-4">
     <Link href={base} className="as-link inline-flex min-h-11 items-center gap-1"><ArrowLeft className="size-4" aria-hidden="true" />{t('sections.backToChat')}</Link>
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0 space-y-1"><h1>{title}</h1><p className="as-muted max-w-[65ch]">{description}</p></div>
+      <div className="min-w-0 space-y-1"><h1>{title}</h1>{description && <p className="as-muted max-w-[65ch]">{description}</p>}</div>
       {action}
     </div>
     {showTabs && <nav aria-label={t('sections.label')} tabIndex={0} className="relative overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">

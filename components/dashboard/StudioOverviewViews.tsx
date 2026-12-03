@@ -38,7 +38,10 @@ const percent = (value: number) => `${Math.round(value * 10) / 10}%`
 /** Weekly bars, oldest to newest. The list beside it carries the same numbers for screen readers. */
 function WeekBars({ weeks }: { weeks: StudioWeek[] }) {
   const ordered = [...weeks].reverse()
-  return <div className="as-bars" aria-hidden="true">{ordered.map(week => <span key={week.week} style={{ height: `${Math.max(4, Math.min(100, week.sovScore))}%` }} />)}</div>
+  return <div className="as-bars" aria-hidden="true">{ordered.map(week => {
+    const rate = weekPercent(week)
+    return <span key={week.week} style={{ height: `${rate === null ? 0 : Math.max(4, Math.min(100, rate))}%` }} />
+  })}</div>
 }
 
 function Card({ title, children, skill, onStart }: { title: string; children: React.ReactNode; skill: StudioHomeTemplate; onStart: (skill: StudioHomeTemplate) => void }) {
@@ -93,7 +96,7 @@ function WeeklyReport({ summary, onStart }: { summary: NonNullable<ReturnType<ty
   const latestPercent = weekPercent(summary.latest)
   const delta = summary.delta
   const comparison = latestPercent === null
-    ? t('noAnswers')
+    ? t(summary.latest.totalQueries === 0 ? 'noAnswers' : 'rateUnavailable')
     : delta === null
       ? t('noComparison')
       : delta === 0
@@ -119,7 +122,7 @@ function WeeklyReport({ summary, onStart }: { summary: NonNullable<ReturnType<ty
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
               <span className="as-small font-semibold">{week.week}{index === 0 && <span className="as-badge ml-2">{t('latest')}</span>}</span>
               <span className="as-small as-muted">{t('mentionsValue', { mentions: week.brandMentions, total: week.totalQueries })}</span>
-              <span className="as-small font-semibold tabular-nums">{value === null ? t('noAnswersValue') : `${value}%`}</span>
+              <span className="as-small font-semibold tabular-nums">{value === null ? t(week.totalQueries === 0 ? 'noAnswersValue' : 'rateUnavailableValue') : `${value}%`}</span>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
               <div className="h-full rounded-full bg-primary" style={{ width: `${value === null ? 0 : Math.max(2, Math.min(100, value))}%` }} />

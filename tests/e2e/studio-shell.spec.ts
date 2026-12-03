@@ -175,11 +175,11 @@ for (const lang of ['en', 'zh-HK']) {
     const { copy, requests } = await fixture(page, lang)
     const composer = page.locator('#studio-composer')
     const toast = page.locator('.as-toast')
-    const openRecent = async (title: string) => {
+    const openRecent = async (title: string, empty = false) => {
       const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
       if (await toggle.isVisible()) await toggle.click()
       await page.locator('.as-recent').getByRole('button').filter({ has: page.getByText(title, { exact: true }) }).click()
-      await expect(composer).toBeFocused()
+      await expect(empty ? composer : page.locator('.as-answer').last()).toBeFocused()
     }
     const switchBrand = async (name: string) => {
       const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
@@ -192,6 +192,7 @@ for (const lang of ['en', 'zh-HK']) {
     await composer.fill('First thread goal')
     await page.locator('button[type="submit"]').click()
     await composer.fill('First thread unsent')
+    await page.locator('.as-turn-details > summary').first().click()
     await page.getByRole('button', { name: copy.branchBrief, exact: true }).click()
     const branchTitle = copy.branchTitle.replace('{title}', 'First thread goal')
     await expect(composer).not.toHaveValue('First thread unsent')
@@ -199,7 +200,7 @@ for (const lang of ['en', 'zh-HK']) {
     await openRecent('First thread goal')
     await expect(composer).toHaveValue('First thread unsent')
     await expect(toast).toBeEmpty()
-    await openRecent(branchTitle)
+    await openRecent(branchTitle, true)
     await expect(page.getByRole('button', { name: copy.branchedFrom.replace('{title}', 'First thread goal'), exact: true })).toBeVisible()
     await expect(composer).toHaveValue('Second thread unsent')
     await expect(toast).toBeEmpty() // Do not revive the old brief-success message.
@@ -208,6 +209,7 @@ for (const lang of ['en', 'zh-HK']) {
     await openRecent('First thread goal')
     await expect(toast).toBeEmpty()
     await expect(composer).toHaveValue('First thread unsent')
+    await page.locator('.as-turn-details > summary').first().click()
     await page.getByRole('button', { name: copy.evidence.open, exact: true }).first().click()
     await page.keyboard.press('Escape')
     await openRecent(branchTitle)
@@ -235,7 +237,9 @@ for (const lang of ['en', 'zh-HK']) {
       await page.locator('button[type="submit"]').click()
       await composer.fill(`${account} unsent`)
     }
-    await page.getByRole('log').getByRole('link', { name: copy.destinations.opportunities, exact: true }).click()
+    const navigationToggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
+    if (await navigationToggle.isVisible()) await navigationToggle.click()
+    await page.getByRole('link', { name: copy.backToDashboard, exact: true }).click()
     await expect(page.getByTestId('dashboard-topbar')).toBeVisible()
     await page.getByTestId('dashboard-content').getByRole('link', { name: 'Studio', exact: true }).click()
     await expect(composer).toHaveValue('')
@@ -251,7 +255,7 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.getByRole('link', { name: copy.backToDashboard, exact: true, includeHidden: true })).toHaveAttribute('href', `/${lang}/dashboard/${clientId}?step=overview`)
   })
 
-  test(`result cards link to same-brand existing flows and restore dashboard chrome in ${lang}`, async ({ page }) => {
+  test(`weekly answers open the same brand’s weekly report and client reports in ${lang}`, async ({ page }) => {
     const { copy, requests } = await fixture(page, lang)
     // Use the second brand as well, so a hardcoded first-brand link cannot pass.
     for (const brand of [clientId, '22222222-2222-4222-8222-222222222222']) {
@@ -261,29 +265,27 @@ for (const lang of ['en', 'zh-HK']) {
         await page.getByRole('button', { name: copy.brandLabel, exact: true }).click()
         await page.getByRole('link', { name: 'Second Brand', exact: true }).click()
       }
-      for (const destination of ['opportunities', 'reports', 'studio/tools'] as const) {
-        await page.locator('#studio-composer').fill('Explain saved observations')
-        await page.getByRole('button', { name: copy.send, exact: true }).click()
-        const card = page.locator('.as-saved-reply > .as-result')
-        const label = destination === 'studio/tools' ? copy.viewTools : copy.destinations[destination]
-        const link = card.getByRole('link', { name: label, exact: true })
-        await expect(link).toHaveAttribute('href', `/${lang}/dashboard/${brand}/${destination}`)
-        await link.click()
-        await expect(page).toHaveURL(`https://studio.fixture/${lang}/dashboard/${brand}/${destination}`)
-        if (destination === 'studio/tools') {
-          await expect(page.getByRole('heading', { name: copy.nav.tools, exact: true })).toBeVisible()
-          await expect(page.locator('main a[href*="step=monitor"]')).toHaveCount(0)
-          await page.locator('main a[href$="?step=scan"]').click()
-        }
-        await expect(page.getByTestId('dashboard-topbar')).toBeVisible()
-        await expect(page.getByRole('complementary')).toBeVisible()
-        await expect(page.locator('#aiso-studio')).toHaveCount(0)
-        await page.getByTestId('dashboard-content').getByRole('link', { name: 'Studio', exact: true }).click()
-        await expect(page.locator('#studio-home')).toBeVisible()
-        const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
-        if (await toggle.isVisible()) await toggle.click()
-        await expect(page.locator('.as-recent li').first()).toBeVisible()
-      }
+      await page.locator('#studio-composer').fill(copy.templates.pulse.prompt)
+      await page.getByRole('button', { name: copy.send, exact: true }).click()
+      const answer = page.locator('.as-answer .as-conclusion').last()
+      await expect(answer).toContainText('37.5%')
+      await expect(answer).toContainText('30%')
+      const savedHeadline = await answer.innerText()
+      await page.reload()
+      await expect(answer).toHaveText(savedHeadline, { useInnerText: true })
+      const weekly = answer.getByRole('link', { name: copy.pulseAnswer.weekly })
+      await expect(weekly).toHaveAttribute('href', `/${lang}/dashboard/${brand}/studio/weekly`)
+      await weekly.click()
+      await expect(page.getByRole('heading', { name: copy.weekly.title, exact: true })).toBeVisible()
+      const report = page.getByRole('region', { name: copy.weekly.latestLabel })
+      await expect(report.getByRole('listitem').filter({ hasText: '2026-10-26' })).toContainText('37.5%')
+      await expect(report.getByRole('listitem').filter({ hasText: '2026-10-19' })).toContainText('30%')
+      await page.getByRole('link', { name: copy.weekly.clientReports, exact: true }).click()
+      await expect(page).toHaveURL(`https://studio.fixture/${lang}/dashboard/${brand}/reports`)
+      await expect(page.getByTestId('dashboard-topbar')).toBeVisible()
+      await expect(page.getByRole('complementary')).toBeVisible()
+      await page.getByTestId('dashboard-content').getByRole('link', { name: 'Studio', exact: true }).click()
+      await expect(page.locator('#studio-home')).toBeVisible()
     }
     expect(unexpectedRequests(requests)).toEqual([])
   })
@@ -298,6 +300,7 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.getByRole('heading', { name: copy.threadsTitle, exact: true })).toBeVisible()
     await page.locator('main').getByRole('button', { name: /Session goal/ }).click()
     await expect(page.locator('#studio-composer')).toHaveValue('Isolated follow-up draft')
+    await page.locator('.as-turn-details > summary').first().click()
     const evidence = page.getByRole('button', { name: copy.evidence.open, exact: true }).first()
     await evidence.click()
     await expect(page.getByRole('dialog', { name: copy.evidence.panelTitle })).toBeVisible()
@@ -335,9 +338,8 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.locator('.as-conclusion').first()).toContainText(copy.conclusion.title)
     await expect(page.locator('.as-conclusion').first()).toContainText(copy.conclusion.competitorsUnverified)
     const trace = page.locator('.as-trace').first()
-    await expect(trace).toBeVisible()
-    await expect(trace.locator('li').first()).toBeHidden() // collapsed until asked
-    await trace.locator('summary').click()
+    await expect(trace).toBeHidden()
+    await page.locator('.as-turn-details > summary').first().click()
     await expect(trace.locator('li').first()).toBeVisible()
     await expect(trace.locator('li').first()).toContainText(copy.savedDataLabel)
     const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
@@ -403,12 +405,29 @@ for (const lang of ['en', 'zh-HK']) {
     await page.getByRole('button', { name: copy.send, exact: true }).click()
     // The trace proves which reads ran: saved evidence only, no Search Console or provider call.
     const trace = page.locator('.as-trace').first()
-    await trace.locator('summary').click()
+    await page.locator('.as-turn-details > summary').first().click()
     await expect(trace.locator('li')).toHaveCount(1)
     await expect(trace.locator('li').first()).toContainText(copy.savedDataLabel)
     // The offline fixture runs tab-only (saving is proven in staff-threads-sql.test.ts); nothing left the page.
     expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('studio-threads:')).map(key => localStorage.getItem(key)).filter(value => value && value !== '[]'))).toEqual([])
     expect(requests).toEqual([])
+  })
+
+  test(`history explains search scope when the saved list is capped in ${lang}`, async ({ page }) => {
+    await page.addInitScript(brand => {
+      const updatedAt = '2026-11-15T02:00:00Z'
+      const rows = Array.from({ length: 51 }, (_, index) => ({ id: crypto.randomUUID(), title: `Discussion ${index}`, goal: `Goal ${index}`, week: null, kind: 'research', updatedAt, createdAt: updatedAt, turns: [] }))
+      localStorage.setItem(`studio-threads:account-a:${brand}`, JSON.stringify(rows))
+    }, clientId)
+    const { copy } = await fixture(page, lang)
+    const menu = page.getByRole('button', { name: copy.openNavigation, exact: true })
+    if (await menu.isVisible()) await menu.click()
+    await page.locator('.as-recent').getByRole('link', { name: copy.searchRecentThreads, exact: true }).click()
+    const search = page.getByRole('searchbox')
+    await expect(search).toBeFocused()
+    await expect(search).toHaveAccessibleDescription(copy.historySearchScope)
+    await search.fill('Discussion 49')
+    await expect(page.locator('main .as-record-list .as-thread')).toHaveCount(1)
   })
 
   test(`brand switch, reload persistence, recent cap and command palette in ${lang}`, async ({ page }) => {
@@ -422,13 +441,25 @@ for (const lang of ['en', 'zh-HK']) {
       }
       await page.locator('#studio-composer').fill(`Temporary goal ${i}`)
       await page.getByRole('button', { name: copy.send, exact: true }).click()
+      if (!i) await page.locator('#studio-composer').fill('Draft on the oldest thread')
     }
     const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
     if (await toggle.isVisible()) await toggle.click()
     await expect(page.locator('.as-recent li')).toHaveCount(8)
-    // Saved rows show when they were updated; the section heading carries the privacy cue.
+    // History is available from the first saved thread as well as after the eight-row limit.
     await expect(page.locator('#studio-recent-title')).toHaveText(copy.recentThreadsTitle)
-    await expect(page.locator('.as-recent').getByRole('link', { name: copy.allThreads, exact: true })).toBeVisible()
+    await expect(page.locator('.as-recent')).not.toContainText('Temporary goal 0')
+    await page.locator('.as-recent').getByRole('link', { name: copy.searchAllThreads, exact: true }).click()
+    const search = page.getByRole('searchbox', { name: copy.threadSearch.label, exact: true })
+    await expect(search).toBeFocused()
+    if (await toggle.isVisible()) await toggle.click()
+    await page.locator('.as-recent').getByRole('link', { name: copy.searchAllThreads, exact: true }).click()
+    await expect(search).toBeFocused()
+    await search.fill('Temporary goal 0')
+    await expect(page.locator('main .as-record-list .as-thread')).toHaveCount(1)
+    await page.locator('main .as-record-list .as-thread').click()
+    await expect(page.locator('#studio-composer')).toHaveValue('Draft on the oldest thread')
+    if (await toggle.isVisible()) await toggle.click()
     await page.getByRole('button', { name: copy.brandLabel, exact: true }).click()
     await page.getByRole('link', { name: 'Second Brand', exact: true }).click()
     await expect(page.locator('.as-recent li')).toHaveCount(0)
@@ -443,7 +474,8 @@ for (const lang of ['en', 'zh-HK']) {
     expect(new URL(page.url()).searchParams.get('thread')).toBe(selectedThread)
     await expect(page.locator('.as-recent li')).toHaveCount(1)
     await expect(page.locator('.as-recent')).toContainText('Second brand temporary')
-    await expect(page.locator('.as-recent').getByRole('link', { name: copy.allThreads, exact: true })).toHaveCount(0)
+    await expect(page.locator('.as-recent').getByRole('link', { name: copy.searchAllThreads, exact: true, includeHidden: true })).toHaveAttribute('href', /\/studio\/threads#studio-thread-search$/)
+    await expect(page.getByRole('link', { name: copy.otherLanguage })).toHaveAttribute('href', `/${lang === 'en' ? 'zh-HK' : 'en'}/dashboard/${new URL(page.url()).pathname.split('/')[3]}/studio?thread=${selectedThread}`)
     await page.locator('#studio-composer').focus()
     await page.keyboard.press('Control+k')
     await expect(page.getByRole('combobox')).toBeVisible()
@@ -542,6 +574,7 @@ for (const lang of ['en', 'zh-HK']) {
           await page.mouse.move(0, 0)
           await page.screenshot({ path: `${shots}/${lang}-${theme}-${width}-${view}.png`, fullPage: true })
           if (view === 'discussion') {
+            await page.locator('.as-turn-details > summary').first().click()
             await page.getByRole('button', { name: copy.branchBrief, exact: true }).click()
             await expect(page.locator('#studio-composer')).toBeFocused()
             await expect(page.locator('.as-toast')).toHaveText(copy.branchOpened)
