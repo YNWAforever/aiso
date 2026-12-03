@@ -63,6 +63,23 @@ describe('validated return destination', () => {
   it.each([null, [], { next: '/en/dashboard' }, '/en/dashboard?step=monitor&step=roi', '/en/dashboard#access_token=secret'])('does not adopt ambiguous context %j', raw => {
     expect(safeReturnTo(raw, 'en')).toBe('/en/dashboard')
   })
+  it.each(['en', 'zh-HK'])('preserves the brand, Studio view and allowed link context in %s', lang => {
+    const base = `/${lang}/dashboard/${client}/studio`
+    const ask = new URLSearchParams({ ask: '如何改善試食套餐？', task: 'improve' })
+    const fingerprint = 'a'.repeat(64)
+    for (const suffix of ['', '/threads', '/documents', '/overview', '/tools', '/connections', '/weekly', '/improvements',
+      `?thread=${client}`, `?${ask}`, `/improvements?id=${client}&reviewUpdated=1`, '/improvements?history=2',
+      `/improvements?from=${fingerprint}#start`, '/connections?drive=error&reason=scope_missing']) {
+      const path = base + suffix
+      const incoming = new URL(path, 'https://aiso.test')
+      incoming.searchParams.set('access_token', 'fixture-secret')
+      expect(normalizeAuthNext(lang, incoming.pathname + incoming.search + incoming.hash)).toBe(path)
+    }
+    expect(safeReturnTo(`${base}?task=other&thread=bad&ask=one&ask=two`, lang)).toBe(base)
+    expect(safeReturnTo(`${base}/documents?id=${client}&task=brief`, lang)).toBe(`${base}/documents`)
+    expect(safeReturnTo(`${base}/improvements?id=bad&history=bad&reviewUpdated=1&from=bad`, lang)).toBe(`${base}/improvements`)
+    expect(safeReturnTo(`${base}/unknown`, lang)).toBe(`/${lang}/dashboard`)
+  })
   it.each(['entities', 'sources', 'observations', 'opportunities', 'prompts', 'tasks'])('retains deep link to %s', tool => {
     const path = `/zh-HK/dashboard/${client}/${tool}`
     expect(normalizeAuthNext('zh-HK', path)).toBe(path)

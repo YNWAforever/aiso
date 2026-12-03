@@ -66,6 +66,8 @@ jobs:
           node-version: 24.x
           cache: npm
       - run: npm ci
+      - name: Install Chromium for Studio buyer journeys
+        run: npx playwright install --with-deps chromium
       - name: Run unit contract suite
         shell: bash
         run: |
@@ -81,6 +83,7 @@ jobs:
           exit "$classifier_exit"
         env:
           CI: 'true'
+          STUDIO_BROWSER_CHECK: '1'
       - name: Upload unit-contract diagnostics
         if: always()
         uses: actions/upload-artifact@v4

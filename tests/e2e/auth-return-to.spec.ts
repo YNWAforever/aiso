@@ -19,6 +19,19 @@ for (const lang of ['en', 'zh-HK']) test(`real proxy/layout preserve all five de
   expect(errors).toEqual([])
   await page.screenshot({ path: `artifacts/aiso/T14/${lang}-real-login.png`, fullPage: true })
 })
+for (const lang of ['en', 'zh-HK']) test(`signed-out Studio entry preserves its brand and view in ${lang}`, async ({ request }) => {
+  const origin = process.env.AUTH_RETURN_APP_URL
+  if (!origin) throw new Error('Real fixture app URL required')
+  const base = `/${lang}/dashboard/${client}/studio`
+  for (const suffix of ['', '/improvements?id=' + client, '/threads', '/documents', '/overview', '/tools', '/connections', '/weekly']) {
+    const path = base + suffix
+    const response = await request.get(origin + path, { maxRedirects: 0 })
+    expect(response.status()).toBe(307)
+    const login = new URL(response.headers().location, origin)
+    expect(login.pathname).toBe(`/${lang}/auth/login`)
+    expect(login.searchParams.get('next')).toBe(path)
+  }
+})
 async function callbackFixture(page: Page, lang: string, next: string) {
   const dir = process.env.AUTH_RETURN_HTML_DIR
   if (!dir) throw new Error('Auth return component fixtures required')
@@ -33,7 +46,7 @@ async function callbackFixture(page: Page, lang: string, next: string) {
   await page.goto(`https://auth.fixture/${lang}/auth/login?next=${encodeURIComponent(next)}`)
   await page.waitForFunction(() => Boolean((window as Window & { authReturnReady?: boolean }).authReturnReady))
 }
-for (const [index, tool] of tools.entries()) for (const flow of ['google', 'magic-link']) test(`callback contract ${flow} returns to ${tool}`, async ({ page }) => {
+for (const [index, tool] of [...tools, 'studio/improvements'].entries()) for (const flow of ['google', 'magic-link']) test(`callback contract ${flow} returns to ${tool}`, async ({ page }) => {
   const lang = index % 2 ? 'zh-HK' : 'en', next = `/${lang}/dashboard/${client}/${tool}`
   await callbackFixture(page, lang, `${next}?neon_auth_session_verifier=private&access_token=private`)
   if (flow === 'google') await page.getByRole('button', { name: lang === 'en' ? 'Continue with Google' : '使用 Google 繼續' }).click()

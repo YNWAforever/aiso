@@ -31,13 +31,14 @@ import { recordStaffAudit } from '@/lib/staff-grants/store'
  * client account's audit (auditStudioStaffOpen). No LIVE answer, provider or
  * Google read is reachable from a staff view.
  */
-export async function requireStudioBrand(lang: string, clientId: string, { allowStaff = false }: { allowStaff?: boolean } = {}) {
+export async function requireStudioBrand(lang: string, clientId: string, { allowStaff = false, activeOnly = false }: { allowStaff?: boolean; activeOnly?: boolean } = {}) {
   const profile = await requireAuth(lang)
   if (!isConversationStudioEnabled(clientId)) redirect(`/${lang}/dashboard/${encodeURIComponent(clientId)}?step=home`)
   if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(clientId)) notFound()
   // A failed query propagates as unavailable; only a confirmed absence is 404.
-  const brands = await db()`select id, brand_name from clients where id = ${clientId} and account_id = ${profile.account_id}`
-  if (brands[0]) return { profile, brand: { id: String(brands[0].id), name: String(brands[0].brand_name) }, accountId: String(profile.account_id), staff: false as const }
+  const brands = await db()`select id, brand_name, domain, status from clients where id = ${clientId} and account_id = ${profile.account_id}`
+  if (activeOnly && brands[0]?.status !== 'active') notFound()
+  if (brands[0]) return { profile, brand: { id: String(brands[0].id), name: String(brands[0].brand_name), domain: String(brands[0].domain ?? '') }, accountId: String(profile.account_id), staff: false as const }
   if (!allowStaff || profile.is_admin !== true) notFound()
   const granted = await db()`
     select c.id, c.brand_name, c.account_id

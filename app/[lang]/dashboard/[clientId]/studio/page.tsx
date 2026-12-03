@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { isConversationStudioEnabled, isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
 import { requireStudioBrand } from '@/lib/conversation-studio/secondary'
+import { StudioImprovementStart } from '@/components/dashboard/StudioImprovementStart'
 import { ConversationStudio } from '@/components/dashboard/ConversationStudio'
 import { loadStudioEvidence } from '@/lib/conversation-studio/evidence'
 import { loadStudioOpportunities } from '@/lib/conversation-studio/opportunities'
@@ -18,6 +19,7 @@ import type { StudioInspectorReads } from '@/lib/conversation-studio/types'
 import type { StudioAttachCandidate } from '@/lib/conversation-studio/live-types'
 import { bindingMatchesDomain } from '@/lib/integrations/search-console/binding'
 import type { StudioSourceStatus } from '@/lib/conversation-studio/home'
+import { loadImprovementHome } from '@/lib/conversation-studio/improvement-starts'
 import { readStudioAsk, readStudioTask } from '@/lib/conversation-studio/task-handoff'
 
 export default async function StudioPage({ params, searchParams }: {
@@ -39,7 +41,7 @@ export default async function StudioPage({ params, searchParams }: {
   let opportunities
   try {
     // Establish ownership before loading saved, account-scoped evidence.
-    brands = await db()`select id, brand_name, domain from clients where id = ${clientId} and account_id = ${profile.account_id}`
+    brands = await db()`select id, brand_name, status, domain from clients where id = ${clientId} and account_id = ${profile.account_id}`
     if (brands[0]) {
       evidence = await loadStudioEvidence(profile.account_id, clientId)
       opportunities = await loadStudioOpportunities(clientId, lang)
@@ -51,6 +53,9 @@ export default async function StudioPage({ params, searchParams }: {
       {/* Name the area as the sidebar does: "Chat" in the copilot IA. */}
       <h1 className="text-2xl font-bold">{isSmeCopilotUiEnabled() ? nav('nav_chat') : t('title')}</h1>
       <p role="alert">{t('loadError')}</p>
+      {brands?.[0]?.status === 'active' && brands[0].domain && <StudioImprovementStart lang={lang} clientId={clientId}
+        home={await loadImprovementHome({ accountId: profile.account_id, clientId }, String(brands[0].domain),
+          isFeatureEnabled('search_console') && resolveCommercialEntitlement(profile.accounts).features.search_console)} />}
       <a href={`/${lang}/dashboard/${encodeURIComponent(clientId)}/studio`} className="inline-flex min-h-11 items-center rounded-lg border border-border px-4 underline">{t('retry')}</a>
     </main>
   }
@@ -101,7 +106,10 @@ export default async function StudioPage({ params, searchParams }: {
     streaming: isFeatureEnabled('studio_streaming'),
     ...(liveUsage ? { remaining: liveUsage.remaining, week: liveUsage.week } : {}),
   } : undefined
-  return <ConversationStudio key={clientId} clientId={clientId} brandName={brand.brand_name} evidence={evidence} opportunities={opportunities} live={live} sourceStatus={sourceStatus} inspector={inspector} attachCandidates={attachCandidates} initialDraft={initialDraft} initialTask={initialTask} smeCopilot={isSmeCopilotUiEnabled()} brandDomain={brand.domain ?? null} features={resolveCommercialEntitlement(profile.accounts).features} searchConsoleOffered={isFeatureEnabled('search_console') && Boolean(resolveCommercialEntitlement(profile.accounts).features.search_console)} />
+  const improvementHome = brand.status === 'active' && brand.domain
+    ? await loadImprovementHome({ accountId: profile.account_id, clientId }, String(brand.domain), sourceStatus === 'bound')
+    : undefined
+  return <ConversationStudio key={clientId} clientId={clientId} improvementHome={improvementHome} brandName={brand.brand_name} evidence={evidence} opportunities={opportunities} live={live} sourceStatus={sourceStatus} inspector={inspector} attachCandidates={attachCandidates} initialDraft={initialDraft} initialTask={initialTask} smeCopilot={isSmeCopilotUiEnabled()} brandDomain={brand.domain ?? null} features={resolveCommercialEntitlement(profile.accounts).features} searchConsoleOffered={isFeatureEnabled('search_console') && Boolean(resolveCommercialEntitlement(profile.accounts).features.search_console)} />
 }
 
 /**

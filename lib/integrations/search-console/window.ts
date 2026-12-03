@@ -39,7 +39,7 @@ export function pacificCalendarDate(now: Date | number): string {
 }
 
 /** Calendar arithmetic on a YYYY-MM-DD label; safe across DST because no clock time is involved. */
-function shiftDate(isoDate: string, days: number): string {
+export function shiftDate(isoDate: string, days: number): string {
   const date = new Date(`${isoDate}T00:00:00Z`)
   date.setUTCDate(date.getUTCDate() + days)
   return date.toISOString().slice(0, 10)

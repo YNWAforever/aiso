@@ -22,6 +22,8 @@ import { extractTurnUrl } from '@/lib/conversation-studio/firecrawl-url'
 import { buildExecutionPreview, studioResearchReads } from '@/lib/conversation-studio/execution-preview'
 import { STUDIO_PROMPT_LIMIT, type StudioAttachCandidate, type StudioLiveConfig, type StudioLiveReply } from '@/lib/conversation-studio/live-types'
 import { requestStudioAnswer } from '@/lib/conversation-studio/stream-client'
+import { StudioImprovementStart } from './StudioImprovementStart'
+import type { ImprovementHome } from '@/lib/conversation-studio/improvement-starts'
 import { evidenceForHomeTask, HOME_TASKS, STUDIO_FILTERS, STUDIO_HOME_TEMPLATES, type StudioFilter, type StudioHomeTemplate, type StudioSourceStatus } from '@/lib/conversation-studio/home'
 import { skillForTask } from '@/lib/conversation-studio/skills'
 import { useStudioActions } from '@/components/dashboard/StudioActionPanel'
@@ -135,6 +137,7 @@ type Props = { brandName: string; evidence: StudioEvidence; clientId?: string; o
   smeCopilot?: boolean
   /** Slice 4 action skills: the brand's domain (scan) and plan features (gates). */
   brandDomain?: string | null
+  improvementHome?: ImprovementHome
   features?: PlanFeatures
   /** False when the plan or rollout has no Search Console: say nothing, rather than "Pending verification". */
   searchConsoleOffered?: boolean }
@@ -142,7 +145,7 @@ export function ConversationStudio(props: Props) {
   const session = useOptionalStudioSession()
   return session ? <StudioConversation {...props} embedded /> : <StudioSessionProvider key={props.clientId ?? props.brandName} clientId={props.clientId} initialDraft={props.initialDraft}><StudioConversation {...props} /></StudioSessionProvider>
 }
-function StudioConversation({ brandName, evidence, clientId, opportunities, live, sourceStatus = 'unavailable', inspector = { documents: null, searchConsole: null }, attachCandidates = null, embedded = false, staffView = false, smeCopilot = false, brandDomain = null, features, initialDraft = '', initialTask = null, searchConsoleOffered = true }: Props & { embedded?: boolean }) {
+function StudioConversation({ brandName, evidence, clientId, opportunities, live, sourceStatus = 'unavailable', inspector = { documents: null, searchConsole: null }, attachCandidates = null, embedded = false, staffView = false, smeCopilot = false, brandDomain = null, improvementHome, features, initialDraft = '', initialTask = null, searchConsoleOffered = true }: Props & { embedded?: boolean }) {
   const t = useTranslations('conversationStudio')
   const language = useLocale()
   const [platforms, setPlatforms] = useState<string[]>(live?.platforms.slice(0, 1) ?? [])
@@ -628,6 +631,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
           <h1>{t(smeCopilot ? 'copilotTitle' : 'heroTitle')}</h1>
           <p className="as-muted">{t(smeCopilot ? 'copilotDescription' : 'description')}</p>
         </header>
+        {clientId && brandDomain && !staffView && improvementHome && <StudioImprovementStart home={improvementHome} lang={language} clientId={clientId} />}
         {composerForm}
         <div className="as-source-bar" aria-label={t('savedDataLabel')}>
           <span className="inline-flex items-center gap-2"><span className="as-source-dot" aria-hidden="true" />{t('savedDataLabel')}</span>
