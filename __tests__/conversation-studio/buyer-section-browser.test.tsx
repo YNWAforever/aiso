@@ -225,7 +225,7 @@ describe.skipIf(process.env.STUDIO_BROWSER_CHECK !== '1')(
             [accountId, clientId, connection],
           )
           await state.pg!.query(
-            `insert into search_console_page_queries values($1,$2,$3,current_date-1,now(),$4,12,180)`,
+            `insert into search_console_page_queries values($1,$2,$3,(now() at time zone 'UTC')::date-1,now(),$4,12,180)`,
             [accountId, clientId, target, query],
           )
           const page = await context.newPage(),
@@ -379,8 +379,8 @@ describe.skipIf(process.env.STUDIO_BROWSER_CHECK !== '1')(
           expect(await page.locator('pre').innerText()).toContain(approved)
           const pg = state.pg!
           await pg.query(
-            `update studio_page_improvements set created_at=current_date-21,approved_at=current_date-20,
-            first_verified_at=current_date-18,checked_at=current_date-18 where id=$1`,
+            `update studio_page_improvements set created_at=now()-interval '21 days',approved_at=now()-interval '20 days',
+            first_verified_at=now()-interval '18 days',checked_at=now()-interval '18 days' where id=$1`,
             [id],
           )
           await pg.query(
@@ -391,9 +391,9 @@ describe.skipIf(process.env.STUDIO_BROWSER_CHECK !== '1')(
           )
           await pg.query(
             `insert into outcome_events(account_id,client_id,kind,page_url,occurred_at,sessions,conversions,goal_conversions)
-            select $1,$2,'analytics',$3,current_date-18+d,10,1,jsonb_build_object('trials',case when d between -3 and -1 or d between 1 and 7 then 1 else 0 end)
-            from generate_series(-14,14) d where d<>0`,
-            [accountId, clientId, target],
+            select account_id,client_id,'analytics',$2,first_verified_at + d * interval '24 hours',10,1,jsonb_build_object('trials',case when d between -3 and -1 or d between 1 and 7 then 1 else 0 end)
+            from studio_page_improvements cross join generate_series(-14,14) d where id=$1 and d<>0`,
+            [id, target],
           )
           await page.goto(origin + home)
           await waitForHydration(page)
