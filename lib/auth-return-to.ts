@@ -1,5 +1,7 @@
+import { readStudioAsk, readStudioTask } from './conversation-studio/task-handoff'
+
 export const AUTH_RETURN_TO_HEADER = 'x-aiso-return-to'
-const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 const uuid = new RegExp(`^${UUID}$`, 'i')
 const OPAQUE = '[A-Za-z0-9][A-Za-z0-9_-]{0,127}'
 export function authLocale(lang: string): 'en' | 'zh-HK' { return lang === 'zh-HK' ? 'zh-HK' : 'en' }
@@ -15,16 +17,38 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
     const url = new URL(raw, 'https://auth.invalid')
     if (url.origin !== 'https://auth.invalid') return dashboard
     const path = url.pathname
-    if (raw.length > 2048 && !path.endsWith('/observations')) return dashboard
+    const studio = new RegExp(`^${dashboard}/${UUID}/studio(?:/(improvements|threads|documents|overview|tools|connections|weekly))?$`).exec(path)
+    if (raw.length > 2048 && !path.endsWith('/observations') && !(studio && !studio[1])) return dashboard
     const clientRoot = new RegExp(`^${dashboard}/${UUID}$`, 'i')
     const tools = new RegExp(`^${dashboard}/${UUID}/(?:entities|sources|observations|opportunities|prompts|reports|tasks)$`, 'i')
     const nested = new RegExp(`^${dashboard}/${UUID}/(?:reports/(?:new|${UUID})|result/${OPAQUE}|work-items/${UUID}/versions)$`, 'i')
     // Existing public scan claim is a separate, already-used login continuation.
     const scanClaim = new RegExp(`^/${lang}/result/${OPAQUE}$`)
     const onboarding = path === `/${lang}/onboarding`
-    if (path !== dashboard && path !== `${dashboard}/settings` && !onboarding && !clientRoot.test(path) && !tools.test(path) && !nested.test(path) && !scanClaim.test(path)) return dashboard
+    if (path !== dashboard && path !== `${dashboard}/settings` && !onboarding && !clientRoot.test(path) && !tools.test(path) && !nested.test(path) && !studio && !scanClaim.test(path)) return dashboard
     const kept = new URLSearchParams()
     const single = (key: string) => url.searchParams.getAll(key).length === 1 ? url.searchParams.get(key) : null
+    if (studio && !studio[1]) {
+      const ask = readStudioAsk(single('ask')), task = readStudioTask(single('task')), thread = single('thread')
+      if (ask) kept.set('ask', ask)
+      if (task) kept.set('task', task)
+      if (thread && uuid.test(thread)) kept.set('thread', thread)
+    }
+    if (studio?.[1] === 'improvements') {
+      const id = single('id'), from = single('from'), history = single('history')
+      if (id && uuid.test(id)) {
+        kept.set('id', id)
+        if (single('reviewUpdated') === '1') kept.set('reviewUpdated', '1')
+      } else {
+        if (from && /^[a-f0-9]{64}$/.test(from)) kept.set('from', from)
+        if (history && /^\d{1,7}$/.test(history)) kept.set('history', history)
+      }
+    }
+    if (studio?.[1] === 'connections') {
+      const drive = single('drive')
+      if (drive === 'connected' || drive === 'error') kept.set('drive', drive)
+      if (drive === 'error' && single('reason') === 'scope_missing') kept.set('reason', 'scope_missing')
+    }
     const scan = single('scan')
     if(onboarding && scan && uuid.test(scan)) kept.set('scan',scan)
     const step = single('step')
