@@ -53,7 +53,7 @@ describe('loadObservationSnapshot', () => {
     expect(counts).toContain('from filtered')
     expect(counts).not.toMatch(/limit|created_at|success\x27|incomplete\x27/)
     expect(text).toContain("coalesce(m.raw_answer ~ '[^[:space:]]', false) as has_answer")
-    expect(text).toContain("coalesce(m.classification_status='classified', false) and m.brand_mentioned is not null as classified")
+    expect(text).toContain("coalesce(m.classification_status='classified', false) and m.brand_mentioned is not null and conflict.matched_name is null as classified")
     expect(text).not.toMatch(/jsonb?_agg\([a-z]+\.\*|row_to_json|to_jsonb|\x27raw_answer\x27/)
     expect(values).toContain(ACCOUNT)
     expect(values).toContain(CLIENT)

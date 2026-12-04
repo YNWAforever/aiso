@@ -38,7 +38,7 @@ import {savedStudioEvidence} from '@/__tests__/helpers/studio-evidence';
 import en from '@/messages/en.json';import zh from '@/messages/zh-HK.json';
 const lang=location.pathname.split('/')[1],clientId=location.pathname.split('/')[3];
 const params=new URLSearchParams(location.search);
-createRoot(document.getElementById('root')).render(<React.StrictMode><NextIntlClientProvider locale={lang} messages={lang==='zh-HK'?zh:en} timeZone="UTC"><StudioSessionProvider key={'fixture-owner:'+clientId} clientId={clientId}><div id="aiso-studio"><ConversationStudio brandName="Chat fixture brand" clientId={clientId} evidence={savedStudioEvidence} smeCopilot sourceStatus="unavailable" initialDraft={params.get('ask')||''} initialTask={readStudioTask(params.get('task') ?? undefined)} live={{platforms:['gemini-flash'],cap:10}}/></div></StudioSessionProvider></NextIntlClientProvider></React.StrictMode>);
+createRoot(document.getElementById('root')).render(<React.StrictMode><NextIntlClientProvider locale={lang} messages={lang==='zh-HK'?zh:en} timeZone="UTC"><StudioSessionProvider key={'fixture-owner:'+clientId} historyScope={'fixture-account:'+clientId+':fixture-owner'} clientId={clientId}><div id="aiso-studio"><ConversationStudio brandName="Chat fixture brand" clientId={clientId} evidence={savedStudioEvidence} smeCopilot sourceStatus="unavailable" initialDraft={params.get('ask')||''} initialTask={readStudioTask(params.get('task') ?? undefined)} live={{platforms:['gemini-flash'],cap:10}}/></div></StudioSessionProvider></NextIntlClientProvider></React.StrictMode>);
 `)
   await build({
     configFile: false, envDir: false, oxc: { jsx: { development: false } },

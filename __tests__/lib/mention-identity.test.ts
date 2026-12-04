@@ -7,6 +7,12 @@ import { parseOnboardingInput, onboardingInputHash } from '@/lib/onboarding/sche
 const identity = { name: 'Wynn Resort Macau', aliases: ['Wynn Macau', 'Wynn Palace'], revision: 2 }
 const absent = { brandMentioned: false, method: 'literal-absence' }
 describe('brand name review', () => {
+  it('can reassess a historical literal absence against the same bilingual name', () => {
+    const bilingual = {name:'光大證券國際 (Everbright Securities International)',aliases:[],revision:1}
+    const answer = '香港光大證券國際的手續費及佣金'
+    expect(needsIdentityReview(answer,{...absent,identity:bilingual},bilingual)).toBe(true)
+    expect(needsIdentityReview(answer,{...absent,method:'openrouter-json-literal-guard',identity:bilingual},bilingual)).toBe(false)
+  })
   it('counts the 28 distinct candidates in the Wynn 37-answer distribution', () => {
     const repeat = (s: string, n: number) => Array.from({ length: n }, () => s)
     const answers = [

@@ -20,8 +20,7 @@ function useStartSkill(clientId: string) {
   const lang = useLocale()
   return (skill: StudioHomeTemplate, prompt?: string) => {
     session.setActiveId(null)
-    session.setNewDraft(prompt ?? t(`templates.${skill}.prompt`))
-    session.setNewTemplate(skill)
+    session.setHomeDraft(prompt ?? t(`templates.${skill}.prompt`), skill)
     router.push(`/${lang}/dashboard/${clientId}/studio`)
   }
 }

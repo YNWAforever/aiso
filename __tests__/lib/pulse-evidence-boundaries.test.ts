@@ -106,6 +106,7 @@ beforeAll(async () => {
   for (const file of ['057_pulse_run_ledger.sql', '058_pulse_classification_repair.sql', '060_provider_citations.sql', '061_competitors.sql', '062_pulse_grounding.sql', '063_search_execution_evidence.sql','065_pulse_run_identity_and_repair.sql','066_pulse_attempt_grounding_grant.sql','067_user_pulse_intents.sql','110_pulse_ai_overview_absent.sql','111_pulse_collection_outcome.sql','112_pulse_decline_run_scope.sql','113_pulse_legacy_aio_dispatch.sql']) {
     await state.pg.exec(readFileSync(`supabase/migrations/${file}`, 'utf8'))
   }
+  await state.pg.exec(readFileSync('supabase/migrations/119_pulse_mention_conflicts.sql', 'utf8'))
 })
 afterAll(async () => { await state.pg?.close() })
 beforeEach(async () => {
@@ -196,6 +197,7 @@ describe('confirmed missed opportunities', () => {
   it.each(['pulse', 'workspace'] as const)('%s excludes unknown classifications and foreign evidence', async surface => {
     for (const [question, status, answer, mentioned] of [
       ['Confirmed miss', 'classified', 'Rival is suggested.', false],
+      ['Conflicting literal absence', 'classified', 'Fixture Brand fees.', false],
       ['Legacy unknown', 'legacy_unknown', 'An old answer.', false],
       ['Fallback unknown', 'fallback', 'An uncertain answer.', false],
       ['Failed classifier', 'failed', 'An unclassified answer.', false],

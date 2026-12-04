@@ -157,11 +157,16 @@ describe.skipIf(process.env.STUDIO_BROWSER_CHECK !== '1')(
       create table search_console_daily(account_id uuid,client_id uuid,scope text,page_url text,date date,synced_at timestamptz,clicks integer,impressions integer);
       create table search_console_page_queries(account_id uuid,client_id uuid,page_url text,date date,synced_at timestamptz,query text,clicks integer,impressions integer);
       create table outcome_events(account_id uuid,client_id uuid,kind text,page_url text,occurred_at timestamptz,sessions integer,conversions integer);`)
+      await pg.exec(`create table client_entities(client_id uuid,account_id uuid,display_name text,aliases jsonb);
+        alter table pulse_metrics add classifier_method text, add brand_snapshot jsonb;
+        alter table pulse_runs add manifest jsonb;
+        alter table pulse_item_attempts add classification jsonb, add classifier_method text;`)
       for (const name of [
         '115_studio_page_improvements',
         '116_studio_buyer_sections',
         '117_studio_offer_reviews',
         '118_studio_goal_results',
+        '119_pulse_mention_conflicts',
       ])
         await pg.exec(readFileSync(`supabase/migrations/${name}.sql`, 'utf8'))
     }, 60000)
@@ -300,6 +305,11 @@ describe.skipIf(process.env.STUDIO_BROWSER_CHECK !== '1')(
           await waitForHydration(page)
           const buyerQuestion = page.getByLabel(copy.question, { exact: true })
           expect(await buyerQuestion.inputValue()).toBe(query)
+          const goal = page.locator('select[name="goal"]')
+          expect(await goal.inputValue()).toBe('enquiries')
+          await buyerQuestion.fill('')
+          expect(await buyerQuestion.getAttribute('placeholder')).toBe(query)
+          await goal.selectOption('trials')
           expect(await page.getByLabel(copy.target, { exact: true }).inputValue()).toBe(target)
           await buyerQuestion.fill(question)
           await submit(page, page.getByRole('button', { name: copy.inspect, exact: true }))

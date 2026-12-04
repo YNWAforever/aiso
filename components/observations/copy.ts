@@ -37,6 +37,7 @@ export const observationCopyKeys = [
   'noAnswer',
   'hasAnswer',
   'classificationUnknown',
+  'mentionIdentityUnverified',
   'brandMentioned',
   'brandNotMentioned',
   'retainedWeeks',

@@ -17,6 +17,25 @@ afterEach(()=>vi.restoreAllMocks())
 
 describe('Pulse classifier provider contract',()=>{
   it.each([
+    ['光大證券國際 (Everbright Securities International)', '香港光大證券國際的手續費及佣金', '光大證券國際'],
+    ['光大證券國際（Everbright Securities International）', 'Ask Everbright Securities International about fees.', 'Everbright Securities International'],
+    ['Everbright Securities International (光大證券國際)', '香港光大證券國際的手續費及佣金', '光大證券國際'],
+  ])('classifies either written name from the bilingual display name %s', async (brandName, answer, name) => {
+    provider.reply = JSON.stringify({brand_mentioned:true,sentiment:'unknown',competitors_mentioned:[]})
+    expect(await analyseAnswer({brandName, answer})).toMatchObject({
+      brandMentioned: true, matchedText: [name], sentiment: 'unknown',
+    })
+    expect(callOpenRouter).toHaveBeenCalledTimes(1)
+  })
+  it.each([
+    ['Example Bank (Holdings)', 'Holdings are priced separately.'],
+    ['光大證券國際 (Everbright Securities International)', 'See https://example.com/光大證券國際 for details.'],
+    ['光大證券國際 (Everbright Securities International)', 'Everbright Securities Internationally is different.'],
+  ])('keeps qualifiers, URLs and partial words out of a brand mention', async (brandName, answer) => {
+    expect(await analyseAnswer({brandName, answer})).toMatchObject({brandMentioned:false,method:'literal-absence'})
+    expect(callOpenRouter).not.toHaveBeenCalled()
+  })
+  it.each([
     {decision:{brand_mentioned:false,sentiment:'not_mentioned',competitors_mentioned:[]},answer:'Fimmick is a fictional character in this story.',
       expected:{classificationStatus:'classified',brandMentioned:false,sentiment:'unknown',matchedText:[]}},
     {decision:{brand_mentioned:true,sentiment:'unknown',competitors_mentioned:[]},answer:'Fimmick is listed.',

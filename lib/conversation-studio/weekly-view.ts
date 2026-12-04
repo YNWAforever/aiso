@@ -12,6 +12,7 @@ export type PulseComparison = { status: 'unavailable' } | { status: 'unmatched';
 })
 
 export type WeeklyFocus = 'question' | 'action' | 'changes' | 'figures' | 'gained' | 'lost'
+export type WeeklyObservation = Pick<PulsePairSource, 'id' | 'week' | 'excerpt'> & Pick<PulseExample, 'platform' | 'question'>
 
 /** Only an unqualified follow-up can inherit the preceding turn's saved week. */
 export function weeklyFollowupFocus(prompt: string): WeeklyFocus | null {
@@ -25,7 +26,36 @@ export function weeklyFollowupFocus(prompt: string): WeeklyFocus | null {
 }
 
 export type WeeklyPulse = ({ status: 'empty' | 'unavailable'; selectedWeek: string | null } |
-  { status: 'ready'; selectedWeek: string | null; current: StudioWeek; previous: StudioWeek | null; comparison?: PulseComparison; focus?: WeeklyFocus }) & { sourceTurnId?: string }
+  { status: 'ready'; selectedWeek: string | null; current: StudioWeek; previous: StudioWeek | null; comparison?: PulseComparison; focus?: WeeklyFocus }) & { sourceTurnId?: string; citedObservation?: WeeklyObservation }
+
+function readCitedObservation(value: unknown, week: string | null): WeeklyObservation | undefined {
+  if (!week || !value || typeof value !== 'object') return undefined
+  const row = value as Partial<WeeklyObservation>
+  if (row.week !== week || typeof row.id !== 'string' || !UUID.test(row.id) ||
+      typeof row.question !== 'string' || !row.question.trim() || Array.from(row.question).length > 500 ||
+      typeof row.platform !== 'string' || !row.platform.trim() || row.platform.length > 100 ||
+      typeof row.excerpt !== 'string' || !row.excerpt.trim() || Array.from(row.excerpt).length > 140) return undefined
+  return { id: row.id, week, platform: row.platform, question: row.question, excerpt: row.excerpt }
+}
+
+/** Only quote an observation retained by this answer for the selected week. */
+export function weeklyObservation(snapshot: WeeklyPulse | undefined, observations: unknown): WeeklyObservation | undefined {
+  if (!snapshot) return undefined
+  if (snapshot.citedObservation) return snapshot.citedObservation
+  const pair = snapshot.status === 'ready' && snapshot.comparison
+  if (pair && pair.status === 'matched') return { id: pair.current.id, week: pair.current.week, excerpt: pair.current.excerpt, question: pair.question, platform: pair.platform }
+  const week = snapshot.status === 'ready' ? snapshot.current.week : snapshot.selectedWeek
+  if (Array.isArray(observations)) {
+    for (const record of observations) {
+      if (record?.result !== 'success' || typeof record.excerpt !== 'string' || record.scanWeek !== week) continue
+      const text: string = record.excerpt
+      const characters = Array.from(text.trim())
+      const excerpt = characters.length > 140 ? characters.slice(0, 139).join('') + '…' : characters.join('')
+      const example = readCitedObservation({ ...record, week: record.scanWeek, excerpt }, week)
+      if (example) return example
+    }
+  }
+}
 
 export function weeklySuggestions(snapshot: WeeklyPulse | undefined): ('changes' | 'action')[] {
   if (snapshot?.status !== 'ready') return []
@@ -128,14 +158,18 @@ export function readWeeklyPulse(value: unknown): WeeklyPulse | undefined {
   const selectedWeek = row.selectedWeek
   if (selectedWeek !== null && !isStudioWeekDate(selectedWeek)) return undefined
   const source = typeof row.sourceTurnId === 'string' && UUID.test(row.sourceTurnId) ? { sourceTurnId: row.sourceTurnId.toLowerCase() } : {}
-  if (row.status === 'empty' || row.status === 'unavailable') return { status: row.status, selectedWeek, ...source }
+  if (row.status === 'empty' || row.status === 'unavailable') {
+    const citedObservation = readCitedObservation(row.citedObservation, selectedWeek)
+    return { status: row.status, selectedWeek, ...source, ...(citedObservation && { citedObservation }) }
+  }
   if (row.status !== 'ready') return undefined
   const current = readWeek(row.current), previous = readWeek(row.previous)
   if (!current || (selectedWeek && current.week !== selectedWeek) ||
       (row.previous !== null && (!previous || previous.week >= current.week))) return undefined
   const comparison = previous && areConsecutiveWeeks(current, previous) && readComparison(row.comparison, current.week, previous.week)
   const focus = row.focus === 'question' || row.focus === 'action' || row.focus === 'changes' || row.focus === 'figures' || row.focus === 'gained' || row.focus === 'lost' ? row.focus : undefined
-  return { status: 'ready', selectedWeek, current, previous, ...source, ...(comparison && { comparison }), ...(focus && { focus }) }
+  const citedObservation = readCitedObservation(row.citedObservation, current.week)
+  return { status: 'ready', selectedWeek, current, previous, ...source, ...(comparison && { comparison }), ...(focus && { focus }), ...(citedObservation && { citedObservation }) }
 }
 
 /** Freeze the selected date and at most two all-platform rows in the saved turn. */

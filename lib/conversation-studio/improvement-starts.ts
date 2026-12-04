@@ -99,12 +99,14 @@ async function pulseStarts({ accountId, clientId }: ImprovementScope, observatio
   // A mention retires a miss only for the same prompt, platform and collection context.
   // Once each context is current, offer one unresolved observation per buying question.
   const rows = await db()`with eligible as (
-    select m.id,m.question,lower(trim(m.question)) as question_key,m.platform,m.scan_week::text as week,m.brand_mentioned,
+    select m.id,m.question,lower(trim(m.question)) as question_key,m.platform,m.scan_week::text as week,
+      case when conflict.matched_name is null then m.brand_mentioned end as brand_mentioned,
       coalesce(a.finished_at,m.collected_at,m.created_at,m.scan_week::timestamp at time zone 'UTC') as observed_at,
       coalesce(i.snapshot,m.prompt_snapshot) as snapshot,coalesce(a.requested_model,m.requested_model) as requested_model,
       coalesce(a.actual_model,m.actual_model) as actual_model,coalesce(a.grounding,m.grounding) as grounding,
       coalesce(a.search_evidence,m.search_evidence) as search_evidence
     from pulse_metrics m join clients c on c.id=m.client_id
+    left join pulse_mention_conflicts conflict on conflict.id=m.id and conflict.client_id=c.id and conflict.account_id=c.account_id
     left join pulse_run_items i on i.id=m.run_item_id and i.account_id=c.account_id and i.client_id=c.id
     left join pulse_runs r on r.id=i.run_id and r.client_id=i.client_id and r.account_id=i.account_id
     left join pulse_item_attempts a on a.id=i.accepted_attempt_id and a.item_id=i.id and a.client_id=i.client_id and a.account_id=i.account_id

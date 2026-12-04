@@ -48,7 +48,7 @@ export function StudioThreads({ clientId, showTabs = false }: { clientId: string
   const search = query.trim()
   return <main className="as-page space-y-6"><StudioSectionHeader clientId={clientId} active="threads" showTabs={showTabs} title={t('threadsTitle')} />
     <div className="flex flex-wrap items-end gap-3">
-      <button type="button" className="as-button as-primary px-4" onClick={() => { session.setActiveId(null); session.setNewDraft(''); session.setNewTemplate(null); router.push(base) }}>{t('newThread')}</button>
+      <button type="button" className="as-button as-primary px-4" onClick={() => { session.setActiveId(null); session.setHomeDraft(''); router.push(base) }}>{t('newThread')}</button>
       <div className="min-w-0 flex-1 space-y-1">
         <label htmlFor="studio-thread-search" className="as-muted as-small block font-semibold">{t('threadSearch.label')}</label>
         <input ref={focusLinkedSearch} id="studio-thread-search" type="search" maxLength={THREAD_SEARCH_LIMIT} value={query} onChange={event => { setQuery(event.target.value); setRestore(null) }} className="as-search block w-full min-w-0" />

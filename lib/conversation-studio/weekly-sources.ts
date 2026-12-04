@@ -11,13 +11,14 @@ export async function loadWeeklyPulseComparison(scope: ImprovementScope, current
   const direction = Math.sign(pulseChange(current, previous)?.delta ?? 0)
   try {
     const [primary, second] = await db()`with observations as (
-      select m.id, m.question, m.platform, m.scan_week, m.brand_mentioned, a.finished_at,
+      select m.id, m.question, m.platform, m.scan_week, m.brand_mentioned, conflict.matched_name, a.finished_at,
         left(btrim(regexp_replace(a.raw_answer,'[[:space:]]+',' ','g')),141) as excerpt,
         jsonb_build_array(i.snapshot->>'market', i.snapshot->>'language', a.requested_model, a.actual_model,
           a.collector, a.collector_version, a.grounding, a.search_evidence->>'requested', a.search_evidence->>'execution',
           a.search_evidence->>'basis', i.snapshot->>'contextVersion', i.snapshot->'monitoring',
           i.snapshot->'aioContext', a.search_evidence->'aioContext') as context
       from clients c join pulse_metrics m on m.client_id=c.id
+      left join pulse_mention_conflicts conflict on conflict.id=m.id and conflict.client_id=c.id and conflict.account_id=c.account_id
       join pulse_run_items i on i.id=m.run_item_id and i.account_id=c.account_id and i.client_id=c.id
       join pulse_runs r on r.id=i.run_id and r.account_id=c.account_id and r.client_id=c.id and r.purpose='canonical' and r.scan_week=m.scan_week
       join pulse_item_attempts a on a.id=i.accepted_attempt_id and a.item_id=i.id and a.account_id=c.account_id and a.client_id=c.id
@@ -38,8 +39,8 @@ export async function loadWeeklyPulseComparison(scope: ImprovementScope, current
       select question,platform,c.id as current_id,c.brand_mentioned as current_mention,c.excerpt as current_excerpt,
         p.id as previous_id,p.brand_mentioned as previous_mention,p.excerpt as previous_excerpt,
         c.brand_mentioned::int-p.brand_mentioned::int as change
-      from (select * from ranked where scan_week=${current.week}::date) c
-      full join (select * from ranked where scan_week=${previous.week}::date) p using (question,platform,context)
+      from (select * from ranked where scan_week=${current.week}::date and matched_name is null) c
+      full join (select * from ranked where scan_week=${previous.week}::date and matched_name is null) p using (question,platform,context)
     ), totals as (
       select count(change) as matched, count(*) filter (where previous_id is null) as current_only,
         count(*) filter (where current_id is null) as previous_only,

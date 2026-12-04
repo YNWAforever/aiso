@@ -9,6 +9,7 @@ import { platformLabel } from '@/lib/view-models/monitor-signals'
 export function ObservationDetailContent({observation:d,copy:c,smeCopilot=false,lang='en'}:{observation:ObservationDetailRecord;copy:ObservationCopy;smeCopilot?:boolean;lang?:string}){
   const status={classified:c.classified,fallback:c.fallback,failed:c.failed,legacy_unknown:c.legacyUnknown}[d.classification.status]
   const sentiment={positive:c.positive,neutral:c.neutral,negative:c.negative,unknown:c.unknown}[d.classification.sentiment]
+  const mentionNote = d.limitations.includes('mention-identity-unverified') && <p className="text-sm">{c.mentionIdentityUnverified}</p>
   const fields=[
     ...('aioContext' in d ? [[c.aioLocation, d.aioContext?.locationCode], [c.aioLanguage, d.aioContext?.languageCode]] : []),
     [c.model,d.model],[c.requestedModel,d.requestedModel],[c.collector,d.collector],...('aioContext' in d ? [] : [[c.market,d.market]]),
@@ -28,6 +29,7 @@ export function ObservationDetailContent({observation:d,copy:c,smeCopilot=false,
   const technical=<>
     <dl className="grid gap-2 sm:grid-cols-2">{fields.map(([label,value])=><div key={label}><dt className="text-sm text-muted-foreground">{label}</dt><dd className="break-words">{value??c.unknown}</dd></div>)}</dl>
     <p>{d.classification.brandMentioned===null?c.classificationUnknown:d.classification.brandMentioned?c.brandMentioned:c.brandNotMentioned}</p>
+    {!smeCopilot && mentionNote}
     {!!d.classification.matchedText.length&&<section><h3 className="font-semibold">{c.matchedText}</h3><ul>{d.classification.matchedText.map((text,i)=><li key={i}>{text}</li>)}</ul></section>}
     <section><h3 className="font-semibold">{c.links}</h3>
       <p>{d.limitations.includes('provider-citations-unrecorded')?c.noProviderCitations
@@ -54,6 +56,7 @@ export function ObservationDetailContent({observation:d,copy:c,smeCopilot=false,
         <span className="inline-flex items-center rounded-full border border-border bg-secondary px-2.5 py-1 font-medium">{formatDisplayDate(d.scanWeek,lang)}</span>
         <span className="inline-flex items-center rounded-full border border-border bg-secondary px-2.5 py-1 font-medium">{d.brandMentioned===null?c.smeMentionUnknown:d.brandMentioned?c.smeMentioned:c.smeNotMentioned}</span>
       </div>
+      {mentionNote}
     </section>
     <section className="space-y-2">
       <h3 className="font-semibold">{c.rawAnswer}</h3>

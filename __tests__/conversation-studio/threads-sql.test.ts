@@ -623,6 +623,20 @@ it('uses the selected historical snapshot, checks the latest position and binds 
   expect((await state.pg!.query('select count(*)::int as n from studio_thread_turns')).rows).toEqual([{ n: 4 }])
 })
 
+it('cites a same-week observation from the selected saved reply when the report is missing', async () => {
+  const { data: { thread: { id } } } = await create()
+  const week = '2026-10-19'
+  const observation = { id: '20000000-0000-4000-8000-000000000011', scanWeek: week, platform: 'chatgpt', question: 'Who sells rye?', excerpt: 'Recorded answer.', result: 'success' }
+  const snapshot = { status: 'empty', selectedWeek: week }
+  state.compose = { reply: { ...reply, template: 'pulse', weeklyPulse: snapshot, observations: [{ ...observation, scanWeek: '2026-10-12' }, observation] }, receipts: [receipt] }
+  const first = (await (await append(brandA, id, { prompt: 'Weekly report', task: 'pulse', requestId })).json()).turn
+  const input = { prompt: '針對上一個回答，請引用一條已保存的觀察作例子。', task: null, sourceTurnId: first.id, previousTurnId: first.id, requestId: crypto.randomUUID() }
+  expect((await append(brandA, id, input)).status).toBe(201)
+  expect(state.composeCalls.at(-1)?.followup).toMatchObject({ ...snapshot, sourceTurnId: first.id, citedObservation: {
+    id: observation.id, week, platform: observation.platform, question: observation.question, excerpt: observation.excerpt,
+  } })
+})
+
 it('requires a supported question and a verified weekly source owned in the same discussion', async () => {
   const { data: { thread: { id } } } = await create()
   const last = (await (await append(brandA, id)).json()).turn

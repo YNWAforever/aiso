@@ -116,6 +116,26 @@ async function fixture(page: Page, lang: string, options: { holdList?: boolean; 
 }
 
 for (const lang of ['en', 'zh-HK']) {
+  test(`a new action-card question fills an empty home composer and preserves an existing draft in ${lang}`, async ({ page }) => {
+    const state = await fixture(page, lang, { initialAsk: 'First handoff', initialTask: 'pulse' })
+    const composer = page.locator('#studio-composer')
+    await expect(composer).toHaveValue('First handoff')
+    await composer.press('Enter')
+    await expect(page.locator('.as-answer')).toContainText('MODEL REPLY 1')
+    const home = `${origin}/${lang}/dashboard/${clientId}/studio`
+    await page.goto(`${home}?ask=Second+handoff&task=improve`)
+    await expect(composer).toHaveValue('Second handoff')
+    await composer.fill('My edit\n第二行')
+    await page.goto(`${home}?ask=Third+handoff&task=brief`)
+    await expect(composer).toHaveValue('My edit\n第二行')
+    const chip = state.copy.skillChip.label.replace('{skill}', state.copy.templates.improve.label)
+    await expect(page.getByText(chip, { exact: true })).toBeVisible()
+    await composer.fill('')
+    await page.reload()
+    await expect(composer).toHaveValue('')
+    expect(state.answers).toHaveLength(1)
+  })
+
   test(`real chat components keep one saved discussion through follow-ups and a hard reload in ${lang}`, async ({ page }) => {
     const state = await fixture(page, lang)
     const composer = page.locator('#studio-composer')

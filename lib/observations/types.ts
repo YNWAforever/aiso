@@ -93,6 +93,7 @@ export interface ObservationDetailDto extends Observation {
   grounding?:'native'|'web'|'none'|null
 }
 export type ObservationDetailRow=PulseSourceRow & {
+  matched_name?: string | null;
   snapshot:ObservationDetailDto['promptSnapshot'];brand_snapshot:ObservationDetailDto['brandSnapshot'];
   requested_model:string|null;collector:string|null;collector_version:string|null;provider_request_id:string|null;
   classifier_method:string|null;classifier_version:string|null;sentiment:string|null;matched_text:unknown;

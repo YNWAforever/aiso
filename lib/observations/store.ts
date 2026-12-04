@@ -48,13 +48,14 @@ export async function loadObservationSnapshot(accountId: string, clientId: strin
     ), selected_week as (
       select coalesce((select scan_week from selected_run), ${query.week}::date, max(scan_week)) as week from retained_weeks
     ), evidence as (
-      select m.id, m.prompt_id, m.question, m.platform, m.scan_week, m.created_at, m.brand_mentioned,
+      select m.id, m.prompt_id, m.question, m.platform, m.scan_week, m.created_at,
+        case when conflict.matched_name is null then m.brand_mentioned end as brand_mentioned,
         m.collection_outcome, coalesce(a.search_evidence->'aioContext', m.search_evidence->'aioContext', coalesce(i.snapshot,m.prompt_snapshot)->'aioContext') as aio_context,
         (${v2}::boolean and m.platform = ${AIO_PLATFORM} and m.collection_outcome = 'declined') as no_overview,
         row_number() over (partition by m.scan_week, m.platform, coalesce(i.prompt_snapshot_id::text, m.prompt_id::text, 'question:' || m.question)
           order by (i.id is not null) desc, m.created_at desc nulls last, m.id desc) as evidence_rank,
         coalesce(m.raw_answer ~ '[^[:space:]]', false) as has_answer,
-        coalesce(m.classification_status='classified', false) and m.brand_mentioned is not null as classified,
+        coalesce(m.classification_status='classified', false) and m.brand_mentioned is not null and conflict.matched_name is null as classified,
         m.classification_status,coalesce(a.actual_model,m.actual_model) as actual_model,
         to_char(coalesce(a.finished_at,m.collected_at) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as collected_at,
         coalesce(i.snapshot,m.prompt_snapshot)->>'market' as market,
@@ -64,6 +65,7 @@ export async function loadObservationSnapshot(accountId: string, clientId: strin
         ) end as current_prompt
       from pulse_metrics m join owned c on c.id = m.client_id and ((${query.runId??null}::uuid is null and m.run_item_id is null) or exists(select 1 from pulse_run_items scope_item join pulse_runs scope_run on scope_run.id=scope_item.run_id and scope_run.account_id=c.account_id and scope_run.client_id=c.id where scope_item.id=m.run_item_id and scope_item.account_id=c.account_id and scope_item.client_id=c.id and ((${query.runId??null}::uuid is null and scope_run.purpose='canonical') or scope_run.id=${query.runId??null}::uuid)))
       left join pulse_run_items i on i.id=m.run_item_id and i.client_id=c.id and i.account_id=c.account_id
+      left join pulse_mention_conflicts conflict on conflict.id=m.id and conflict.client_id=c.id and conflict.account_id=c.account_id
       left join pulse_item_attempts a on a.id=i.accepted_attempt_id and a.item_id=i.id and a.client_id=c.id and a.account_id=c.account_id
       cross join selected_week w
       left join prompt_bank p on p.id = m.prompt_id and p.client_id = m.client_id and p.client_id = c.id
@@ -164,12 +166,13 @@ export async function loadObservationDetail(accountId: string, clientId: string,
   const [row]=await db()`select m.id,m.prompt_id,m.question,m.platform,m.scan_week,m.collection_outcome,
     coalesce(a.search_evidence->'aioContext', m.search_evidence->'aioContext', coalesce(i.snapshot,m.prompt_snapshot)->'aioContext') as aio_context,
     to_char(m.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at,
-    case when i.id is null then m.raw_answer else a.raw_answer end as raw_answer,m.brand_mentioned,m.classification_status,
+    case when i.id is null then m.raw_answer else a.raw_answer end as raw_answer,m.brand_mentioned,m.classification_status,conflict.matched_name,
     coalesce(i.snapshot,m.prompt_snapshot) as snapshot,coalesce(r.manifest->'brand',m.brand_snapshot) as brand_snapshot,coalesce(a.requested_model,m.requested_model) as requested_model,coalesce(a.actual_model,m.actual_model) as actual_model,a.collector,a.collector_version,coalesce(a.provider_request_id,m.provider_request_id) as provider_request_id,
     coalesce(a.provider_citations,m.provider_citations) as provider_citations,coalesce(a.provider_finish_reason,m.provider_finish_reason) as provider_finish_reason,coalesce(a.grounding,m.grounding) as grounding,coalesce(a.search_evidence,m.search_evidence) as search_evidence,
     to_char(coalesce(a.finished_at,m.collected_at) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as collected_at,
     coalesce(i.snapshot,m.prompt_snapshot)->>'market' as market,m.classifier_method,m.classifier_version,m.sentiment,m.matched_text
     from clients c join pulse_metrics m on m.client_id=c.id
+    left join pulse_mention_conflicts conflict on conflict.id=m.id and conflict.client_id=c.id and conflict.account_id=c.account_id
     left join pulse_run_items i on i.id=m.run_item_id and i.client_id=c.id and i.account_id=c.account_id
     left join pulse_runs r on r.id=i.run_id and r.client_id=c.id and r.account_id=c.account_id
     left join pulse_item_attempts a on a.id=i.accepted_attempt_id and a.item_id=i.id and a.client_id=c.id and a.account_id=c.account_id

@@ -97,14 +97,15 @@ function withoutAioContext<T extends object>(value: T): T {
 export function projectObservationDetail(row: ObservationDetailRow): ObservationDetailDto
 export function projectObservationDetail(row: ObservationDetailRow, version: 1 | 2): ObservationDetailRecord
 export function projectObservationDetail(row: ObservationDetailRow, version: 1 | 2 = 1): ObservationDetailRecord {
-  const base=projectObservation(row,null,version)
+  const conflict = row.matched_name
+  const base=projectObservation(conflict ? {...row, brand_mentioned:null} : row,null,version)
   const citations=normalizeProviderCitations(row.provider_citations)
   const providerUrls=new Set(citations?.map(c=>c.url))
   const links:ObservationDetailDto['links']=base.hasAnswer?[
     ...(citations??[]).map(c=>({...c,kind:'provider-citation' as const})),
     ...textEvidenceLinks(row.raw_answer??'').filter(c=>!providerUrls.has(c.url)),
   ]:[]
-  const status=['classified','fallback','failed'].includes(row.classification_status??'')
+  const status=conflict ? 'fallback' : ['classified','fallback','failed'].includes(row.classification_status??'')
     ? row.classification_status as 'classified'|'fallback'|'failed':'legacy_unknown'
   const sentiment=status==='classified'&&row.brand_mentioned===true&&['positive','neutral','negative'].includes(row.sentiment??'')
     ? row.sentiment as 'positive'|'neutral'|'negative':'unknown'
@@ -115,8 +116,8 @@ export function projectObservationDetail(row: ObservationDetailRow, version: 1 |
     brandSnapshot:row.brand_snapshot,requestedModel:row.requested_model,collector:row.collector,
     collectorVersion:row.collector_version,providerRequestId:row.provider_request_id,
     classification:{status,method:row.classifier_method,version:row.classifier_version,brandMentioned:base.brandMentioned,
-      sentiment,matchedText:Array.isArray(row.matched_text)?row.matched_text.filter((v):v is string=>typeof v==='string'):[]},
+      sentiment,matchedText:conflict ? [conflict] : Array.isArray(row.matched_text)?row.matched_text.filter((v):v is string=>typeof v==='string'):[]},
     links,providerFinishReason:row.provider_finish_reason??null,
     searchEvidence: version === 1 ? withoutAioContext(searchEvidence) : searchEvidence, grounding,
-    limitations:[...base.limitations,...(citations===null?['provider-citations-unrecorded']:[])]}
+    limitations:[...base.limitations,...(conflict?['mention-identity-unverified']:[]),...(citations===null?['provider-citations-unrecorded']:[])]}
 }

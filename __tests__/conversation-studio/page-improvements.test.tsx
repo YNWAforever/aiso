@@ -116,6 +116,11 @@ beforeAll(async () => {
   await state.pg.exec(readFileSync('supabase/migrations/116_studio_buyer_sections.sql', 'utf8'))
   await state.pg.exec(readFileSync('supabase/migrations/117_studio_offer_reviews.sql', 'utf8'))
   await state.pg.exec(readFileSync('supabase/migrations/118_studio_goal_results.sql', 'utf8'))
+  await state.pg.exec(`create table client_entities(client_id uuid,account_id uuid,display_name text,aliases jsonb);
+    alter table pulse_metrics add classifier_method text, add brand_snapshot jsonb;
+    alter table pulse_runs add manifest jsonb;
+    alter table pulse_item_attempts add classification jsonb, add classifier_method text;`)
+  await state.pg.exec(readFileSync('supabase/migrations/119_pulse_mention_conflicts.sql', 'utf8'))
   await state.pg.query("insert into clients values ($1,$2,'Example','example.com','active')", [
     clientId,
     accountId,

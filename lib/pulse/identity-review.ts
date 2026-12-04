@@ -13,15 +13,15 @@ export function needsIdentityReview(
   verdict: RecordedVerdict,
   identity: MentionIdentity,
 ): boolean {
-  if (
-    !answer.trim() ||
-    (verdict.identity?.revision === identity.revision &&
-      verdict.identity.name === identity.name &&
-      JSON.stringify(verdict.identity.aliases) === JSON.stringify(identity.aliases))
-  )
-    return false
+  if (!answer.trim()) return false
   const forms = brandForms(identity.name, identity.aliases)
   const matches = forms.filter((form) => literalBrandEvidence(answer, form))
+  // An old literal-absence result can contradict the same frozen bilingual name.
+  if (verdict.method === 'literal-absence' && matches.length && verdict.brandMentioned === false) return true
+  if (verdict.identity?.revision === identity.revision &&
+      verdict.identity.name === identity.name &&
+      JSON.stringify(verdict.identity.aliases) === JSON.stringify(identity.aliases))
+    return false
   if (verdict.brandMentioned === true && !matches.length) return true
   if (verdict.identity) {
     const previous = brandForms(verdict.identity.name, verdict.identity.aliases)

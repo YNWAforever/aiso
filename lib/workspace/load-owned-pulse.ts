@@ -63,6 +63,7 @@ export async function loadOwnedPulse({clientId,profile,withSignals=false}:{clien
    select m.platform,m.question,m.prompt_id,m.competitors_mentioned,m.scan_week from pulse_metrics m join clients c on c.id=m.client_id and (m.run_item_id is null or exists(select 1 from pulse_run_items scope_item join pulse_runs scope_run on scope_run.id=scope_item.run_id and scope_run.account_id=scope_item.account_id and scope_run.client_id=scope_item.client_id where scope_item.id=m.run_item_id and scope_item.client_id=m.client_id and scope_run.purpose='canonical'))
    where c.id=${clientId} and c.account_id=${accountId} and m.brand_mentioned=false and m.raw_answer ~ '[^[:space:]]'
      and to_jsonb(m)->>'classification_status'='classified'
+     and not exists (select 1 from pulse_mention_conflicts conflict where conflict.id=m.id and conflict.client_id=c.id and conflict.account_id=c.account_id and conflict.matched_name is not null)
    order by m.scan_week desc,m.id desc limit 50
   ` as MissedObservation[],[]),
   read('prompts',async()=>await sql`

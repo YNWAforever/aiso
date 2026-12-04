@@ -1,11 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import type { StudioWeek } from '@/lib/conversation-studio/overview'
-import { readWeeklyPulse, summarizeStudioWeeks, weekPercent, weeklyFollowupFocus, weeklySuggestions } from '@/lib/conversation-studio/weekly-view'
+import { readWeeklyPulse, summarizeStudioWeeks, weekPercent, weeklyFollowupFocus, weeklyObservation, weeklySuggestions } from '@/lib/conversation-studio/weekly-view'
 
 const week = (date: string, sovScore: number, totalQueries = 40, brandMentions = 15): StudioWeek =>
   ({ week: date, sovScore, brandMentions, totalQueries })
 
 describe('Studio weekly view model', () => {
+  it('quotes only an identifiable successful observation for the selected week and bounds its excerpt', () => {
+    const snapshot = { status: 'unavailable' as const, selectedWeek: '2026-10-19' }
+    const row = { id: '10000000-0000-4000-8000-000000000001', scanWeek: snapshot.selectedWeek, platform: 'chatgpt', question: 'Which rye loaf?', result: 'success', excerpt: '🍞'.repeat(145) }
+    const skipped = [{ ...row, id: 'not-an-observation' }, { ...row, scanWeek: '2026-10-12' }, { ...row, result: 'incomplete' }, { ...row, excerpt: ' ' }]
+    expect(weeklyObservation(snapshot, skipped)).toBeUndefined()
+    const cited = weeklyObservation(snapshot, [...skipped, row])
+    expect(cited).toEqual({ id: row.id, week: row.scanWeek, question: row.question, platform: row.platform, excerpt: '🍞'.repeat(139) + '…' })
+    expect(readWeeklyPulse({ ...snapshot, citedObservation: cited })?.citedObservation).toEqual(cited)
+    expect(readWeeklyPulse({ ...snapshot, citedObservation: { ...cited, week: '2026-10-12' } })?.citedObservation).toBeUndefined()
+  })
+
   it('recognizes short references without inheriting a week for a new question', () => {
     expect(weeklyFollowupFocus('Which question was that?')).toBe('question')
     expect(weeklyFollowupFocus('係邊條問題？')).toBe('question')

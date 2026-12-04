@@ -1,6 +1,7 @@
 'use client'
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createComposerDrafts } from '@/lib/conversation-studio/composer-drafts'
 import type { StudioReply } from '@/lib/conversation-studio/types'
 import type { StudioLiveReply } from '@/lib/conversation-studio/live-types'
 import type { StudioGscRead } from '@/lib/conversation-studio/gsc-types'
@@ -36,8 +37,6 @@ export type StudioTurn = {
   /** Server-composed provenance for this turn, once saved. */
   receipts?: StudioReceipt[] | null
   serverId?: string
-  /** Retains the idempotency key on an unconfirmed send from a selected answer. */
-  selectedSourceId?: string
   position?: number
   saveState?: 'saved' | 'failed'
 }
@@ -49,11 +48,6 @@ export type StudioThread = {
   kind: 'research' | 'brief'
   sourceTitle?: string
   turns: StudioTurn[]
-  /** Keeps an unchanged suggestion from becoming a paid send after another tab replaces its weekly context. */
-  suggestedPrompt?: string
-  selectedAnswer?: { id: string; week: string; unavailable?: boolean }
-  draft: string
-  template: StudioHomeTemplate | null
   saveState: 'persisted' | 'unsaved' | 'failed'
   /**
    * Why the last save failed, when the server said so ('STUDIO_THREAD_FULL', …).
@@ -90,8 +84,6 @@ export function threadFromRecord(record: StudioThreadRecord): StudioThread {
     kind: record.kind,
     sourceTitle: record.sourceTitle ?? undefined,
     turns: [],
-    draft: '',
-    template: null,
     saveState: 'persisted',
     turnsLoaded: false,
     createdAt: record.createdAt,
@@ -141,8 +133,11 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
     setNavigationState(next)
   }, [])
   const [feedback, setFeedback] = useState<{ id: number; threadId: string; key: 'briefOpened' | 'branchOpened' | 'branchUnavailable' | 'followUpSent' | 'threadChanged' | 'live.stopped' } | null>(null)
-  const [newDraft, setNewDraft] = useState(initialDraft)
-  const [newTemplate, setNewTemplate] = useState<StudioHomeTemplate | null>(null)
+  const [drafts] = useState(() => createComposerDrafts(clientId ? historyScope : undefined, initialDraft))
+  const composerDraft = useSyncExternalStore(drafts.subscribe, () => drafts.read(navigation.activeId), () => drafts.initial(navigation.activeId))
+  const setHomeDraft = useCallback((text: string, template: StudioHomeTemplate | null = null) => {
+    drafts.edit(null, { text, template })
+  }, [drafts])
   const [busy, setBusy] = useState(false)
   const [hydrated, setHydrated] = useState(!clientId)
   const [readFailed, setReadFailed] = useState(false)
@@ -196,6 +191,8 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
       return
     }
     setReadErrorId(previous => previous === id ? null : previous)
+    const pendingDraft = drafts.read(id).requestId
+    if (pendingDraft && result.data.turns.some(turn => turn.requestId === pendingDraft)) drafts.acknowledge(id, pendingDraft)
     setThreads(previous => {
       const existing = previous.find(item => item.id === id)
       const serverTurns = result.data.turns.map(record => {
@@ -211,15 +208,13 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
       // Turns are append-only. Keep even a newly ACKed turn missing from an
       // older read; requestId deduplicates an append whose acknowledgement was lost.
       const unsaved = existing?.turns.filter(turn => !savedIds.has(turn.serverId) && (!turn.requestId || !savedRequests.has(turn.requestId))) ?? []
-      const acknowledgedDraft = existing?.selectedAnswer && existing.turns.some(turn => turn.saveState !== 'saved' &&
-        turn.selectedSourceId === existing.selectedAnswer?.id && turn.prompt === existing.draft.trim() && savedRequests.has(turn.requestId))
-      const updated: StudioThread = { ...existing, ...threadFromRecord(result.data.thread), draft: acknowledgedDraft ? '' : existing?.draft ?? '', template: existing?.template ?? null,
+      const updated: StudioThread = { ...existing, ...threadFromRecord(result.data.thread),
         turns: [...serverTurns, ...unsaved], turnsLoaded: true, turnsError: false,
         missingLinkedTurn: targetId && !savedIds.has(targetId) ? targetId : undefined,
         saveState: unsaved.some(turn => turn.saveState === 'failed') ? 'failed' : 'persisted' }
       return existing ? previous.map(item => item.id === id ? updated : item) : [updated, ...previous]
     })
-  }, [clientId, allocateId])
+  }, [clientId, allocateId, drafts])
 
   const selectThread = useCallback((id: string, turnId?: string) => {
     outsideChat.current = false
@@ -265,7 +260,7 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
     if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url)
   }, [clientId, locationReady, navigation])
 
-  async function saveThread(localId: string, input: StudioThreadCreateInput): Promise<string | null> {
+  async function saveThread(localId: string, input: StudioThreadCreateInput, homeRequestId?: string): Promise<string | null> {
     if (!clientId) return null
     const existing = pendingCreates.current.get(localId)
     if (existing) return existing
@@ -278,6 +273,9 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
         return null
       }
       const record = result.data.thread
+      drafts.move(localId, record.id)
+      // The unsent text now belongs to the saved conversation, even if append fails.
+      if (homeRequestId) drafts.acknowledge(null, homeRequestId)
       loadedThreads.current.add(record.id)
       setThreads(previous => previous.map(thread => thread.id === localId
         ? { ...thread, id: record.id, saveState: 'persisted', updatedAt: record.updatedAt, branchOf: record.branchOf ?? thread.branchOf ?? null }
@@ -297,7 +295,14 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
   }
 
   async function saveTurn(threadIdHint: string, turnId: number, input: StudioTurnCreateInput): Promise<{ ok: true; position: number; threadId: string } | { ok: false; error?: string; threadId?: string }> {
-    if (!clientId) return { ok: false }
+    if (!clientId) {
+      // Offline embeds have already appended their temporary turn in this tab.
+      if (input.requestId) {
+        drafts.acknowledge(threadIdHint, input.requestId)
+        drafts.acknowledge(null, input.requestId)
+      }
+      return { ok: false }
+    }
     const pending = pendingCreates.current.get(threadIdHint)
     const threadId = pending ? await pending : threadIdHint
     if (!threadId) {
@@ -308,16 +313,17 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
     if (!result.ok && result.status === 409 && result.error === 'STUDIO_THREAD_CHANGED') {
       // This append definitely lost. Keep the question editable and show the actual reply it would follow.
       setThreads(previous => previous.map(thread => thread.turns.some(turn => turn.id === turnId)
-        ? { ...thread, ...(!input.sourceTurnId && !thread.draft.trim() && { draft: input.prompt, template: input.task }), turns: thread.turns.filter(turn => turn.id !== turnId) }
+        ? { ...thread, turns: thread.turns.filter(turn => turn.id !== turnId) }
         : thread))
       setFeedback({ id: turnId, threadId, key: 'threadChanged' })
       await loadThread(threadId, true)
       return { ok: false, error: result.error }
     }
     if (!result.ok) {
-      if (result.error === 'STUDIO_SOURCE_UNAVAILABLE') setThreads(previous => previous.map(thread =>
-        thread.id === threadId && thread.selectedAnswer && thread.selectedAnswer.id === input.sourceTurnId
-          ? { ...thread, selectedAnswer: { ...thread.selectedAnswer, unavailable: true } } : thread))
+      const selected = drafts.read(threadId).selectedAnswer
+      if (result.error === 'STUDIO_SOURCE_UNAVAILABLE' && selected && selected.id === input.sourceTurnId) {
+        drafts.edit(threadId, { selectedAnswer: { ...selected, unavailable: true } })
+      }
       markTurnFailed(turnId, result.status >= 400 && result.status < 500 ? result.error : undefined)
       return { ok: false, threadId, error: result.status >= 400 && result.status < 500 ? result.error : undefined }
     }
@@ -326,6 +332,7 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
       markTurnFailed(turnId)
       return { ok: false, threadId }
     }
+    if (input.requestId) drafts.acknowledge(threadId, input.requestId)
     setThreads(previous => previous.map(thread => {
       if (!thread.turns.some(turn => turn.id === turnId)) return thread
       const turns = thread.turns.map(turn => turn.id === turnId
@@ -333,7 +340,6 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
         : turn)
       return {
         ...thread,
-        ...(input.sourceTurnId && thread.selectedAnswer?.id === input.sourceTurnId && thread.draft.trim() === input.prompt && { draft: '' }),
         saveState: turns.some(turn => turn.saveState === 'failed') ? 'failed' as const : 'persisted' as const,
         updatedAt: new Date().toISOString(),
         turnCount: turns.length,
@@ -411,7 +417,7 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
     setActiveId: (activeId: string | null) => { setNavigation(previous => ({ activeId, version: previous.version + 1 })); setFeedback(null) },
     selectThread, refreshThread: (id: string) => loadThread(id, true), refreshingThreadId,
     selectionError: readErrorId === navigation.activeId, saveThread, saveTurn, saveLive, updateThread, archiveThread, undoArchive, archivedUndo, loadArchived, restoreArchived, dismissArchivedUndo: () => setArchivedUndo(null), hydrated, readFailed, historyRevision, historyClientId: clientId,
-    feedback, setFeedback, newDraft, setNewDraft, newTemplate, setNewTemplate, busy,
+    feedback, setFeedback, drafts, composerDraft, setHomeDraft, busy,
     allocateId, allocateThreadId,
     isInFlight: () => inFlight.current,
     beginLive: () => { inFlight.current = true; setBusy(true) },

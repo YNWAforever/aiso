@@ -59,6 +59,9 @@ export async function reportDatabase(cap: 65536 | 262144 = 262144): Promise<PGli
   // Reproduce the queried production CHECK in memory; never edit or apply a migration remotely.
   await pg.exec(cap === 65536 ? migration.replace('<= 262144', '<= 65536') : migration)
   await pg.exec(readFileSync('supabase/migrations/101_client_report_reviews.sql', 'utf8'))
+  await pg.exec(`create table client_entities(client_id uuid,account_id uuid,display_name text,aliases jsonb);
+    alter table pulse_item_attempts add classification jsonb, add classifier_method text;`)
+  await pg.exec(readFileSync('supabase/migrations/119_pulse_mention_conflicts.sql', 'utf8'))
   await pg.query('insert into accounts(id) values ($1), ($2)', [ACCOUNT, OTHER_ACCOUNT])
   await pg.query('insert into profiles values ($1, $2), ($3, $4)', [MEMBER, ACCOUNT, OTHER_MEMBER, OTHER_ACCOUNT])
   await pg.query(`insert into clients values ($1, $2, 'Fixture Bakery', 'bakery.example'),
