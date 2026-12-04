@@ -661,7 +661,14 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
         <button type="button" className="as-button px-4" onClick={openHome}>{t('newThread')}</button>
       </section> : home ? <div id="studio-home" className="as-home space-y-6">
         <header className="space-y-3">
-          <p className="as-eyebrow">{t(smeCopilot ? 'copilotEyebrow' : 'heroEyebrow')}</p>
+          <div className="as-home-intro">
+            <p className="as-eyebrow">{t(smeCopilot ? 'copilotEyebrow' : 'heroEyebrow')}</p>
+            {smeCopilot && <form method="get" onSubmit={selectSkill} className="as-mobile-weekly">
+              <button name="skill" value="pulse" disabled={busy} className="as-button">
+                <Activity aria-hidden="true" />{t('templates.pulse.label')}
+              </button>
+            </form>}
+          </div>
           <h1>{t(smeCopilot ? 'copilotTitle' : 'heroTitle')}</h1>
           <p className="as-muted">{t(smeCopilot ? 'copilotDescription' : 'description')}</p>
         </header>
