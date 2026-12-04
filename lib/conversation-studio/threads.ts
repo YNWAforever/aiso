@@ -7,7 +7,8 @@ import { readLimitedJson } from '@/lib/approvals/request'
 import { STUDIO_HOME_TEMPLATES, type StudioHomeTemplate } from './home'
 import { STUDIO_PROMPT_LIMIT, type StudioLiveReply } from './live-types'
 import { composeStudioTurn } from './compose-server'
-import { readWeeklyPulse } from './weekly-view'
+import { readWeeklyPulse, weeklyFollowupFocus, type WeeklyPulse } from './weekly-view'
+import { selectedWeekFocus } from './selected-week'
 import { projectManagedAnswer, ANSWER_CONFLICT } from './live-store'
 import { parseStudioReceipts, type StudioReceipt } from './receipts'
 import { parseStudioSkill, skillForThread } from './skills'
@@ -23,7 +24,10 @@ import type {
   StudioTurnRecord,
 } from './threads-types'
 
-export const STUDIO_THREAD_LIST_LIMIT = 50
+import { encodeHistoryCursor, readHistoryRequest, STUDIO_THREAD_LIST_LIMIT } from './thread-list-request'
+import { matchedPromptExcerpt } from './thread-list'
+
+export { STUDIO_THREAD_LIST_LIMIT }
 export const STUDIO_THREAD_CAP = 200
 export const STUDIO_TURN_CAP = 50
 export const STUDIO_THREAD_BODY_LIMIT = 4 * 1024
@@ -154,7 +158,7 @@ function parseCreateThread(raw: unknown): StudioThreadCreateInput | null {
 
 function parseCreateTurn(raw: unknown): StudioTurnCreateInput | null {
   if (!isObject(raw)) return null
-  const allowed = ['prompt', 'task', 'reply', 'attached', 'requestId', 'language']
+  const allowed = ['prompt', 'task', 'reply', 'attached', 'requestId', 'language', 'previousTurnId', 'sourceTurnId']
   if (Object.keys(raw).some(key => !allowed.includes(key))) return null
   const prompt = text(raw.prompt, STUDIO_PROMPT_LIMIT)
   const task = raw.task === null || raw.task === undefined ? null : isTask(raw.task) ? raw.task : undefined
@@ -175,9 +179,15 @@ function parseCreateTurn(raw: unknown): StudioTurnCreateInput | null {
   if (requestId === undefined) {
     if (!isReply(raw.reply) || 'weeklyPulse' in raw.reply) return null
   }
+  const previousTurnId = raw.previousTurnId
+  if (previousTurnId !== undefined && (!requestId || (previousTurnId !== null && !isUuid(previousTurnId)))) return null
+  const sourceTurnId = raw.sourceTurnId
+  if (sourceTurnId !== undefined && (!isUuid(sourceTurnId) || !previousTurnId || task || raw.attached != null || !selectedWeekFocus(prompt))) return null
   if (raw.attached !== undefined && raw.attached !== null && !isAttached(raw.attached)) return null
   return {
     prompt, task,
+    ...(sourceTurnId !== undefined && { sourceTurnId: sourceTurnId.toLowerCase() }),
+    ...(previousTurnId !== undefined && { previousTurnId }),
     ...(requestId === undefined ? { reply: raw.reply as StudioReply } : { requestId }),
     ...(language ? { language } : {}),
     attached: (raw.attached ?? null) as StudioTurnCreateInput['attached'],
@@ -243,11 +253,15 @@ function threadRecord(row: Record<string, unknown>, viewerProfileId: string): St
   }
 }
 
+function verifiedWeeklyPulse(value: unknown, receipts: StudioReceipt[] | null): WeeklyPulse | undefined {
+  return receipts?.some(receipt => receipt.kind === 'compose') ? readWeeklyPulse(value) : undefined
+}
+
 function turnRecord(row: Record<string, unknown>, owner = true): StudioTurnRecord {
   const managed = projectManagedAnswer(row.live)
   const receipts = parseStudioReceipts(row.receipts)
   const { weeklyPulse, ...reply } = row.reply as StudioReply
-  const snapshot = receipts?.some(receipt => receipt.kind === 'compose') ? readWeeklyPulse(weeklyPulse) : undefined
+  const snapshot = verifiedWeeklyPulse(weeklyPulse, receipts)
   return {
     ...(owner ? { requestId: typeof row.request_id === 'string' ? row.request_id : null } : {}),
     ...(managed ? { answerState: managed.answerState } : {}),
@@ -269,35 +283,64 @@ export async function listStudioThreads(request: Request, clientId: string): Pro
     if (access instanceof Response) return access
     // ?archived=1 lists the viewer's own archived discussions (only a creator can restore);
     // the default list never includes archived ones.
-    const archived = new URL(request.url).searchParams.get('archived') === '1'
-    // Own threads only, and the per-viewer cap is STUDIO_THREAD_CAP, so the archived read
-    // returns every one of them: nothing archived is ever out of reach of Restore.
-    const limit = archived ? STUDIO_THREAD_CAP : STUDIO_THREAD_LIST_LIMIT
+    const params = new URL(request.url).searchParams
+    const archived = params.get('archived') === '1'
+    if (archived && ['q', 'cursor', 'limit'].some(key => params.has(key))) return invalid()
+    const search = readHistoryRequest(params, access)
+    if (!search) return invalid()
+    const limit = archived ? STUDIO_THREAD_CAP : search.limit
+    const after = search.cursor
     const rows = await access.sql`
+      with accessible as (
+        select t.*, (t.profile_id = ${access.profileId}::uuid and t.pinned_at is not null) as viewer_pinned,
+          (select f.task from studio_thread_turns f
+            where f.thread_id = t.id and f.account_id = t.account_id
+              and f.client_id = t.client_id and f.profile_id = t.profile_id
+            order by f.position limit 1) as first_task
+        from studio_threads t
+        where t.account_id = ${access.accountId}::uuid and t.client_id = ${access.clientId}::uuid
+          and (t.profile_id = ${access.profileId}::uuid
+            or (${access.staffGrantId}::uuid is null and t.visibility = 'shared'))
+          and (case when ${archived}::boolean
+            then t.archived_at is not null and t.profile_id = ${access.profileId}::uuid
+            else t.archived_at is null end)
+      ), page as (
+        select t.*, m.id as matched_turn_id, m.prompt as matched_prompt from accessible t
+        left join lateral (
+          select u.id, u.prompt from studio_thread_turns u
+          where ${search.query}::text <> '' and u.thread_id = t.id and u.profile_id = t.profile_id
+            and u.account_id = t.account_id and u.client_id = t.client_id
+            and strpos(lower(normalize(u.prompt, NFKC)), ${search.query}) > 0
+          order by u.position desc limit 1
+        ) m on true
+        where (${search.query}::text = '' or m.id is not null
+          or strpos(lower(normalize(t.title, NFKC)), ${search.query}) > 0
+          or strpos(lower(normalize(t.goal, NFKC)), ${search.query}) > 0
+          or t.skill = any(${search.skills}::text[])
+          or (t.skill is null and t.first_task = any(${search.tasks}::text[])))
+          and (${after?.id ?? null}::uuid is null or (t.viewer_pinned, t.updated_at, t.id) <
+            (${after?.pinned ?? false}::boolean, ${after?.time ?? null}::timestamptz, ${after?.id ?? null}::uuid))
+        order by t.viewer_pinned desc, t.updated_at desc, t.id desc
+        limit ${limit + 1}
+      )
       select t.id, t.title, t.goal, t.week, t.kind, t.source_title, t.created_at, t.updated_at,
-        t.profile_id, t.visibility, t.pinned_at, t.archived_at,
-        t.branched_from_thread_id, t.branched_from_turn_id, t.skill,
-        (select count(*)::int from studio_thread_turns u
-          where u.thread_id = t.id and u.account_id = t.account_id
-            and u.client_id = t.client_id and u.profile_id = t.profile_id) as turn_count,
-        (select f.task from studio_thread_turns f
-          where f.thread_id = t.id and f.account_id = t.account_id
-            and f.client_id = t.client_id and f.profile_id = t.profile_id
-          order by f.position limit 1) as first_task
-      from studio_threads t
-      where t.account_id = ${access.accountId}::uuid
-        and t.client_id = ${access.clientId}::uuid
-        and (t.profile_id = ${access.profileId}::uuid
-          or (${access.staffGrantId}::uuid is null and t.visibility = 'shared'))
-        and (case when ${archived}::boolean
-          then t.archived_at is not null and t.profile_id = ${access.profileId}::uuid
-          else t.archived_at is null end)
-      order by (t.profile_id = ${access.profileId}::uuid and t.pinned_at is not null) desc,
-        t.updated_at desc, t.id desc
-      limit ${limit + 1}
+        t.profile_id, t.visibility, t.pinned_at, t.archived_at, t.branched_from_thread_id, t.branched_from_turn_id,
+        t.skill, t.first_task, t.viewer_pinned, t.matched_turn_id, t.matched_prompt, to_char(t.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_time,
+        (select count(*)::int from studio_thread_turns u where u.thread_id = t.id and u.account_id = t.account_id
+          and u.client_id = t.client_id and u.profile_id = t.profile_id) as turn_count
+      from page t order by t.viewer_pinned desc, t.updated_at desc, t.id desc
     `
     const truncated = rows.length > limit
-    return respond({ threads: rows.slice(0, limit).map(row => threadRecord(row as Record<string, unknown>, access.profileId)), truncated })
+    const last = rows[limit - 1]
+    const nextCursor = !archived && truncated && last
+      ? encodeHistoryCursor(search.scope, { pinned: Boolean(last.viewer_pinned), time: String(last.cursor_time), id: String(last.id) }) : null
+    const threads = rows.slice(0, limit).map(row => ({
+      ...threadRecord(row, access.profileId),
+      ...(typeof row.matched_turn_id === 'string' && typeof row.matched_prompt === 'string' && {
+        matchedTurn: { id: row.matched_turn_id, excerpt: matchedPromptExcerpt(row.matched_prompt, search.query) },
+      }),
+    }))
+    return respond({ threads, truncated, nextCursor })
   } catch (error) {
     console.error('[studio] list threads failed:', error)
     return unavailable()
@@ -417,11 +460,12 @@ export async function getStudioThread(_request: Request, clientId: string, threa
   }
 }
 
-/** A prior-turn projection for LIVE answers: the prompt plus its stored live reply, if any. */
+/** The prior reply as displayed, including its verified saved weekly comparison. */
 export type StudioLiveHistoryTurn = {
   position: number
   prompt: string
   live: StudioTurnLiveInput | null
+  weeklyPulse?: WeeklyPulse
 }
 
 /**
@@ -449,7 +493,7 @@ export async function readOwnStudioHistory(
   `
   if (!threads[0]) return null
   const rows = await access.sql`
-    select position, prompt, live
+    select position, prompt, live, reply->'weeklyPulse' as weekly_pulse, receipts
     from studio_thread_turns
     where thread_id = ${threadId}::uuid
       and account_id = ${access.accountId}::uuid
@@ -463,6 +507,7 @@ export async function readOwnStudioHistory(
     position: Number(row.position),
     prompt: String(row.prompt),
     live: readLive(row.live ?? null),
+    weeklyPulse: verifiedWeeklyPulse(row.weekly_pulse, parseStudioReceipts(row.receipts)),
   }))
 }
 
@@ -553,6 +598,12 @@ async function readTurnByRequest(access: StudioBrandAccess, threadId: string, re
   return (rows[0] as Record<string, unknown> | undefined) ?? null
 }
 
+function replayTurn(row: Record<string, unknown>, input: StudioTurnCreateInput): Response {
+  const turn = turnRecord(row)
+  if (turn.reply.weeklyPulse?.sourceTurnId !== input.sourceTurnId) return respond({ error: 'STUDIO_THREAD_CHANGED' }, 409)
+  return respond({ turn })
+}
+
 export async function appendStudioTurn(request: Request, clientId: string, threadId: string): Promise<Response> {
   try {
     const access = await authorizeStudioBrand(clientId)
@@ -577,20 +628,38 @@ export async function appendStudioTurn(request: Request, clientId: string, threa
     // duplicate position. This is checked before composing so a retry costs no read.
     if (input.requestId) {
       const existing = await readTurnByRequest(access, threadId, input.requestId)
-      if (existing) return respond({ turn: turnRecord(existing) })
+      if (existing) return replayTurn(existing, input)
+    }
+    let expectedPosition: number | null = input.previousTurnId === null ? 0 : null
+    let priorWeek: WeeklyPulse | undefined
+    const focus = input.sourceTurnId ? selectedWeekFocus(input.prompt) : input.task === null ? weeklyFollowupFocus(input.prompt) : null
+    if (input.previousTurnId) {
+      const sourceId = input.sourceTurnId ?? input.previousTurnId
+      const rows = await access.sql`
+        select id, position, reply->'weeklyPulse' as weekly_pulse, receipts from studio_thread_turns
+        where id in (${input.previousTurnId}::uuid, ${sourceId}::uuid) and thread_id = ${threadId}::uuid
+          and account_id = ${access.accountId}::uuid and client_id = ${access.clientId}::uuid
+          and profile_id = ${access.profileId}::uuid`
+      const prior = rows.find(row => row.id === input.previousTurnId!.toLowerCase())
+      const source = rows.find(row => row.id === sourceId.toLowerCase())
+      if (!prior) return respond({ error: 'STUDIO_THREAD_CHANGED' }, 409)
+      expectedPosition = Number(prior.position) + 1
+      if (focus && source) priorWeek = verifiedWeeklyPulse(source.weekly_pulse, parseStudioReceipts(source.receipts))
+      if (input.sourceTurnId && (!priorWeek || (priorWeek.status !== 'ready' && !priorWeek.selectedWeek))) return respond({ error: 'STUDIO_SOURCE_UNAVAILABLE' }, 409)
     }
     let reply: StudioReply
     let receipts: StudioReceipt[] | null
     if (input.requestId) {
-      // B1: the server composes the stored reply from the brand's own records and
-      // records what it read. The client's optimistic reply is never trusted here.
+      // The two IDs may differ. The source supplies evidence while the preceding turn fences the append.
       let composed: Awaited<ReturnType<typeof composeStudioTurn>> = null
       try {
         composed = await composeStudioTurn({
           accountId: access.accountId, clientId: access.clientId,
           language: input.language ?? 'en', prompt: input.prompt, task: input.task,
+          ...(focus && priorWeek && { followup: { ...priorWeek, ...(priorWeek.status === 'ready' && { focus: focus === 'summary' ? undefined : focus }), sourceTurnId: input.sourceTurnId } }),
         })
       } catch { /* Optional saved context must not discard a durable chat prompt. */ }
+      if (!composed && (input.sourceTurnId || (priorWeek?.status === 'ready' && (focus === 'changes' || focus === 'action')))) return unavailable()
       reply = composed?.reply ?? {
         status: 'insufficient', template: null, observations: [], scan: null, researchSteps: [],
         coverage: { pulse: 'missing', citations: 'missing', scan: 'missing', live: 'unsupported' },
@@ -603,14 +672,7 @@ export async function appendStudioTurn(request: Request, clientId: string, threa
       receipts = null
     }
     const rows = await access.sql`
-      with touched as (
-        update studio_threads set updated_at = clock_timestamp()
-        where id = ${threadId}::uuid
-          and account_id = ${access.accountId}::uuid
-          and client_id = ${access.clientId}::uuid
-          and profile_id = ${access.profileId}::uuid
-        returning id
-      ), next as (
+      with next as (
         select coalesce(max(position) + 1, 0) as position, count(*)::int as count
         from studio_thread_turns
         where thread_id = ${threadId}::uuid
@@ -619,23 +681,30 @@ export async function appendStudioTurn(request: Request, clientId: string, threa
           and profile_id = ${access.profileId}::uuid
       ), inserted as (
         insert into studio_thread_turns (thread_id, account_id, client_id, profile_id, position, prompt, task, reply, attached, receipts, request_id)
-        select touched.id, ${access.accountId}::uuid, ${access.clientId}::uuid, ${access.profileId}::uuid,
+        select t.id, t.account_id, t.client_id, t.profile_id,
           next.position, ${input.prompt}, ${input.task}, ${JSON.stringify(reply)}::jsonb, ${input.attached ? JSON.stringify(input.attached) : null}::jsonb,
           ${receipts ? JSON.stringify(receipts) : null}::jsonb, ${input.requestId ?? null}::uuid
-        from touched, next
-        where next.count < ${STUDIO_TURN_CAP}
-        on conflict (thread_id, request_id) where request_id is not null do nothing
-        returning id, position, prompt, task, reply, attached, live, receipts, request_id, created_at
+        from studio_threads t cross join next
+        where t.id = ${threadId}::uuid and t.account_id = ${access.accountId}::uuid
+          and t.client_id = ${access.clientId}::uuid and t.profile_id = ${access.profileId}::uuid
+          and next.count < ${STUDIO_TURN_CAP} and next.position = coalesce(${expectedPosition}::int, next.position)
+        -- The position constraint also catches an append committed after this statement's snapshot.
+        on conflict do nothing
+        returning id, position, prompt, task, reply, attached, live, receipts, request_id, created_at, thread_id, account_id, client_id, profile_id
+      ), touched as (
+        update studio_threads t set updated_at = clock_timestamp() from inserted i
+        where t.id = i.thread_id and t.account_id = i.account_id and t.client_id = i.client_id and t.profile_id = i.profile_id
       )
-      select * from inserted
+      select inserted.*, next.count as prior_count from next left join inserted on true
     `
-    if (!rows[0]) {
-      // Either the thread is full, or a concurrent retry won the unique key.
+    if (!rows[0]?.id) {
+      // A concurrent retry can win either unique constraint. Read it back before reporting any conflict.
       if (input.requestId) {
         const existing = await readTurnByRequest(access, threadId, input.requestId)
-        if (existing) return respond({ turn: turnRecord(existing) })
+        if (existing) return replayTurn(existing, input)
       }
-      return respond({ error: 'STUDIO_THREAD_FULL' }, 409)
+      const full = Number(rows[0]?.prior_count) >= STUDIO_TURN_CAP
+      return respond({ error: full ? 'STUDIO_THREAD_FULL' : 'STUDIO_THREAD_CHANGED' }, 409)
     }
     return respond({ turn: turnRecord(rows[0] as Record<string, unknown>) }, 201)
   } catch (error) {

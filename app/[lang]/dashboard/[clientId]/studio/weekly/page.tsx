@@ -1,11 +1,16 @@
+import { notFound } from 'next/navigation'
+import { isStudioWeekDate } from '@/lib/conversation-studio/weekly-view'
 import { StudioWeeklyView } from '@/components/dashboard/StudioOverviewViews'
 import { requireStudioBrand } from '@/lib/conversation-studio/secondary'
 import { loadStudioWeeks } from '@/lib/conversation-studio/overview'
 import { isSmeCopilotUiEnabled } from '@/lib/flags'
 
-export default async function StudioWeeklyPage({ params }: { params: Promise<{ lang: string; clientId: string }> }) {
+export default async function StudioWeeklyPage({ params, searchParams }: PageProps<'/[lang]/dashboard/[clientId]/studio/weekly'>) {
   const { lang, clientId } = await params
   const { accountId, staff } = await requireStudioBrand(lang, clientId, { allowStaff: true })
-  const weeks = await loadStudioWeeks(accountId, clientId)
-  return <StudioWeeklyView clientId={clientId} weeks={weeks} showTabs={!staff && isSmeCopilotUiEnabled()} />
+  const { week } = await searchParams
+  if (week !== undefined && !isStudioWeekDate(week)) notFound()
+  const selectedWeek = week ?? null
+  const weeks = await loadStudioWeeks(accountId, clientId, selectedWeek)
+  return <StudioWeeklyView clientId={clientId} weeks={weeks} selectedWeek={selectedWeek} staffView={staff} showTabs={!staff && isSmeCopilotUiEnabled()} />
 }

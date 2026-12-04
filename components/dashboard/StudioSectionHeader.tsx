@@ -23,19 +23,20 @@ const TABS: { view: StudioSectionView; labelKey: TabLabelKey; path: string }[] =
  * The section links exist only in the SME copilot layout, where the old Studio rail is
  * absent. Passing `showTabs` from the server keeps the legacy rail from being duplicated.
  */
-export function StudioSectionHeader({ clientId, active, title, description, action, showTabs = false }: {
+export function StudioSectionHeader({ clientId, active, title, description, action, backThreadId, showTabs = false }: {
   clientId: string
   active: StudioSectionView
   title: string
   description?: string
   action?: ReactNode
+  backThreadId?: string | null
   showTabs?: boolean
 }) {
   const t = useTranslations('conversationStudio')
   const lang = useLocale()
   const base = `/${lang}/dashboard/${clientId}/studio`
   return <header className="space-y-4">
-    <Link href={base} className="as-link inline-flex min-h-11 items-center gap-1"><ArrowLeft className="size-4" aria-hidden="true" />{t('sections.backToChat')}</Link>
+    <Link href={backThreadId ? `${base}?thread=${encodeURIComponent(backThreadId)}` : base} className="as-link inline-flex min-h-11 items-center gap-1"><ArrowLeft className="size-4" aria-hidden="true" />{t('sections.backToChat')}</Link>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 space-y-1"><h1>{title}</h1>{description && <p className="as-muted max-w-[65ch]">{description}</p>}</div>
       {action}

@@ -93,7 +93,9 @@ async function searchStarts(
     .slice(0, 3)
 }
 
-async function pulseStarts({ accountId, clientId }: ImprovementScope): Promise<ImprovementOrigin[]> {
+type PulseOrigin = Extract<ImprovementOrigin, { kind: 'pulse' }>
+
+async function pulseStarts({ accountId, clientId }: ImprovementScope, observation: string | null = null): Promise<PulseOrigin[]> {
   // A mention retires a miss only for the same prompt, platform and collection context.
   // Once each context is current, offer one unresolved observation per buying question.
   const rows = await db()`with eligible as (
@@ -110,6 +112,8 @@ async function pulseStarts({ accountId, clientId }: ImprovementScope): Promise<I
       and m.raw_answer ~ '[^[:space:]]' and (m.run_item_id is null or
         (r.purpose='canonical' and a.accepted and a.collection_status='succeeded' and m.question=i.snapshot->>'question' and m.platform=i.platform))
       and length(trim(m.question)) between 1 and 500 and m.question !~ '[[:cntrl:]]'
+      and (${observation}::uuid is null or nullif(btrim(c.domain),'') is not null and lower(trim(m.question))=(select lower(trim(source.question))
+        from pulse_metrics source where source.client_id=c.id and source.id=${observation}::uuid))
       and not exists (select 1 from studio_page_improvements p where p.account_id=c.account_id and p.client_id=c.id
         and p.inspection#>>'{origin,kind}'='pulse' and lower(trim(p.inspection#>>'{origin,question}'))=lower(trim(m.question)))
   ), ranked as (
@@ -123,6 +127,7 @@ async function pulseStarts({ accountId, clientId }: ImprovementScope): Promise<I
     select distinct on (question_key) id,question,platform,week,observed_at from ranked
     where position=1 and brand_mentioned=false order by question_key,observed_at desc,id desc)
     select id,question,platform,week,to_char(observed_at at time zone 'UTC','YYYY-MM-DD') as observed from answers
+    where ${observation}::uuid is null or id=${observation}::uuid
     order by observed_at desc,id desc limit 6`
   return rows.map((row) => ({
     kind: 'pulse',
@@ -133,6 +138,23 @@ async function pulseStarts({ accountId, clientId }: ImprovementScope): Promise<I
     observed: String(row.observed),
     key: fingerprint([clientId, row.id, row.question, row.platform, row.week, row.observed]),
   }))
+}
+
+/** The detail link and form submit resolve the same owned source again, even for old conversations. */
+export async function resolvePulseImprovement(scope: ImprovementScope, observation: string): Promise<
+  { kind: 'resume'; id: string } | { kind: 'start'; origin: PulseOrigin } | null
+> {
+  const [item] = await db()`select p.id from studio_page_improvements p
+    join clients c on c.id=p.client_id and c.account_id=p.account_id
+    join pulse_metrics m on m.client_id=c.id and m.id=${observation}::uuid
+    where p.account_id=${scope.accountId} and p.client_id=${scope.clientId}::uuid and not exists (select 1 from studio_page_improvements child
+        where child.replaces_id=p.id and child.client_id=c.id and child.account_id=c.account_id)
+      and p.inspection#>>'{origin,kind}'='pulse'
+      and lower(trim(p.inspection#>>'{origin,question}'))=lower(trim(m.question))
+    order by (p.inspection#>>'{origin,observation}'=m.id::text) desc nulls last,p.created_at desc,p.id limit 1`
+  if (item) return { kind: 'resume', id: String(item.id) }
+  const [origin] = await pulseStarts(scope, observation)
+  return origin ? { kind: 'start', origin } : null
 }
 
 export async function loadImprovementHome(

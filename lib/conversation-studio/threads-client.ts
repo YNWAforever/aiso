@@ -29,8 +29,14 @@ async function request<T>(url: string, init?: RequestInit): Promise<StudioReques
   }
 }
 
-export function fetchStudioThreads(clientId: string, signal?: AbortSignal) {
-  return request<{ threads: StudioThreadRecord[]; truncated: boolean }>(base(clientId), { signal })
+export function fetchStudioThreads(clientId: string, signal?: AbortSignal, search?: { query: string; locale: string; cursor?: string | null }) {
+  const params = new URLSearchParams()
+  if (search) {
+    params.set('locale', search.locale)
+    if (search.query) params.set('q', search.query)
+    if (search.cursor) params.set('cursor', search.cursor)
+  }
+  return request<{ threads: StudioThreadRecord[]; truncated: boolean; nextCursor?: string | null }>(`${base(clientId)}${params.size ? `?${params}` : ''}`, { signal })
 }
 
 /** The viewer's own archived discussions; never mixed into the main list. */

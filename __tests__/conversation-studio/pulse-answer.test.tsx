@@ -4,8 +4,10 @@ import { renderWithIntl } from '@/__tests__/helpers/intl'
 import { emptyStudioEvidence, savedStudioEvidence, savedStudioScan } from '@/__tests__/helpers/studio-evidence'
 import { savedStudioOpportunities } from '@/__tests__/helpers/studio-opportunities'
 import { composeSavedReply, isWeeklyPulseQuestion } from '@/lib/conversation-studio/reply'
-import { selectWeeklyPulse, type WeeklyPulse } from '@/lib/conversation-studio/weekly-view'
+import { readWeeklyPulse, selectWeeklyPulse, type WeeklyPulse } from '@/lib/conversation-studio/weekly-view'
+import { selectedWeekFocus } from '@/lib/conversation-studio/selected-week'
 import { studioDate } from '@/lib/conversation-studio/format-date'
+import { applyStudioReplyBudget, STUDIO_REPLY_BUDGET_BYTES } from '@/lib/conversation-studio/reply-budget'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
@@ -34,7 +36,7 @@ it.each(['en', 'zh-HK'])('answers the typed weekly question from its two saved o
   expect(excerpts).toContain(records[1].excerpt)
   expect(excerpts).toContain(locale === 'en' ? 'Read saved observation 2 from Perplexity' : '查看 Perplexity 的第 2 筆已儲存觀察')
   expect(html).toContain(copy.pulseAnswer.weekly)
-  expect(html).toContain(`href="/${locale}/dashboard/cove/studio/weekly"`)
+  expect(html).toContain(`href="/${locale}/dashboard/cove/studio/weekly?week=${sample.scanWeek}"`)
   expect(html).not.toMatch(/\/studio\/tools|\/opportunities/)
 })
 
@@ -44,7 +46,8 @@ it('frames previously saved free-text answers and excludes the duplicate frame i
   const html = renderWithIntl(<StudioReplyView id="old" reply={legacy} evidence={emptyStudioEvidence} prompt={question} clientId="cove" readOnly onOpenEvidence={vi.fn()} />)
   expect(html).toContain('no earlier week in this reply')
   expect(renderWithIntl(<StudioPulseExcerpts reply={legacy} onOpenEvidence={vi.fn()} />)).toContain('Read saved observation 1')
-  expect(html).not.toContain('/dashboard/')
+  expect(html).toContain(`/dashboard/cove/studio/weekly?week=${sample.scanWeek}`)
+  expect(html).not.toContain('/improvements')
   const supporting = renderWithIntl(<StudioReplyView id="old" reply={legacy} evidence={emptyStudioEvidence} prompt={question} pulseAnswerShown onOpenEvidence={vi.fn()} />)
   expect(supporting).not.toContain('no earlier week in this reply')
   expect(supporting).not.toContain(records[0].excerpt)
@@ -71,6 +74,165 @@ const previous = { week: '2026-10-19', sovScore: 37.5, brandMentions: 9, totalQu
 const fresh = { week: '2026-11-02', sovScore: 100, brandMentions: 20, totalQueries: 20 }
 const baseReply = composeSavedReply('weekly', 'pulse', evidence)
 const figures = (weeklyPulse: WeeklyPulse, locale = 'en') => renderWithIntl(<StudioPulseAnswer reply={{ ...baseReply, weeklyPulse }} />, locale)
+
+const pair = { status: 'matched' as const, question: 'Which rye loaves can I order?', platform: 'gemini-flash', improvement: 'start' as const,
+  current: { id: '30000000-0000-4000-8000-000000000001', week: current.week, mentioned: false, excerpt: 'Try the rye and seeded loaves.' },
+  previous: { id: '30000000-0000-4000-8000-000000000002', week: previous.week, mentioned: true, excerpt: 'Cove Bakery sells a seeded rye.' } }
+const sourceSnapshot = { status: 'ready' as const, selectedWeek: current.week, current, previous, comparison: pair }
+
+it.each(['en', 'zh-HK'])('shows one qualified source finding with two dated, exact evidence links and one prominent action in %s', locale => {
+  const reply = { ...baseReply, weeklyPulse: sourceSnapshot }
+  const copy = (locale === 'en' ? en : zh).conversationStudio.pulseAnswer
+  const html = renderWithIntl(<StudioPulseAnswer reply={reply} clientId="cove" />, locale)
+  expect(html).toContain(pair.question)
+  expect(html).toContain(copy.startImprovement)
+  expect(html).toContain(`improvements?observation=${pair.current.id}#start`)
+  expect(html.match(/as-primary/g)).toHaveLength(1)
+  expect(html).toContain(`weekly?week=${current.week}`)
+  expect(html).not.toContain(pair.previous.excerpt)
+  const details = renderWithIntl(<StudioPulseExcerpts reply={reply} clientId="cove" />, locale)
+  for (const source of [pair.previous, pair.current]) {
+    expect(details).toContain(`/observations?week=${source.week}&amp;observation=${source.id}`)
+    expect(details).toContain(studioDate(source.week, locale))
+    expect(details).toContain(source.excerpt)
+  }
+  const read = renderWithIntl(<StudioPulseAnswer reply={reply} clientId="cove" readOnly />, locale)
+  expect(read).not.toContain('/improvements')
+  expect(read).toContain(`weekly?week=${current.week}`)
+  const focused = figures({ ...sourceSnapshot, focus: 'question' }, locale)
+  expect(focused).toContain(pair.question)
+  expect(focused).not.toContain('12.5')
+  expect(figures({ ...sourceSnapshot, comparison: { status: 'unmatched' } }, locale)).toContain(copy.pairMissing)
+  expect(figures({ ...sourceSnapshot, comparison: { status: 'unavailable' } }, locale)).toContain(copy.pairUnavailable)
+})
+
+const opposite = { question: 'Which bakery delivers baguettes?', platform: 'perplexity-sonar',
+  current: { ...pair.current, id: '30000000-0000-4000-8000-000000000003', mentioned: true, excerpt: 'Cove delivers baguettes.' },
+  previous: { ...pair.previous, id: '30000000-0000-4000-8000-000000000004', mentioned: false, excerpt: 'Try Island Bakery.' } }
+const mixedComparison = { ...pair, movement: { gained: 1, lost: 2, unchanged: 3 }, opposite }
+
+it.each(['en', 'zh-HK'])('answers a directional historical question with the requested example from a rising week in %s', locale => {
+  const copy = (locale === 'en' ? en : zh).conversationStudio
+  const comparison = { ...mixedComparison, ...opposite, movement: { gained: 3, lost: 1, unchanged: 5 }, opposite: pair }
+  const loss = locale === 'en' ? 'Which question was lost?' : '邊條問題失去品牌提及？'
+  const gain = locale === 'en' ? 'Which question did we gain?' : '邊條問題新增品牌提及？'
+  expect(selectedWeekFocus(loss)).toBe('lost')
+  expect(selectedWeekFocus(gain)).toBe('gained')
+  expect(selectedWeekFocus(copy.templates.pulse.prompt)).toBe('summary')
+  const answer = figures({ ...sourceSnapshot, comparison, focus: 'lost' }, locale)
+  expect(answer).toContain(pair.question)
+  expect(answer).not.toContain(opposite.question)
+  expect(figures({ ...sourceSnapshot, comparison, focus: 'gained' }, locale)).toContain(opposite.question)
+  expect(figures({ ...sourceSnapshot, comparison: { ...comparison, opposite: undefined, movement: undefined }, focus: 'lost' }, locale)).toContain(copy.savedFollowups.noSavedLoss)
+})
+
+it.each(['en', 'zh-HK'])('explains which eligible answers were covered in each week without repeating the counts in %s', locale => {
+  const copy = (locale === 'en' ? en : zh).conversationStudio.pulseAnswer
+  for (const matched of [0, 6]) {
+    const coverage = { matched, currentOnly: 3, previousOnly: 4 }
+    const comparison = matched ? { ...mixedComparison, coverage } : { status: 'unmatched' as const, coverage }
+    const weeklyPulse = { ...sourceSnapshot, comparison }
+    const summary = copy.comparisonCoverage.replace('{matched}', String(matched)).replace('{currentOnly}', '3').replace('{previousOnly}', '4')
+    for (const focus of [undefined, 'changes'] as const) {
+      const html = figures({ ...weeklyPulse, focus }, locale)
+      expect(html.split(summary)).toHaveLength(2)
+      expect(html).not.toContain(copy.pairMissing)
+    }
+    expect(figures({ ...weeklyPulse, focus: 'action' }, locale)).not.toContain(summary)
+    const excerpts = renderWithIntl(<StudioPulseExcerpts reply={{ ...baseReply, weeklyPulse }} />, locale)
+    expect(excerpts).not.toContain(summary)
+    expect(excerpts).not.toContain(copy.matchedScope)
+    if (matched) expect(renderWithIntl(<StudioPulseExcerpts reply={{ ...baseReply, weeklyPulse: { ...weeklyPulse, focus: 'action' } }} />, locale)).toContain(copy.matchedScope)
+  }
+})
+
+it('drops invalid coverage without rewriting a historical example or supplying a denominator for a failed read', () => {
+  const comparison = (source: unknown) => {
+    const snapshot = readWeeklyPulse({ ...sourceSnapshot, comparison: source })
+    return snapshot?.status === 'ready' && snapshot.comparison
+  }
+  const coverage = { matched: 6, currentOnly: 2, previousOnly: 1 }
+  for (const bad of [{ ...coverage, matched: 5 }, { ...coverage, matched: 0 }, { ...coverage, currentOnly: -2 },
+    { ...coverage, previousOnly: 0.5 }, { ...coverage, matched: '6' }, { matched: 6 }, { ...coverage, currentOnly: Number.MAX_SAFE_INTEGER }]) {
+    expect(comparison({ ...mixedComparison, coverage: bad })).toEqual(comparison(mixedComparison))
+  }
+  expect(comparison({ status: 'unmatched', coverage })).toEqual({ status: 'unmatched' })
+  expect(comparison({ status: 'unavailable', coverage })).toEqual({ status: 'unavailable' })
+  expect(comparison({ ...pair, coverage: { matched: 0, currentOnly: 1, previousOnly: 1 } })).toEqual(comparison(pair))
+})
+
+it.each(['en', 'zh-HK'])('shows the denominator of comparable answers with both dated examples and one action in %s', locale => {
+  const reply = { ...baseReply, weeklyPulse: { ...sourceSnapshot, comparison: mixedComparison } }
+  const headline = figures(reply.weeklyPulse, locale)
+  const expected = locale === 'en' ? '6 comparable pairs of answers' : '6 組回答可作比較'
+  expect(headline).toContain(expected)
+  expect(headline).toContain(locale === 'en' ? 'lost a mention in 2' : '2 組由有提及變為沒有提及')
+  expect(headline).not.toContain(opposite.current.excerpt)
+  expect(figures(sourceSnapshot, locale)).not.toContain(expected)
+  const focused = figures({ ...reply.weeklyPulse, focus: 'changes' }, locale)
+  expect(focused).toContain(expected)
+  expect(focused).toContain(opposite.question)
+  expect(focused).not.toContain('12.5')
+  const excerpts = renderWithIntl(<StudioPulseExcerpts reply={reply} clientId="cove" />, locale)
+  for (const example of [pair, opposite]) for (const source of [example.previous, example.current]) {
+    expect(excerpts).toContain(source.excerpt)
+    expect(excerpts).toContain(`/observations?week=${source.week}&amp;observation=${source.id}`)
+  }
+  const html = renderWithIntl(<StudioPulseAnswer reply={reply} clientId="cove" />, locale)
+  expect(html.match(/as-primary/g)).toHaveLength(1)
+})
+
+it.each(['en', 'zh-HK'])('names and opens the selected lost mention when the headline is a gain in %s', locale => {
+  const comparison = { ...mixedComparison, ...opposite, opposite: pair, improvementTarget: 'opposite' as const }
+  for (const focus of [undefined, 'action'] as const) {
+    const weeklyPulse = { ...sourceSnapshot, comparison, focus }
+    const html = renderWithIntl(<StudioPulseAnswer reply={{ ...baseReply, weeklyPulse }} clientId="cove" />, locale)
+    expect(html).toContain(pair.question)
+    expect(html).toContain('Gemini')
+    expect(html).toContain(`improvements?observation=${pair.current.id}#start`)
+    expect(html).not.toContain(`improvements?observation=${opposite.current.id}`)
+    expect(html.match(/as-primary/g)).toHaveLength(1)
+  }
+})
+
+it('falls back to the report when a saved improvement target is damaged or ineligible', () => {
+  for (const fields of [{ improvementTarget: 'unknown' }, { improvementTarget: 'opposite', opposite: null },
+    { improvementTarget: 'opposite' }]) {
+    const weeklyPulse = readWeeklyPulse({ ...sourceSnapshot, comparison: { ...mixedComparison, ...fields } })
+    const html = renderWithIntl(<StudioPulseAnswer reply={{ ...baseReply, weeklyPulse }} clientId="cove" />)
+    expect(html).not.toContain('/improvements?')
+    expect(html).toContain(`weekly?week=${current.week}`)
+  }
+})
+
+it('retains both dated examples inside the saved reply budget for a large multilingual week', () => {
+  const longText = '🫓'
+  const longExample = { ...opposite, question: longText.repeat(500),
+    previous: { ...opposite.previous, excerpt: longText.repeat(140) }, current: { ...opposite.current, excerpt: longText.repeat(140) } }
+  const snapshot = { ...sourceSnapshot, comparison: { ...mixedComparison, question: longText.repeat(500), opposite: longExample } }
+  const largeReply = { ...baseReply, weeklyPulse: snapshot, observations: Array.from({ length: 8 }, () => ({ ...sample, excerpt: longText.repeat(1200) })) }
+  const result = applyStudioReplyBudget(largeReply)
+  expect(result.trimmedObservations).toBeGreaterThan(0)
+  expect(Buffer.byteLength(JSON.stringify(result.reply))).toBeLessThanOrEqual(STUDIO_REPLY_BUDGET_BYTES)
+  expect(result.reply.weeklyPulse).toEqual(snapshot)
+})
+
+it('ignores malformed movement fields while keeping the original dated pair usable', () => {
+  const view = (comparison: typeof mixedComparison) => ({ ...sourceSnapshot, comparison })
+  const broken = view({ ...mixedComparison, movement: { gained: 1, lost: -2, unchanged: 3 } })
+  expect(figures(broken)).toContain(pair.question)
+  expect(figures(broken)).not.toContain('comparable pair')
+  const duplicate = view({ ...mixedComparison, opposite: { ...opposite, current: { ...opposite.current, id: pair.previous.id } } })
+  expect(figures({ ...duplicate, focus: 'changes' })).not.toContain(opposite.question)
+})
+
+it('drops a malformed or gapped pair and never infers a legacy report date from mixed weeks', () => {
+  const damaged = { ...sourceSnapshot, comparison: { ...pair, current: { ...pair.current, id: 'untrusted' } } }
+  expect(figures(damaged)).not.toContain(pair.question)
+  expect(figures({ ...sourceSnapshot, previous: { ...previous, week: '2026-10-05' } })).not.toContain(pair.question)
+  const mixed = { ...baseReply, observations: [records[0], { ...records[1], scanWeek: previous.week }] }
+  expect(renderWithIntl(<StudioPulseAnswer reply={mixed} clientId="cove" />)).toContain('href="/en/dashboard/cove/studio/weekly"')
+})
 
 it.each(['en', 'zh-HK'])('shows the exact stored dated rates and separate counts for both periods in %s', locale => {
   const selected = selectWeeklyPulse(current.week, { status: 'ok', data: [fresh, previous, current] })

@@ -32,6 +32,18 @@ it('talks only to the owned client thread endpoints with no-store cache', async 
   expect(calls[0]).toEqual({ url: `/api/dashboard/clients/${clientId}/studio/threads`, init: { cache: 'no-store', signal: undefined } })
 })
 
+it('preserves literal query characters, cursor, locale and cancellation on a history read', async () => {
+  const urlSeen: URL[] = []
+  const controller = new AbortController()
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    urlSeen.push(new URL(url, 'https://local.example'))
+    expect(init.signal).toBe(controller.signal)
+    return Response.json({ threads: [], truncated: false, nextCursor: null })
+  })
+  await fetchStudioThreads(clientId, controller.signal, { query: 'a+&% 香港', locale: 'zh-HK', cursor: 'page_2' })
+  expect(Object.fromEntries(urlSeen[0].searchParams)).toEqual({ q: 'a+&% 香港', locale: 'zh-HK', cursor: 'page_2' })
+})
+
 it('maps create, read, append and LIVE finalize payloads', async () => {
   const calls: Array<{ url: string; init?: RequestInit }> = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {

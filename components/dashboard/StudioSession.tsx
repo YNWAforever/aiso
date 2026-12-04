@@ -36,6 +36,8 @@ export type StudioTurn = {
   /** Server-composed provenance for this turn, once saved. */
   receipts?: StudioReceipt[] | null
   serverId?: string
+  /** Retains the idempotency key on an unconfirmed send from a selected answer. */
+  selectedSourceId?: string
   position?: number
   saveState?: 'saved' | 'failed'
 }
@@ -47,6 +49,9 @@ export type StudioThread = {
   kind: 'research' | 'brief'
   sourceTitle?: string
   turns: StudioTurn[]
+  /** Keeps an unchanged suggestion from becoming a paid send after another tab replaces its weekly context. */
+  suggestedPrompt?: string
+  selectedAnswer?: { id: string; week: string; unavailable?: boolean }
   draft: string
   template: StudioHomeTemplate | null
   saveState: 'persisted' | 'unsaved' | 'failed'
@@ -57,10 +62,13 @@ export type StudioThread = {
   saveError?: string
   turnsLoaded: boolean
   turnsError?: boolean
+  /** A linked turn absent from the last authorized detail read. */
+  missingLinkedTurn?: string
   /** Server metadata projection for list items; local unsaved threads have none. */
   createdAt?: string
   updatedAt?: string
   turnCount?: number
+  matchedTurn?: StudioThreadRecord['matchedTurn']
   /** Skill the thread started from (first turn's task). Absent while unknown. */
   skill?: StudioSkillId | null
   /** Saved visibility; a shared thread is read-only to everyone but its creator. */
@@ -73,7 +81,7 @@ export type StudioThread = {
   branchOf: { threadId: string; turnId: string } | null
 }
 
-function fromRecord(record: StudioThreadRecord): StudioThread {
+export function threadFromRecord(record: StudioThreadRecord): StudioThread {
   return {
     id: record.id,
     title: record.title,
@@ -89,6 +97,7 @@ function fromRecord(record: StudioThreadRecord): StudioThread {
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     turnCount: record.turnCount,
+    matchedTurn: record.matchedTurn,
     skill: record.skill ?? null,
     visibility: record.visibility,
     pinned: record.pinned,
@@ -115,27 +124,29 @@ function turnFromRecord(record: StudioTurnRecord, id: number): StudioTurn {
   }
 }
 
-type StudioNavigation = { activeId: string | null; version: number }
+type StudioNavigation = { activeId: string | null; turnId?: string | null; version: number }
+const savedId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 
-function useSessionState(clientId?: string, initialDraft = '') {
+function useSessionState(clientId?: string, initialDraft = '', historyScope?: string) {
   const [threads, setThreads] = useState<StudioThread[]>([])
   // The one archive that can still be undone (the API accepts archived:false; no list shows archived threads).
   const [archivedUndo, setArchivedUndo] = useState<{ threadId: string; title: string; failed: boolean } | null>(null)
   const [navigation, setNavigationState] = useState<StudioNavigation>({ activeId: null, version: 0 })
   const navigationIntent = useRef(navigation)
+  const outsideChat = useRef(false)
   // Record intent before React can flush an older commit's passive URL effect.
   const setNavigation = useCallback((update: (previous: StudioNavigation) => StudioNavigation) => {
     const next = update(navigationIntent.current)
     navigationIntent.current = next
     setNavigationState(next)
   }, [])
-  const [feedback, setFeedback] = useState<{ id: number; threadId: string; key: 'briefOpened' | 'branchOpened' | 'branchUnavailable' | 'followUpSent' | 'live.stopped' } | null>(null)
+  const [feedback, setFeedback] = useState<{ id: number; threadId: string; key: 'briefOpened' | 'branchOpened' | 'branchUnavailable' | 'followUpSent' | 'threadChanged' | 'live.stopped' } | null>(null)
   const [newDraft, setNewDraft] = useState(initialDraft)
   const [newTemplate, setNewTemplate] = useState<StudioHomeTemplate | null>(null)
   const [busy, setBusy] = useState(false)
   const [hydrated, setHydrated] = useState(!clientId)
   const [readFailed, setReadFailed] = useState(false)
-  const [historyTruncated, setHistoryTruncated] = useState(false)
+  const [historyRevision, setHistoryRevision] = useState(0)
   const [refreshingThreadId, setRefreshingThreadId] = useState<string | null>(null)
   const [readErrorId, setReadErrorId] = useState<string | null>(null)
   const [locationReady, setLocationReady] = useState(!clientId)
@@ -154,8 +165,7 @@ function useSessionState(clientId?: string, initialDraft = '') {
     void fetchStudioThreads(clientId).then(result => {
       if (cancelled) return
       if (!result.ok) { setReadFailed(true); setHydrated(true); return }
-      setHistoryTruncated(result.data.truncated)
-      const records = result.data.threads.map(fromRecord)
+      const records = result.data.threads.map(threadFromRecord)
       setThreads(previous => {
         // A late initial GET must not delete a thread created or edited while it ran.
         const existing = new Set(previous.map(thread => thread.id))
@@ -173,6 +183,7 @@ function useSessionState(clientId?: string, initialDraft = '') {
     loadGenerations.current.set(id, generation)
     loadedThreads.current.add(id)
     setRefreshingThreadId(id)
+    const targetId = navigationIntent.current.activeId === id ? navigationIntent.current.turnId : undefined
     const result = await fetchStudioThread(clientId, id)
     if (loadGenerations.current.get(id) !== generation) return
     setRefreshingThreadId(previous => previous === id ? null : previous)
@@ -200,17 +211,21 @@ function useSessionState(clientId?: string, initialDraft = '') {
       // Turns are append-only. Keep even a newly ACKed turn missing from an
       // older read; requestId deduplicates an append whose acknowledgement was lost.
       const unsaved = existing?.turns.filter(turn => !savedIds.has(turn.serverId) && (!turn.requestId || !savedRequests.has(turn.requestId))) ?? []
-      const updated: StudioThread = { ...(existing ?? fromRecord(result.data.thread)), ...fromRecord(result.data.thread), draft: existing?.draft ?? '', template: existing?.template ?? null,
+      const acknowledgedDraft = existing?.selectedAnswer && existing.turns.some(turn => turn.saveState !== 'saved' &&
+        turn.selectedSourceId === existing.selectedAnswer?.id && turn.prompt === existing.draft.trim() && savedRequests.has(turn.requestId))
+      const updated: StudioThread = { ...existing, ...threadFromRecord(result.data.thread), draft: acknowledgedDraft ? '' : existing?.draft ?? '', template: existing?.template ?? null,
         turns: [...serverTurns, ...unsaved], turnsLoaded: true, turnsError: false,
+        missingLinkedTurn: targetId && !savedIds.has(targetId) ? targetId : undefined,
         saveState: unsaved.some(turn => turn.saveState === 'failed') ? 'failed' : 'persisted' }
       return existing ? previous.map(item => item.id === id ? updated : item) : [updated, ...previous]
     })
   }, [clientId, allocateId])
 
-  const selectThread = useCallback((id: string) => {
-    setNavigation(previous => ({ activeId: id, version: previous.version + 1 }))
+  const selectThread = useCallback((id: string, turnId?: string) => {
+    outsideChat.current = false
+    setNavigation(previous => ({ activeId: id, turnId, version: previous.version + 1 }))
     setFeedback(null)
-    void loadThread(id)
+    void loadThread(id, Boolean(turnId))
   }, [loadThread, setNavigation])
 
   // Keep a saved discussion addressable across refresh and browser Back/Forward.
@@ -219,12 +234,19 @@ function useSessionState(clientId?: string, initialDraft = '') {
     if (!clientId) return
     function restore(event?: PopStateEvent) {
       const url = new URL(window.location.href)
-      if (!url.pathname.endsWith(`/dashboard/${encodeURIComponent(clientId!)}/studio`)) { setLocationReady(true); return }
+      if (!url.pathname.endsWith(`/dashboard/${encodeURIComponent(clientId!)}/studio`)) { outsideChat.current = true; setLocationReady(true); return }
+      const reentered = outsideChat.current
+      outsideChat.current = false
       const requested = url.searchParams.get('thread')
-      const id = requested && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(requested) ? requested : null
-      setNavigation(previous => !event && previous.version > 0 ? previous : { activeId: id, version: previous.version + 1 })
+      const id = requested && savedId.test(requested) ? requested.toLowerCase() : null
+      const target = url.searchParams.get('turn')
+      // An explicit malformed target follows the same fallback as an unavailable saved turn.
+      const turnId = id && target !== null ? (savedId.test(target) ? target.toLowerCase() : null) : undefined
       setLocationReady(true)
-      if (id) void loadThread(id)
+      const previous = navigationIntent.current
+      if (previous.version > 0 && (!event || (!reentered && previous.activeId === id && previous.turnId === turnId))) return
+      setNavigation(() => ({ activeId: id, turnId, version: previous.version + 1 }))
+      if (id) void loadThread(id, turnId !== undefined)
     }
     const start = setTimeout(restore, 0)
     window.addEventListener('popstate', restore)
@@ -238,7 +260,9 @@ function useSessionState(clientId?: string, initialDraft = '') {
     const id = navigation.activeId
     if (id && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) { url.searchParams.set('thread', id); url.searchParams.delete('ask') }
     else url.searchParams.delete('thread')
-    if (url.href !== window.location.href) window.history.replaceState(null, '', url)
+    if (navigation.turnId) url.searchParams.set('turn', navigation.turnId)
+    else if (navigation.turnId === undefined) url.searchParams.delete('turn')
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url)
   }, [clientId, locationReady, navigation])
 
   async function saveThread(localId: string, input: StudioThreadCreateInput): Promise<string | null> {
@@ -261,6 +285,7 @@ function useSessionState(clientId?: string, initialDraft = '') {
       setReadFailed(false)
       setNavigation(previous => previous.activeId === localId ? { ...previous, activeId: record.id } : previous)
       setFeedback(previous => previous && previous.threadId === localId ? { ...previous, threadId: record.id } : previous)
+      setHistoryRevision(previous => previous + 1)
       return record.id
     }).catch(() => {
       setThreads(previous => previous.map(thread => thread.id === localId ? { ...thread, saveState: 'failed' } : thread))
@@ -271,7 +296,7 @@ function useSessionState(clientId?: string, initialDraft = '') {
     return creation
   }
 
-  async function saveTurn(threadIdHint: string, turnId: number, input: StudioTurnCreateInput): Promise<{ ok: true; position: number; threadId: string } | { ok: false; error?: string }> {
+  async function saveTurn(threadIdHint: string, turnId: number, input: StudioTurnCreateInput): Promise<{ ok: true; position: number; threadId: string } | { ok: false; error?: string; threadId?: string }> {
     if (!clientId) return { ok: false }
     const pending = pendingCreates.current.get(threadIdHint)
     const threadId = pending ? await pending : threadIdHint
@@ -280,11 +305,27 @@ function useSessionState(clientId?: string, initialDraft = '') {
       return { ok: false }
     }
     const result = await appendStudioTurn(clientId, threadId, input)
-    if (!result.ok) {
-      markTurnFailed(turnId, result.status >= 400 && result.status < 500 ? result.error : undefined)
-      return { ok: false, error: result.status >= 400 && result.status < 500 ? result.error : undefined }
+    if (!result.ok && result.status === 409 && result.error === 'STUDIO_THREAD_CHANGED') {
+      // This append definitely lost. Keep the question editable and show the actual reply it would follow.
+      setThreads(previous => previous.map(thread => thread.turns.some(turn => turn.id === turnId)
+        ? { ...thread, ...(!input.sourceTurnId && !thread.draft.trim() && { draft: input.prompt, template: input.task }), turns: thread.turns.filter(turn => turn.id !== turnId) }
+        : thread))
+      setFeedback({ id: turnId, threadId, key: 'threadChanged' })
+      await loadThread(threadId, true)
+      return { ok: false, error: result.error }
     }
-    const record = result.data.turn
+    if (!result.ok) {
+      if (result.error === 'STUDIO_SOURCE_UNAVAILABLE') setThreads(previous => previous.map(thread =>
+        thread.id === threadId && thread.selectedAnswer && thread.selectedAnswer.id === input.sourceTurnId
+          ? { ...thread, selectedAnswer: { ...thread.selectedAnswer, unavailable: true } } : thread))
+      markTurnFailed(turnId, result.status >= 400 && result.status < 500 ? result.error : undefined)
+      return { ok: false, threadId, error: result.status >= 400 && result.status < 500 ? result.error : undefined }
+    }
+    const record = result.data?.turn
+    if (!record?.id || !record.reply || (input.sourceTurnId && (record.requestId !== input.requestId || record.reply.weeklyPulse?.sourceTurnId !== input.sourceTurnId))) {
+      markTurnFailed(turnId)
+      return { ok: false, threadId }
+    }
     setThreads(previous => previous.map(thread => {
       if (!thread.turns.some(turn => turn.id === turnId)) return thread
       const turns = thread.turns.map(turn => turn.id === turnId
@@ -292,6 +333,7 @@ function useSessionState(clientId?: string, initialDraft = '') {
         : turn)
       return {
         ...thread,
+        ...(input.sourceTurnId && thread.selectedAnswer?.id === input.sourceTurnId && thread.draft.trim() === input.prompt && { draft: '' }),
         saveState: turns.some(turn => turn.saveState === 'failed') ? 'failed' as const : 'persisted' as const,
         updatedAt: new Date().toISOString(),
         turnCount: turns.length,
@@ -299,6 +341,7 @@ function useSessionState(clientId?: string, initialDraft = '') {
       }
     }))
     setReadFailed(false)
+    setHistoryRevision(previous => previous + 1)
     return { ok: true, position: record.position, threadId }
   }
 
@@ -327,6 +370,7 @@ function useSessionState(clientId?: string, initialDraft = '') {
     setThreads(previous => previous.map(thread => thread.id === id
       ? { ...thread, title: record.title, visibility: record.visibility, pinned: record.pinned, archived: record.archived, mine: record.mine, updatedAt: record.updatedAt }
       : thread))
+    setHistoryRevision(previous => previous + 1)
     return { ok: true }
   }
 
@@ -354,18 +398,19 @@ function useSessionState(clientId?: string, initialDraft = '') {
     if (!clientId) return false
     const result = await updateStudioThread(clientId, id, { archived: false })
     if (!result.ok) return false
-    const restored = fromRecord(result.data.thread)
+    const restored = threadFromRecord(result.data.thread)
     setThreads(previous => previous.some(thread => thread.id === id)
       ? previous.map(thread => thread.id === id ? { ...thread, archived: false, updatedAt: restored.updatedAt } : thread)
       : [restored, ...previous])
+    setHistoryRevision(previous => previous + 1)
     return true
   }
 
   // Keep mutable refs private to their owning hook. Consumers use actions.
-  return { threads, setThreads, activeId: navigation.activeId, navigationVersion: navigation.version,
+  return { threads, setThreads, activeId: navigation.activeId, linkedTurnId: navigation.turnId, navigationVersion: navigation.version, historyScope,
     setActiveId: (activeId: string | null) => { setNavigation(previous => ({ activeId, version: previous.version + 1 })); setFeedback(null) },
     selectThread, refreshThread: (id: string) => loadThread(id, true), refreshingThreadId,
-    selectionError: readErrorId === navigation.activeId, saveThread, saveTurn, saveLive, updateThread, archiveThread, undoArchive, archivedUndo, loadArchived, restoreArchived, dismissArchivedUndo: () => setArchivedUndo(null), hydrated, readFailed, historyTruncated,
+    selectionError: readErrorId === navigation.activeId, saveThread, saveTurn, saveLive, updateThread, archiveThread, undoArchive, archivedUndo, loadArchived, restoreArchived, dismissArchivedUndo: () => setArchivedUndo(null), hydrated, readFailed, historyRevision, historyClientId: clientId,
     feedback, setFeedback, newDraft, setNewDraft, newTemplate, setNewTemplate, busy,
     allocateId, allocateThreadId,
     isInFlight: () => inFlight.current,
@@ -381,8 +426,8 @@ const Session = createContext<ReturnType<typeof useSessionState> | null>(null)
  * endpoint is read or written); the Studio layout no longer uses it, since a staff view
  * now exists only under a live grant and saves like any other, but offline fixtures do.
  */
-export function StudioSessionProvider({ children, clientId, persist = true, initialDraft = '' }: { children: ReactNode; clientId?: string; persist?: boolean; initialDraft?: string }) {
-  const value = useSessionState(persist ? clientId : undefined, persist ? initialDraft : '')
+export function StudioSessionProvider({ children, clientId, persist = true, initialDraft = '', historyScope }: { children: ReactNode; clientId?: string; persist?: boolean; initialDraft?: string; historyScope?: string }) {
+  const value = useSessionState(persist ? clientId : undefined, persist ? initialDraft : '', historyScope)
   return <Session.Provider value={value}>{children}</Session.Provider>
 }
 export function useOptionalStudioSession() { return useContext(Session) }

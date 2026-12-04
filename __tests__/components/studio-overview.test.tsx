@@ -45,10 +45,27 @@ describe.each(['en', 'zh-HK'] as const)('Studio overview in %s', lang => {
     expect(html).toContain('37.5%')
     expect(html).toContain(`/${lang}/dashboard/${clientId}/reports`)
     expect(html).toContain(weekly.title)
-    expect(html).toContain(weekly.noComparison)
+    expect(html).toContain(weekly.noPrevious)
     expect(html).not.toContain(weekly.deltaUp.replace('{points}', '7.5'))
     expect(render(lang, <StudioWeeklyView clientId={clientId} weeks={{ status: 'unavailable' }} />)).toContain(weekly.unavailable)
     expect(render(lang, <StudioWeeklyView clientId={clientId} weeks={{ status: 'ok', data: [] }} />)).toContain(weekly.emptyTitle)
+  })
+
+  it('distinguishes absent reports, gaps, missing rates, empty collection and a measured zero', () => {
+    const weekly = (lang === 'en' ? en : zh).conversationStudio.weekly
+    const latest = { week: '2026-10-19', totalQueries: 20, brandMentions: 0, sovScore: 0 }
+    const earlier = { ...latest, week: '2026-10-05', sovScore: 20, brandMentions: 4 }
+    const report = (rows: NonNullable<Extract<StudioOverview['weeks'], { status: 'ok' }>['data']>, week = latest.week) => render(lang,
+      <StudioWeeklyView clientId={clientId} selectedWeek={week} weeks={{ status: 'ok', data: rows }} />)
+    const html = report([latest, earlier])
+    expect(html).toContain(weekly.selectedLabel.replace('{week}', latest.week))
+    expect(html).toContain(weekly.gap.replace('{week}', earlier.week))
+    expect(html).toContain('0%')
+    expect(html).toContain('width:0%')
+    expect(report([{ ...latest, sovScore: null }])).toContain(weekly.rateUnavailable)
+    expect(report([{ ...latest, totalQueries: 0 }])).toContain(weekly.noAnswers)
+    expect(report([earlier])).toContain(weekly.missingWeek.replace('{week}', latest.week))
+    expect(report([earlier])).not.toContain('20%')
   })
 
   it('compares the two newest saved weeks and seeds this week’s prompt', () => {

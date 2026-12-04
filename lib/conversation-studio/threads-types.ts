@@ -24,6 +24,8 @@ export type StudioThreadRecord = {
   createdAt: string
   updatedAt: string
   turnCount: number
+  /** Present on search results whose saved user question matches. */
+  matchedTurn?: { id: string; excerpt: string }
   /** The registry skill this thread started from (migration 109), else derived from first_task. */
   skill: StudioSkillId | null
   visibility: StudioThreadVisibility
@@ -80,6 +82,10 @@ export type StudioTurnCreateInput = {
   attached?: { label: string; versionNumber: number } | null
   /** Client idempotency key. With it, the server composes and deduplicates the append. */
   requestId?: string
+  /** The last saved turn visible to the author of a focused follow-up, or null for an empty discussion. */
+  previousTurnId?: string | null
+  /** Explicit saved weekly answer, independent of the latest visible turn. */
+  sourceTurnId?: string
   language?: StudioTurnLanguage
 }
 
@@ -93,4 +99,4 @@ export type StudioThreadUpdateInput = {
   visibility?: StudioThreadVisibility
 }
 
-export type StudioThreadsError = 'UNAUTHENTICATED' | 'NOT_FOUND' | 'INVALID_STUDIO_THREAD' | 'STUDIO_THREAD_FULL' | 'STUDIO_THREADS_UNAVAILABLE' | 'STUDIO_ANSWER_CONFLICT'
+export type StudioThreadsError = 'UNAUTHENTICATED' | 'NOT_FOUND' | 'INVALID_STUDIO_THREAD' | 'STUDIO_THREAD_FULL' | 'STUDIO_THREAD_CHANGED' | 'STUDIO_THREADS_UNAVAILABLE' | 'STUDIO_ANSWER_CONFLICT'

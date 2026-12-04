@@ -3,6 +3,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Activity, ArrowLeft, ArrowUpRight, Ellipsis, FilePenLine, FileText, Globe2, NotebookPen, Paperclip, ScanSearch, Search, Send, Sparkles } from 'lucide-react'
+import { studioDate } from '@/lib/conversation-studio/format-date'
+import { selectedWeekFocus } from '@/lib/conversation-studio/selected-week'
+import { readWeeklyPulse, weeklyFollowupFocus, weeklySuggestions } from '@/lib/conversation-studio/weekly-view'
 import { composeSavedReply, isWeeklyPulseQuestion } from '@/lib/conversation-studio/reply'
 import { composeBriefDraft } from '@/lib/conversation-studio/brief'
 import { type StudioEvidence, type StudioEvidenceTarget, type StudioInspectorReads, type StudioOpportunities } from '@/lib/conversation-studio/types'
@@ -148,7 +151,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
   // or going home clears it, so it (and its token cost) is not carried into every later reply.
   const [attachment, setAttachment] = useState<StudioAttachCandidate | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
-  const { busy, isInFlight, beginLive, endLive, threads, setThreads, activeId, navigationVersion, setActiveId, selectThread, saveThread, saveTurn, refreshThread, refreshingThreadId, selectionError, feedback, setFeedback, newDraft, setNewDraft, newTemplate, setNewTemplate, allocateId, allocateThreadId, hydrated, readFailed, updateThread, archiveThread } = useStudioSession()
+  const { busy, isInFlight, beginLive, endLive, threads, setThreads, activeId, linkedTurnId, navigationVersion, setActiveId, selectThread, saveThread, saveTurn, refreshThread, refreshingThreadId, selectionError, feedback, setFeedback, newDraft, setNewDraft, newTemplate, setNewTemplate, allocateId, allocateThreadId, hydrated, readFailed, updateThread, archiveThread } = useStudioSession()
   const [filter, setFilter] = useState<StudioFilter>('all')
   const [lastThreadId, setLastThreadId] = useState<string | null>(null)
   const lastThreadKey = clientId ? `aiso:studio:last-thread:${clientId}` : null
@@ -164,6 +167,8 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
   const carriedDraft = useRef('')
   const carriedTask = useRef<StudioHomeTemplate | null>(null)
   const latestAnswer = useRef<HTMLDivElement>(null)
+  const missingAnswer = useRef<HTMLParagraphElement>(null)
+  const anchored = useRef<{ navigation: number; latest?: number } | null>(null)
   const answerAbort = useRef<AbortController | null>(null)
   const stopRequested = useRef(false)
 
@@ -205,11 +210,28 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
   const onThread = Boolean(activeId)
   const turnsLoaded = current?.turnsLoaded
   const latestTurnId = current?.turns.at(-1)?.id
+  const loadingTarget = linkedTurnId !== undefined && refreshingThreadId === activeId
+  const missingTarget = linkedTurnId !== undefined && turnsLoaded && !loadingTarget && !current?.turnsError &&
+    (linkedTurnId === null || current?.missingLinkedTurn === linkedTurnId || !current?.turns.some(turn => turn.serverId === linkedTurnId))
   // A branch's origin may no longer be in this list (archived, or another member's
   // private thread that was unshared); then the origin is shown without a link.
   const branchOrigin = current?.branchOf ? threads.find(thread => thread.id === current.branchOf!.threadId) ?? null : null
   const inspectedTurn = inspection?.navigationVersion === navigationVersion ? current?.turns.find(turn => turn.id === inspection.turnId) : undefined
   const draft = current?.draft ?? newDraft
+  const lastTurn = current?.turns.at(-1)
+  const preceding = lastTurn?.saveState === 'failed' && current?.saveError ? current.turns.findLast(turn => turn.saveState === 'saved') : lastTurn
+  const selectedAnswer = current?.selectedAnswer
+  const source = selectedAnswer ? current?.turns.find(turn => turn.serverId === selectedAnswer.id) : preceding
+  const priorWeek = !selectedAnswer?.unavailable && clientId && current?.mine && source?.serverId && source.saveState === 'saved' && source.receipts?.some(receipt => receipt.kind === 'compose')
+    ? readWeeklyPulse(source.reply.weeklyPulse) : undefined
+  const suggestions = weeklySuggestions(priorWeek)
+  function usesSavedWeek(prompt: string, task: StudioHomeTemplate | null) {
+    if (selectedAnswer) return Boolean(priorWeek && selectedWeekFocus(prompt))
+    const focus = task === null && weeklyFollowupFocus(prompt)
+    return priorWeek?.status === 'ready' && (focus === 'changes' || focus === 'action')
+  }
+  const savedDraft = usesSavedWeek(draft, current ? current.template : newTemplate)
+  const lostSuggestionContext = Boolean(draft && current?.suggestedPrompt === draft && !savedDraft)
   // Whether LIVE can run at all; an empty platform selection must not lock the
   // picker, or the user can never tick a platform again without reloading.
   const liveAvailable = Boolean(live && live.cap > 0 && live.platforms.length && !liveExhausted && liveRemaining !== 0)
@@ -217,7 +239,8 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
   // A discussion whose creation was not confirmed cannot take more messages (it was never
   // saved, and an unknown create is never retried); the failure note offers the way on.
   const unsavedThread = Boolean(current && current.saveState === 'failed' && current.id.startsWith('local-'))
-  const sendBlocked = busy || conversationPending || unsavedThread || Boolean(current && (!current.turnsLoaded || current.turnsError))
+  const unsupportedSelection = Boolean(selectedAnswer && (!priorWeek || (draft.trim() && !savedDraft)))
+  const sendBlocked = unsupportedSelection || lostSuggestionContext || busy || conversationPending || unsavedThread || Boolean(current && (!current.turnsLoaded || current.turnsError))
   const home = !current
   const basePath = clientId ? `/${language}/dashboard/${encodeURIComponent(clientId)}` : null
   const actionPanel = useStudioActions({ clientId, brandName, brandDomain, features, evidence, enabled: smeCopilot && !staffView })
@@ -225,10 +248,15 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
   // Anchor once at the beginning of a new or reopened answer. Streaming, saving
   // and settling the same turn must leave a reader's scroll position alone.
   useLayoutEffect(() => {
-    if (onThread && !turnsLoaded) return
-    if (latestAnswer.current) {
-      latestAnswer.current.focus({ preventScroll: true })
-      latestAnswer.current.scrollIntoView({ block: 'start' })
+    if ((onThread && !turnsLoaded) || loadingTarget || (linkedTurnId !== undefined && selectionError)) return
+    const prior = anchored.current
+    if (prior?.navigation === navigationVersion && prior.latest === latestTurnId) return
+    const opening = prior?.navigation !== navigationVersion
+    const target = opening && linkedTurnId && !missingTarget ? document.getElementById(`studio-answer-${linkedTurnId}`) : null
+    const answer = target ?? (opening ? missingAnswer.current : null) ?? latestAnswer.current
+    if (answer) {
+      answer.focus({ preventScroll: true })
+      answer.scrollIntoView({ block: 'start' })
     } else if (previousNavigation.current !== navigationVersion || focusBriefStart.current) {
       composer.current?.focus()
       if (focusBriefStart.current && composer.current) {
@@ -237,8 +265,9 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
         focusBriefStart.current = false
       }
     }
+    anchored.current = { navigation: navigationVersion, latest: latestTurnId }
     previousNavigation.current = navigationVersion
-  }, [latestTurnId, navigationVersion, onThread, turnsLoaded])
+  }, [latestTurnId, linkedTurnId, loadingTarget, missingTarget, navigationVersion, onThread, selectionError, turnsLoaded])
 
   function openHome() { setInspection(null); setAttachment(null); setActiveId(null) }
   function openThread(id: string) { setInspection(null); selectThread(id) }
@@ -278,9 +307,16 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
     void saving.then(saved => { if (saved) setFeedback({ id: turn.id, threadId: saved, key: 'branchOpened' }) })
   }
 
-  function updateDraft(value: string, template: StudioHomeTemplate | null = null) {
+  function updateDraft(value: string, template: StudioHomeTemplate | null = null, suggestedPrompt?: string) {
     if (activeId === null) { setNewDraft(value); setNewTemplate(template) }
-    else setThreads(previous => previous.map(thread => thread.id === activeId ? { ...thread, draft: value, template } : thread))
+    else setThreads(previous => previous.map(thread => thread.id === activeId ? { ...thread, draft: value, template, suggestedPrompt } : thread))
+  }
+
+  function chooseAnswer(answer?: StudioThread['selectedAnswer']) {
+    setConfirmingLive(null)
+    setPickerOpen(false)
+    setThreads(previous => previous.map(thread => thread.id === activeId ? { ...thread, selectedAnswer: answer, suggestedPrompt: undefined } : thread))
+    composer.current?.focus()
   }
 
   /** Refill the composer with a failed question so the member can edit and resend. */
@@ -296,23 +332,24 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
     if (prompt.length > STUDIO_PROMPT_LIMIT) return
     // Exhausted or ungranted LIVE never blocks the send: the turn is still saved
     // as the evidence-only answer composed from this brand's own records.
-    const askLive = Boolean(live && !staffView && live.cap > 0 && platforms.length && clientId && !liveExhausted && liveRemaining !== 0)
+    const askLive = Boolean(!usesSavedWeek(prompt, taskHint) && live && !staffView && live.cap > 0 && platforms.length && clientId && !liveExhausted && liveRemaining !== 0)
     // Lock synchronously, before thread creation or append can yield.
     beginLive()
     try {
     setFeedback(null)
     const id = current?.id ?? allocateThreadId()
-    const task = taskHint
+    const task = selectedAnswer ? null : taskHint
     const title = boundedTitle(task ? t(`templates.${task}.label`) : prompt)
     const kind = task === 'brief' ? 'brief' : 'research'
     // A staff view reads no provider or Google data: those routes bill and scope to the viewer's own account.
     const research = studioResearchReads(task)
-    const wantsGsc = Boolean(clientId && !staffView && research.searchConsole && sourceStatus === 'bound')
-    const wantsDfs = Boolean(clientId && !staffView && research.keywords)
-    const scrapeUrl = clientId && !staffView && research.publicPage ? extractTurnUrl(prompt) : null
-    const turn: StudioTurn = { id: allocateId(), requestId: crypto.randomUUID(), prompt, task, reply: composeSavedReply(prompt, task ? HOME_TASKS[task].capability : null, evidenceForHomeTask(evidence, task), opportunities), ...(attachment ? { attached: { label: attachment.label, versionNumber: attachment.versionNumber } } : {}), ...(askLive ? { live: { pending: true } } : {}), ...(wantsGsc ? { gsc: { pending: true } } : {}), ...(wantsDfs ? { dfs: { pending: true } } : {}), ...(scrapeUrl ? { firecrawl: { pending: true } } : {}) }
+    const wantsGsc = Boolean(!selectedAnswer && clientId && !staffView && research.searchConsole && sourceStatus === 'bound')
+    const wantsDfs = Boolean(!selectedAnswer && clientId && !staffView && research.keywords)
+    const scrapeUrl = !selectedAnswer && clientId && !staffView && research.publicPage ? extractTurnUrl(prompt) : null
+    const retry = selectedAnswer && current?.turns.find(turn => turn.saveState === 'failed' && turn.prompt === prompt && turn.selectedSourceId === selectedAnswer.id)
+    const turn: StudioTurn = { id: retry?.id ?? allocateId(), requestId: retry?.requestId ?? crypto.randomUUID(), selectedSourceId: selectedAnswer?.id, prompt, task, reply: composeSavedReply(prompt, selectedAnswer ? 'pulse' : task ? HOME_TASKS[task].capability : null, evidenceForHomeTask(evidence, task), opportunities), ...(!selectedAnswer && attachment ? { attached: { label: attachment.label, versionNumber: attachment.versionNumber } } : {}), ...(askLive ? { live: { pending: true } } : {}), ...(wantsGsc ? { gsc: { pending: true } } : {}), ...(wantsDfs ? { dfs: { pending: true } } : {}), ...(scrapeUrl ? { firecrawl: { pending: true } } : {}) }
     if (current) {
-      setThreads(previous => previous.map(thread => thread.id === activeId ? { ...thread, turns: [...thread.turns, turn], draft: '', template: null } : thread))
+      setThreads(previous => previous.map(thread => thread.id === activeId ? { ...thread, turns: [...thread.turns.filter(item => item.id !== turn.id), turn], ...(selectedAnswer ? {} : { draft: '', template: null }) } : thread))
     } else {
       setThreads(previous => [{ id, title, goal: prompt, week: evidence.week, kind, turns: [turn], draft: '', template: null, saveState: 'unsaved', turnsLoaded: true, skill: skillForTask(task), visibility: 'private', pinned: false, archived: false, mine: true, branchOf: null }, ...previous])
       void saveThread(id, { kind, title, goal: prompt, week: evidence.week, sourceTitle: null, skill: skillForTask(task) })
@@ -336,16 +373,24 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
         : thread))
     }
     // Persist the user turn before any provider or research request.
-    const saved = await saveTurn(id, turn.id, { prompt, task, reply: turn.reply, requestId: turn.requestId, language: language === 'zh-HK' ? 'zh-HK' : 'en', attached: turn.attached ?? null })
+    const followup = task === null && weeklyFollowupFocus(prompt)
+    // A failed or unacknowledged turn has no saved reply to inherit. Use its server ID only after reconciliation.
+    const previousTurnId = selectedAnswer ? current?.turns.findLast(item => item.saveState === 'saved')?.serverId : preceding ? preceding.serverId : null
+    const saved = await saveTurn(id, turn.id, {
+      prompt, task, reply: turn.reply, requestId: turn.requestId, language: language === 'zh-HK' ? 'zh-HK' : 'en', attached: turn.attached ?? null,
+      ...((selectedAnswer || followup) && previousTurnId !== undefined && { previousTurnId }),
+      ...(selectedAnswer && { sourceTurnId: selectedAnswer.id }),
+    })
     if (!saved.ok) {
+      if (saved.error === 'STUDIO_THREAD_CHANGED') return // The session restored the draft and refreshed the saved turns.
       // Only a definite refusal (4xx: nothing was saved) puts the question — and its skill —
       // back in the box: a fresh send mints a new requestId, so doing that after an unknown
       // outcome could save the message twice. An unknown outcome is read back instead; the
       // session merge reconciles by requestId, so a committed append shows up as saved.
       const definite = Boolean(saved.error)
       setThreads(previous => previous.map(thread => thread.turns.some(item => item.id === turn.id)
-        ? { ...thread, ...(definite && !thread.draft.trim() ? { draft: prompt, template: task } : {}), turns: thread.turns.map(item => item.id === turn.id ? { ...item, live: undefined, gsc: undefined, dfs: undefined, firecrawl: undefined } : item) } : thread))
-      if (!definite && !id.startsWith('local-')) void refreshThread(id)
+        ? { ...thread, ...(definite && !selectedAnswer && !thread.draft.trim() ? { draft: prompt, template: task } : {}), turns: thread.turns.map(item => item.id === turn.id ? { ...item, live: undefined, gsc: undefined, dfs: undefined, firecrawl: undefined } : item) } : thread))
+      if ((!definite || saved.error === 'STUDIO_SOURCE_UNAVAILABLE') && saved.threadId) await refreshThread(saved.threadId)
       return
     }
     setFeedback({ id: turn.id, threadId: saved.threadId, key: 'followUpSent' })
@@ -463,10 +508,10 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const prompt = draft.trim()
-    if (!prompt) return
+    if (!prompt || sendBlocked) return
     const task = current ? current.template : newTemplate
     // More than one model means more than one answer unit: confirm the cost once.
-    if (liveReady && platforms.length > 1) {
+    if (!savedDraft && liveReady && platforms.length > 1) {
       setConfirmingLive({ prompt, task })
       return
     }
@@ -493,12 +538,23 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
   }
 
   const composerForm = <form onSubmit={submit} className={`as-composer space-y-3${home ? '' : ' as-chat-composer'}`} aria-busy={busy}>
+    {selectedAnswer && <div className="as-note space-y-2">
+      <p role="status" className="font-semibold">{t('savedFollowups.selectedWeek', { week: studioDate(selectedAnswer.week, language) })}</p>
+      <button type="button" className="as-button px-3" onClick={() => chooseAnswer()}>{t('savedFollowups.useLatest')}</button>
+    </div>}
+    {suggestions.length > 0 && !draft && !current?.template && !sendBlocked && <div role="group" aria-label={t('savedFollowups.label')} className="flex flex-wrap gap-2">
+      {suggestions.map(focus => <button key={focus} type="button" className="as-button px-3" onClick={() => {
+        const prompt = t(`savedFollowups.${focus}`)
+        updateDraft(prompt, null, prompt)
+        composer.current?.focus()
+      }}>{t(`savedFollowups.${focus}`)}</button>)}
+    </div>}
     <label htmlFor="studio-composer" className="as-muted as-small block font-semibold">{t(home ? 'composerLabel' : 'followUpLabel')}</label>
     <textarea ref={composer} id="studio-composer" value={draft} maxLength={STUDIO_PROMPT_LIMIT} onChange={event => { setConfirmingLive(null); updateDraft(event.target.value, current ? current.template : newTemplate) }} onKeyDown={event => {
       if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); event.currentTarget.form?.requestSubmit() }
     }} rows={home ? 4 : 2} placeholder={t(home ? 'composerPlaceholder' : 'followUpPlaceholder')} aria-describedby="studio-composer-help" className="block w-full min-w-0 resize-y" />
     <div className="as-composer-footer">
-      <div className="as-composer-tools">
+      {!selectedAnswer && <div className="as-composer-tools">
         {(current ? current.template : newTemplate) && <>
           <span className="as-badge">{t('skillChip.label', { skill: t(`templates.${(current ? current.template : newTemplate)!}.label`) })}</span>
           <button type="button" onClick={() => updateDraft(draft, null)} className="as-button px-2 text-sm">{t('skillChip.clear')}</button>
@@ -518,12 +574,12 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
             </label>)}</div>
           </fieldset>
         </details>}
-      </div>
+      </div>}
       <button type="submit" disabled={!draft.trim() || sendBlocked} className="as-button as-primary inline-flex items-center justify-center gap-2 px-4 font-semibold disabled:opacity-50">
         <Send className="size-4" aria-hidden="true" />{t(busy ? 'sending' : home ? 'send' : 'followUpSend')}
       </button>
     </div>
-    {pickerOpen && <div id="studio-attach-picker" role="group" aria-label={t('attach.pickerLabel')} className="as-note space-y-2">
+    {!selectedAnswer && pickerOpen && <div id="studio-attach-picker" role="group" aria-label={t('attach.pickerLabel')} className="as-note space-y-2">
       {attachCandidates === null
         ? <p>{t('attach.unavailable')}</p>
         : attachCandidates.length === 0
@@ -535,9 +591,9 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
             </button>
           </li>)}</ul>}
     </div>}
-    {!live && attachment && <p className="as-muted as-small">{t('attach.savedNote')}</p>}
-    {live && !liveReady && <p role="status" className="as-note">{t(liveExhausted || liveRemaining === 0 ? 'live.savedOnly' : !live.platforms.length ? 'live.upgrade' : liveAvailable ? 'live.selectPlatform' : 'live.disabled')}</p>}
-    <p id="studio-composer-help" className="as-muted as-small">{t('composerHelp')}</p>
+    {!selectedAnswer && !live && attachment && <p className="as-muted as-small">{t('attach.savedNote')}</p>}
+    {!selectedAnswer && live && !liveReady && <p role="status" className="as-note">{t(liveExhausted || liveRemaining === 0 ? 'live.savedOnly' : !live.platforms.length ? 'live.upgrade' : liveAvailable ? 'live.selectPlatform' : 'live.disabled')}</p>}
+    <p id="studio-composer-help" className="as-muted as-small">{t(selectedAnswer ? !priorWeek ? 'savedFollowups.unavailable' : 'savedFollowups.scope' : lostSuggestionContext ? 'savedFollowups.contextChanged' : savedDraft ? 'savedFollowups.hint' : 'composerHelp')}</p>
     {confirmingLive && live && <div role="group" aria-label={t('live.confirmTitle')} className="as-note space-y-2">
       <p className="font-semibold">{t('live.confirmTitle')}</p>
       <p>{t('live.confirmCost', { count: platforms.length, cap: live.cap })}</p>
@@ -652,12 +708,13 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
             {basePath && <Link className="as-button inline-flex items-center px-3" href={`${basePath}/studio/threads`}>{t('allThreads')}</Link>}
           </div>}
         </div>}
+        {missingTarget && <p role="status" tabIndex={-1} ref={missingAnswer} className="as-note">{t('threadSearch.missingQuestion')}</p>}
         <h2 className="sr-only">{t('conversationLabel')}</h2>
         <div className="as-discussion-grid">
         <div role="log" aria-label={t('conversationLabel')} aria-live="polite" className="as-conversation space-y-8">
           {!current.turnsLoaded && !current.turnsError && <p className="as-muted as-small">{t('loadingThreads')}</p>}
           {current.turnsError && <p role="alert" className="as-note">{t('readUnavailable')} <button type="button" className="as-button px-3" onClick={() => void refreshThread(current.id)}>{t('retry')}</button></p>}
-          {current.turns.map(({ id, prompt, reply, task, live: liveTurn, gsc, dfs, firecrawl, attached, receipts, saveState: turnSaveState, position }, index) => {
+          {current.turns.map(({ id, serverId, prompt, reply, task, live: liveTurn, gsc, dfs, firecrawl, attached, receipts, saveState: turnSaveState, position }, index) => {
             const openEvidence = (trigger: HTMLButtonElement, target: StudioEvidenceTarget = 'saved') => setInspection({ navigationVersion, turnId: id, target, trigger })
             const pulse = reply.template === 'pulse' || isWeeklyPulseQuestion(prompt)
             const hasModelAnswer = Boolean(liveTurn?.reply?.answers.some(answer => answer.coverage === 'present' && answer.answer))
@@ -665,7 +722,16 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
             const canBranch = turnSaveState === 'saved' && current.mine && !staffView
             const saved = turnSaveState !== 'failed'
             const awaitingPulse = pulse && !reply.weeklyPulse && turnSaveState === undefined && Boolean(clientId)
-            const observed = reply.observations.length
+            const weekly = readWeeklyPulse(reply.weeklyPulse)
+            const answerWeek = weekly?.status === 'ready' ? weekly.current.week : weekly?.selectedWeek
+            const comparison = weekly?.status === 'ready' ? weekly.comparison : undefined
+            const evidenceIds = new Set(reply.observations.map(row => row.id))
+            if (comparison?.status === 'matched') {
+              for (const example of [comparison, comparison.opposite]) {
+                if (example) { evidenceIds.add(example.current.id); evidenceIds.add(example.previous.id) }
+              }
+            }
+            const observed = evidenceIds.size
             const model = liveTurn?.reply
             const partialOriginal = pulse && Object.values(liveTurn?.stream ?? {}).some(Boolean)
             const hasDetails = saved && !awaitingPulse && Boolean(observed || reply.scan || reply.researchSteps.length || reply.opportunities?.suggestions.length || model?.answers.length || partialOriginal || attached || receipts?.length || gsc || dfs || firecrawl)
@@ -681,12 +747,14 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
                 <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{prompt}</p>
                 {attached && <p className="as-muted as-small mt-2">{t('attach.badge')} · {attached.label}{!live ? ` — ${t('attach.savedNote')}` : ''}</p>}
               </div>
-              <div ref={index === current.turns.length - 1 ? latestAnswer : undefined} tabIndex={-1} role="group" aria-label={t('answerLabel')} className="as-answer space-y-3">
+              <div id={serverId ? `studio-answer-${serverId}` : undefined} ref={index === current.turns.length - 1 ? latestAnswer : undefined} tabIndex={-1} role="group" aria-label={serverId && serverId === linkedTurnId ? t('threadSearch.matchedAnswer', { question: prompt }) : t('answerLabel')} className="as-answer space-y-3">
                 {!liveTurn && <p className="as-answer-label"><Sparkles className="size-4" aria-hidden="true" />{t('answerLabel')}</p>}
                 <div className="min-w-0 space-y-4">
                   {turnSaveState === 'failed' && <p role="alert" className="as-note">{t(current.saveError ? 'messageNotSent' : 'messageUnconfirmed')}</p>}
                   {awaitingPulse && !liveTurn && <p role="status" className="as-note">{t('loadingPulseEvidence')}</p>}
-                  {saved && pulse && !awaitingPulse && <StudioPulseAnswer reply={reply} clientId={actionClient} />}
+                  {saved && pulse && !awaitingPulse && <StudioPulseAnswer reply={reply} clientId={clientId} readOnly={!actionClient} />}
+                  {current.mine && serverId && turnSaveState === 'saved' && answerWeek && receipts?.some(receipt => receipt.kind === 'compose') &&
+                    <button type="button" className="as-button px-3" aria-label={t('savedFollowups.askAboutWeek', { week: studioDate(answerWeek, language), number: index + 1 })} aria-pressed={selectedAnswer?.id === serverId} onClick={() => chooseAnswer({ id: serverId, week: answerWeek })}>{t('savedFollowups.askAbout')}</button>}
                   {liveTurn && <StudioLiveReplyView {...liveTurn} number={index + 1} cap={live?.cap} feedbackOnly={pulse} showActions={false}
                     refreshing={busy || refreshingThreadId === current.id} onRefresh={current.mine ? () => void refreshThread(current.id) : undefined}
                     onStop={live?.streaming && liveTurn.pending && busy ? stopAnswer : undefined}
@@ -699,7 +767,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
                   {hasDetails ? <details className="as-turn-details">
                     <summary>{observed ? t('viewObservations', { count: observed }) : t('viewTurnDetails')}</summary>
                     <div className="space-y-4">
-                      {pulse && <StudioPulseExcerpts reply={reply} onOpenEvidence={openEvidence} />}
+                      {pulse && <StudioPulseExcerpts reply={reply} clientId={staffView ? undefined : clientId} onOpenEvidence={openEvidence} />}
                       {pulse && (hasModelAnswer || partialOriginal) && <section className="space-y-2">
                         <h3>{t('pulseAnswer.originalReply')}</h3>
                         <StudioLiveReplyView stream={liveTurn?.stream} reply={model && { ...model, answers: model.answers.filter(answer => answer.coverage === 'present' && answer.answer) }} number={index + 1} showActions={false} />

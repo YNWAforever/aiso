@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { ArrowUpRight } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import { platformName } from '@/lib/brand-month/labels'
+import { observationsHref } from '@/lib/observations/links'
 import { studioDate } from '@/lib/conversation-studio/format-date'
 import { ScanEvidencePanel } from '@/components/result/ScanEvidencePanel'
 import { buildDashboardNav } from '@/lib/dashboard-nav'
@@ -12,7 +13,7 @@ import type { StudioDfsRead } from '@/lib/conversation-studio/dfs-types'
 import type { StudioFirecrawlRead } from '@/lib/conversation-studio/firecrawl-types'
 import { composeConclusion } from '@/lib/conversation-studio/conclusion'
 import { isWeeklyPulseQuestion } from '@/lib/conversation-studio/reply'
-import { pulseChange, readWeeklyPulse, weekPercent, type WeeklyPulse } from '@/lib/conversation-studio/weekly-view'
+import { areConsecutiveWeeks, isStudioWeekDate, pulseChange, readWeeklyPulse, weekPercent, type WeeklyPulse } from '@/lib/conversation-studio/weekly-view'
 import { buildWorkItemDraftBody, readSavedDraftId, workItemDraftErrorKey } from '@/lib/conversation-studio/work-item-draft'
 
 type DraftSaveState = { status: 'idle' | 'saving' | 'saved' | 'error' | 'changed'; draftId?: string; error?: string }
@@ -109,8 +110,8 @@ function WeeklyPulseFigures({ snapshot }: { snapshot: WeeklyPulse }) {
   const change = pulseChange(current, previous)
   let headline = t('noPrevious')
   if (previous) {
-    if (!change) headline = t('noRate')
-    else if (!change.consecutive) headline = t('gap')
+    if (!areConsecutiveWeeks(current, previous)) headline = t('gap')
+    else if (!change) headline = t('noRate')
     else if (change.delta === 0) headline = t('flat', { rate: weekPercent(current)! })
     else headline = t(change.delta > 0 ? 'up' : 'down', { points: Math.abs(change.delta) })
   }
@@ -124,9 +125,15 @@ function WeeklyPulseFigures({ snapshot }: { snapshot: WeeklyPulse }) {
     })}</>
 }
 
+function displayedCoverage(snapshot: WeeklyPulse | undefined) {
+  if (snapshot?.status === 'ready' && (!snapshot.focus || snapshot.focus === 'changes') && snapshot.comparison?.status !== 'unavailable') {
+    return snapshot.comparison?.coverage
+  }
+}
+
 /** Older turns use only the observations that were retained with them. */
-export function StudioPulseAnswer({ reply, clientId }: {
-  reply: StudioReply; clientId?: string; onOpenEvidence?: OpenStudioEvidence
+export function StudioPulseAnswer({ reply, clientId, readOnly = false }: {
+  reply: StudioReply; clientId?: string; readOnly?: boolean; onOpenEvidence?: OpenStudioEvidence
 }) {
   const t = useTranslations('conversationStudio.pulseAnswer')
   const locale = useLocale()
@@ -134,20 +141,77 @@ export function StudioPulseAnswer({ reply, clientId }: {
   const weeks = new Set(records.map(record => record.scanWeek))
   const week = records[0]?.scanWeek
   const snapshot = readWeeklyPulse(reply.weeklyPulse)
+  const comparison = snapshot?.status === 'ready' ? snapshot.comparison : undefined
+  const pair = comparison?.status === 'matched' ? comparison : null
+  const focus = snapshot?.status === 'ready' ? snapshot.focus : undefined
+  const directional = focus === 'gained' || focus === 'lost'
+  const example = directional ? [pair, pair?.opposite].find(item => item && item.current.mentioned !== item.previous.mentioned && item.current.mentioned === (focus === 'gained')) : pair
+  const savedFollowups = useTranslations('conversationStudio.savedFollowups')
+  const reportWeek = snapshot?.status === 'ready' ? snapshot.current.week : snapshot ? snapshot.selectedWeek :
+    weeks.size === 1 && isStudioWeekDate(week) ? week : null
+  const base = `/${locale}/dashboard/${encodeURIComponent(clientId ?? '')}/studio`
+  const movement = pair?.movement
+  const coverage = displayedCoverage(snapshot)
+  const actionExample = pair?.improvementTarget === 'opposite' ? pair.opposite : pair
+  const improvement = !readOnly && clientId && pair?.improvement && actionExample && (!directional || actionExample === example) ? pair.improvement : undefined
   const classified = records.filter(item => item.result === 'success' && typeof item.brandMentioned === 'boolean')
   return <div className="as-conclusion min-w-0 space-y-2 [overflow-wrap:anywhere]">
-    {snapshot ? <WeeklyPulseFigures snapshot={snapshot} /> : <p className="as-conclusion-headline">{!records.length ? t('empty') : weeks.size === 1 && week
+    {snapshot ? (snapshot.status !== 'ready' || !snapshot.focus || snapshot.focus === 'figures') && <WeeklyPulseFigures snapshot={snapshot} /> : <p className="as-conclusion-headline">{!records.length ? t('empty') : weeks.size === 1 && week
       ? t('oneWeek', { count: records.length, week: studioDate(week, locale) }) : t('unmatched')}</p>}
     {snapshot?.status !== 'ready' && classified.length > 0 && <p>{t('mentions', { mentioned: classified.filter(item => item.brandMentioned).length, classified: classified.length })}</p>}
     {snapshot?.status !== 'ready' && records.length > classified.length && <p>{t('unclassified', { count: records.length - classified.length })}</p>}
-    {clientId && <Link href={`/${locale}/dashboard/${encodeURIComponent(clientId)}/studio/weekly`} prefetch={false}
-      className="as-button as-primary inline-flex items-center gap-2 px-3">{t('weekly')}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>}
+    {snapshot?.status === 'ready' && snapshot.focus === 'action' && <p className="as-conclusion-headline">{improvement && actionExample
+      ? t(improvement === 'resume' ? 'nextResume' : 'nextStart', { question: actionExample.question, platform: platformName(actionExample.platform) })
+      : t('nextReport', { week: studioDate(snapshot.current.week, locale) })}</p>}
+    {movement && snapshot?.status === 'ready' && (!snapshot.focus || snapshot.focus === 'changes') && <p>{t(coverage ? 'matchedMovement' : 'movement', {
+      total: movement.gained + movement.lost + movement.unchanged, ...movement,
+    })}</p>}
+    {coverage && <p>{t('comparisonCoverage', coverage)}</p>}
+    {example && focus !== 'action' && focus !== 'figures' && <p>{t(example.current.mentioned ? example.previous.mentioned ? 'pairPresent' : 'pairGained' : example.previous.mentioned ? 'pairLost' : 'pairAbsent',
+      { question: example.question, platform: platformName(example.platform) })}</p>}
+    {directional && pair && !example && <p>{savedFollowups(focus === 'gained' ? 'noSavedGain' : 'noSavedLoss')}</p>}
+    {snapshot?.status === 'ready' && snapshot.focus === 'changes' && pair && !movement && <p>{t('singleSavedExample')}</p>}
+    {snapshot?.status === 'ready' && pair?.opposite && (snapshot.focus === 'changes' || (!snapshot.focus && improvement && pair.improvementTarget === 'opposite')) && <p>{t(pair.opposite.current.mentioned ? 'pairGained' : 'pairLost',
+      { question: pair.opposite.question, platform: platformName(pair.opposite.platform) })}</p>}
+    {snapshot?.status === 'ready' && snapshot.focus && !comparison && <p>{t(!snapshot.previous ? 'noPrevious' : !areConsecutiveWeeks(snapshot.current, snapshot.previous) ? 'gap' : 'pairNotSaved')}</p>}
+    {comparison?.status === 'unmatched' && !coverage && <p>{t('pairMissing')}</p>}
+    {comparison?.status === 'unavailable' && <p>{t('pairUnavailable')}</p>}
+    {clientId && <div className="as-result-actions">
+      {improvement && actionExample && <Link href={`${base}/improvements?observation=${actionExample.current.id}#start`} prefetch={false} className="as-button as-primary px-3">
+        {pair?.opposite ? t(improvement === 'resume' ? 'resumeExampleImprovement' : 'startExampleImprovement', { question: actionExample.question, platform: platformName(actionExample.platform) })
+          : t(improvement === 'resume' ? 'resumeImprovement' : 'startImprovement')}</Link>}
+      <Link href={`${base}/weekly${reportWeek ? `?week=${reportWeek}` : ''}`} prefetch={false}
+        className={improvement ? 'underline' : 'as-button as-primary inline-flex items-center gap-2 px-3'}>{t('weekly')}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>
+    </div>}
   </div>
 }
 
-export function StudioPulseExcerpts({ reply, onOpenEvidence }: { reply: StudioReply; onOpenEvidence?: OpenStudioEvidence }) {
+export function StudioPulseExcerpts({ reply, clientId, onOpenEvidence }: { reply: StudioReply; clientId?: string; onOpenEvidence?: OpenStudioEvidence }) {
   const t = useTranslations('conversationStudio.pulseAnswer')
+  const locale = useLocale()
   const records = reply.observations
+  const snapshot = readWeeklyPulse(reply.weeklyPulse)
+  const pair = snapshot?.status === 'ready' && snapshot.comparison?.status === 'matched' ? snapshot.comparison : null
+  if (pair) {
+    const examples = pair.opposite ? [pair, pair.opposite] : [pair]
+    const shown = new Set(examples.flatMap(example => [example.current.id, example.previous.id]))
+    return <>
+      {pair.movement && !displayedCoverage(snapshot) && <p className="as-muted as-small">{t('matchedScope')}</p>}
+      {examples.map(example => <div key={example.current.id} className="space-y-2">
+        {pair.opposite && <h3 className="font-semibold">{t(example.current.mentioned ? 'pairGained' : 'pairLost', { question: example.question, platform: platformName(example.platform) })}</h3>}
+        <ul className="space-y-2">{[example.previous, example.current].map(source => {
+          const title = t('pairSource', { week: studioDate(source.week, locale), platform: platformName(example.platform) })
+          return <li key={source.id}>
+            {clientId ? <Link href={observationsHref(locale, clientId, { week: source.week, observation: source.id })} prefetch={false} className="underline"
+              aria-label={pair.opposite ? `${title} · ${example.question}` : undefined}>{title}</Link> : title}
+            <blockquote>{source.excerpt}</blockquote>
+          </li>
+        })}</ul>
+      </div>)}
+      {onOpenEvidence && records.some(record => !shown.has(record.id)) &&
+        <button type="button" className="as-button px-3" aria-haspopup="dialog" onClick={event => onOpenEvidence(event.currentTarget, 'saved')}>{t('allSources', { count: records.length })}</button>}
+    </>
+  }
   const examples = records.flatMap((record, index) => {
     const excerpt = record.excerpt?.trim()
     if (!excerpt) return []
@@ -176,7 +240,7 @@ export function StudioReplyView({ reply, clientId, prompt = '', pulseAnswerShown
   const firecrawlRan = Boolean(firecrawl?.snapshot && DFS_RAN.has(firecrawl.snapshot.status) && firecrawl.snapshot.url)
   if (reply.template === 'pulse' || isWeeklyPulseQuestion(prompt)) {
     return <article aria-label={t('replyLabel')} className="as-saved-reply space-y-3">
-      {!pulseAnswerShown && part !== 'details' && <StudioPulseAnswer reply={reply} clientId={readOnly ? undefined : clientId} />}
+      {!pulseAnswerShown && part !== 'details' && <StudioPulseAnswer reply={reply} clientId={clientId} readOnly={readOnly} />}
       {part !== 'primary' && onBranchBrief && <button type="button" className="as-button px-3" onClick={onBranchBrief}>{studio('branchBrief')}</button>}
     </article>
   }

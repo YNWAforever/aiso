@@ -2,21 +2,21 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { studioDate } from '@/lib/conversation-studio/format-date'
 import { ArrowUpRight, Ellipsis, FileText, Lock, MessageSquare } from 'lucide-react'
-import { useStudioSession, type StudioThread } from '@/components/dashboard/StudioSession'
+import { threadFromRecord, useStudioSession, type StudioThread } from '@/components/dashboard/StudioSession'
 import { StudioArchiveUndo } from '@/components/dashboard/StudioArchiveUndo'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { groupThreads, matchesThread, relativeTime } from '@/lib/conversation-studio/thread-list'
+import { groupThreads, matchesThread, relativeTime, THREAD_SEARCH_LIMIT, threadSkillLabelKey } from '@/lib/conversation-studio/thread-list'
 import type { StudioInspectorReads } from '@/lib/conversation-studio/types'
 import type { StudioConnection, StudioDriveConnection, StudioOutputs } from '@/lib/conversation-studio/secondary'
 import type { StudioDfsBrandSettings } from '@/lib/conversation-studio/dfs-query'
 import type { StudioFirecrawlBrandSettings } from '@/lib/conversation-studio/firecrawl-query'
 import { buildStudioTools } from '@/lib/conversation-studio/navigation'
 import { gscConnectionStatus, type ConnectionTone } from '@/lib/conversation-studio/connection-view'
-import { studioSkill } from '@/lib/conversation-studio/skills'
+import { fetchStudioThreads } from '@/lib/conversation-studio/threads-client'
 import { StudioConnectAssistant } from '@/components/dashboard/StudioConnectAssistant'
 import { StudioSectionHeader } from '@/components/dashboard/StudioSectionHeader'
 import type { NavFeatures } from '@/lib/dashboard-nav'
@@ -32,21 +32,93 @@ export function StudioThreads({ clientId, showTabs = false }: { clientId: string
   const router = useRouter()
   const session = useStudioSession()
   const [query, setQuery] = useState('')
+  const [restore, setRestore] = useState<{ pages: number; returnTo: string } | null>(null)
+  const { historyScope } = session
+  // Persist only the controls on this history entry. Every restored page is read
+  // again under the active principal, including after reloading the linked answer.
+  useLayoutEffect(() => {
+    const entry = window.history.state?.studioHistory
+    if (!historyScope || entry?.scope !== historyScope || entry.locale !== lang || typeof entry.query !== 'string' ||
+      entry.query.length > THREAD_SEARCH_LIMIT || !Number.isSafeInteger(entry.pages) || entry.pages < 1 || typeof entry.returnTo !== 'string') return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- browser history is available only after hydration
+    setQuery(entry.query)
+    setRestore({ pages: entry.pages, returnTo: entry.returnTo })
+  }, [historyScope, lang])
+  const base = `/${lang}/dashboard/${clientId}/studio`
+  const search = query.trim()
+  return <main className="as-page space-y-6"><StudioSectionHeader clientId={clientId} active="threads" showTabs={showTabs} title={t('threadsTitle')} />
+    <div className="flex flex-wrap items-end gap-3">
+      <button type="button" className="as-button as-primary px-4" onClick={() => { session.setActiveId(null); session.setNewDraft(''); session.setNewTemplate(null); router.push(base) }}>{t('newThread')}</button>
+      <div className="min-w-0 flex-1 space-y-1">
+        <label htmlFor="studio-thread-search" className="as-muted as-small block font-semibold">{t('threadSearch.label')}</label>
+        <input ref={focusLinkedSearch} id="studio-thread-search" type="search" maxLength={THREAD_SEARCH_LIMIT} value={query} onChange={event => { setQuery(event.target.value); setRestore(null) }} className="as-search block w-full min-w-0" />
+      </div>
+    </div>
+    <StudioArchiveUndo />
+    <HistoryResults key={JSON.stringify([clientId, lang, search, session.historyRevision])} base={base} query={search} restore={restore} onOpen={(id, pages) => {
+      if (historyScope) window.history.replaceState({ ...window.history.state, studioHistory: { scope: historyScope, locale: lang, query, pages, returnTo: id } }, '')
+    }} />
+    {session.hydrated && <ArchivedDiscussions />}
+  </main>
+}
+
+function HistoryResults({ base, query, restore, onOpen }: { base: string; query: string; restore: { pages: number; returnTo: string } | null; onOpen: (id: string, pages: number) => void }) {
+  const t = useTranslations('conversationStudio')
+  const lang = useLocale()
+  const router = useRouter()
+  const session = useStudioSession()
+  const clientId = session.historyClientId
+  const requestedPages = restore?.pages ?? 1
+  const [page, setPage] = useState({ cursor: null as string | null, number: 1, attempt: 0 })
+  const [result, setResult] = useState({ rows: [] as StudioThread[], nextCursor: null as string | null, status: clientId ? 'loading' : 'ready' })
+  useEffect(() => {
+    if (!clientId) return
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      const response = await fetchStudioThreads(clientId, controller.signal, { query, locale: lang, cursor: page.cursor })
+      if (controller.signal.aborted) return
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 404) setResult({ rows: [], nextCursor: null, status: 'failed' })
+        else setResult(previous => ({ ...previous, status: 'failed' }))
+        return
+      }
+      const rows = response.data.threads.map(threadFromRecord)
+      setResult(previous => {
+        const existing = new Set(previous.rows.map(row => row.id))
+        const nextCursor = response.data.nextCursor ?? null
+        return { rows: [...previous.rows, ...rows.filter(row => !existing.has(row.id))], nextCursor, status: nextCursor && page.number < requestedPages ? 'loading' : 'ready' }
+      })
+      if (response.data.nextCursor && page.number < requestedPages) {
+        setPage({ cursor: response.data.nextCursor, number: page.number + 1, attempt: 0 })
+      }
+    }, query && !page.cursor && !page.attempt ? 250 : 0)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [clientId, lang, query, page, requestedPages])
+  function fetchPage(cursor: string | null, number: number) {
+    setResult(previous => ({ ...previous, status: 'loading' }))
+    setPage(previous => ({ cursor, number, attempt: previous.attempt + 1 }))
+  }
+  const returnLink = useRef<HTMLAnchorElement>(null)
+  const restoredFocus = useRef(false)
+  useEffect(() => {
+    if (!restoredFocus.current && restore && result.status === 'ready' && returnLink.current) {
+      restoredFocus.current = true
+      returnLink.current.focus()
+    }
+  }, [restore, result.status])
+  const skillLabel = (skill: StudioThread['skill']) => {
+    const key = threadSkillLabelKey(skill)
+    return key ? t(key) : null
+  }
+  const local = session.threads.filter(thread => (!clientId || thread.id.startsWith('local-')) && !thread.archived && matchesThread(thread, query, skillLabel(thread.skill)))
+  const visible = [...local, ...result.rows.map(row => {
+    const cached = session.threads.find(thread => thread.id === row.id)
+    return cached?.saveState === 'failed' ? { ...row, saveState: cached.saveState } : row
+  })]
+  const now = new Date()
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [actionFailed, setActionFailed] = useState(false)
-  const base = `/${lang}/dashboard/${clientId}/studio`
-  // Threads exist only after the client-side read, so "now" is never rendered on the server.
-  const now = new Date()
-  const skillLabel = (skill: StudioThread['skill']) => {
-    // Threads persist the registry id (109); the card copy stays the home-task label.
-    const task = skill ? studioSkill(skill)?.task : null
-    return task ? t(`templates.${task}.label`) : null
-  }
-  // Archived discussions leave the main lists (threadActions.archivedNote) and are
-  // listed only under Archived discussions; keep the optimistic row from lingering.
-  const listed = session.threads.filter(thread => !thread.archived)
-  const visible = listed.filter(thread => matchesThread(thread, query, skillLabel(thread.skill)))
   const [archiving, setArchiving] = useState<{ id: string; title: string } | null>(null)
   const archiveReturn = useRef<HTMLElement | null>(null)
   async function act(id: string, patch: { title?: string; pinned?: boolean; archived?: boolean; visibility?: 'private' | 'shared' }) {
@@ -68,18 +140,9 @@ export function StudioThreads({ clientId, showTabs = false }: { clientId: string
     const summary = details?.querySelector('summary')
     if (summary instanceof HTMLElement) summary.focus()
   }
-  return <main className="as-page space-y-6"><StudioSectionHeader clientId={clientId} active="threads" showTabs={showTabs} title={t('threadsTitle')} />
-    <div className="flex flex-wrap items-end gap-3">
-      <button type="button" className="as-button as-primary px-4" onClick={() => { session.setActiveId(null); session.setNewDraft(''); session.setNewTemplate(null); router.push(base) }}>{t('newThread')}</button>
-      {session.hydrated && !session.readFailed && listed.length > 0 && <div className="min-w-0 flex-1 space-y-1">
-        <label htmlFor="studio-thread-search" className="as-muted as-small block font-semibold">{t('threadSearch.label')}</label>
-        <input ref={focusLinkedSearch} id="studio-thread-search" type="search" aria-describedby={session.historyTruncated ? 'studio-thread-search-scope' : undefined} value={query} onChange={event => setQuery(event.target.value)} className="as-search block w-full min-w-0" />
-        {session.historyTruncated && <p id="studio-thread-search-scope" className="as-small as-muted">{t('historySearchScope')}</p>}
-      </div>}
-    </div>
-    {session.hydrated && !session.readFailed && listed.length > 0 && <p className="as-small as-muted">{query.trim() ? t('threadSearch.resultCount', { count: visible.length }) : t('threadsCount', { count: listed.length })}</p>}
+  return <>
+    {visible.length > 0 && <p className="as-small as-muted">{t('threadSearch.loaded', { count: visible.length })}</p>}
     {actionFailed && <p role="alert" className="as-note">{t('threadActions.failed')}</p>}
-    <StudioArchiveUndo />
     <ConfirmDialog open={archiving !== null} onOpenChange={open => { if (!open) setArchiving(null) }} destructive returnFocusRef={archiveReturn}
       title={t('threadActions.archiveConfirmTitle')} description={archiving ? t('threadActions.archiveConfirmBody', { title: archiving.title }) : undefined}
       confirmLabel={t('threadActions.archive')} cancelLabel={t('threadActions.cancel')}
@@ -88,27 +151,40 @@ export function StudioThreads({ clientId, showTabs = false }: { clientId: string
         setActionFailed(false)
         if (!await session.archiveThread(archiving.id, archiving.title)) setActionFailed(true)
       }} />
-    {session.readFailed ? <p className="as-note">{t('readUnavailable')}</p> : !session.hydrated ? <p className="as-muted" aria-busy="true">{t('loadingThreads')}</p> : !listed.length
-      ? <div className="as-empty space-y-2"><MessageSquare aria-hidden="true" className="as-blue mx-auto" /><h2>{t('recentThreadsEmpty')}</h2><p className="as-muted">{t('views.threads.empty')}</p></div>
-      : !visible.length ? <p className="as-muted" role="status">{t('threadSearch.noMatch', { query: query.trim() })}</p>
-      : groupThreads(visible, now).map(group => <section key={group.key} aria-labelledby={`studio-threads-${group.key}`} className="space-y-2">
+    {result.status === 'failed' && <p role="alert" className="as-note">{t('readUnavailable')} <button type="button" className="as-button px-3" onClick={() => fetchPage(result.rows.length ? page.cursor : null, result.rows.length ? page.number : 1)}>{t('retry')}</button></p>}
+    {result.status === 'loading' && <p role="status" className="as-muted" aria-busy="true">{t('loadingThreads')}</p>}
+    {result.status === 'ready' && !visible.length && (query
+      ? <p className="as-muted" role="status">{t('threadSearch.noMatch', { query })}</p>
+      : <div className="as-empty space-y-2"><MessageSquare aria-hidden="true" className="as-blue mx-auto" /><h2>{t('recentThreadsEmpty')}</h2><p className="as-muted">{t('views.threads.empty')}</p></div>)}
+    {groupThreads(visible, now).map(group => <section key={group.key} aria-labelledby={`studio-threads-${group.key}`} className="space-y-2">
         <h2 id={`studio-threads-${group.key}`} className="as-muted as-small font-semibold">{t(`threadGroups.${group.key}`)}</h2>
         <ul className="as-record-list">{group.threads.map(thread => {
           const skill = skillLabel(thread.skill)
           const when = relativeTime(thread.updatedAt, now, lang)
+          const localThread = thread.id.startsWith('local-')
+          const params = new URLSearchParams({ thread: thread.id })
+          if (thread.matchedTurn) params.set('turn', thread.matchedTurn.id)
           return <li key={thread.id}>
             <div className="flex flex-wrap items-start gap-2">
-              <button className="as-thread flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => { session.selectThread(thread.id); router.push(`${base}?thread=${encodeURIComponent(thread.id)}`) }}>
+              <Link href={localThread ? base : `${base}?${params}`} prefetch={false} scroll={false} ref={restore?.returnTo === thread.id ? returnLink : undefined}
+                className="as-thread flex min-w-0 flex-1 items-center gap-3 text-left" onClick={event => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                  onOpen(thread.id, page.number)
+                  if (localThread) { event.preventDefault(); router.push(base) }
+                  session.selectThread(thread.id, thread.matchedTurn?.id)
+                }}>
                 <MessageSquare className="size-5 shrink-0 as-blue" aria-hidden="true" />
-                <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{thread.title}</span><span className="as-muted as-small block truncate">{thread.goal}</span>{thread.saveState === 'failed' && <span className="as-muted as-small block">{t('saveFailed')}</span>}</span>
+                <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{thread.title}</span>{thread.matchedTurn
+                    ? <span className="as-small block [overflow-wrap:anywhere]">{t('threadSearch.matchedQuestion', { question: thread.matchedTurn.excerpt })}</span>
+                    : <span className="as-muted as-small block truncate">{thread.goal}</span>}{thread.saveState === 'failed' && <span className="as-muted as-small block">{t('saveFailed')}</span>}</span>
                 {/* A skill-started thread is titled with the skill; repeating it as a tag adds nothing. */}
                 {skill && skill !== thread.title && <span className="as-badge">{skill}</span>}
-                {thread.pinned && <span className="as-badge">{t('pinnedLabel')}</span>}
+                {thread.mine && thread.pinned && <span className="as-badge">{t('pinnedLabel')}</span>}
                 {when && <span className="as-muted as-small shrink-0">{when}</span>}
                 {thread.saveState === 'unsaved' && <span className="as-badge">{t('temporaryLabel')}</span>}
                 {thread.visibility === 'shared' && <span className="as-badge">{t('sharedLabel')}</span>}
                 <ArrowUpRight className="size-4 shrink-0" aria-hidden="true" />
-              </button>
+              </Link>
               {thread.mine
                 ? <details className="relative shrink-0">
                   <summary aria-label={t('threadActions.menu', { title: thread.title })} className="as-button inline-flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center px-2 text-sm [&::-webkit-details-marker]:hidden"><Ellipsis className="size-4" aria-hidden="true" /></summary>
@@ -131,8 +207,8 @@ export function StudioThreads({ clientId, showTabs = false }: { clientId: string
           </li>
         })}</ul>
       </section>)}
-    {session.hydrated && !session.readFailed && <ArchivedDiscussions />}
-  </main>
+    {result.nextCursor && result.status !== 'failed' && <button type="button" className="as-button px-4" disabled={result.status === 'loading'} onClick={() => fetchPage(result.nextCursor, page.number + 1)}>{t('threadSearch.loadMore')}</button>}
+  </>
 }
 
 /**

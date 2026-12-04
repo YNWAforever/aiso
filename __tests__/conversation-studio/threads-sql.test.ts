@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   statements: [] as Array<{ text: string; values: unknown[] }>,
   compose: null as null | { reply: unknown; receipts: unknown[] },
   composeCalls: [] as Array<Record<string, unknown>>,
+  duringCompose: null as null | (() => Promise<void>),
 }))
 
 vi.mock('server-only', () => ({}))
@@ -24,6 +25,7 @@ vi.mock('@/lib/db', () => ({
 vi.mock('@/lib/conversation-studio/compose-server', () => ({
   composeStudioTurn: async (input: Record<string, unknown>) => {
     state.composeCalls.push(input)
+    await state.duringCompose?.()
     return state.compose
   },
 }))
@@ -95,6 +97,7 @@ beforeEach(async () => {
   state.statements = []
   state.compose = null
   state.composeCalls = []
+  state.duringCompose = null
   asA()
   vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '1')
   await state.pg!.exec('delete from studio_thread_turns; delete from studio_threads;')
@@ -313,6 +316,119 @@ it('hides an archived thread from every list while its owner can still open it, 
   expect((await archivedList('/api/studio?archived=1')).threads).toEqual([])
 })
 
+function history(params: Record<string, string> = {}, clientId = brandA) {
+  return listThreads(request(`/api/studio?${new URLSearchParams(params)}`), { params: Promise.resolve({ clientId }) })
+}
+
+it('searches through the active history with literal, case- and width-insensitive matches', async () => {
+  await state.pg!.query(`insert into studio_threads(account_id, client_id, profile_id, kind, title, goal, updated_at)
+    select $1, $2, $3, 'research', 'Conversation ' || n, case when n=55 then 'ＡＢＣ 100%_done' else 'goal' end,
+      now() - n * interval '1 day' from generate_series(1,55) n`, [accountA, brandA, profileA])
+  const first = await (await history()).json()
+  expect(first.threads).toHaveLength(50)
+  expect(first.truncated).toBe(true)
+  expect(first.nextCursor).toEqual(expect.any(String))
+  expect((await (await history({ cursor: first.nextCursor })).json()).threads).toHaveLength(5)
+  for (const query of [' abc ', '100%_', '_done', 'CONVERSATION 55']) {
+    expect(await (await history({ q: query })).json()).toMatchObject({ threads: [{ title: 'Conversation 55' }], truncated: false, nextCursor: null })
+  }
+  expect((await (await history({ q: '100X' })).json()).threads).toEqual([])
+})
+
+it('pages saved question matches and returns only the latest matching prompt excerpt per thread', async () => {
+  await state.pg!.query(`insert into studio_threads(account_id,client_id,profile_id,kind,title,goal,updated_at)
+    select $1,$2,$3,'research','Thread ' || n,'Goal',now() - n * interval '1 day' from generate_series(1,52) n`, [accountA, brandA, profileA])
+  await state.pg!.query(`insert into studio_thread_turns(account_id,client_id,profile_id,thread_id,position,prompt,reply)
+    select account_id,client_id,profile_id,id,0,'Where is ＡＢＣ 100%_?', $1::jsonb from studio_threads`, [JSON.stringify({ ...reply, note: 'private answer marker' })])
+  const { rows: [last] } = await state.pg!.query<{id: string}>(`select id from studio_threads where title = 'Thread 52'`)
+  const { rows: [match] } = await state.pg!.query<{id: string}>(`insert into studio_thread_turns(account_id,client_id,profile_id,thread_id,position,prompt,reply)
+    values ($1,$2,$3,$4,1,$5,$6::jsonb) returning id`, [accountA, brandA, profileA, last.id, '📓'.repeat(220) + ' Latest ＡＢＣ 100%_?', JSON.stringify(reply)])
+  await append(brandA, last.id, { ...turnBody, prompt: 'An unrelated last question' })
+  await state.pg!.query(`update studio_threads set updated_at='2020-01-01' where id=$1`, [last.id])
+  const search = { q: 'abc 100%_' }
+  const first = await (await history(search)).json()
+  expect(first.threads).toHaveLength(50)
+  const second = await (await history({ ...search, cursor: first.nextCursor })).json()
+  expect(second.threads).toHaveLength(2)
+  expect(second.threads[1]).toMatchObject({ id: last.id, matchedTurn: { id: match.id, excerpt: expect.stringMatching(/Latest ＡＢＣ 100%_\?$/) } })
+  expect(Array.from(second.threads[1].matchedTurn.excerpt).length).toBeLessThanOrEqual(160)
+  expect(Object.keys(second.threads[1].matchedTurn).sort()).toEqual(['excerpt','id'])
+  expect(JSON.stringify(first)).not.toContain('private answer marker')
+  expect((await (await history({ q: 'private answer marker' })).json()).threads).toEqual([])
+  const metadataOnly = (await (await history({ q: 'Thread 52' })).json()).threads
+  expect(metadataOnly).toHaveLength(1)
+  expect(metadataOnly[0]).not.toHaveProperty('matchedTurn')
+  expect((await (await history()).json()).threads[0]).not.toHaveProperty('matchedTurn')
+})
+
+it('limits matching prompts to active, readable conversations in the viewer’s brand', async () => {
+  async function withQuestion(clientId = brandA) {
+    const id = (await create(clientId)).data.thread.id
+    await append(clientId, id, { ...turnBody, prompt: 'Which delivery area?' })
+    return id
+  }
+  const own = await withQuestion()
+  const archived = await withQuestion()
+  await update(brandA, archived, { archived: true })
+  await withQuestion(brandA2)
+  asB(); await withQuestion(brandB)
+  asA2(); await withQuestion()
+  const shared = await withQuestion()
+  await update(brandA, shared, { visibility: 'shared' })
+  asA()
+  const rows = (await (await history({ q: 'delivery' })).json()).threads
+  expect(rows.map((row: { id: string }) => row.id).sort()).toEqual([own, shared].sort())
+  expect(rows.find((row: { id: string }) => row.id === shared)).toMatchObject({ mine: false, matchedTurn: { excerpt: 'Which delivery area?' } })
+})
+
+it('pages pinned, tied and submillisecond rows without skipping or repeating an id', async () => {
+  const ids = ['7', '8', '9', 'a'].map(prefix => prefix + '0000000-0000-4000-8000-000000000001')
+  for (const [index, id] of ids.entries()) {
+    await state.pg!.query(`insert into studio_threads(id, account_id, client_id, profile_id, kind, title, goal, pinned_at, updated_at)
+      values ($1,$2,$3,$4,'brief','match','goal', $5::timestamptz, $6::timestamptz)`,
+    [id, accountA, brandA, profileA, index === 0 ? '2026-11-01' : null, `2026-11-01 12:00:00.00000${index < 2 ? 1 : 2}Z`])
+  }
+  const params = { q: 'match', limit: '1' }
+  const first = await (await history(params)).json()
+  expect(first.threads.map((row: { id: string }) => row.id)).toEqual([ids[0]])
+  let page = first
+  for (const id of [ids[3], ids[2], ids[1]]) {
+    page = await (await history({ ...params, cursor: page.nextCursor })).json()
+    expect(page.threads.map((row: { id: string }) => row.id)).toEqual([id])
+  }
+  expect(page.nextCursor).toBeNull()
+  expect((await history({ q: 'other', cursor: first.nextCursor })).status).toBe(400)
+  expect((await history({ ...params, locale: 'zh-HK', cursor: first.nextCursor })).status).toBe(400)
+  asA2()
+  expect((await history({ ...params, cursor: first.nextCursor })).status).toBe(400)
+})
+
+it('keeps private, archived and foreign brand matches outside search, including skill and legacy task matches', async () => {
+  const own = await create()
+  await append(brandA, own.data.thread.id, { ...turnBody, task: 'pulse' })
+  const hidden = await create()
+  await update(brandA, hidden.data.thread.id, { archived: true })
+  await create(brandA2)
+  asB(); await create(brandB)
+  asA2(); await create()
+  const shared = await createThread(request('/api/studio', 'POST', { ...threadBody, skill: 'visibility_now' }), { params: Promise.resolve({ clientId: brandA }) })
+  const teammateId = (await shared.json()).thread.id
+  await update(brandA, teammateId, { visibility: 'shared' })
+  asA()
+  const en = (await import('@/messages/en.json')).default.conversationStudio
+  const zh = (await import('@/messages/zh-HK.json')).default.conversationStudio
+  for (const [q, locale] of [['synthetic', 'en'], [en.templates.pulse.label, 'en'], [zh.templates.pulse.label, 'zh-HK']]) {
+    const body = await (await history({ q, locale })).json()
+    expect(body.threads.map((row: { id: string }) => row.id).sort()).toEqual([own.data.thread.id, teammateId].sort())
+    expect(body.threads.find((row: { id: string }) => row.id === teammateId).mine).toBe(false)
+  }
+})
+
+const invalidHistoryParameters: Record<string, string>[] = [{ q: 'x'.repeat(201) }, { q: '\0' }, { limit: '51' }, { limit: '-1' }, { cursor: '' }, { cursor: 'invalid' }, { locale: 'fr' }, { archived: '1', q: 'match' }]
+it.each(invalidHistoryParameters)('rejects invalid history parameters %s', async params => {
+  expect((await history(params)).status).toBe(400)
+})
+
 it('returns every archived thread of the viewer, past the 50-row main list limit', async () => {
   const ids: string[] = []
   for (let index = 0; index < 55; index++) {
@@ -431,7 +547,14 @@ it('composes a B1 append on the server, stores the receipts and returns them on 
 it('round-trips a bounded weekly Pulse snapshot through append, reopen and retry while reading older turns', async () => {
   const weeklyPulse = { status: 'ready', selectedWeek: '2026-10-26',
     current: { week: '2026-10-26', sovScore: 50, brandMentions: 15, totalQueries: 44 },
-    previous: { week: '2026-10-19', sovScore: null, brandMentions: 0, totalQueries: 19 } }
+    previous: { week: '2026-10-19', sovScore: 40, brandMentions: 6, totalQueries: 19 },
+    comparison: { status: 'matched', question: 'What is in the sample pack?', platform: 'gemini-flash',
+      movement: { gained: 2, lost: 1, unchanged: 5 }, coverage: { matched: 8, currentOnly: 3, previousOnly: 1 },
+      opposite: { question: 'Who delivers rye?', platform: 'gemini-flash',
+        current: { id: '36000000-0000-4000-8000-000000000003', week: '2026-10-26', mentioned: false, excerpt: 'Rye is available locally.' },
+        previous: { id: '36000000-0000-4000-8000-000000000004', week: '2026-10-19', mentioned: true, excerpt: 'Cove delivers.' } },
+      current: { id: '36000000-0000-4000-8000-000000000001', week: '2026-10-26', mentioned: true, excerpt: 'Cove Bakery lists three loaves.' },
+      previous: { id: '36000000-0000-4000-8000-000000000002', week: '2026-10-19', mentioned: false, excerpt: 'Ask a local bakery about samples.' } } }
   const { data } = await create()
   const payload = { prompt: 'Weekly Pulse change?', task: 'pulse', requestId }
   state.compose = { reply: { ...reply, template: 'pulse', weeklyPulse }, receipts: [receipt] }
@@ -451,6 +574,91 @@ it('round-trips a bounded weekly Pulse snapshot through append, reopen and retry
   expect((await reopen())[0].reply.weeklyPulse).toBeUndefined()
 })
 
+it.each([['是哪條問題？', 'question'], ['Which answers changed?', 'changes'], ['下一步應該點做？', 'action']])('binds %s only to the immediately preceding verified turn in this thread', async (prompt, focus) => {
+  const current = { week: '2026-10-19', sovScore: 33, brandMentions: 1, totalQueries: 3 }
+  const snapshot = { status: 'ready', selectedWeek: current.week, current, previous: null }
+  const { data } = await create()
+  state.compose = { reply: { ...reply, template: 'pulse', weeklyPulse: snapshot }, receipts: [receipt] }
+  const first = await (await append(brandA, data.thread.id, { prompt: 'weekly report', task: 'pulse', requestId })).json()
+  state.compose = { reply, receipts: [receipt] }
+  const followup = { prompt, task: null, previousTurnId: first.turn.id, requestId: crypto.randomUUID() }
+  const second = await append(brandA, data.thread.id, followup)
+  expect(second.status).toBe(201)
+  const saved = (await second.json()).turn
+  expect(state.composeCalls.at(-1)?.followup).toEqual({ ...snapshot, focus })
+  // Unknown acknowledgements can be retried even after the named predecessor is no longer last.
+  expect((await (await append(brandA, data.thread.id, followup)).json()).turn.id).toBe(saved.id)
+  const stale = await append(brandA, data.thread.id, { ...followup, requestId: crypto.randomUUID() })
+  expect(stale.status).toBe(409)
+  expect(await stale.json()).toEqual({ error: 'STUDIO_THREAD_CHANGED' })
+  expect((await append(brandA, data.thread.id, { ...followup, requestId: crypto.randomUUID(), previousTurnId: saved.id })).status).toBe(201)
+  expect(state.composeCalls.at(-1)?.followup).toBeUndefined()
+  const other = await create()
+  expect((await append(brandA, other.data.thread.id, followup)).status).toBe(409)
+  expect((await append(brandA, other.data.thread.id, { ...followup, previousTurnId: null })).status).toBe(201)
+  expect(state.composeCalls.at(-1)?.followup).toBeUndefined()
+  expect((await append(brandA, other.data.thread.id, { ...followup, previousTurnId: null, requestId: crypto.randomUUID() })).status).toBe(409)
+})
+
+it('uses the selected historical snapshot, checks the latest position and binds idempotent replay to its source', async () => {
+  const { data: { thread: { id } } } = await create()
+  const current = { week: '2026-10-19', sovScore: 33, brandMentions: 1, totalQueries: 3 }
+  const original = { status: 'ready', selectedWeek: current.week, current, previous: null }
+  state.compose = { reply: { ...reply, template: 'pulse', weeklyPulse: original }, receipts: [receipt] }
+  const first = (await (await append(brandA, id, { prompt: 'Weekly report', task: 'pulse', requestId })).json()).turn
+  const latest = (await (await append(brandA, id)).json()).turn
+  const input = { prompt: 'Show the weekly figures', task: null, requestId: crypto.randomUUID(), sourceTurnId: first.id, previousTurnId: latest.id }
+  const snapshot = { ...original, sourceTurnId: first.id, focus: 'figures' }
+  state.compose = { reply: { ...reply, template: 'pulse', weeklyPulse: snapshot }, receipts: [receipt] }
+  const response = await append(brandA, id, input)
+  expect(response.status).toBe(201)
+  const saved = (await response.json()).turn
+  expect(saved.reply.weeklyPulse).toEqual(snapshot)
+  expect(state.composeCalls.at(-1)?.followup).toEqual(snapshot)
+  expect((await (await append(brandA, id, input)).json()).turn.id).toBe(saved.id)
+  for (const sourceTurnId of [latest.id, undefined]) expect((await append(brandA, id, { ...input, sourceTurnId })).status).toBe(409)
+  expect((await append(brandA, id, { ...input, requestId: crypto.randomUUID() })).status).toBe(409)
+  state.duringCompose = async () => { await append(brandA, id) }
+  expect((await append(brandA, id, { ...input, previousTurnId: saved.id, requestId: crypto.randomUUID() })).status).toBe(409)
+  expect((await state.pg!.query('select count(*)::int as n from studio_thread_turns')).rows).toEqual([{ n: 4 }])
+})
+
+it('requires a supported question and a verified weekly source owned in the same discussion', async () => {
+  const { data: { thread: { id } } } = await create()
+  const last = (await (await append(brandA, id)).json()).turn
+  const input = { prompt: '當週提及率係幾多？', task: null, sourceTurnId: last.id, previousTurnId: last.id, requestId: crypto.randomUUID() }
+  for (const patch of [{ previousTurnId: null }, { previousTurnId: undefined }, { requestId: undefined }, { sourceTurnId: 'bad' }, { task: 'brief' }, { prompt: 'Predict next month' }, { attached: { label: 'Doc', versionNumber: 1 } }]) {
+    expect((await append(brandA, id, { ...input, ...patch })).status).toBe(400)
+  }
+  state.compose = { reply: { ...reply, template: 'pulse', weeklyPulse: { status: 'empty', selectedWeek: '2026-10-19' } }, receipts: [receipt] }
+  for (const [brand, login] of [[brandA, asA], [brandA, asA2], [brandA2, asA], [brandB, asB]] as const) {
+    login()
+    const other = await create(brand)
+    const source = (await (await append(brand, other.data.thread.id, { prompt: 'Week', task: 'pulse', requestId })).json()).turn
+    asA()
+    expect(await (await append(brandA, id, { ...input, sourceTurnId: source.id })).json()).toEqual({ error: 'STUDIO_SOURCE_UNAVAILABLE' })
+  }
+  expect((await append(brandA, id, input)).status).toBe(409)
+  expect((await state.pg!.query('select count(*)::int as n from studio_thread_turns where thread_id = $1', [id])).rows).toEqual([{ n: 1 }])
+  asA2()
+  expect((await append(brandA, id, input)).status).toBe(404)
+})
+
+it('preserves a suggested follow-up for retry when saved composition is unavailable', async () => {
+  const { data } = await create()
+  const current = { week: '2026-10-19', sovScore: 33, brandMentions: 1, totalQueries: 3 }
+  const snapshot = { status: 'ready', selectedWeek: current.week, current, previous: null }
+  state.compose = { reply: { ...reply, template: 'pulse', weeklyPulse: snapshot }, receipts: [receipt] }
+  const first = await (await append(brandA, data.thread.id, { prompt: 'Weekly report', task: 'pulse', requestId })).json()
+  const followup = { prompt: 'What should I do next?', task: null, previousTurnId: first.turn.id, requestId: crypto.randomUUID() }
+  state.compose = null
+  expect((await append(brandA, data.thread.id, followup)).status).toBe(503)
+  expect((await state.pg!.query('select count(*)::int as n from studio_thread_turns')).rows).toEqual([{ n: 1 }])
+  state.compose = { reply: { ...reply, template: 'pulse', weeklyPulse: { ...snapshot, focus: 'action' } }, receipts: [receipt] }
+  expect((await append(brandA, data.thread.id, followup)).status).toBe(201)
+  expect((await append(brandA, data.thread.id, followup)).status).toBe(200)
+})
+
 it('deduplicates one append per (thread, request id) and never composes a retry twice', async () => {
   state.compose = { reply: composedReply, receipts: [receipt] }
   const { data } = await create()
@@ -468,6 +676,31 @@ it('deduplicates one append per (thread, request id) and never composes a retry 
   const next = await append(brandA, data.thread.id, { ...body, requestId: '40000000-0000-4000-8000-000000000002' })
   expect(next.status).toBe(201)
   expect((await state.pg!.query('select count(*)::int as n from studio_thread_turns')).rows).toEqual([{ n: 2 }])
+})
+
+it('rejects a stale follow-up when another turn commits during composition', async () => {
+  const { data } = await create()
+  const { id } = data.thread
+  const first = await (await append(brandA, id)).json()
+  state.duringCompose = async () => {
+    expect((await append(brandA, id, { ...turnBody, prompt: 'Answer from the other tab' })).status).toBe(201)
+  }
+  const collision = await append(brandA, id, { prompt: 'Which question?', task: null, previousTurnId: first.turn.id, requestId })
+  expect(collision.status).toBe(409)
+  expect(await collision.json()).toEqual({ error: 'STUDIO_THREAD_CHANGED' })
+  const rows = await state.pg!.query('select prompt from studio_thread_turns order by position')
+  expect(rows.rows).toEqual([{ prompt: turnBody.prompt }, { prompt: 'Answer from the other tab' }])
+})
+
+it('keeps older appends compatible without inheriting an unacknowledged week', async () => {
+  const { data } = await create()
+  state.compose = { reply: { ...reply, template: 'pulse', weeklyPulse: { status: 'empty', selectedWeek: '2026-10-19' } }, receipts: [receipt] }
+  await append(brandA, data.thread.id, { prompt: 'Weekly report', task: 'pulse', requestId })
+  const olderClient = { prompt: 'Which question?', task: null, requestId: crypto.randomUUID() }
+  expect((await append(brandA, data.thread.id, olderClient)).status).toBe(201)
+  expect(state.composeCalls.at(-1)).not.toHaveProperty('followup')
+  expect((await append(brandA, data.thread.id, { ...olderClient, previousTurnId: 4 })).status).toBe(400)
+  expect((await append(brandA, data.thread.id, { ...turnBody, previousTurnId: missing })).status).toBe(400)
 })
 
 it('retains a durable chat prompt when saved context is unavailable without inventing receipts', async () => {
