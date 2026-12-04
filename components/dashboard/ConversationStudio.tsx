@@ -173,6 +173,18 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
   const answerAbort = useRef<AbortController | null>(null)
   const stopRequested = useRef(false)
 
+  // A native GET preserves a tap made before any client event handler is ready.
+  useEffect(() => {
+    if (!smeCopilot || activeId) return
+    const url = new URL(window.location.href)
+    const skill = readStudioTask(url.searchParams.get('skill'))
+    if (!skill) return
+    setHomeDraft(t(`templates.${skill}.prompt`), skill)
+    url.searchParams.delete('skill')
+    window.history.replaceState(window.history.state, '', url)
+    composer.current?.focus()
+  }, [activeId, smeCopilot, setHomeDraft, t])
+
   useEffect(() => {
     if (activeId || (!initialDraft && !initialTask)) return
     if (carried.current?.text === initialDraft && carried.current.task === initialTask) return
@@ -522,9 +534,10 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
     void submitTurn(prompt, task)
   }
 
-  // React replays this form action if the server-rendered card was tapped before hydration.
-  function selectSkill(data: FormData) {
-    const key = readStudioTask(data.get('skill'))
+  function selectSkill(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const button = (event.nativeEvent as SubmitEvent).submitter
+    const key = readStudioTask(button instanceof HTMLButtonElement ? button.value : null)
     if (!key || isInFlight()) return
     updateDraft(t(`templates.${key}.prompt`), key)
     composer.current?.focus()
@@ -532,7 +545,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
 
   function skillButton(key: StudioHomeTemplate) {
     const Icon = templateIcons[key]
-    return <button key={key} name="skill" value={key} aria-labelledby={`studio-template-${key}`} aria-describedby={`studio-template-${key}-description`} className="as-template space-y-2 text-left">
+    return <button key={key} type="submit" name="skill" value={key} disabled={busy} aria-labelledby={`studio-template-${key}`} aria-describedby={`studio-template-${key}-description`} className="as-template space-y-2 text-left">
       <span className="flex items-start gap-2 font-semibold"><Icon className="as-blue mt-0.5 size-4 shrink-0" aria-hidden="true" /><span id={`studio-template-${key}`}>{t(`templates.${key}.label`)}</span></span>
       <span id={`studio-template-${key}-description`} className="block space-y-2 as-muted">
         <span className="block">{t(`templates.${key}.description`)}</span>
@@ -626,6 +639,11 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
     </div>
   </section>
 
+  const homeActivity = <>
+    <StudioArchiveUndo />
+    {clientId && brandDomain && !staffView && improvementHome && <StudioImprovementStart home={improvementHome} lang={language} clientId={clientId} />}
+    {continueSection}
+  </>
   const showChatHistory = !staffView && (smeCopilot || !embedded)
   return (
     <main id={embedded ? undefined : "aiso-studio"} className={embedded ? "as-page space-y-6" : "mx-auto w-full min-w-0 max-w-6xl space-y-6"}>
@@ -656,14 +674,12 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
           </>}
           {embedded && basePath && !staffView && <Link href={`${basePath}/studio/connections`} className="underline">{t('manageConnections')}</Link>}
         </div>
-        <StudioArchiveUndo />
-        {clientId && brandDomain && !staffView && improvementHome && <StudioImprovementStart home={improvementHome} lang={language} clientId={clientId} />}
-        {continueSection}
+        {!smeCopilot && homeActivity}
         <details className="as-disclosure" open>
           {/* The summary is the section heading, so the label is not shown twice. */}
           <summary><h2 id="studio-templates-title" className="inline">{t('templatesTitle')}</h2> <span className="as-muted as-small">{t('templatesDescription')}</span></summary>
           <section aria-labelledby="studio-templates-title" className="mt-1 space-y-3 pb-3">
-          {smeCopilot ? <form action={selectSkill} className="space-y-3">
+          {smeCopilot ? <form method="get" onSubmit={selectSkill} className="space-y-3">
             <div className="as-template-grid">{COPILOT_PRIMARY.map(skillButton)}</div>
             <details className="as-note as-disclosure">
               <summary>{t('moreSkills')}</summary>
@@ -689,6 +705,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
           </>}
           </section>
         </details>
+        {smeCopilot && homeActivity}
         {actionPanel}
         {smeCopilot && basePath && !staffView && <details className="as-note as-disclosure">
           <summary>{t('chatMoreTitle')}</summary>
