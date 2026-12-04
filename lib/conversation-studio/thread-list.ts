@@ -4,10 +4,37 @@
  * testable without a DOM.
  */
 
-export type ThreadGroupKey = 'today' | 'week' | 'older' | 'unsaved'
-export const THREAD_GROUP_ORDER: readonly ThreadGroupKey[] = ['unsaved', 'today', 'week', 'older']
+import { studioSkill, type StudioSkillId } from './skills'
 
-type Listable = { title: string; goal: string; updatedAt?: string }
+export const THREAD_SEARCH_LIMIT = 200
+const PROMPT_EXCERPT_LIMIT = 160
+
+/** Keep the literal match in view even when it occurs at the end of a long question. */
+export function matchedPromptExcerpt(prompt: string, query: string): string {
+  const original = prompt.trim()
+  const characters = Array.from(original)
+  if (characters.length <= PROMPT_EXCERPT_LIMIT) return original
+  const needle = normalizeThreadSearch(query)
+  const index = normalizeThreadSearch(original).indexOf(needle)
+  // Map the normalized search offset back to the saved spelling. Compatibility
+  // characters can expand and combining sequences can contract during search.
+  let normalizedOffset = 0
+  let at = 0
+  for (const { segment } of new Intl.Segmenter().segment(original)) {
+    normalizedOffset += segment.normalize('NFKC').toLowerCase().length
+    if (normalizedOffset > index) break
+    at += Array.from(segment).length
+  }
+  const width = PROMPT_EXCERPT_LIMIT - 2
+  const before = Math.min(32, Math.max(0, width - Array.from(needle).length))
+  const start = Math.max(0, Math.min(at - before, characters.length - width))
+  return (start ? '…' : '') + characters.slice(start, start + width).join('') + (start + width < characters.length ? '…' : '')
+}
+
+export type ThreadGroupKey = 'pinned' | 'today' | 'week' | 'older' | 'unsaved'
+export const THREAD_GROUP_ORDER: readonly ThreadGroupKey[] = ['unsaved', 'pinned', 'today', 'week', 'older']
+
+type Listable = { title: string; goal: string; updatedAt?: string; mine?: boolean; pinned?: boolean }
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -30,17 +57,30 @@ export function threadGroup(updatedAt: string | undefined, now: Date): ThreadGro
 export function groupThreads<T extends Listable>(threads: readonly T[], now: Date): { key: ThreadGroupKey; threads: T[] }[] {
   const groups = new Map<ThreadGroupKey, T[]>()
   for (const thread of threads) {
-    const key = threadGroup(thread.updatedAt, now)
+    const key = thread.pinned && thread.mine ? 'pinned' : threadGroup(thread.updatedAt, now)
     groups.set(key, [...(groups.get(key) ?? []), thread])
   }
   return THREAD_GROUP_ORDER.filter(key => groups.has(key)).map(key => ({ key, threads: groups.get(key)! }))
 }
 
+export function normalizeThreadSearch(query: string): string {
+  return query.normalize('NFKC').trim().toLowerCase()
+}
+
+export function threadSkillLabelKey(id?: StudioSkillId | null) {
+  if (!id) return null
+  const task = studioSkill(id)?.task
+  if (task) return `templates.${task}.label` as const
+  if (id === 'scan_brand') return 'skills.scan_brand.label'
+  if (id === 'what_ai_says' || id === 'explain_drop') return `threadSearch.${id}` as const
+  return null
+}
+
 /** Case- and width-insensitive match on title, goal and the skill's label. */
 export function matchesThread(thread: Listable, query: string, skillLabel?: string | null): boolean {
-  const needle = query.normalize('NFKC').trim().toLocaleLowerCase()
+  const needle = normalizeThreadSearch(query)
   if (!needle) return true
-  return [thread.title, thread.goal, skillLabel ?? ''].some(field => field.normalize('NFKC').toLocaleLowerCase().includes(needle))
+  return [thread.title, thread.goal, skillLabel ?? ''].some(field => normalizeThreadSearch(field).includes(needle))
 }
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [['day', DAY], ['hour', 60 * 60 * 1000], ['minute', 60 * 1000]]

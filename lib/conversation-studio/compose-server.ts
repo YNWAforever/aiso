@@ -2,7 +2,8 @@ import 'server-only'
 import { loadStudioEvidence } from './evidence'
 import { loadStudioOpportunities } from './opportunities'
 import { loadStudioWeeks } from './overview'
-import { requestedPulseWeek, selectWeeklyPulse } from './weekly-view'
+import { loadWeeklyPulseComparison } from './weekly-sources'
+import { areConsecutiveWeeks, requestedPulseWeek, selectWeeklyPulse, type WeeklyPulse } from './weekly-view'
 import { buildStudioReceipts, type StudioReceipt } from './receipts'
 import { composeSavedReply, isWeeklyPulseQuestion, STUDIO_PENDING_OPPORTUNITIES } from './reply'
 import { applyStudioReplyBudget } from './reply-budget'
@@ -33,7 +34,19 @@ export async function composeStudioTurn(input: {
   language: StudioComposeLanguage
   prompt: string
   task: StudioHomeTemplate | null
+  followup?: WeeklyPulse
 }): Promise<ComposedStudioTurn | null> {
+  if (input.followup) {
+    // A question about the previous answer uses the exact snapshot the operator saw.
+    const evidence = { week: null, totalRecorded: 0, truncated: false, observations: [], scan: null }
+    const reply = composeSavedReply(input.prompt, 'pulse', evidence)
+    reply.weeklyPulse = input.followup
+    if (input.followup.status === 'ready') {
+      reply.coverage.pulse = 'present'
+      if (input.followup.current.totalQueries > 0) reply.status = 'evidenced'
+    }
+    return { reply, receipts: buildStudioReceipts({ evidence, reply, opportunities: null }) }
+  }
   const explicitWeek = input.task === 'pulse' || (!input.task && isWeeklyPulseQuestion(input.prompt)) ? requestedPulseWeek(input.prompt) : null
   const evidence = await loadStudioEvidence(input.accountId, input.clientId, explicitWeek)
   if (!evidence) return null
@@ -55,6 +68,8 @@ export async function composeStudioTurn(input: {
     const week = explicitWeek ?? evidence.week
     composed.weeklyPulse = selectWeeklyPulse(week, await loadStudioWeeks(input.accountId, input.clientId, week))
     if (composed.weeklyPulse.status === 'ready') {
+      const { current, previous } = composed.weeklyPulse
+      if (previous && areConsecutiveWeeks(current, previous)) composed.weeklyPulse.comparison = await loadWeeklyPulseComparison(input, current, previous)
       composed.coverage.pulse = 'present'
       if (composed.weeklyPulse.current.totalQueries > 0) composed.status = 'evidenced'
     }

@@ -18,7 +18,7 @@ export function StudioChatHistory({ base, activeId, onSelect, onNew, onNavigate 
 }) {
   const t = useTranslations('conversationStudio')
   const lang = useLocale()
-  const { threads, hydrated, readFailed, historyTruncated } = useStudioSession()
+  const { threads, hydrated, readFailed } = useStudioSession()
   const visible = threads.filter(thread => !thread.archived)
   const selected = visible.find(thread => thread.id === activeId)
   const recent = visible.slice(0, 8)
@@ -52,7 +52,7 @@ export function StudioChatHistory({ base, activeId, onSelect, onNew, onNavigate 
         if (event.currentTarget.pathname === window.location.pathname && event.currentTarget.hash) {
           document.getElementById('studio-thread-search')?.focus()
         }
-      }}>{t(historyTruncated ? 'searchRecentThreads' : visible.length ? 'searchAllThreads' : 'allThreads')}</Link>}
+      }}>{t(visible.length ? 'searchAllThreads' : 'allThreads')}</Link>}
     </div>
   </nav>
 }

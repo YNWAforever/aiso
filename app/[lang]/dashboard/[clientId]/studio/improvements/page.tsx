@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import Link from 'next/link'
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { db } from '@/lib/db'
 import { isFeatureEnabled } from '@/lib/flags'
@@ -32,7 +32,7 @@ import {
 } from '@/components/dashboard/StudioBuyerSection'
 import { ImprovementSource } from '@/components/dashboard/StudioImprovementStart'
 import { StudioSearchResults } from '@/components/dashboard/StudioSearchResults'
-import { loadImprovementStarts } from '@/lib/conversation-studio/improvement-starts'
+import { loadImprovementStarts, resolvePulseImprovement } from '@/lib/conversation-studio/improvement-starts'
 import { changeImprovement } from './actions'
 import '@/components/dashboard/conversation-studio.css'
 
@@ -47,14 +47,15 @@ export default async function StudioImprovementsPage({
     id?: string
     reviewUpdated?: string
     from?: string
+    observation?: string
     history?: string
     new?: string
   }>
 }) {
   const { lang, clientId } = await params,
-    { id, reviewUpdated, from, history: historyPage } = await searchParams
+    { id, reviewUpdated, from, observation, history: historyPage } = await searchParams
   const gate = await requireStudioBrand(lang, clientId, { activeOnly: true })
-  if (gate.staff || (id && !UUID.test(id))) notFound()
+  if (gate.staff || (id && !UUID.test(id)) || (observation !== undefined && (typeof observation !== 'string' || !UUID.test(observation)))) notFound()
   const t = await getTranslations({ locale: lang, namespace: 'studioImprovements' })
   const scope = { accountId: gate.accountId, clientId },
     base = `/${lang}/dashboard/${clientId}/studio/improvements`
@@ -74,6 +75,13 @@ export default async function StudioImprovementsPage({
     </main>
   )
   if (!id) {
+    const source = observation ? await resolvePulseImprovement(scope, observation).catch(() => ({ kind: 'unavailable' as const })) : null
+    if (source?.kind === 'resume') redirect(`${base}?id=${source.id}`)
+    if (observation && source?.kind !== 'start') return shell(<>
+      <h1 className="text-2xl font-semibold">{t('title')}</h1>
+      <p role="alert">{t(source?.kind === 'unavailable' ? 'error.unavailable' : 'error.demandChanged')}</p>
+      <Link className="underline" href={`${base}#start`}>{t('start.other')}</Link>
+    </>)
     const pageNumber = historyPage && /^\d{1,7}$/.test(historyPage) ? Number(historyPage) : 0
     const [{ candidates, partial }, items, cohort, questions] = await Promise.all([
       loadImprovementStarts(
@@ -89,7 +97,7 @@ export default async function StudioImprovementsPage({
       ),
     ])
     const hasNext = items !== null && items.length > HISTORY_PAGE_SIZE
-    const picked = candidates.find((candidate) => candidate.key === from)
+    const picked = source?.kind === 'start' ? source.origin : candidates.find((candidate) => candidate.key === from)
     const hostname = normalizeBrandDomain(gate.brand.domain)
     const site = hostname
       ? `https://${new URL(/^[a-z]+:\/\//i.test(gate.brand.domain.trim()) ? gate.brand.domain.trim() : `https://${gate.brand.domain.trim()}`).hostname}`
@@ -167,8 +175,10 @@ export default async function StudioImprovementsPage({
           )}
           <StudioImprovementForm key={picked?.key ?? 'manual'} action={action} submit={t('inspect')}>
             {picked && <input type="hidden" name="from" value={picked.key} />}
+            {observation && <input type="hidden" name="observation" value={observation} />}
             <input type="hidden" name="action" value="inspect" />
-            <input type="hidden" name="id" value={randomUUID()} />
+            {/* Two tabs starting the same Pulse source share the existing idempotent insert. */}
+            <input type="hidden" name="id" value={picked?.kind === 'pulse' ? picked.observation : randomUUID()} />
             <label className="block">
               {t('goal')}
               <select className={field} name="goal">
@@ -179,10 +189,8 @@ export default async function StudioImprovementsPage({
                 ))}
               </select>
             </label>
-            <BuyingQuestionField
-              initial={picked?.question}
-              questions={picked ? [] : questions.map((row) => String(row.question))}
-            />
+            {observation && picked ? <input type="hidden" name="question" value={picked.question} /> :
+              <BuyingQuestionField initial={picked?.question} questions={picked ? [] : questions.map((row) => String(row.question))} />}
             <label className="block">
               {t('target')}
               <input

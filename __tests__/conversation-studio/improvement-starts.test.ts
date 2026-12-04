@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { loadImprovementHome, loadImprovementStarts } from '@/lib/conversation-studio/improvement-starts'
+import { loadWeeklyPulseComparison } from '@/lib/conversation-studio/weekly-sources'
+import { loadImprovementHome, loadImprovementStarts, resolvePulseImprovement } from '@/lib/conversation-studio/improvement-starts'
 import { readImprovement } from '@/lib/conversation-studio/page-improvements'
 
 const state = vi.hoisted(() => ({ pg: null as PGlite | null }))
@@ -33,10 +34,10 @@ beforeAll(async () => {
     create table google_connections(id uuid,account_id uuid,status text);
     create table search_console_bindings(account_id uuid,client_id uuid,connection_id uuid,site_url text,permission_level text,bound_domain text,backfill_pending boolean,bound_at timestamptz);
     create table search_console_page_queries(account_id uuid,client_id uuid,page_url text,date date,synced_at timestamptz,query text,clicks int,impressions int);
-    create table pulse_runs(id uuid,client_id uuid,account_id uuid,purpose text);
+    create table pulse_runs(id uuid,client_id uuid,account_id uuid,purpose text,scan_week date);
     create table pulse_run_items(id uuid,run_id uuid,client_id uuid,account_id uuid,snapshot jsonb,platform text,accepted_attempt_id uuid);
     create table pulse_item_attempts(id uuid,item_id uuid,client_id uuid,account_id uuid,finished_at timestamptz,accepted boolean,collection_status text,
-      requested_model text,actual_model text,grounding text,search_evidence jsonb);
+      requested_model text,actual_model text,grounding text,search_evidence jsonb,collector text,collector_version text,raw_answer text);
     create table pulse_metrics(id uuid,run_item_id uuid,client_id uuid,question text,scan_week date,brand_mentioned boolean,classification_status text,raw_answer text,created_at timestamptz,platform text,
       prompt_snapshot jsonb,requested_model text,actual_model text,grounding text,search_evidence jsonb,collected_at timestamptz);
     create table outcome_events(account_id uuid,client_id uuid,kind text,conversions int);`)
@@ -107,6 +108,9 @@ async function pulse(
     execution = 'unknown',
     location = 2344,
     legacyContext = false,
+    week = '2026-02-02',
+    collector = 'openrouter',
+    collectorVersion = '1',
   } = {},
 ) {
   const pg = state.pg!,
@@ -118,11 +122,12 @@ async function pulse(
   const promptSnapshot = JSON.stringify({ question: snapshot, market, language, contextVersion, monitoring: { persona } })
   const evidence = JSON.stringify({ requested: grounding, execution, aioContext: { locationCode: location } })
   if (!legacy) {
-    await pg.query('insert into pulse_runs values($1,$2,$3,$4)', [
+    await pg.query('insert into pulse_runs values($1,$2,$3,$4,$5)', [
       run,
       owner.clientId,
       owner.accountId,
       purpose,
+      week,
     ])
     await pg.query('insert into pulse_run_items values($1,$2,$3,$4,$5,$6,$7)', [
       item,
@@ -133,7 +138,7 @@ async function pulse(
       platform,
       attempt,
     ])
-    await pg.query('insert into pulse_item_attempts values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)', [
+    await pg.query('insert into pulse_item_attempts values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)', [
       attempt,
       item,
       owner.clientId,
@@ -145,9 +150,12 @@ async function pulse(
       actualModel,
       grounding,
       evidence,
+      collector,
+      collectorVersion,
+      raw,
     ])
   }
-  await pg.query(`insert into pulse_metrics values ($1,$2,$3,$4,'2026-02-02',$5,$6,$7,$8,$9)`, [
+  await pg.query(`insert into pulse_metrics values ($1,$2,$3,$4,$10::date,$5,$6,$7,$8,$9)`, [
     id,
     legacy ? null : item,
     owner.clientId,
@@ -157,6 +165,7 @@ async function pulse(
     raw,
     legacy ? date : '2026-02-02',
     platform,
+    week,
   ])
   if (legacy && legacyContext) {
     await pg.query(`update pulse_metrics set prompt_snapshot=$2,requested_model=$3,actual_model=$4,
@@ -164,6 +173,127 @@ async function pulse(
   }
   return id
 }
+
+describe('weekly comparisons of accepted canonical answers', () => {
+  const previous = { week: '2026-02-02', sovScore: 60, brandMentions: 12, totalQueries: 26 }
+  const current = { week: '2026-02-09', sovScore: 50, brandMentions: 8, totalQueries: 20 }
+  const question = 'Can I order a rye loaf?'
+  const prior = { purpose: 'canonical', week: previous.week, mention: true }
+  const later = { purpose: 'canonical', week: current.week, mention: false }
+  const compare = () => loadWeeklyPulseComparison(scope, current, previous)
+
+  it('chooses the eligible lost mention even when the headline gained and the question is outside home suggestions', async () => {
+    await pulse('A constant?', previous.week, prior)
+    await pulse('A constant?', current.week, { ...later, mention: true })
+    const oldGain = await pulse('B gain?', previous.week, { ...prior, mention: false })
+    const newGain = await pulse('B gain?', current.week, { ...later, mention: true })
+    const old = await pulse(question, previous.week, { ...prior, raw: 'Cove offers rye.' })
+    const next = await pulse(question, current.week, { ...later, raw: 'Ask about rye. '.repeat(30) })
+    for (let i=0; i<7; i++) await pulse(`Other question ${i}?`, '2026-02-10', later)
+    expect((await starts(false)).candidates).not.toContainEqual(expect.objectContaining({ observation: next }))
+    const result = await compare()
+    expect(result).toMatchObject({ status: 'matched', question, improvement: 'start', previous: { id: old, week: previous.week, mentioned: true }, current: { id: next, week: current.week, mentioned: false } })
+    if (result.status !== 'matched') throw new Error('expected a matched pair')
+    expect(Array.from(result.current.excerpt)).toHaveLength(140)
+    expect(result.movement).toEqual({ gained: 1, lost: 1, unchanged: 1 })
+    expect(result.opposite).toMatchObject({ question: 'B gain?', previous: { id: oldGain, week: previous.week, mentioned: false }, current: { id: newGain, week: current.week, mentioned: true } })
+    const gain = await loadWeeklyPulseComparison(scope, { ...current, sovScore: 75 }, previous)
+    const flat = await loadWeeklyPulseComparison(scope, { ...current, sovScore: 60 }, previous)
+    for (const headline of [gain, flat]) expect(headline).toMatchObject({ status: 'matched', question: 'B gain?', improvement: 'start', improvementTarget: 'opposite',
+      opposite: { question, current: { id: next } } })
+    const open = await resolvePulseImprovement(scope, next)
+    expect(open).toMatchObject({ kind: 'start', origin: { observation: next } })
+    expect(await resolvePulseImprovement(sibling, next)).toBeNull()
+    expect(await resolvePulseImprovement(foreign, next)).toBeNull()
+    await state.pg!.query('update clients set domain=null where id=$1', [scope.clientId])
+    expect(await compare()).not.toHaveProperty('improvement')
+    expect(await resolvePulseImprovement(scope, next)).toBeNull()
+    await state.pg!.query('update clients set domain=$2 where id=$1', [scope.clientId, domain])
+    await pulse(question, '2026-02-16', { ...later, week: '2026-02-16', mention: true })
+    expect(await resolvePulseImprovement(scope, next)).toBeNull()
+    expect(await compare()).toMatchObject({ status: 'matched', current: { id: next } })
+    expect(await compare()).not.toHaveProperty('improvement')
+    if (open?.kind !== 'start') throw new Error('expected a start')
+    const id = await saved(question, { origin: open.origin })
+    expect(await resolvePulseImprovement(scope, next)).toEqual({ kind: 'resume', id })
+    expect(await compare()).toMatchObject({ improvement: 'resume' })
+  })
+
+  it('prefers existing work for either example over a new improvement, and keeps ownership scoped', async () => {
+    const gained = 'Does the bakery deliver?'
+    await pulse(question, previous.week, prior)
+    await pulse(question, current.week, later)
+    await pulse(gained, previous.week, { ...prior, mention: false })
+    const currentGain = await pulse(gained, current.week, { ...later, mention: true })
+    const source = { origin: { kind: 'pulse', question: gained, observation: currentGain } }
+    await saved(gained, source, sibling)
+    expect(await compare()).toMatchObject({ improvement: 'start', question })
+    await saved(gained, source)
+    expect(await compare()).toMatchObject({ improvement: 'resume', question, improvementTarget: 'opposite', opposite: { current: { id: currentGain } } })
+    const rising = await loadWeeklyPulseComparison(scope, { ...current, sovScore: 75 }, previous)
+    expect(rising).toMatchObject({ improvement: 'resume', current: { id: currentGain } })
+    expect(rising).not.toHaveProperty('improvementTarget')
+  })
+
+  it('keeps a failed comparison read distinct from a successful read with no matching pairs', async () => {
+    const query = vi.spyOn(state.pg!, 'query').mockRejectedValueOnce(new Error('read unavailable'))
+    try {
+      expect(await compare()).toEqual({ status: 'unavailable' })
+      expect(await compare()).toEqual({ status: 'unmatched', coverage: { matched: 0, currentOnly: 0, previousOnly: 0 } })
+    } finally { query.mockRestore() }
+  })
+
+  it('counts distinct comparable pairs across contexts before selecting examples', async () => {
+    // Both contexts ask the same question and each contributes exactly one pair.
+    for (const language of ['en', 'zh-HK']) {
+      await pulse(question, previous.week, { ...prior, language })
+      await pulse(question, current.week, { ...later, language })
+      await pulse(question, current.week, { ...later, language })
+    }
+    await pulse('Prior only', previous.week, prior)
+    await pulse('New only', current.week, later)
+    await pulse('Never mentioned?', previous.week, { ...prior, mention: false })
+    await pulse('Never mentioned?', current.week, later)
+    const result = await compare()
+    expect(result).toMatchObject({ status: 'matched', movement: { gained: 0, lost: 2, unchanged: 1 }, coverage: { matched: 3, currentOnly: 1, previousOnly: 1 } })
+    expect(result).not.toHaveProperty('opposite')
+  })
+
+  it.each([
+    { wording: 'Can I order a rye LOAF?' }, { platform: 'other' }, { market: 'US' }, { language: 'zh-HK' },
+    { requestedModel: 'other' }, { actualModel: 'other' }, { contextVersion: 'different' },
+    { persona: 'seller' }, { grounding: 'native' }, { execution: 'confirmed' }, { location: 2840 }, { collector: 'different' },
+    { collectorVersion: '2' },
+  ])('counts two eligible, incompatible collection keys as one for each week (%j)', async change => {
+    await pulse(question, previous.week, prior)
+    await pulse('wording' in change ? change.wording! : question, current.week, { ...later, ...change })
+    expect(await compare()).toEqual({ status: 'unmatched', coverage: { matched: 0, currentOnly: 1, previousOnly: 1 } })
+  })
+
+  it.each([
+    { wording: '   ' }, { platform: '  ' }, { actualModel: '' }, { market: '' }, { purpose: 'retest' }, { purpose: 'legacy', legacyContext: true },
+    { accepted: false }, { collection: 'failed' }, { classification: 'failed' }, { raw: '  ' }, { snapshot: 'Different snapshot' },
+    { owner: sibling }, { owner: foreign },
+  ])('excludes a later ineligible or unowned record from coverage (%j)', async change => {
+    await pulse(question, previous.week, prior)
+    await pulse('wording' in change ? change.wording! : question, current.week, { ...later, ...change })
+    expect(await compare()).toEqual({ status: 'unmatched', coverage: { matched: 0, currentOnly: 0, previousOnly: 1 } })
+  })
+
+  it('reads unilateral coverage from one snapshot even with an empty earlier rollup, and skips a gap', async () => {
+    await pulse(question, current.week, later)
+    await pulse(question, current.week, later)
+    const query = vi.spyOn(state.pg!, 'query')
+    try {
+      expect(await loadWeeklyPulseComparison(scope, current, { ...previous, totalQueries: 0, brandMentions: 0 })).toEqual({
+        status: 'unmatched', coverage: { matched: 0, currentOnly: 1, previousOnly: 0 },
+      })
+      expect(query).toHaveBeenCalledTimes(1)
+      expect(await loadWeeklyPulseComparison(scope, current, { ...previous, week: '2026-01-26' })).toEqual({ status: 'unmatched' })
+      expect(query).toHaveBeenCalledTimes(1)
+    } finally { query.mockRestore() }
+  })
+})
 
 describe('evidence-backed improvement starts', () => {
   it('ranks grouped query/page pairs by impressions, clicks, question and page URL across exactly 28 complete UTC days', async () => {

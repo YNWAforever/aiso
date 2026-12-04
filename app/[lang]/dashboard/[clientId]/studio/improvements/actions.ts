@@ -20,7 +20,7 @@ import {
 } from '@/lib/work-items/service'
 import { isFeatureEnabled } from '@/lib/flags'
 import { resolveCommercialEntitlement } from '@/lib/tier'
-import { loadImprovementStarts } from '@/lib/conversation-studio/improvement-starts'
+import { loadImprovementStarts, resolvePulseImprovement } from '@/lib/conversation-studio/improvement-starts'
 import { parseEditSpec } from '@/lib/site-edit/edit-spec'
 import {
   changeBuyerSection,
@@ -56,6 +56,8 @@ export async function changeImprovement(
         source = requestedSource(form, domain)
       const from = form.get('from')
       if (from !== null && (typeof from !== 'string' || !/^[a-f0-9]{64}$/.test(from))) return 'invalid'
+      const observation = form.has('observation') ? uuid(form.get('observation')) : null
+      if (observation && !from) return 'invalid'
       const existing = await readImprovement(scope, id)
       if (existing) {
         if (
@@ -70,13 +72,18 @@ export async function changeImprovement(
         )
           return 'conflict'
       } else {
-        const origin = from ? (await loadImprovementStarts(scope, domain,
-          isFeatureEnabled('search_console') && resolveCommercialEntitlement(gate.profile.accounts).features.search_console,
-        )).candidates.find(candidate => candidate.key === from) : undefined
-        if (from && !origin) return 'demandChanged'
-        const inspection = await inspectJourney(target, source, domain, question, goal, locale)
-        if (origin) inspection.origin = origin
-        await startImprovement(scope, id, goal, question, inspection)
+        const sourceAction = observation ? await resolvePulseImprovement(scope, observation) : null
+        if (sourceAction?.kind === 'resume') {
+          next = `${base}/studio/improvements?id=${sourceAction.id}`
+        } else {
+          const origin = observation ? sourceAction?.origin : from ? (await loadImprovementStarts(scope, domain,
+            isFeatureEnabled('search_console') && resolveCommercialEntitlement(gate.profile.accounts).features.search_console,
+          )).candidates.find(candidate => candidate.key === from) : undefined
+          if (from && (!origin || origin.key !== from || (observation && origin.question.trim().normalize('NFC') !== question))) return 'demandChanged'
+          const inspection = await inspectJourney(target, source, domain, question, goal, locale)
+          if (origin) inspection.origin = origin
+          await startImprovement(scope, id, goal, question, inspection)
+        }
       }
     } else {
       const item = await readImprovement(scope, id)

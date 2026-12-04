@@ -1,11 +1,41 @@
 import { describe, expect, it } from 'vitest'
 import type { StudioWeek } from '@/lib/conversation-studio/overview'
-import { summarizeStudioWeeks, weekPercent } from '@/lib/conversation-studio/weekly-view'
+import { readWeeklyPulse, summarizeStudioWeeks, weekPercent, weeklyFollowupFocus, weeklySuggestions } from '@/lib/conversation-studio/weekly-view'
 
 const week = (date: string, sovScore: number, totalQueries = 40, brandMentions = 15): StudioWeek =>
   ({ week: date, sovScore, brandMentions, totalQueries })
 
 describe('Studio weekly view model', () => {
+  it('recognizes short references without inheriting a week for a new question', () => {
+    expect(weeklyFollowupFocus('Which question was that?')).toBe('question')
+    expect(weeklyFollowupFocus('係邊條問題？')).toBe('question')
+    expect(weeklyFollowupFocus('Which answers changed?')).toBe('changes')
+    expect(weeklyFollowupFocus('哪些答案有變化？')).toBe('changes')
+    expect(weeklyFollowupFocus('Which answers changed for the new products?')).toBeNull()
+    expect(weeklyFollowupFocus('What’s next?')).toBe('action')
+    expect(weeklyFollowupFocus('Next step?')).toBe('action')
+    expect(weeklyFollowupFocus('下一步應該點做？')).toBe('action')
+    expect(weeklyFollowupFocus('Which question changed for hotels last month?')).toBeNull()
+    expect(weeklyFollowupFocus('下一步做甚麼可以改善搜尋排名？')).toBeNull()
+  })
+
+  it('offers the dated report for a ready week and suggests changes only when a verified pair or movement shows one', () => {
+    const snapshot = { status: 'ready', selectedWeek: null, current: week('2026-10-19', 50), previous: week('2026-10-12', 40) }
+    const current = { id: '10000000-0000-4000-8000-000000000001', week: snapshot.current.week, mentioned: false, excerpt: 'Saved later answer' }
+    const previous = { ...current, id: '10000000-0000-4000-8000-000000000002', week: snapshot.previous.week }
+    const pair = { status: 'matched', question: 'Who sells rye?', platform: 'test', current, previous }
+    const suggest = (comparison?: unknown) => weeklySuggestions(readWeeklyPulse({ ...snapshot, comparison }))
+    expect(suggest()).toEqual(['action'])
+    expect(suggest({ status: 'unmatched' })).toEqual(['action'])
+    expect(suggest(pair)).toEqual(['action'])
+    expect(suggest({ ...pair, previous: { ...previous, mentioned: true } })).toEqual(['changes', 'action'])
+    expect(suggest({ ...pair, movement: { gained: 1, lost: 0, unchanged: 1 } })).toEqual(['changes', 'action'])
+    expect(suggest({ ...pair, movement: { gained: 0, lost: 0, unchanged: 3 } })).toEqual(['action'])
+    expect(weeklySuggestions(readWeeklyPulse({ ...snapshot, previous: week('2026-10-05', 50), comparison: pair }))).toEqual(['action'])
+    expect(weeklySuggestions(readWeeklyPulse({ status: 'empty', selectedWeek: null }))).toEqual([])
+    expect(weeklySuggestions(undefined)).toEqual([])
+  })
+
   it('sorts newest first and compares the two newest saved weeks', () => {
     const summary = summarizeStudioWeeks([
       week('2026-10-12', 22.5, 40, 9),
@@ -28,7 +58,8 @@ describe('Studio weekly view model', () => {
 
   it('keeps negative, flat, and gapped-week comparisons honest', () => {
     const down = summarizeStudioWeeks([week('2026-10-26', 20), week('2026-10-05', 37.5)])
-    expect(down?.delta).toBe(-17.5)
+    expect(down?.delta).toBeNull()
+    expect(summarizeStudioWeeks([week('2026-10-26', 20), week('2026-10-19', 37.5)])?.delta).toBe(-17.5)
     expect(down?.previous?.week).toBe('2026-10-05')
 
     expect(summarizeStudioWeeks([week('2026-10-26', 30), week('2026-10-19', 30)])?.delta).toBe(0)

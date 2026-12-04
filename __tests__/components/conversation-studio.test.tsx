@@ -217,7 +217,7 @@ it.each(['en', 'zh-HK'])('links weekly Pulse answers to the brand’s report and
   const reply = composeSavedReply('pulse', 'pulse', savedStudioEvidence)
   for (const clientId of ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']) {
     const html = renderWithIntl(<StudioReplyView clientId={clientId} id="saved" evidence={savedStudioEvidence} reply={reply} />, lang)
-    expect(html).toContain(`href="/${lang}/dashboard/${clientId}/studio/weekly"`)
+    expect(html).toContain(`href="/${lang}/dashboard/${clientId}/studio/weekly?week=${savedStudioEvidence.week}"`)
     for (const label of [copy.destinations.opportunities, copy.destinations.reports, copy.viewTools]) expect(html).not.toContain(label)
     // Preserve the dashboard's hidden Monitor section and existing authority gates.
     expect(html).not.toMatch(/step=monitor|\/admin|\/dashboard\/settings/)

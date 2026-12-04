@@ -255,6 +255,327 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.getByRole('link', { name: copy.backToDashboard, exact: true, includeHidden: true })).toHaveAttribute('href', `/${lang}/dashboard/${clientId}?step=overview`)
   })
 
+  test(`historical weekly report restores the draft and carries its date into a new discussion in ${lang}`, async ({ page }) => {
+    const week = '2026-10-19'
+    const { copy } = await fixture(page, lang, `/weekly?week=${week}`)
+    const report = page.getByRole('region', { name: copy.weekly.selectedLabel.replace('{week}', week) })
+    await expect(report.locator('.as-metric')).toHaveText('30%')
+    await expect(report).not.toContainText('2026-10-26')
+    await report.getByRole('button', { name: copy.weekly.openThread }).click()
+    const composer = page.locator('#studio-composer')
+    await expect(composer).toHaveValue(copy.weekly.openThreadPrompt.replace('{week}', week))
+    await page.getByRole('button', { name: copy.send, exact: true }).click()
+    const answer = page.locator('.as-answer .as-conclusion').last()
+    await expect(answer).toContainText('30%')
+    await expect(answer).toContainText('22.5%')
+    await expect(answer).toContainText('Which bakery delivers in Central?')
+    const brandPath = `/${lang}/dashboard/${clientId}`
+    await expect(answer.locator('.as-primary')).toHaveCount(1)
+    await expect(answer.getByRole('link', { name: copy.pulseAnswer.startImprovement })).toHaveAttribute('href', `${brandPath}/studio/improvements?observation=10000000-0000-4000-8000-000000000012#start`)
+    const details = page.locator('.as-answer .as-turn-details').last()
+    await details.locator('summary').first().click()
+    await expect(details.getByRole('link', { name: /2026/ }).first()).toBeVisible()
+    for (const [date, suffix] of [['2026-10-12', '11'], [week, '12']]) {
+      const link = details.locator(`a[href*="observation=10000000-0000-4000-8000-0000000000${suffix}"]`)
+      await expect(link).toHaveAttribute('href', `${brandPath}/observations?week=${date}&observation=10000000-0000-4000-8000-0000000000${suffix}`)
+    }
+    await expect(details.getByText('Example Bakery delivers in Central.')).toBeVisible()
+    await expect(details.getByText('Harbour Bakery offers local delivery.')).toBeVisible()
+    await composer.fill('My unsent follow-up')
+    const original = page.url()
+    await answer.getByRole('link', { name: copy.pulseAnswer.weekly }).click()
+    await expect(report.locator('.as-metric')).toHaveText('30%')
+    await expect(page.getByRole('link', { name: copy.sections.backToChat })).toHaveAttribute('href', `${new URL(original).pathname}${new URL(original).search}`)
+    await page.goBack()
+    await expect(page).toHaveURL(original)
+    await expect(composer).toHaveValue('My unsent follow-up')
+    await composer.fill(lang === 'en' ? 'Which question was that?' : '是哪條問題？')
+    await page.getByRole('button', { name: copy.followUpSend, exact: true }).click()
+    await expect(page.locator('.as-answer')).toHaveCount(2)
+    await expect(answer).toContainText('Which bakery delivers in Central?')
+    await expect(answer).not.toContainText('22.5%')
+    await expect(answer.getByRole('link', { name: copy.pulseAnswer.weekly })).toHaveAttribute('href', `${brandPath}/studio/weekly?week=${week}`)
+    await composer.fill(lang === 'en' ? 'What should we do next?' : '下一步呢？')
+    await page.getByRole('button', { name: copy.followUpSend, exact: true }).click()
+    await expect(page.locator('.as-answer')).toHaveCount(3)
+    await expect(answer).toContainText(copy.pulseAnswer.nextStart.replace('{question}', 'Which bakery delivers in Central?').replace('{platform}', 'Perplexity'))
+    await expect(answer.getByRole('link', { name: copy.pulseAnswer.startImprovement })).toHaveAttribute('href', `${brandPath}/studio/improvements?observation=10000000-0000-4000-8000-000000000012#start`)
+    await expect(answer).not.toContainText('22.5%')
+  })
+
+  test(`saved Pulse suggestions preserve drafts and skip live answers even with two platforms selected in ${lang}`, async ({ page }) => {
+    const { copy } = await fixture(page, lang)
+    const composer = page.locator('#studio-composer')
+    const suggestions = page.getByRole('group', { name: copy.savedFollowups.label })
+    const dated = lang === 'en' ? 'Compare Pulse for the week of 2026-10-19' : '比較 2026-10-19 這週的 Pulse 變化'
+    await expect(suggestions).toHaveCount(0)
+    await composer.fill(dated)
+    await page.locator('button[type="submit"]').click()
+    await expect(suggestions.getByRole('button')).toHaveCount(2)
+    const url = new URL(page.url())
+    url.searchParams.set('liveChat', '1')
+    await page.goto(url.toString())
+    await page.locator('.as-platform-picker summary').click()
+    const platforms = page.locator('.as-platform-picker input[type="checkbox"]')
+    await expect(platforms.first()).toBeChecked()
+    await platforms.nth(1).check()
+    let paid = 0
+    await page.route('**/studio/answer', route => { paid++; return route.fulfill({ status: 503, json: { error: 'STUDIO_UNAVAILABLE' } }) })
+    await composer.fill('Keep this unsent question')
+    await expect(suggestions).toHaveCount(0)
+    await expect(composer).toHaveValue('Keep this unsent question')
+    await composer.fill('')
+    await suggestions.getByRole('button', { name: copy.savedFollowups.changes }).click()
+    await expect(composer).toBeFocused()
+    await expect(composer).toHaveValue(copy.savedFollowups.changes)
+    await expect(page.locator('.as-question')).toHaveCount(1)
+    await expect(page.getByText(copy.savedFollowups.hint)).toBeVisible()
+    await page.evaluate(() => localStorage.setItem('studio-fail-next-append', 'after-commit'))
+    await page.locator('button[type="submit"]').click()
+    await expect(page.locator('.as-answer').last()).toContainText('Which bakery delivers in Central?')
+    await expect(suggestions).toBeVisible()
+    await expect(page.locator('.as-question')).toHaveCount(2)
+    await suggestions.getByRole('button', { name: copy.savedFollowups.action }).click()
+    await page.locator('button[type="submit"]').click()
+    await expect(page.locator('.as-answer').last()).toContainText(copy.pulseAnswer.nextStart.replace('{question}', 'Which bakery delivers in Central?').replace('{platform}', 'Perplexity'))
+    expect(paid).toBe(0)
+    await suggestions.getByRole('button', { name: copy.savedFollowups.changes }).click()
+    await composer.fill('Compare nearby bakeries for a different menu.')
+    await page.locator('button[type="submit"]').click()
+    await expect(page.getByRole('group', { name: copy.live.confirmTitle })).toBeVisible()
+    await page.getByRole('button', { name: copy.live.confirmSend.replace('{count}', '2') }).click()
+    await expect.poll(() => paid).toBe(1)
+  })
+
+  test(`a selected historical answer keeps the draft and uses its saved week across a race and partial acknowledgment in ${lang}`, async ({ page, context }) => {
+    const { copy } = await fixture(page, lang)
+    const composer = page.locator('#studio-composer')
+    const send = page.locator('button[type="submit"]')
+    const askAbout = page.getByRole('button', { name: new RegExp(copy.savedFollowups.askAbout) })
+    const returns = page.getByRole('button', { name: copy.savedFollowups.useLatest })
+    const dated = (date: string) => lang === 'en' ? `Compare Pulse for the week of ${date}` : `比較 ${date} 這週的 Pulse 變化`
+    for (const [index, week] of ['2026-10-19', '2026-10-26'].entries()) {
+      await composer.fill(dated(week))
+      await send.click()
+      await expect(askAbout).toHaveCount(index + 1)
+    }
+    const url = new URL(page.url())
+    url.searchParams.set('liveChat', '1')
+    await page.goto(url.href)
+    const question = lang === 'en' ? 'What was our mention rate that week?' : '當週提及率係幾多？'
+    const unsupported = lang === 'en' ? 'Predict next month' : '預測下個月的表現'
+    await composer.fill(unsupported)
+    await askAbout.first().focus()
+    await askAbout.first().press('Enter')
+    await expect(composer).toBeFocused()
+    await expect(composer).toHaveValue(unsupported)
+    await expect(askAbout.first()).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByText(copy.savedFollowups.scope)).toBeVisible()
+    await expect(send).toBeDisabled()
+    await askAbout.nth(1).click()
+    await expect(composer).toHaveValue(unsupported)
+    await expect(askAbout.nth(1)).toHaveAttribute('aria-pressed', 'true')
+    await returns.click()
+    await expect(composer).toHaveValue(unsupported)
+    await expect(send).toBeEnabled()
+    await askAbout.first().click()
+    await composer.fill(question)
+    await expect(send).toBeEnabled()
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+
+    const other = await context.newPage()
+    await fixture(other, lang, `?thread=${url.searchParams.get('thread')}`)
+    await other.locator('#studio-composer').fill('A third turn from another tab')
+    await other.locator('button[type="submit"]').click()
+    await expect(other.locator('.as-question')).toHaveCount(3)
+    await expect(other.locator('.as-answer').last()).toHaveAttribute('id', /studio-answer-/)
+    await other.close()
+    await page.evaluate(() => {
+      const original = window.fetch.bind(window)
+      const calls: string[] = []
+      window.fetch = (input, init) => {
+        calls.push(String(input))
+        document.documentElement.dataset.selectedCalls = JSON.stringify(calls)
+        return original(input, init)
+      }
+    })
+    await send.click()
+    await expect(page.getByText(copy.threadChanged)).toBeVisible()
+    await expect(composer).toHaveValue(question)
+    await expect(askAbout.first()).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('.as-question')).toHaveCount(3)
+    await page.evaluate(() => localStorage.setItem('studio-fail-next-append', 'partial-ack'))
+    await send.click()
+    const answer = page.locator('.as-answer').last()
+    await expect(answer).toContainText('22.5%')
+    await expect(answer.getByRole('link', { name: copy.pulseAnswer.weekly })).toHaveAttribute('href', /week=2026-10-19$/)
+    await expect(page.locator('.as-question')).toHaveCount(4)
+    await expect(composer).toHaveValue('')
+    await expect(askAbout.first()).toHaveAttribute('aria-pressed', 'true')
+    await page.evaluate(() => localStorage.setItem('studio-fail-next-append', 'network'))
+    await composer.fill(copy.savedFollowups.changes)
+    await send.click()
+    await expect(page.getByText(copy.messageUnconfirmed)).toBeVisible()
+    await expect(composer).toHaveValue(copy.savedFollowups.changes)
+    await send.click()
+    await expect(answer).toContainText('Which bakery delivers in Central?')
+    await expect(page.locator('.as-question')).toHaveCount(5)
+    await expect(composer).toHaveValue('')
+    await askAbout.nth(1).click()
+    await composer.fill(lang === 'en' ? 'Which question was lost?' : '邊條問題失去品牌提及？')
+    await send.click()
+    await expect(answer.locator('.as-conclusion')).toContainText('Where can I buy a rye loaf?')
+    await expect(answer.locator('.as-conclusion')).not.toContainText('Who delivers sourdough?')
+    await composer.fill(copy.templates.pulse.prompt)
+    await send.click()
+    await expect(answer.locator('.as-conclusion')).toContainText('37.5%')
+    const calls: string[] = JSON.parse(await page.locator('html').getAttribute('data-selected-calls') ?? '[]')
+    expect(calls.filter(url => !url.includes('/studio/threads/'))).toEqual([])
+    await page.reload()
+    await expect(page.locator('.as-question')).toHaveCount(7)
+    await expect(answer.getByRole('link', { name: copy.pulseAnswer.weekly })).toHaveAttribute('href', /week=2026-10-26$/)
+  })
+
+  test(`a partial saved report preserves ongoing typing and shared viewers cannot select an answer in ${lang}`, async ({ page }) => {
+    const { copy } = await fixture(page, lang)
+    const composer = page.locator('#studio-composer')
+    const send = page.locator('button[type="submit"]')
+    const ask = page.getByRole('button', { name: new RegExp(copy.savedFollowups.askAbout) })
+    await composer.fill(lang === 'en' ? 'Compare Pulse for the week of 2026-10-12' : '比較 2026-10-12 這週的 Pulse 變化')
+    await send.click()
+    await ask.click()
+    await composer.fill(copy.savedFollowups.changes)
+    // Pause only the acknowledgement so another edit happens while the append is in flight.
+    await page.evaluate(() => {
+      const original = window.fetch.bind(window)
+      window.fetch = async (input, init) => {
+        const response = await original(input, init)
+        if (String(input).endsWith('/turns') && init?.method === 'POST') {
+          document.documentElement.dataset.ack = 'waiting'
+          await new Promise(resolve => window.addEventListener('release-ack', resolve, { once: true }))
+        }
+        return response
+      }
+    })
+    await send.click()
+    await expect(page.locator('html')).toHaveAttribute('data-ack', 'waiting')
+    await composer.fill('Keep this newer draft')
+    await page.evaluate(() => window.dispatchEvent(new Event('release-ack')))
+    const latest = page.locator('.as-answer').last()
+    await expect(latest).toContainText(copy.pulseAnswer.noPrevious)
+    await expect(composer).toHaveValue('Keep this newer draft')
+    await page.getByRole('button', { name: copy.savedFollowups.useLatest }).click()
+    await expect(composer).toHaveValue('Keep this newer draft')
+    await page.evaluate(brand => {
+      const key = `studio-threads:account-a:${brand}`
+      const rows = JSON.parse(localStorage.getItem(key)!)
+      rows[0].mine = false
+      rows[0].visibility = 'shared'
+      localStorage.setItem(key, JSON.stringify(rows))
+    }, clientId)
+    await page.reload()
+    await expect(page.locator('.as-answer')).toHaveCount(2)
+    await expect(ask).toHaveCount(0)
+    await expect(composer).toHaveCount(0)
+  })
+
+  test(`a stale weekly follow-up refreshes the discussion and keeps its draft in ${lang}`, async ({ page, context }) => {
+    const { copy } = await fixture(page, lang)
+    const composer = page.locator('#studio-composer')
+    const dated = (date: string) => lang === 'en' ? `Compare Pulse for the week of ${date}` : `比較 ${date} 這週的 Pulse 變化`
+    const first = dated('2026-10-19')
+    const next = dated('2026-10-26')
+    const question = copy.savedFollowups.changes
+    // Lose the first acknowledgement while the local thread is still adopting its database ID.
+    await page.evaluate(() => localStorage.setItem('studio-fail-next-append', 'after-commit'))
+    await composer.fill(first)
+    await page.locator('button[type="submit"]').click()
+    await expect(page.locator('.as-answer .as-conclusion')).toContainText('22.5%')
+    await page.reload()
+    await expect(page.locator('.as-answer .as-conclusion')).toContainText('22.5%')
+    await page.getByRole('button', { name: question, exact: true }).click()
+
+    const other = await context.newPage()
+    await fixture(other, lang, new URL(page.url()).search)
+    await expect(other.locator('.as-answer .as-conclusion')).toContainText('22.5%')
+    await other.locator('#studio-composer').fill(next)
+    await other.locator('button[type="submit"]').click()
+    await expect(other.locator('.as-answer .as-conclusion').last()).toContainText('37.5%')
+    await other.close()
+
+    await page.locator('button[type="submit"]').click()
+    await expect(page.getByText(copy.threadChanged, { exact: true })).toBeVisible()
+    await expect(page.locator('.as-question')).toHaveCount(2)
+    await expect(page.locator('.as-question').last()).toContainText(next)
+    await expect(composer).toHaveValue(question)
+    await page.locator('button[type="submit"]').click()
+    await expect(page.locator('.as-question')).toHaveCount(3)
+    await expect(page.locator('.as-answer .as-conclusion').last().getByRole('link', { name: copy.pulseAnswer.weekly })).toHaveAttribute('href', /week=2026-10-26$/)
+    await expect(composer).toHaveValue('')
+  })
+
+  test(`a saved suggestion stays unpaid when another tab replaces its weekly context in ${lang}`, async ({ page, context }) => {
+    const { copy } = await fixture(page, lang)
+    const composer = page.locator('#studio-composer')
+    await composer.fill(lang === 'en' ? 'Compare Pulse for the week of 2026-10-12' : '比較 2026-10-12 這週的 Pulse 變化')
+    await page.locator('button[type="submit"]').click()
+    const suggestions = page.getByRole('group', { name: copy.savedFollowups.label })
+    await expect(suggestions.getByRole('button')).toHaveCount(1)
+    await suggestions.getByRole('button', { name: copy.savedFollowups.action }).click()
+    const other = await context.newPage()
+    await fixture(other, lang, new URL(page.url()).search)
+    await other.locator('#studio-composer').fill('A different subject in another tab')
+    await other.locator('button[type="submit"]').click()
+    await expect(other.locator('.as-question')).toHaveCount(2)
+    await expect(other.getByRole('status').filter({ hasText: copy.followUpSent })).toBeVisible()
+    await other.close()
+    await page.locator('button[type="submit"]').click()
+    await expect(composer).toHaveValue(copy.savedFollowups.action)
+    await expect(page.getByText(copy.savedFollowups.contextChanged)).toBeVisible()
+    await expect(page.locator('button[type="submit"]')).toBeDisabled()
+    await composer.fill('A new question about the latest answer')
+    await expect(page.locator('button[type="submit"]')).toBeEnabled()
+  })
+
+  test(`zero matched questions still show frozen coverage for both weeks in ${lang}`, async ({ page }) => {
+    const { copy } = await fixture(page, lang)
+    await page.evaluate(() => localStorage.setItem('studio-unmatched-coverage', '1'))
+    await page.locator('#studio-composer').fill(copy.templates.pulse.prompt)
+    await page.getByRole('button', { name: copy.send, exact: true }).click()
+    const summary = copy.pulseAnswer.comparisonCoverage.replace('{matched}', '0').replace('{currentOnly}', '2').replace('{previousOnly}', '3')
+    const answer = page.locator('.as-answer .as-conclusion').last()
+    await expect(answer).toContainText(summary)
+    await expect(answer).not.toContainText(copy.pulseAnswer.pairMissing)
+    await page.evaluate(() => localStorage.removeItem('studio-unmatched-coverage'))
+    await page.reload()
+    await expect(answer).toContainText(summary)
+    await expect(answer).not.toContainText(copy.pulseAnswer.pairUnavailable)
+  })
+
+  test(`missing historical report links directly to the latest saved week in ${lang}`, async ({ page }) => {
+    const week = '2026-10-21'
+    const { copy } = await fixture(page, lang, `/weekly?week=${week}`)
+    await expect(page.getByRole('heading', { name: copy.weekly.missingWeek.replace('{week}', week) })).toBeVisible()
+    await expect(page.locator('.as-metric')).toHaveCount(0)
+    await page.getByRole('link', { name: copy.weekly.viewLatest }).click()
+    await expect(page.getByRole('region', { name: copy.weekly.latestLabel.replace('{week}', '2026-10-26') }).locator('.as-metric')).toHaveText('37.5%')
+  })
+
+  test(`a rising week's primary action opens the lost mention on the correct platform in ${lang}`, async ({ page }) => {
+    const { copy } = await fixture(page, lang)
+    await page.locator('#studio-composer').fill(copy.templates.pulse.prompt)
+    await page.getByRole('button', { name: copy.send, exact: true }).click()
+    const answer = page.locator('.as-answer .as-conclusion').last()
+    await expect(answer).toContainText('37.5%')
+    await expect(answer).toContainText('Who delivers sourdough?')
+    const question = 'Where can I buy a rye loaf?'
+    const action = answer.getByRole('link', { name: copy.pulseAnswer.startExampleImprovement.replace('{question}', question).replace('{platform}', 'Perplexity'), exact: true })
+    await expect(answer.locator('.as-primary')).toHaveCount(1)
+    await action.click()
+    await expect(page).toHaveURL(`https://studio.fixture/${lang}/dashboard/${clientId}/studio/improvements?observation=10000000-0000-4000-8000-000000000024#start`)
+  })
+
   test(`weekly answers open the same brand’s weekly report and client reports in ${lang}`, async ({ page }) => {
     const { copy, requests } = await fixture(page, lang)
     // Use the second brand as well, so a hardcoded first-brand link cannot pass.
@@ -270,14 +591,24 @@ for (const lang of ['en', 'zh-HK']) {
       const answer = page.locator('.as-answer .as-conclusion').last()
       await expect(answer).toContainText('37.5%')
       await expect(answer).toContainText('30%')
+      await expect(answer).toContainText(copy.pulseAnswer.comparisonCoverage.replace('{matched}', '8').replace('{currentOnly}', '3').replace('{previousOnly}', '1'))
       const savedHeadline = await answer.innerText()
       await page.reload()
       await expect(answer).toHaveText(savedHeadline, { useInnerText: true })
+      await expect(answer.locator('.as-primary')).toHaveCount(1)
+      const details = page.locator('.as-turn-details').last()
+      await details.locator('summary').first().click()
+      await expect(details).toContainText('Who delivers sourdough?')
+      await expect(details).toContainText('Where can I buy a rye loaf?')
+      expect((await new AxeBuilder({ page }).include('.as-answer').analyze()).violations).toEqual([])
+      for (const [suffix, date] of [['21','2026-10-19'], ['22','2026-10-26'], ['23','2026-10-19'], ['24','2026-10-26']]) {
+        await expect(details.locator(`a[href="/${lang}/dashboard/${brand}/observations?week=${date}&observation=10000000-0000-4000-8000-0000000000${suffix}"]`)).toBeVisible()
+      }
       const weekly = answer.getByRole('link', { name: copy.pulseAnswer.weekly })
-      await expect(weekly).toHaveAttribute('href', `/${lang}/dashboard/${brand}/studio/weekly`)
+      await expect(weekly).toHaveAttribute('href', `/${lang}/dashboard/${brand}/studio/weekly?week=2026-10-26`)
       await weekly.click()
       await expect(page.getByRole('heading', { name: copy.weekly.title, exact: true })).toBeVisible()
-      const report = page.getByRole('region', { name: copy.weekly.latestLabel })
+      const report = page.getByRole('region', { name: copy.weekly.selectedLabel.replace('{week}', '2026-10-26') })
       await expect(report.getByRole('listitem').filter({ hasText: '2026-10-26' })).toContainText('37.5%')
       await expect(report.getByRole('listitem').filter({ hasText: '2026-10-19' })).toContainText('30%')
       await page.getByRole('link', { name: copy.weekly.clientReports, exact: true }).click()
@@ -298,7 +629,7 @@ for (const lang of ['en', 'zh-HK']) {
     await page.locator('#studio-composer').fill('Isolated follow-up draft')
     await navigate(page, copy.threadsTitle, copy)
     await expect(page.getByRole('heading', { name: copy.threadsTitle, exact: true })).toBeVisible()
-    await page.locator('main').getByRole('button', { name: /Session goal/ }).click()
+    await page.locator('main').getByRole('link', { name: /Session goal/ }).click()
     await expect(page.locator('#studio-composer')).toHaveValue('Isolated follow-up draft')
     await page.locator('.as-turn-details > summary').first().click()
     const evidence = page.getByRole('button', { name: copy.evidence.open, exact: true }).first()
@@ -413,21 +744,211 @@ for (const lang of ['en', 'zh-HK']) {
     expect(requests).toEqual([])
   })
 
-  test(`history explains search scope when the saved list is capped in ${lang}`, async ({ page }) => {
+  test(`full history searches older titles, goals and localized skills and pages all matches in ${lang}`, async ({ page }) => {
     await page.addInitScript(brand => {
-      const updatedAt = '2026-11-15T02:00:00Z'
-      const rows = Array.from({ length: 51 }, (_, index) => ({ id: crypto.randomUUID(), title: `Discussion ${index}`, goal: `Goal ${index}`, week: null, kind: 'research', updatedAt, createdAt: updatedAt, turns: [] }))
+      const rows = Array.from({ length: 57 }, (_, index) => {
+        const updatedAt = new Date(Date.UTC(2026, 10, 15) - index * 3600000).toISOString()
+        return { id: crypto.randomUUID(), title: `Discussion ${index}`, goal: index === 56 ? 'ＡＢＣ 100%_complete' : 'Goal',
+          skill: index === 55 ? 'compare_competitors' : null, week: null, kind: 'research', updatedAt, createdAt: updatedAt, turns: [] }
+      })
       localStorage.setItem(`studio-threads:account-a:${brand}`, JSON.stringify(rows))
     }, clientId)
-    const { copy } = await fixture(page, lang)
+    const { copy, requests } = await fixture(page, lang)
     const menu = page.getByRole('button', { name: copy.openNavigation, exact: true })
     if (await menu.isVisible()) await menu.click()
-    await page.locator('.as-recent').getByRole('link', { name: copy.searchRecentThreads, exact: true }).click()
+    await expect(page.locator('.as-recent li')).toHaveCount(8)
+    await page.locator('.as-recent').getByRole('link', { name: copy.searchAllThreads, exact: true }).click()
     const search = page.getByRole('searchbox')
+    const rows = page.locator('main .as-record-list .as-thread')
+    const more = page.getByRole('button', { name: copy.threadSearch.loadMore })
     await expect(search).toBeFocused()
-    await expect(search).toHaveAccessibleDescription(copy.historySearchScope)
-    await search.fill('Discussion 49')
-    await expect(page.locator('main .as-record-list .as-thread')).toHaveCount(1)
+    await expect(rows).toHaveCount(50)
+    await expect(rows.filter({ hasText: 'Discussion 56' })).toHaveCount(0)
+    await search.fill('abc 100%_')
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText('Discussion 56')
+    await search.fill(copy.templates.competitors.label)
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText('Discussion 55')
+    await search.fill('discussion')
+    await expect(rows).toHaveCount(50)
+    // Fail the first continuation and keep its already-loaded matches. The retry
+    // must request the same search and cursor and append each row once.
+    await page.evaluate(() => {
+      const fetchPage = window.fetch.bind(window)
+      window.fetch = (input, init) => {
+        if (String(input).includes('cursor=')) {
+          window.fetch = fetchPage
+          return Promise.resolve(Response.json({ error: 'STUDIO_THREADS_UNAVAILABLE' }, { status: 503 }))
+        }
+        return fetchPage(input, init)
+      }
+    })
+    await more.click()
+    await expect(page.getByRole('alert')).toContainText(copy.readUnavailable)
+    await expect(rows).toHaveCount(50)
+    await page.getByRole('button', { name: copy.retry, exact: true }).click()
+    await expect(rows).toHaveCount(57)
+    await expect(more).toHaveCount(0)
+    await expect(page.locator('.as-recent li')).toHaveCount(8)
+    // Hold a successful response until a later query has settled, independent of abort support.
+    await page.evaluate(() => {
+      const fetchPage = window.fetch.bind(window)
+      window.fetch = async (input, init) => {
+        const data = await fetchPage(input, init)
+        if (new URL(String(input), location.href).searchParams.get('q') === 'Discussion 53') {
+          document.documentElement.dataset.historyWaiting = 'true'
+          await new Promise<void>(resolve => window.addEventListener('release-old-search', () => resolve(), { once: true }))
+          document.documentElement.dataset.historyWaiting = 'false'
+        }
+        return data
+      }
+    })
+    await search.fill('Discussion 53')
+    await expect(page.locator('html')).toHaveAttribute('data-history-waiting', 'true')
+    await search.fill('Discussion 56')
+    await expect(rows).toContainText('Discussion 56')
+    await page.evaluate(() => window.dispatchEvent(new Event('release-old-search')))
+    await expect(page.locator('html')).toHaveAttribute('data-history-waiting', 'false')
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText('Discussion 56')
+    await rows.click()
+    await expect(page.locator('#studio-discussion h1')).toHaveText('Discussion 56')
+    expect(unexpectedRequests(requests)).toEqual([])
+  })
+
+  test(`saved question search opens the exact answer and restores paged results on Back in ${lang}`, async ({ page }) => {
+    const title = 'Discussion 51'
+    const prompt = lang === 'en' ? 'Which delivery area changed?' : '哪個送貨地區有變？'
+    const query = lang === 'en' ? 'delivery' : '送貨'
+    const turnId = '22000000-0000-4000-8000-000000000001'
+    await page.addInitScript(({ clientId, prompt, query, turnId }) => {
+      const key = `studio-threads:account-a:${clientId}`
+      if (!localStorage.getItem(key)) {
+        const reply = { status: 'insufficient', template: null, observations: [], scan: null, researchSteps: [], coverage: { pulse: 'missing', citations: 'missing', scan: 'missing', live: 'missing' } }
+        const rows = Array.from({ length: 53 }, (_, index) => {
+          const at = new Date(Date.UTC(2026,10,19) - index * 3600000).toISOString()
+          const turn = (position: number, text: string, id = crypto.randomUUID() as string) => ({ position, prompt: text, id, task: null, reply, createdAt: at })
+          return { id: crypto.randomUUID(), kind: 'research', title: `Discussion ${index}`, goal: 'Goal', createdAt: at, updatedAt: at,
+            turns: index === 52 ? [] : index === 51 ? [turn(0, `${query} before`),turn(1,prompt,turnId),turn(2,'Unrelated final question')] : [turn(0,`${query} ${index}`)] }
+        })
+        localStorage.setItem(key, JSON.stringify(rows))
+      }
+      document.addEventListener('focusin', event => {
+        if ((event.target as Element)?.id === `studio-answer-${turnId}`) document.documentElement.dataset.targetFocuses = String(Number(document.documentElement.dataset.targetFocuses ?? 0) + 1)
+      })
+    }, { clientId, prompt, query, turnId })
+    const { copy, requests } = await fixture(page, lang, '/threads')
+    const search = page.getByRole('searchbox', { name: copy.threadSearch.label })
+    await search.fill(query)
+    const rows = page.locator('main .as-record-list .as-thread')
+    await expect(rows).toHaveCount(50)
+    await page.getByRole('button', { name: copy.threadSearch.loadMore }).click()
+    await expect(rows).toHaveCount(52)
+    const match = page.getByRole('link', { name: new RegExp(title) })
+    await expect(match).toContainText(prompt)
+    await expect(match).not.toContainText('before')
+    const href = await match.getAttribute('href')
+    expect(href).toContain(`&turn=${turnId}`)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    expect((await new AxeBuilder({ page }).include('main').analyze()).violations).toEqual([])
+    await page.evaluate(() => {
+      const originalFetch = window.fetch.bind(window)
+      window.fetch = (input, init) => {
+        if (/\/studio\/threads\/[a-f0-9-]{36}$/.test(String(input))) {
+          document.documentElement.dataset.detailReads = String(Number(document.documentElement.dataset.detailReads ?? 0) + 1)
+        }
+        return originalFetch(input, init)
+      }
+    })
+    await match.focus()
+    await page.keyboard.press('Enter')
+    const answer = page.getByRole('group', { name: copy.threadSearch.matchedAnswer.replace('{question}', prompt), exact: true })
+    await expect(answer).toBeFocused()
+    await expect(page.locator('.as-answer').last()).not.toBeFocused()
+    await expect(page.locator('html')).toHaveAttribute('data-target-focuses', '1')
+    await expect(page.locator('html')).toHaveAttribute('data-detail-reads', '1')
+    const draft = page.locator('#studio-composer')
+    await draft.fill('Keep reading')
+    await expect(draft).toBeFocused()
+    await expect(page.locator('html')).toHaveAttribute('data-target-focuses', '1')
+    await page.goBack()
+    await expect(search).toHaveValue(query)
+    await expect(rows).toHaveCount(52)
+    await expect(match).toBeFocused()
+    await page.goForward()
+    await expect(answer).toBeFocused()
+    await expect(page.locator('html')).toHaveAttribute('data-detail-reads', '2')
+    await page.goBack()
+    await expect(match).toBeFocused()
+    // The authorized detail read can omit a match that is still in the tab's cache.
+    await page.evaluate(turnId => {
+      const fetchDetail = window.fetch.bind(window)
+      window.fetch = async (input, init) => {
+        const response = await fetchDetail(input, init)
+        if (!/\/studio\/threads\/[a-f0-9-]{36}$/.test(String(input))) return response
+        window.fetch = fetchDetail
+        const detail = await response.json()
+        return Response.json({ ...detail, turns: detail.turns.filter((turn: { id: string }) => turn.id !== turnId) })
+      }
+    }, turnId)
+    await page.goForward()
+    await expect(page.getByText(copy.threadSearch.missingQuestion)).toBeFocused()
+    await page.reload()
+    await expect(answer).toBeFocused()
+    await expect(page.locator('html')).toHaveAttribute('data-target-focuses', '1')
+    const missing = new URL(page.url())
+    await page.goBack()
+    await expect(search).toHaveValue(query)
+    await expect(rows).toHaveCount(52)
+    await expect(match).toBeFocused()
+    for (const unavailable of ['22000000-0000-4000-8000-000000000099', 'bad', '']) {
+      missing.searchParams.set('turn', unavailable)
+      await page.goto(missing.href)
+      await expect(page.getByText(copy.threadSearch.missingQuestion)).toBeFocused()
+      await expect(page.locator('#studio-discussion h1')).toHaveText(title)
+    }
+    expect(unexpectedRequests(requests)).toEqual([])
+  })
+
+  test(`full history keeps a failed local conversation searchable and retries the initial read in ${lang}`, async ({ page }) => {
+    const { copy } = await fixture(page, lang)
+    await page.evaluate(() => {
+      const transport = window.fetch.bind(window)
+      let failList = true
+      window.fetch = (input, init) => {
+        const url = new URL(String(input), location.href)
+        if (url.pathname.endsWith('/studio/threads')) {
+          if (init?.method === 'POST') return Promise.resolve(Response.json({ error: 'UNAVAILABLE' }, { status: 503 }))
+          if (failList && url.searchParams.has('locale')) {
+            failList = false
+            return Promise.resolve(Response.json({ error: 'UNAVAILABLE' }, { status: 503 }))
+          }
+        }
+        return transport(input, init)
+      }
+    })
+    const title = 'Local bakery question'
+    await page.locator('#studio-composer').fill(title)
+    await page.getByRole('button', { name: copy.send, exact: true }).click()
+    await expect(page.locator('#studio-discussion h1')).toHaveText(title)
+    await page.locator('#studio-composer').fill('Keep my follow-up draft')
+    await navigate(page, copy.threadsTitle, copy)
+    const rows = page.locator('main .as-record-list .as-thread')
+    await expect(page.getByRole('alert')).toContainText(copy.readUnavailable)
+    await expect(rows).toContainText(copy.saveFailed)
+    await page.getByRole('button', { name: copy.retry, exact: true }).click()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(rows).toHaveCount(1)
+    const search = page.getByRole('searchbox')
+    await search.fill('absent')
+    await expect(page.getByRole('status').filter({ hasText: 'absent' })).toBeVisible()
+    await search.fill('ＢＡＫＥＲＹ')
+    await expect(rows).toHaveCount(1)
+    await rows.click()
+    await expect(page.locator('#studio-discussion h1')).toHaveText(title)
+    await expect(page.locator('#studio-composer')).toHaveValue('Keep my follow-up draft')
+    expect(new URL(page.url()).searchParams.get('thread')).toBeNull()
   })
 
   test(`brand switch, reload persistence, recent cap and command palette in ${lang}`, async ({ page }) => {

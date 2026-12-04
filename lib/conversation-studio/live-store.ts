@@ -16,7 +16,7 @@ export type StudioAnswerEnvelope = {
   error?: string
   status?: number
 }
-export type OwnedAnswerTurn = { id: string; prompt: string; live: unknown; savedContext: string | null; pulseTemplate: boolean }
+export type OwnedAnswerTurn = { id: string; prompt: string; live: unknown; savedContext: string | null; pulseTemplate: boolean; savedWeeklyFollowup: boolean }
 export const ANSWER_PENDING = 'STUDIO_ANSWER_PENDING'
 export const ANSWER_UNKNOWN = 'STUDIO_ANSWER_UNKNOWN'
 export const ANSWER_CONFLICT = 'STUDIO_ANSWER_CONFLICT'
@@ -65,15 +65,17 @@ export async function readOwnedAnswerTurn(access: StudioBrandAccess, threadId: s
   // the immutable current turn's already-read data, never a fresh tool request.
   const receipts = parseStudioReceipts(row.receipts)
   let saved: string | null = null
+  let savedWeeklyFollowup = false
   if (receipts?.some(receipt => receipt.kind === 'compose') && row.reply && typeof row.reply === 'object') {
     // PostgreSQL may reorder JSONB keys. Keep the two dated totals ahead of long source extracts.
     const { weeklyPulse, ...rest } = row.reply
     const snapshot = readWeeklyPulse(weeklyPulse)
+    savedWeeklyFollowup = Boolean(snapshot?.sourceTurnId) || (snapshot?.status === 'ready' && (snapshot.focus === 'action' || snapshot.focus === 'changes'))
     const change = snapshot?.status === 'ready' ? pulseChange(snapshot.current, snapshot.previous) : null
     saved = JSON.stringify({ weeklyPulse: snapshot, weeklyChangeInPercentagePoints: change?.consecutive ? change.delta : undefined, ...rest })
   }
   const savedContext = saved ? `${saved.slice(0, 4_000)}${saved.length > 4_000 ? '\n[Saved record excerpt truncated at 4,000 characters.]' : ''}` : null
-  return { id: String(row.id), prompt: String(row.prompt), live: row.live ?? null, savedContext,
+  return { id: String(row.id), prompt: String(row.prompt), live: row.live ?? null, savedContext, savedWeeklyFollowup,
     pulseTemplate: Boolean(saved && row.reply.template === 'pulse') }
 }
 

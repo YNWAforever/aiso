@@ -394,6 +394,32 @@ it("continues a thread: earlier prompts and this platform's answers become conte
   expect(sent.messages[0].content).not.toContain('Do not claim access to saved records or conversation history beyond the messages supplied here.')
 })
 
+it('answers a follow-up from the verified weekly turn even without a live reply', async () => {
+  const current = { week: '2026-10-26', sovScore: 20, totalQueries: 20, brandMentions: 4 }
+  const previous = { week: '2026-10-19', sovScore: 50, totalQueries: 20, brandMentions: 10 }
+  const comparison = { status: 'matched', platform: 'perplexity-sonar', question: '哪間麵包店提供無麩質選擇？',
+    current: { id: '12345678-1234-4123-8123-123456789abc', week: current.week, mentioned: false, excerpt: 'Shop B.' },
+    previous: { id: 'abcdef12-1234-4123-8123-123456789abc', week: previous.week, mentioned: true, excerpt: 'Shop A.' } }
+  const weekly = { status: 'ready', selectedWeek: current.week, current, previous, comparison }
+  historyRows = [
+    { position: 1, prompt: 'Weekly report', live: null, weekly_pulse: weekly, receipts: [{ kind: 'compose', id: null, records: 2, truncated: false, digest: 'a'.repeat(64) }] },
+    { position: 2, prompt: 'Legacy turn', live: null, weekly_pulse: { ...weekly, current: { ...current, sovScore: 99.99 } }, receipts: null },
+  ]
+  const prompt = '是哪條問題？'
+  mocks.prompts.set(3, prompt)
+  expect((await send(body(undefined, { position: 3, prompt }))).status).toBe(200)
+  const messages = JSON.parse((outbound.mock.calls[0][1] as RequestInit).body as string).messages
+  const history = messages.find((message: { role: string }) => message.role === 'assistant').content
+  expect(history).toContain(comparison.question)
+  expect(history).toContain(comparison.current.id)
+  expect(history).toContain(comparison.previous.id)
+  expect(history).toContain('"sovScore":20')
+  expect(history).toContain('"sovScore":50')
+  expect(history).not.toContain('99.99')
+  expect(messages.at(-1)).toEqual({ role: 'user', content: prompt })
+  expect(outbound).toHaveBeenCalledTimes(1)
+})
+
 it("rejects a thread that is not this principal's own without spending quota", async () => {
   mocks.sql.mockImplementation((strings: TemplateStringsArray, ...values: unknown[]) => {
     if (strings.join('').includes('from studio_threads t')) return []
@@ -510,6 +536,24 @@ it('uses bounded owned server-composed facts as data without launching another s
   expect(outbound).toHaveBeenCalledTimes(1)
   expect(mocks.sql.mock.calls.some(call => call[0].join('').includes('from client_sources'))).toBe(false)
 })
+it.each(['changes', 'action', 'figures', 'question', 'unavailable'])('refuses both paid answer routes before claiming or charging a verified %s follow-up', async focus => {
+  vi.stubEnv('FEATURE_STUDIO_STREAMING', '1')
+  const question = focus === 'changes' ? 'Which answers changed?' : '下一步應該點做？'
+  mocks.prompts.set(position, question)
+  const sourceTurnId = ['figures', 'question', 'unavailable'].includes(focus) ? attachedSourceId : undefined
+  mocks.savedReply = { template: 'pulse', weeklyPulse: focus === 'unavailable' ? { status: 'unavailable', selectedWeek: '2026-10-19', sourceTurnId } :
+    { status: 'ready', selectedWeek: null, focus, sourceTurnId, current: { week: '2026-10-19', sovScore: 50, brandMentions: 1, totalQueries: 2 }, previous: null } }
+  mocks.savedReceipts = [{ kind: 'compose', id: null, records: 1, truncated: false, digest: 'a'.repeat(64) }]
+  const input = body(['gemini-flash', 'gpt-4o'], { prompt: question })
+  for (const response of [await send(input), await sendStream(input)]) {
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'STUDIO_SAVED_FOLLOWUP' })
+  }
+  expect(mocks.answerUsage.size).toBe(0)
+  expect(mocks.sql.mock.calls.some(call => call[0].join('').includes('update studio_thread_turns set live'))).toBe(false)
+  expect(outbound).not.toHaveBeenCalled()
+})
+
 it('grounds the weekly Pulse answer in the dated sample and requires a matched baseline for a trend', async () => {
   const question = 'Based on saved Pulse observations, what changed this week?'
   mocks.prompts.set(position, question)

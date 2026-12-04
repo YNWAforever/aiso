@@ -13,7 +13,7 @@ import {
   startImprovement,
 } from '@/lib/conversation-studio/page-improvements'
 import { inspectJourney } from '@/lib/conversation-studio/section-actions'
-import { loadImprovementStarts } from '@/lib/conversation-studio/improvement-starts'
+import { loadImprovementStarts, resolvePulseImprovement } from '@/lib/conversation-studio/improvement-starts'
 import { loadPageQueries, loadPageResults } from '@/lib/conversation-studio/page-results'
 import StudioPage from '@/app/[lang]/dashboard/[clientId]/studio/improvements/page'
 import { changeImprovement } from '@/app/[lang]/dashboard/[clientId]/studio/improvements/actions'
@@ -168,6 +168,40 @@ it('resolves a saved query before inspecting, rejects foreign or changed selecti
     `go /en/dashboard/${otherBrand}/studio/improvements?id=${id}`,
   )
   expect(await submit(otherBrand, original.key)).toBe('conflict')
+  expect(state.fetch).not.toHaveBeenCalled()
+})
+
+it('revalidates an exact Pulse handoff on page load and submit, avoids stale inspections, and resumes the saved work', async () => {
+  const pg = state.pg!, brand = randomUUID(), observation = randomUUID()
+  const owner = { accountId, clientId: brand }, buyingQuestion = 'Can I reserve the Friday bake?'
+  const route = (lang: string, selectedBrand = brand) => StudioPage({ params: Promise.resolve({ lang, clientId: selectedBrand }), searchParams: Promise.resolve({ observation }) }).then(page => renderWithIntl(page, lang))
+  await pg.query("insert into clients values($1,$2,'Cove Bakery','example.com','active')", [brand, accountId])
+  const row = (id: string, day: string, mentioned: boolean) => pg.query(`insert into pulse_metrics (id,client_id,question,scan_week,brand_mentioned,classification_status,platform,raw_answer,created_at) values($1,$2,$3,$4,$5,'classified','AI','A recorded bakery answer',$4::date)`, [id, brand, buyingQuestion, day, mentioned])
+  await row(observation, '2026-10-19', false)
+  const eligible = await resolvePulseImprovement(owner, observation)
+  if (eligible?.kind !== 'start') throw new Error('expected eligible observation')
+  const fields = { action: 'inspect', question: buyingQuestion, goal: 'orders', target, source, id: observation, from: eligible.origin.key, observation }
+  expect(await route('en')).toContain(`name="observation" value="${observation}"`)
+  expect(await route('zh-HK')).toContain(buyingQuestion)
+  expect(await route('en', clientId)).not.toContain(buyingQuestion)
+  const submit = (overrides = {}) => changeImprovement('en', brand, '', form({ ...fields, ...overrides }))
+  state.fetch.mockClear()
+  expect(await submit({ question: 'Unrelated question' })).toBe('demandChanged')
+  expect(await submit({ from: '0'.repeat(64) })).toBe('demandChanged')
+  const recovered = randomUUID()
+  await row(recovered, '2026-10-26', true)
+  const stale = await route('en')
+  expect(stale).toContain(en.studioImprovements.error.demandChanged)
+  expect(stale).not.toContain('name="target"')
+  expect(await submit()).toBe('demandChanged')
+  expect(state.fetch).not.toHaveBeenCalled()
+  await pg.query('delete from pulse_metrics where id=$1', [recovered])
+  state.fetch.mockImplementation(async () => new Response(initial, { headers: { 'content-type': 'text/html' } }))
+  await expect(submit()).rejects.toThrow(`go /en/dashboard/${brand}/studio/improvements?id=${observation}`)
+  expect((await readImprovement(owner, observation))?.inspection.origin).toEqual(eligible.origin)
+  state.fetch.mockClear()
+  await expect(route('zh-HK')).rejects.toThrow(`go /zh-HK/dashboard/${brand}/studio/improvements?id=${observation}`)
+  await expect(submit({ id: randomUUID() })).rejects.toThrow(`go /en/dashboard/${brand}/studio/improvements?id=${observation}`)
   expect(state.fetch).not.toHaveBeenCalled()
 })
 

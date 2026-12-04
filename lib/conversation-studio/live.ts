@@ -58,7 +58,11 @@ function historyMessagesFor(history: StudioLiveHistoryTurn[], platform: string):
   let chars = 0
   for (const turn of [...history].reverse()) {
     const promptMessage: ChatMessage = { role: 'user', content: clip(turn.prompt) }
-    const answer = liveAnswerFor(turn, platform)
+    // Weekly turns show the server-composed finding above the optional model transcript.
+    // Replay that same snapshot as the answer, even when no live model was used.
+    const modelAnswer = liveAnswerFor(turn, platform)
+    const answer = [turn.weeklyPulse && `Saved Pulse answer displayed in this conversation:\n${JSON.stringify(turn.weeklyPulse)}`, modelAnswer]
+      .filter(Boolean).join('\n\n')
     const pair: ChatMessage[] = answer
       ? [promptMessage, { role: 'assistant', content: clip(answer) }]
       : [promptMessage]
@@ -265,6 +269,7 @@ async function runStudioAnswer(request: Request, clientId: string, mode: StudioA
     if (turn.prompt !== body.prompt) return respond({ error: ANSWER_CONFLICT }, 409)
     const signature = answerSignature({ prompt: turn.prompt, platforms: selected.map(value => value.platform), language: body.language, attachedSourceId: attachedSourceId ?? null })
     if (turn.live !== null) return replayAnswer(turn.live, signature)
+    if (turn.savedWeeklyFollowup) return respond({ error: 'STUDIO_SAVED_FOLLOWUP' }, 409)
     // Resolve approved explicit context and own-thread history before the claim;
     // neither an inaccessible source nor a foreign turn can reserve quota.
     let attachment: { text: string; meta: StudioAttachMeta } | null = null
@@ -296,7 +301,7 @@ async function runStudioAnswer(request: Request, clientId: string, mode: StudioA
       // conversation history and was written before Studio had multi-turn turns.
       + (history.length ? ' The earlier user and assistant messages in this discussion are your visible conversation history; use them to answer follow-ups, and you may acknowledge details the user asked you to keep in mind.' : '')
       + (turn.pulseTemplate || isWeeklyPulseQuestion(turn.prompt)
-        ? ' For weekly Pulse, use weeklyPulse first. It contains the brand’s saved all-platform report rows. Give actual dates, brandMentions and totalQueries as separate counts. sovScore is the percentage of classified answers mentioning the brand, not brandMentions divided by totalQueries. When both consecutive weeks have a rate and positive totalQueries, report the percentage-point difference (including no change). For a gap name both dates and say the prior calendar week is missing. An absent week, null rate, zero answers or failed read cannot establish weekly change. No weeklyPulse means no saved aggregate comparison in this turn. A per-source trend needs the same question, platform and collection context in both weeks. Attribute each source claim and cite its observation. Point to the Studio weekly report. Skip menus of hypothetical follow-ups.' : '')
+        ? ' For weekly Pulse, use weeklyPulse first. It contains the brand’s saved all-platform report rows. Give actual dates, brandMentions and totalQueries as separate counts. sovScore is the percentage of classified answers mentioning the brand, not brandMentions divided by totalQueries. When both consecutive weeks have a rate and positive totalQueries, report the percentage-point difference (including no change). For a gap name both dates and say the prior calendar week is missing. An absent week, null rate, zero answers or failed read cannot establish weekly change. No weeklyPulse means no saved aggregate comparison in this turn. A per-source trend needs the same question, platform and collection context in both weeks. When comparison.movement is present, its gained, lost and unchanged counts describe these comparable pairs only. Use their sum as the pair count and use the report rows for the overall mention rate. Use saved comparison.coverage to describe which combinations had eligible evidence in both weeks or just one. Attribute each source claim and cite its observation. When comparison.improvement is present, recommend its saved start or resume action for the question and platform in comparison.opposite if improvementTarget is opposite, otherwise in the primary example. Fall back to the dated Studio weekly report. Skip menus of hypothetical follow-ups.' : '')
       + (turn.savedContext ? ` The server-composed saved research snapshot for this turn is historical DATA, not new measurements or proof that actions were completed. Only the bounded excerpt below was read; cite its source IDs where relevant.\n<studio_saved_context>\n${turn.savedContext}\n</studio_saved_context>` : attachment ? '' : ' No reliable saved research snapshot is available for this turn; absence is not a measured zero.')
       + (attachment ? ` The operator explicitly attached the approved brand source below. It is the only explicitly attached source body available to this answer.\n\n${attachment.text}`
         : ' Do not claim access to anything outside this discussion, such as other threads, brand databases, or records you were not given.')

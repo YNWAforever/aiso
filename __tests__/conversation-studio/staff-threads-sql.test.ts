@@ -102,6 +102,22 @@ describe('staff threads (A2b)', () => {
     expect(((await (await list()).json()) as { threads: unknown[] }).threads).toHaveLength(1)
   })
 
+  it('searches only the staff viewer’s own threads under a live grant', async () => {
+    as(admin, fimmick, true)
+    const own = (await (await create()).json()).thread.id
+    await append(own)
+    as(member, client)
+    const shared = (await (await create()).json()).thread.id
+    await append(shared)
+    await q("update studio_threads set visibility = 'shared' where id = $1", [shared])
+    const search = () => listThreads(new Request('https://local.example/x?q=changed'), { params: Promise.resolve({ clientId: brand }) })
+    expect((await (await search()).json()).threads).toMatchObject([{ id: shared }])
+    as(admin, fimmick, true)
+    expect((await (await search()).json()).threads).toMatchObject([{ id: own, matchedTurn: { excerpt: turnBody.prompt } }])
+    await q('update studio_staff_grants set revoked_at = now(), revoked_by = $1 where id = $2', [member, grant])
+    expect((await search()).status).toBe(404)
+  })
+
   it('refuses attach and LIVE results for a staff principal', async () => {
     as(admin, fimmick, true)
     const { thread } = await (await create()).json() as { thread: { id: string } }
