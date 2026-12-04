@@ -77,7 +77,7 @@ export function StudioEvidenceInspector({ reply, evidence, liveReply, liveEnable
           <StudioSavedEvidence reply={reply} evidence={evidence} id={id} liveEnabled={liveEnabled} />
           {liveEnabled && <StudioLiveEvidence reply={liveReply} id={id} />}
         </section>
-        <footer className="as-note">{t('honesty.noEstimatedNumbers')}</footer>
+
     </Dialog.Content>
     </aside>
   </Dialog.Root>

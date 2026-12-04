@@ -1,8 +1,10 @@
 import 'server-only'
 import { loadStudioEvidence } from './evidence'
 import { loadStudioOpportunities } from './opportunities'
+import { loadStudioWeeks } from './overview'
+import { requestedPulseWeek, selectWeeklyPulse } from './weekly-view'
 import { buildStudioReceipts, type StudioReceipt } from './receipts'
-import { composeSavedReply, STUDIO_PENDING_OPPORTUNITIES } from './reply'
+import { composeSavedReply, isWeeklyPulseQuestion, STUDIO_PENDING_OPPORTUNITIES } from './reply'
 import { applyStudioReplyBudget } from './reply-budget'
 import { HOME_TASKS, type StudioHomeTemplate } from './home'
 import type { StudioOpportunities, StudioReply } from './types'
@@ -32,7 +34,8 @@ export async function composeStudioTurn(input: {
   prompt: string
   task: StudioHomeTemplate | null
 }): Promise<ComposedStudioTurn | null> {
-  const evidence = await loadStudioEvidence(input.accountId, input.clientId)
+  const explicitWeek = input.task === 'pulse' || (!input.task && isWeeklyPulseQuestion(input.prompt)) ? requestedPulseWeek(input.prompt) : null
+  const evidence = await loadStudioEvidence(input.accountId, input.clientId, explicitWeek)
   if (!evidence) return null
   let opportunities: StudioOpportunities | null = null
   if (input.task === 'opportunity') {
@@ -48,6 +51,14 @@ export async function composeStudioTurn(input: {
   // is a home task whose capability is a different StudioTemplate. Match that.
   const template = input.task ? HOME_TASKS[input.task].capability : null
   const composed = composeSavedReply(input.prompt, template, evidence, opportunities ?? STUDIO_PENDING_OPPORTUNITIES)
+  if (composed.template === 'pulse') {
+    const week = explicitWeek ?? evidence.week
+    composed.weeklyPulse = selectWeeklyPulse(week, await loadStudioWeeks(input.accountId, input.clientId, week))
+    if (composed.weeklyPulse.status === 'ready') {
+      composed.coverage.pulse = 'present'
+      if (composed.weeklyPulse.current.totalQueries > 0) composed.status = 'evidenced'
+    }
+  }
   // The reply is one bounded document; trim it deterministically and record the
   // trim on the receipts rather than letting a large week fail the append.
   const budgeted = applyStudioReplyBudget(composed)

@@ -13,7 +13,7 @@ it.each(['en', 'zh-HK'])('keeps the actual chat composer editable before an expl
   const html = renderWithIntl(<ConversationStudio brandName="Chat fixture brand" clientId="11111111-1111-4111-8111-111111111111" evidence={savedStudioEvidence} smeCopilot initialDraft="A question carried from Today" live={{ platforms: ['gemini-flash'], cap: 10 }} />, lang)
   expect(html).toContain('A question carried from Today')
   expect(html).toContain(copy.oneTapHint)
-  expect(html).toContain(copy.live.composerHelp.replace(/'/g, '&#x27;'))
+  expect(html).toContain(copy.composerHelp.replace(/'/g, '&#x27;'))
   expect(html).not.toContain('role="log"')
 })
 

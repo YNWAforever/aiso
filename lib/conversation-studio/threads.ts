@@ -7,6 +7,7 @@ import { readLimitedJson } from '@/lib/approvals/request'
 import { STUDIO_HOME_TEMPLATES, type StudioHomeTemplate } from './home'
 import { STUDIO_PROMPT_LIMIT, type StudioLiveReply } from './live-types'
 import { composeStudioTurn } from './compose-server'
+import { readWeeklyPulse } from './weekly-view'
 import { projectManagedAnswer, ANSWER_CONFLICT } from './live-store'
 import { parseStudioReceipts, type StudioReceipt } from './receipts'
 import { parseStudioSkill, skillForThread } from './skills'
@@ -172,7 +173,7 @@ function parseCreateTurn(raw: unknown): StudioTurnCreateInput | null {
   // server compose the stored reply, so a supplied `reply` is ignored, not trusted.
   // A supplied reply without a request id is the legacy shape and must still be valid.
   if (requestId === undefined) {
-    if (!isReply(raw.reply)) return null
+    if (!isReply(raw.reply) || 'weeklyPulse' in raw.reply) return null
   }
   if (raw.attached !== undefined && raw.attached !== null && !isAttached(raw.attached)) return null
   return {
@@ -244,6 +245,9 @@ function threadRecord(row: Record<string, unknown>, viewerProfileId: string): St
 
 function turnRecord(row: Record<string, unknown>, owner = true): StudioTurnRecord {
   const managed = projectManagedAnswer(row.live)
+  const receipts = parseStudioReceipts(row.receipts)
+  const { weeklyPulse, ...reply } = row.reply as StudioReply
+  const snapshot = receipts?.some(receipt => receipt.kind === 'compose') ? readWeeklyPulse(weeklyPulse) : undefined
   return {
     ...(owner ? { requestId: typeof row.request_id === 'string' ? row.request_id : null } : {}),
     ...(managed ? { answerState: managed.answerState } : {}),
@@ -251,10 +255,10 @@ function turnRecord(row: Record<string, unknown>, owner = true): StudioTurnRecor
     position: Number(row.position),
     prompt: String(row.prompt),
     task: isTask(row.task) ? row.task : null,
-    reply: row.reply as StudioReply,
+    reply: snapshot ? { ...reply, weeklyPulse: snapshot } : reply,
     attached: (row.attached ?? null) as StudioTurnRecord['attached'],
     live: readLive(row.live ?? null),
-    receipts: parseStudioReceipts(row.receipts),
+    receipts,
     createdAt: String(row.created_at),
   }
 }

@@ -428,6 +428,29 @@ it('composes a B1 append on the server, stores the receipts and returns them on 
   expect(stored.rows[0]).toEqual({ request_id: requestId, receipts: [receipt] })
 })
 
+it('round-trips a bounded weekly Pulse snapshot through append, reopen and retry while reading older turns', async () => {
+  const weeklyPulse = { status: 'ready', selectedWeek: '2026-10-26',
+    current: { week: '2026-10-26', sovScore: 50, brandMentions: 15, totalQueries: 44 },
+    previous: { week: '2026-10-19', sovScore: null, brandMentions: 0, totalQueries: 19 } }
+  const { data } = await create()
+  const payload = { prompt: 'Weekly Pulse change?', task: 'pulse', requestId }
+  state.compose = { reply: { ...reply, template: 'pulse', weeklyPulse }, receipts: [receipt] }
+  const first = await append(brandA, data.thread.id, payload)
+  expect(first.status).toBe(201)
+  expect((await first.json()).turn.reply.weeklyPulse).toEqual(weeklyPulse)
+  state.compose = null
+  expect((await (await append(brandA, data.thread.id, payload)).json()).turn.reply.weeklyPulse).toEqual(weeklyPulse)
+  expect(state.composeCalls).toHaveLength(1)
+  const reopen = async () => (await (await getThread(request('/api/studio'), { params: Promise.resolve({ clientId: brandA, threadId: data.thread.id }) })).json()).turns
+  expect((await reopen())[0].reply.weeklyPulse).toEqual(weeklyPulse)
+  expect((await append(brandA, data.thread.id, { ...turnBody, reply: { ...reply, weeklyPulse } })).status).toBe(400)
+  expect((await append(brandA, data.thread.id, turnBody)).status).toBe(201)
+  expect((await reopen())[1].reply).toEqual(reply)
+  // A damaged optional snapshot never hides a saved question or its legacy sources.
+  await state.pg!.query('update studio_thread_turns set reply = jsonb_set(reply,\'{weeklyPulse,current,sovScore}\',\'"missing"\') where thread_id = $1 and position = 0', [data.thread.id])
+  expect((await reopen())[0].reply.weeklyPulse).toBeUndefined()
+})
+
 it('deduplicates one append per (thread, request id) and never composes a retry twice', async () => {
   state.compose = { reply: composedReply, receipts: [receipt] }
   const { data } = await create()

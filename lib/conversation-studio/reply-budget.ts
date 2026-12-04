@@ -42,7 +42,8 @@ export function applyStudioReplyBudget(reply: StudioReply, budgetBytes: number =
     trimmedScan = true
   }
   if (trimmedObservations === 0 && !trimmedScan) return { reply, trimmedObservations: 0, trimmedScan: false }
-  const usablePulse = next.observations.some(item => item.result === 'success' && !!item.excerpt)
+  const usablePulse = (next.weeklyPulse?.status === 'ready' && next.weeklyPulse.current.totalQueries > 0) ||
+    next.observations.some(item => item.result === 'success' && !!item.excerpt)
   const usableScan = next.scan?.evidence.checks.some(check => check.collection === 'complete' && USABLE_CHECK.has(check.assessment)) ?? false
   const researchSteps = next.researchSteps.filter(step => step.kind !== 'composeExtracts' || next.observations.length > 0 || next.scan !== null)
   return {

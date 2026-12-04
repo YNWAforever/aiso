@@ -3,6 +3,8 @@ import AxeBuilder from '@axe-core/playwright'
 import { readFileSync } from 'node:fs'
 import en from '../../messages/en.json'
 import zh from '../../messages/zh-HK.json'
+import { savedStudioEvidence } from '../../__tests__/helpers/studio-evidence'
+import { platformName } from '../../lib/brand-month/labels'
 
 const LIVE_ANSWER_ROUTE = 'https://studio.fixture/api/dashboard/clients/*/studio/answer'
 
@@ -76,6 +78,39 @@ async function fixture(page: Page, lang: string, empty = false, scan = false, li
   return { copy: (lang === 'en' ? en : zh).conversationStudio, requests, liveRequests, liveAccepts, saveRequests, keywordRequests }
 }
 
+async function openHistoryList(page: Page, label: string) {
+  const history = page.getByRole('navigation', { name: label, exact: true })
+  const collapsed = history.getByRole('button', { name: label, exact: true, expanded: false })
+  if (await collapsed.isVisible()) await collapsed.click()
+  const list = history.getByRole('list')
+  await expect(list).toBeVisible()
+  return list
+}
+
+async function holdStream(page: Page) {
+  // Playwright fulfills the whole response at once. Release two real SSE frames
+  // separately so the test can read an earlier message while the answer grows.
+  await page.evaluate(() => {
+    const original = window.fetch.bind(window)
+    window.fetch = async (...args) => {
+      const response = await original(...args)
+      if (!response.headers.get('content-type')?.includes('text/event-stream')) return response
+      const frames = (await response.text()).trimEnd().split('\n\n')
+      const encoder = new TextEncoder()
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(frames.slice(0, 2).join('\n\n') + '\n\n'))
+          window.addEventListener('studio-next-delta', () => controller.enqueue(encoder.encode(frames[2] + '\n\n')), { once: true })
+          window.addEventListener('studio-settle', () => {
+            controller.enqueue(encoder.encode(frames[3] + '\n\n'))
+            controller.close()
+          }, { once: true })
+        },
+      }), { headers: response.headers })
+    }
+  })
+}
+
 for (const lang of ['en', 'zh-HK']) {
   test(`home tasks fill and focus, filters narrow cards, and start opens discussion in ${lang}`, async ({ page }) => {
     const { copy, requests } = await fixture(page, lang)
@@ -85,7 +120,7 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(home.locator('.as-template')).toHaveCount(6)
     await expect(home.locator('.as-filter')).toHaveCount(5)
     const composer = page.locator('#studio-composer')
-    await expect(home.getByText(copy.featureShellNote, { exact: true })).toBeVisible()
+    await expect(home.getByText(copy.featureShellNote, { exact: true })).toHaveCount(0)
     await expect(page.getByRole('heading', { name: copy.heroTitle, exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: copy.chooseDocuments, exact: true })).toBeEnabled()
     await expect(page.getByText(copy.sources.unavailable, { exact: true })).toBeVisible()
@@ -122,6 +157,7 @@ for (const lang of ['en', 'zh-HK']) {
     expect(keywordRequests).toEqual([])
     await page.locator('button[type="submit"]').click()
 
+    await page.locator('.as-turn-details > summary').click()
     const snapshot = page.locator('section.as-note').filter({ hasText: copy.dfs.status.ok })
     await expect(snapshot).toContainText(question)
     expect(keywordRequests).toEqual([question])
@@ -130,21 +166,21 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(snapshot.getByRole('link', { name: 'Bakery guide' })).toHaveAttribute('href', 'https://bakery.example/guide')
   })
 
-  test(`live Send shows separate unverified output, safe sources and partial failure in ${lang}`, async ({ page }) => {
+  test(`live Send shows the answer, safe sources and partial failure in ${lang}`, async ({ page }) => {
     const { copy, requests, liveRequests } = await fixture(page, lang, false, false, 5)
     await expect(page.getByText(copy.live.badge, { exact: true })).toHaveCount(0)
-    await page.getByText(copy.scopeNote, { exact: true }).click()
-    await expect(page.getByText(copy.live.notice, { exact: true })).toBeVisible()
-    await expect(page.getByText(copy.live.temporaryCap, { exact: true })).toBeVisible()
+    await expect(page.getByText(copy.scopeNote, { exact: true })).toHaveCount(0)
+    await expect(page.getByText(copy.live.notice, { exact: true })).toHaveCount(0)
+    await expect(page.getByText(copy.live.temporaryCap, { exact: true })).toHaveCount(0)
     await page.locator('.as-platform-picker > summary').click()
     await page.getByRole('checkbox', { name: 'ChatGPT', exact: true }).check()
     await page.getByRole('button', { name: copy.templates.brief.label, exact: true }).click()
     await page.locator('button[type="submit"]').click()
     await page.getByRole('button', { name: copy.live.confirmSend.replace('{count}', '2'), exact: true }).click()
     const panel = page.getByRole('region', { name: copy.live.replyLabel.replace('{number}', '1'), exact: true })
-    await expect(panel).toContainText(copy.live.unverified)
+    await expect(panel).not.toContainText(copy.live.unverified)
     await expect(panel).toHaveClass(/as-live-result/)
-    await expect(panel.getByRole('heading', { name: copy.live.unverifiedTitle, exact: true })).toBeVisible()
+    await expect(panel.getByRole('heading', { name: copy.live.title, exact: true })).toBeVisible()
     const surfaces = await panel.evaluate(el => ({
       live: getComputedStyle(el).backgroundColor,
       saved: getComputedStyle(document.querySelector('.as-saved-reply .as-result')!).backgroundColor,
@@ -154,7 +190,15 @@ for (const lang of ['en', 'zh-HK']) {
     expect(surfaces.border).toBeGreaterThanOrEqual(3)
     await expect(panel).toContainText('MOCK LIVE ANSWER')
     await expect(panel).toContainText(copy.live.missing)
-    await panel.getByRole('button', { name: `${copy.evidence.open} · Gemini`, exact: true }).click()
+    const record = savedStudioEvidence.observations[0]
+    const action = page.getByRole('button', { name: copy.answerAction.observation.replace('{platform}', platformName(record.platform)).replace('{question}', record.question), exact: true })
+    await expect(action).toBeVisible()
+    await action.click()
+    await expect(page.locator('#studio-inspected-source-0')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(action).toBeFocused()
+    await page.locator('.as-turn-details > summary').click()
+    await page.locator('.as-turn-details').getByRole('button', { name: `${copy.evidence.open} · Gemini`, exact: true }).click()
     const inspector = page.getByRole('dialog', { name: copy.evidence.panelTitle })
     await expect(inspector).toContainText(copy.live.searchUnknown)
     await expect(inspector).toContainText('mock-live-model')
@@ -189,14 +233,28 @@ for (const lang of ['en', 'zh-HK']) {
     expect(requests).toEqual([])
   })
 
-  test(`streaming Send applies SSE deltas and keeps the same unverified reply in ${lang}`, async ({ page }) => {
+  test(`streaming preserves the reader’s position through the final reply in ${lang}`, async ({ page }) => {
     const { copy, requests, liveRequests, liveAccepts } = await fixture(page, lang, false, false, 5, false, false, false, 'saved', 'ready', true)
+    await holdStream(page)
     await page.locator('.as-platform-picker > summary').click()
     await page.getByRole('checkbox', { name: 'ChatGPT', exact: true }).check()
     await page.getByRole('button', { name: copy.templates.brief.label, exact: true }).click()
     await page.locator('button[type="submit"]').click()
     await page.getByRole('button', { name: copy.live.confirmSend.replace('{count}', '2'), exact: true }).click()
     const panel = page.getByRole('region', { name: copy.live.replyLabel.replace('{number}', '1'), exact: true })
+    await expect(panel.getByText('MOCK LIVE', { exact: true })).toBeInViewport()
+    await expect(page.locator('.as-answer').last()).toBeFocused()
+    const question = page.locator('.as-question').last()
+    const readingTop = await question.evaluate(node => {
+      node.scrollIntoView({ block: 'start', behavior: 'instant' })
+      return node.getBoundingClientRect().top
+    })
+    await page.evaluate(() => window.dispatchEvent(new Event('studio-next-delta')))
+    await expect(panel.getByText('MOCK LIVE ANSWER', { exact: true })).toBeAttached()
+    expect(await question.evaluate(node => node.getBoundingClientRect().top)).toBeCloseTo(readingTop, 0)
+    await page.evaluate(() => window.dispatchEvent(new Event('studio-settle')))
+    await expect(panel.locator('.as-live-answer')).toHaveCount(2)
+    expect(await question.evaluate(node => node.getBoundingClientRect().top)).toBeCloseTo(readingTop, 0)
     await expect(panel).toContainText('MOCK LIVE ANSWER')
     await expect(panel).toContainText(copy.live.missing)
     // The browser negotiated SSE, and the terminal reply replaced the partial
@@ -207,6 +265,32 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.getByText('MOCK LIVE ANSWER', { exact: true })).toHaveCount(1)
     await expect(page.getByText(copy.live.streaming, { exact: true })).toHaveCount(0)
     expect(requests).toEqual([])
+  })
+
+  test(`weekly Pulse keeps its original stream in evidence and shows missing models inline in ${lang}`, async ({ page }) => {
+    const { copy } = await fixture(page, lang, false, false, 5, false, false, false, 'saved', 'ready', true)
+    await holdStream(page)
+    await page.locator('.as-platform-picker > summary').click()
+    await page.getByRole('checkbox', { name: 'ChatGPT', exact: true }).check()
+    await page.getByRole('button', { name: copy.templates.pulse.label, exact: true }).click()
+    await page.locator('button[type="submit"]').click()
+    await page.getByRole('button', { name: copy.live.confirmSend.replace('{count}', '2'), exact: true }).click()
+    const details = page.locator('.as-turn-details')
+    await expect(page.getByRole('button', { name: copy.live.stop })).toBeVisible()
+    await expect(details.getByText('MOCK LIVE', { exact: true })).toBeAttached()
+    await expect(page.getByText('MOCK LIVE', { exact: true })).toBeHidden()
+    await details.locator(':scope > summary').click()
+    await expect(details.getByText('MOCK LIVE', { exact: true })).toBeVisible()
+    await details.locator(':scope > summary').click()
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('studio-next-delta'))
+      window.dispatchEvent(new Event('studio-settle'))
+    })
+    await expect(page.getByText(copy.live.missing, { exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: copy.pulseAnswer.weekly })).toBeVisible()
+    await expect(page.getByText('MOCK LIVE ANSWER', { exact: true })).toBeHidden()
+    await details.locator(':scope > summary').click()
+    await expect(details.getByText('MOCK LIVE ANSWER', { exact: true })).toBeVisible()
   })
 
   test(`attaches one approved source explicitly and only sends its id with ${lang}`, async ({ page }) => {
@@ -247,19 +331,22 @@ for (const lang of ['en', 'zh-HK']) {
     await page.getByRole('button', { name: copy.templates.improve.label, exact: true }).click()
     await page.locator('button[type="submit"]').click()
     const log = page.getByRole('log')
+    await expect(log.getByTestId('owned-scan-evidence')).toBeHidden()
+    await page.locator('.as-turn-details > summary').click()
     await expect(log.getByTestId('owned-scan-evidence')).toBeVisible()
     await expect(log).not.toContainText('offers sourdough')
-    await expect(log).toContainText(copy.templates.improve.limit)
-    await log.locator('.as-research > summary').click()
+    await expect(log.locator('.as-conclusion-headline')).toBeVisible()
     await expect(log.locator('.as-research li')).toHaveCount(2)
     await expect(log.locator('.as-research')).not.toContainText('2026-10-26')
     for (const task of ['opportunity', 'report'] as const) {
       await page.getByRole('button', { name: copy.title, exact: true }).click()
       await page.getByRole('button', { name: copy.templates[task].label, exact: true }).click()
       await page.locator('button[type="submit"]').click()
-      await expect(log).toContainText(copy.templates[task].limit)
-      const destination = task === 'opportunity' ? 'opportunities' : 'reports'
-      await expect(log.getByRole('link', { name: copy.destinations[destination] })).toHaveAttribute('href', `/${lang}/dashboard/11111111-1111-4111-8111-111111111111/${destination}`)
+      if (task === 'report') {
+        await expect(log.getByRole('link', { name: copy.answerAction.report })).toHaveAttribute('href', /40000000-0000-4000-8000-000000000001/)
+      } else {
+        await expect(log.getByRole('button', { name: copy.saveWorkItemDraft }).first()).toBeVisible()
+      }
     }
     expect(requests).toEqual([])
   })
@@ -269,6 +356,7 @@ for (const lang of ['en', 'zh-HK']) {
     await page.getByRole('button', { name: saved.copy.templates.opportunity.label, exact: true }).click()
     await page.locator('button[type="submit"]').click()
     const log = page.getByRole('log')
+    await page.locator('.as-turn-details > summary').click()
     await expect(log.getByRole('heading', { name: 'Review question coverage', exact: true })).toBeVisible()
     await expect(log.getByRole('heading', { name: 'Review frequently asked questions', exact: true })).toBeVisible()
     await expect(log).toContainText('30000000-0000-4000-8000-000000000001')
@@ -351,8 +439,8 @@ for (const lang of ['en', 'zh-HK']) {
   test(`saved evidence, citations and temporary threads without outbound HTTP in ${lang}`, async ({ page }) => {
     const { copy, requests } = await fixture(page, lang)
     await expect(page.getByText(copy.savedBadge, { exact: true })).toHaveCount(0)
-    await page.getByText(copy.scopeNote, { exact: true }).click()
-    await expect(page.getByText(copy.savedNotice, { exact: true })).toBeVisible()
+    await expect(page.getByText(copy.scopeNote, { exact: true })).toHaveCount(0)
+    await expect(page.getByText(copy.savedNotice, { exact: true })).toHaveCount(0)
     const composer = page.locator('#studio-composer')
     const send = page.locator('button[type="submit"]')
     const log = page.getByRole('log')
@@ -366,6 +454,18 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(log).toContainText(copy.evidence.savedSummary)
     await expect(log).toContainText('Example Brand offers sourdough.')
     await expect(log).toContainText(copy.evidence.historicalQuote)
+    await expect(log.locator('.as-answer')).toBeFocused()
+    const savedReply = log.locator('.as-saved-reply').filter({ has: page.locator('.as-conclusion-headline') })
+    await expect(savedReply.locator('.as-conclusion-headline')).toBeInViewport()
+    expect(await savedReply.evaluate(node => {
+      const question = node.closest('.as-answer')?.previousElementSibling
+      const trace = node.closest('.as-answer')?.querySelector('.as-trace')
+      const composer = document.querySelector('#studio-composer')
+      return Boolean(question?.matches('.as-question') && trace && composer
+        && (node.compareDocumentPosition(trace) & Node.DOCUMENT_POSITION_FOLLOWING)
+        && (trace.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING))
+    })).toBe(true)
+    await log.locator('.as-turn-details > summary').click()
     await log.getByRole('button', { name: `${copy.evidence.open} [1]`, exact: true }).click()
     const inspector = page.getByRole('dialog', { name: copy.evidence.panelTitle })
     await expect(inspector.getByRole('link', { name: 'Bread', exact: true })).toHaveAttribute('href', 'https://example.com/bread')
@@ -386,7 +486,8 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(log).toContainText(copy.evidence.insufficient)
     await expect(log).not.toContainText('offers sourdough')
     await page.getByRole('button', { name: copy.title, exact: true }).click()
-    await page.locator('.as-thread').filter({ hasText: copy.templates.brief.prompt }).click()
+    const history = await openHistoryList(page, copy.recentThreadsTitle)
+    await history.getByRole('button').filter({ has: page.getByText(copy.templates.brief.label, { exact: true }) }).click()
     await expect(composer).toHaveValue('Keep this draft')
     await expect(log).not.toContainText('unrelated helicopters')
     // Clear the selected task explicitly before asking an unrelated question.
@@ -409,6 +510,10 @@ for (const lang of ['en', 'zh-HK']) {
       if (await page.locator('#studio-discussion').count()) await page.getByRole('button', { name: copy.title, exact: true }).click()
       await page.getByRole('button', { name: copy.templates[key].label, exact: true }).click()
       await page.locator('button[type="submit"]').click()
+      if (key === 'pulse') {
+        await expect(page.getByRole('log').getByRole('link', { name: copy.pulseAnswer.weekly })).toBeVisible()
+        continue
+      }
       await expect(page.getByRole('log')).toContainText(key === 'competitors' ? copy.evidence.comparisonLimit : copy.evidence.savedSummary)
       await expect(page.getByRole('log')).toContainText('Example Brand offers sourdough.')
     }
@@ -420,16 +525,12 @@ for (const lang of ['en', 'zh-HK']) {
     await page.getByRole('button', { name: copy.templates.brief.label, exact: true }).click()
     await page.locator('button[type="submit"]').click()
     const log = page.getByRole('log')
-    await expect(log).toContainText(copy.evidence.insufficient)
-    await log.getByRole('button', { name: copy.evidence.open, exact: true }).click()
-    await expect(page.getByRole('dialog')).toContainText(copy.evidence.noSources)
-    await expect(page.getByRole('dialog').getByRole('link')).toHaveCount(0)
-    await page.keyboard.press('Escape')
-    await expect(log.locator('.as-result-actions a')).toHaveCount(3)
+    await expect(log.locator('.as-conclusion-headline')).toBeVisible()
+    await expect(log.locator('.as-turn-details')).toHaveCount(0)
+    await expect(log.locator('.as-research')).toHaveCount(0)
+    await expect(log.getByRole('link')).toHaveCount(0)
+    await expect(log.getByRole('button', { name: copy.branchBrief })).toBeVisible()
     await expect(page.locator('#studio-discussion > header')).not.toContainText('2026-10-26')
-    await log.locator('.as-research > summary').click()
-    await expect(log.locator('.as-research li')).toHaveCount(0)
-    await expect(log.locator('.as-research')).toContainText(copy.evidence.noSteps)
     expect(requests).toEqual([])
   })
 
@@ -456,7 +557,9 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(composer).toHaveValue('Follow-up question\n')
     await expect(page.locator('.as-answer-label')).toHaveCount(1)
     await page.locator('button[type="submit"]').click()
-    await page.getByRole('log').getByRole('button', { name: copy.evidence.open, exact: true }).last().click()
+    const latest = page.locator('.as-answer').last()
+    await latest.locator('.as-turn-details > summary').click()
+    await latest.getByRole('button', { name: copy.evidence.open, exact: true }).click()
     await expect(page.getByRole('dialog')).toContainText(copy.evidence.noSources)
     await page.keyboard.press('Escape')
     await composer.fill('x'.repeat(300))
@@ -469,22 +572,23 @@ for (const lang of ['en', 'zh-HK']) {
       expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
     }
     expect(requests).toEqual([])
-    await page.screenshot({ path: `artifacts/studio/${lang}-${test.info().project.name}.png`, fullPage: true })
+    await page.screenshot({ path: test.info().outputPath(`studio-${lang}.png`), fullPage: true })
   })
 
   test(`discussion header, actual research and result actions expose existing evidence in ${lang}`, async ({ page }) => {
     const { copy, requests } = await fixture(page, lang)
-    await page.getByRole('button', { name: copy.templates.pulse.label, exact: true }).click()
+    await page.getByRole('button', { name: copy.templates.brief.label, exact: true }).click()
     await page.locator('button[type="submit"]').click()
     const header = page.locator('#studio-discussion > header')
-    await expect(header).toContainText(copy.discussionEyebrow)
-    await expect(header.getByRole('heading', { level: 1 })).toHaveText(copy.templates.pulse.label)
-    await expect(header).toContainText(copy.localeBadge)
-    await expect(header).toContainText(copy.savedWeek.replace('{week}', '2026-10-26'))
-    await expect(page.locator('.as-question')).toContainText(copy.templates.pulse.prompt)
+    await expect(header).not.toContainText(copy.briefEyebrow)
+    await expect(header.getByRole('heading', { level: 1 })).toHaveText(copy.templates.brief.label)
+    await expect(header).not.toContainText(copy.localeBadge)
+    await expect(header).not.toContainText(copy.savedWeek.replace('{week}', '2026-10-26'))
+    await expect(page.locator('.as-question')).toContainText(copy.templates.brief.prompt)
     await expect(page.locator('.as-answer-label')).toHaveText(copy.answerLabel)
     const steps = page.locator('.as-research')
-    await steps.getByText(copy.evidence.stepsTitle, { exact: true }).click()
+    await page.locator('.as-turn-details > summary').click()
+    await expect(steps.getByText(copy.evidence.stepsTitle, { exact: true })).toBeVisible()
     await expect(steps.locator('li')).toHaveCount(3)
     await expect(steps).toContainText('2026-10-26')
     await expect(steps).not.toContainText(/DataForSEO|Firecrawl|GSC|OpenRouter/)
@@ -504,6 +608,7 @@ for (const lang of ['en', 'zh-HK']) {
     const { copy, requests, liveRequests } = await fixture(page, lang, false, true, undefined, false, false, true)
     await page.getByRole('button', { name: copy.templates.report.label, exact: true }).click()
     await page.locator('button[type="submit"]').click()
+    await page.locator('.as-turn-details > summary').click()
     const trigger = page.getByRole('button', { name: `${copy.evidence.open} [1]`, exact: true })
     await trigger.click()
     const inspector = page.getByRole('dialog', { name: copy.evidence.panelTitle })
@@ -525,7 +630,7 @@ for (const lang of ['en', 'zh-HK']) {
     // Post–Stage 6 vendor opacity: evidence backends appear under plan-generic names only.
     await expect(inspector).not.toContainText(/DataForSEO|Firecrawl/)
     await expect(inspector).toContainText(copy.evidence.coverageMeaning)
-    await expect(inspector).toContainText(copy.honesty.noEstimatedNumbers)
+    await expect(inspector).not.toContainText(copy.honesty.noEstimatedNumbers)
     await expect(inspector).toContainText('40000000-0000-4000-8000-000000000001')
     await expect(inspector.getByRole('button')).toHaveCount(1)
     const close = inspector.getByRole('button', { name: copy.evidence.close, exact: true })
@@ -561,7 +666,9 @@ for (const lang of ['en', 'zh-HK']) {
     // A later unrelated answer must not borrow a previous turn's sources.
     await page.locator('#studio-composer').fill('unrelated helicopters')
     await page.locator('button[type="submit"]').click()
-    await page.getByRole('log').getByRole('button', { name: copy.evidence.open, exact: true }).last().click()
+    const latest = page.locator('.as-answer').last()
+    await latest.locator('.as-turn-details > summary').click()
+    await latest.getByRole('button', { name: copy.evidence.open, exact: true }).click()
     await expect(inspector).toContainText('unrelated helicopters')
     await expect(inspector).toContainText(copy.evidence.noSources)
     await expect(inspector).not.toContainText('30000000-0000-4000-8000-000000000001')
@@ -579,10 +686,20 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(toast).toBeEmpty()
     await page.getByRole('button', { name: copy.templates.pulse.label, exact: true }).click()
     await page.locator('button[type="submit"]').click()
+    await expect(page.getByText(copy.pulseAnswer.originalReply, { exact: true })).toBeAttached()
+    await expect(page.getByRole('link', { name: copy.pulseAnswer.weekly })).toBeVisible()
+    await expect(page.getByText('MOCK LIVE ANSWER', { exact: true })).toBeHidden()
+    const original = page.locator('.as-turn-details > summary')
+    await expect(original).toHaveText(lang === 'en' ? 'View evidence (1 observation)' : '查看依據（1 筆觀察）')
+    await expect(page.getByText(copy.pulseAnswer.originalReply, { exact: true })).toBeHidden()
+    await original.click()
+    await expect(page.getByText(copy.pulseAnswer.originalReply, { exact: true })).toBeVisible()
     await expect(page.getByText('MOCK LIVE ANSWER', { exact: true })).toBeVisible()
+    await original.click()
+    await expect(page.getByRole('link', { name: copy.pulseAnswer.weekly })).toBeVisible()
     const composer = page.locator('#studio-composer')
     await composer.fill('Keep source draft')
-    await page.locator('.as-saved-context > summary').click()
+    await page.locator('.as-turn-details > summary').click()
     await page.getByRole('button', { name: copy.branchBrief, exact: true }).click()
     await expect(toast).toHaveText(copy.branchOpened)
     await expect(toast).toBeVisible()
@@ -590,10 +707,10 @@ for (const lang of ['en', 'zh-HK']) {
     const title = copy.branchTitle.replace('{title}', copy.templates.pulse.label)
     const header = page.locator('#studio-discussion > header')
     await expect(header.getByRole('heading', { level: 1 })).toHaveText(title)
-    await expect(header).toContainText(copy.discussionEyebrow)
+    await expect(header).not.toContainText(copy.discussionEyebrow)
     await expect(header).toContainText(copy.branchedFrom.replace('{title}', copy.templates.pulse.label))
-    await expect(header).toContainText(copy.templates.pulse.prompt)
-    await expect(header).toContainText(copy.savedWeek.replace('{week}', '2026-10-26'))
+    await expect(header).not.toContainText(copy.templates.pulse.prompt)
+    await expect(header).not.toContainText(copy.savedWeek.replace('{week}', '2026-10-26'))
     await expect(page.locator('.as-question')).toHaveCount(0)
     await expect(page.locator('.as-research')).toHaveCount(0)
     const summary = [copy.evidence.savedSummary, copy.evidence.summaryScope, copy.honesty.searchDemandPending].join(' ')
@@ -607,19 +724,21 @@ for (const lang of ['en', 'zh-HK']) {
     // Branching itself never dispatches. Explicit send keeps the original B2 shape.
     const briefPrompt = await composer.inputValue()
     await page.locator('button[type="submit"]').click()
-    await expect(page.getByText('MOCK LIVE ANSWER', { exact: true })).toBeVisible()
+    await expect(page.getByText('MOCK LIVE ANSWER', { exact: true })).toBeAttached()
     await expect(toast).toHaveText(copy.followUpSent)
     expect(liveRequests[1]).toMatchObject({ prompt: briefPrompt, platforms: ['gemini-flash'], language: lang, threadId: expect.any(String), position: expect.any(Number) })
-    await expect(header).toContainText(copy.discussionEyebrow)
+    await expect(header).not.toContainText(copy.discussionEyebrow)
     await composer.fill('Keep brief draft')
     await page.getByRole('button', { name: copy.title, exact: true }).click()
-    await expect(page.locator('.as-thread')).toHaveCount(2)
-    await page.locator('.as-thread').filter({ has: page.getByText(copy.templates.pulse.label, { exact: true }) }).click()
+    const history = await openHistoryList(page, copy.recentThreadsTitle)
+    await expect(history.getByRole('listitem')).toHaveCount(2)
+    await history.getByRole('button').filter({ has: page.getByText(copy.templates.pulse.label, { exact: true }) }).click()
     await expect(composer).toHaveValue('Keep source draft')
     await expect(page.locator('.as-question')).toHaveCount(1)
-    await expect(header).toContainText(copy.discussionEyebrow)
+    await expect(header).not.toContainText(copy.discussionEyebrow)
     await page.getByRole('button', { name: copy.title, exact: true }).click()
-    await page.locator('.as-thread').filter({ has: page.getByText(title, { exact: true }) }).click()
+    await openHistoryList(page, copy.recentThreadsTitle)
+    await history.getByRole('button').filter({ has: page.getByText(title, { exact: true }) }).click()
     await expect(composer).toHaveValue('Keep brief draft')
     await page.reload()
     await expect(page.locator('#studio-home')).toBeVisible()
@@ -634,13 +753,15 @@ for (const lang of ['en', 'zh-HK']) {
     const composer = page.locator('#studio-composer')
     await page.getByRole('button', { name: copy.templates.pulse.label, exact: true }).click()
     await page.locator('button[type="submit"]').click()
-    await expect(page.getByText('MOCK LIVE ANSWER', { exact: true })).toBeVisible()
+    await expect(page.getByText(copy.pulseAnswer.originalReply, { exact: true })).toBeAttached()
+    await expect(page.getByRole('link', { name: copy.pulseAnswer.weekly })).toBeVisible()
+    await expect(page.getByText('MOCK LIVE ANSWER', { exact: true })).toBeHidden()
     await composer.fill('unrelated helicopters')
     await page.locator('button[type="submit"]').click()
     await expect(page.getByText('MOCK LIVE ANSWER', { exact: true })).toHaveCount(2)
     await expect(page.locator('.as-toast')).toHaveText(copy.followUpSent)
     await composer.fill('Source-only unsent text')
-    await page.locator('.as-saved-context > summary').last().click()
+    await page.locator('.as-turn-details > summary').last().click()
     await page.getByRole('button', { name: copy.branchBrief, exact: true }).last().click()
     const seed = await composer.inputValue()
     expect(seed).toContain(copy.templates.pulse.prompt)
@@ -660,10 +781,11 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(composer).toHaveValue('Editable brief only')
     await page.getByRole('button', { name: copy.title, exact: true }).click()
     await expect(page.locator('.as-toast')).toBeEmpty()
-    await page.locator('.as-thread').filter({ has: page.getByText(copy.templates.pulse.label, { exact: true }) }).click()
+    const history = await openHistoryList(page, copy.recentThreadsTitle)
+    await history.getByRole('button').filter({ has: page.getByText(copy.templates.pulse.label, { exact: true }) }).click()
     await expect(composer).toHaveValue('Source-only unsent text')
     // The earlier card must still branch its own result, not the latest turn.
-    await page.locator('.as-saved-context > summary').first().click()
+    await page.locator('.as-turn-details > summary').first().click()
     await page.getByRole('button', { name: copy.branchBrief, exact: true }).first().click()
     const earlierSeed = await composer.inputValue()
     expect(earlierSeed).toContain(copy.evidence.savedSummary)
@@ -684,28 +806,24 @@ for (const lang of ['en', 'zh-HK']) {
       }
       throw Error(`Keyboard could not reach ${selector}`)
     }
-    await tabTo('.as-saved-context > summary')
-    await page.keyboard.press('Enter')
-    await tabTo('.as-research > summary')
+    await tabTo('.as-turn-details > summary')
     await page.keyboard.press('Enter')
     await expect(page.locator('.as-research li')).toHaveCount(3)
     await expect(page.getByText(copy.honesty.searchDemandPending, { exact: true })).toBeVisible()
-    await expect(page.getByRole('heading', { name: copy.live.unverifiedTitle, exact: true })).toBeVisible()
-    await expect(page.locator('.as-live-result .as-note').first()).toHaveText(copy.live.unverified)
+    await expect(page.getByRole('heading', { name: copy.live.title, exact: true })).toBeVisible()
+    await expect(page.locator('.as-live-result')).not.toContainText(copy.live.unverified)
     await tabTo('.as-saved-reply > .as-result .as-result-actions > button:first-child')
     await page.keyboard.press('Enter')
     const inspector = page.getByRole('dialog', { name: copy.evidence.panelTitle })
     await expect(inspector).toContainText(copy.evidence.coverageMeaning)
-    await expect(inspector).toContainText(copy.honesty.noEstimatedNumbers)
+    await expect(inspector).not.toContainText(copy.honesty.noEstimatedNumbers)
     await page.keyboard.press('Escape')
-    await tabTo('.as-live-result button[aria-haspopup="dialog"]')
+    await tabTo('.as-model-actions button[aria-haspopup="dialog"]')
     await page.keyboard.press('Enter')
     await expect(inspector).toContainText(copy.live.searchUnknown)
     await expect(page.locator('#studio-inspected-live-0')).toBeFocused()
     await page.keyboard.press('Escape')
-    await tabTo('.as-disclosure > summary')
-    await page.keyboard.press('Enter')
-    await expect(page.getByText(copy.honesty.missingIsNotZero, { exact: true })).toBeVisible()
+    await expect(page.getByText(copy.honesty.missingIsNotZero, { exact: true })).toHaveCount(0)
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
     expect(requests).toEqual([])
   })
@@ -742,8 +860,9 @@ for (const lang of ['en', 'zh-HK']) {
     await page.locator('button[type="submit"]').click()
     const panel = page.getByRole('region', { name: copy.live.replyLabel.replace('{number}', '1'), exact: true })
     await expect(panel).toContainText('MOCK LIVE ANSWER')
-    await panel.getByRole('button', { name: copy.live.copy, exact: true }).click()
-    await expect(panel.getByRole('button', { name: copy.live.copied, exact: true })).toBeVisible()
+    await page.locator('.as-turn-details > summary').click()
+    await page.locator('.as-model-actions').getByRole('button', { name: copy.live.copy, exact: true }).click()
+    await expect(page.locator('.as-model-actions').getByRole('button', { name: copy.live.copied, exact: true })).toBeVisible()
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('MOCK LIVE ANSWER')
   })
 
@@ -778,9 +897,9 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.locator('#studio-composer')).toHaveValue(copy.templates.brief.prompt)
   })
 
-  test(`the composer shows remaining LIVE answers and confirms multi-model cost in ${lang}`, async ({ page }) => {
+  test(`the composer confirms multi-model cost on send in ${lang}`, async ({ page }) => {
     const { copy, liveRequests } = await fixture(page, lang, false, false, 5, false, false, false, 'saved', 'ready', false, 3)
-    await expect(page.getByText(copy.live.remainingComposer.replace('{count}', '3').replace('{cap}', '5'), { exact: true })).toBeVisible()
+    await expect(page.getByText(copy.live.remainingComposer.replace('{count}', '3').replace('{cap}', '5'), { exact: true })).toHaveCount(0)
     await page.locator('.as-platform-picker > summary').click()
     await page.getByRole('checkbox', { name: 'ChatGPT', exact: true }).check()
     await page.getByRole('button', { name: copy.templates.brief.label, exact: true }).click()
@@ -802,7 +921,7 @@ for (const lang of ['en', 'zh-HK']) {
   test(`zero remaining starts saved-only without blocking Send in ${lang}`, async ({ page }) => {
     const { copy, liveRequests } = await fixture(page, lang, false, false, 5, false, false, false, 'saved', 'ready', false, 0)
     await expect(page.getByText(copy.live.savedOnly, { exact: true })).toBeVisible()
-    await expect(page.getByText(copy.live.remainingComposer.replace('{count}', '0').replace('{cap}', '5'), { exact: true })).toBeVisible()
+    await expect(page.getByText(copy.live.remainingComposer.replace('{count}', '0').replace('{cap}', '5'), { exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: copy.templates.brief.label, exact: true }).click()
     await page.locator('button[type="submit"]').click()
     await expect(page.getByRole('log')).toContainText(copy.evidence.savedSummary)

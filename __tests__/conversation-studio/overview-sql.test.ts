@@ -24,8 +24,9 @@ beforeAll(async () => {
     create table pulse_weekly_summary(client_id uuid not null, scan_week date not null, platform text, total_queries int, brand_mentions int, sov_score numeric);
   `)
   await state.pg.query('insert into clients values ($1,$2),($3,$4)', [brandA, accountA, brandB, accountB])
-  const rows: [string, string, string | null, number, number, number][] = [
+  const rows: [string, string, string | null, number, number, number | null][] = [
     [brandA, '2026-10-19', null, 40, 12, 30],
+    [brandA, '2026-10-05', null, 12, 0, null],
     [brandA, '2026-10-26', null, 40, 15, 37.5],
     [brandA, '2026-10-26', 'chatgpt', 20, 9, 45],
     [brandA, '2026-10-12', null, 10, 11, 110], // mentions > answers: incoherent, dropped
@@ -39,6 +40,13 @@ it('reads only the owned brand’s all-platform rows, newest first, dropping inc
   expect(await loadStudioWeeks(accountA, brandA)).toEqual({ status: 'ok', data: [
     { week: '2026-10-26', sovScore: 37.5, brandMentions: 15, totalQueries: 40 },
     { week: '2026-10-19', sovScore: 30, brandMentions: 12, totalQueries: 40 },
+    { week: '2026-10-05', sovScore: null, brandMentions: 0, totalQueries: 12 },
+  ] })
+})
+
+it('bounds the read by the selected date before applying the report horizon', async () => {
+  expect(await loadStudioWeeks(accountA, brandA, '2026-10-05')).toEqual({ status: 'ok', data: [
+    { week: '2026-10-05', sovScore: null, brandMentions: 0, totalQueries: 12 },
   ] })
 })
 

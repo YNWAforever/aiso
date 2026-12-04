@@ -9,13 +9,14 @@ const clientId = '11111111-1111-4111-8111-111111111111'
 const threadId = '99999999-9999-4999-8999-999999999999'
 const savedAnswer = 'The latest saved model reply.'
 const completedAnswer = 'The newly completed model reply.'
+const longAnswer = (opening: string) => [opening, ...Array.from({ length: 24 }, (_, index) => `Supporting observation ${index + 1}. ${'Earlier checks retain their individual sources. '.repeat(4)}`)].join('\n\n')
 const reply = (answer: string): StudioLiveReply => ({
   quota: { cap: 10, remaining: 6, scope: 'brand' },
   answers: [{ platform: 'gemini-flash', answer, coverage: 'present', model: 'offline-layout-fixture', startedAt: '2026-11-15T02:00:00Z', durationMs: 1, finishReason: 'stop', grounding: 'none', searchEvidence: { requested: 'none', execution: 'unknown', basis: 'request-only' }, citations: [], error: null }],
 })
 
-// A short answer must fit above the sibling sticky composer and receive pointer
-// hits. Visibility alone also passes when the composer covers the entire answer.
+// A short reply must be readable without scrolling. Check the layout, hit testing
+// and DOM order because a visible element can sit behind a composer.
 async function expectReadable(page: Page, answer: Locator) {
   await expect(answer).toBeVisible()
   await expect.poll(() => answer.evaluate(node => {
@@ -30,7 +31,20 @@ async function expectReadable(page: Page, answer: Locator) {
     const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
     return box.top >= top - 1 && box.bottom <= bottom + 1 && Boolean(hit && (hit === node || node.contains(hit)))
   }), { message: 'Latest model text must be unobscured above the composer without test scrolling', timeout: 5000 }).toBe(true)
-  expect(await page.locator('#studio-composer').count()).toBe(1)
+  const latest = page.locator('.as-answer').last()
+  await expect(latest).toBeFocused()
+  const order = await latest.evaluate(node => {
+    const question = node.previousElementSibling
+    const composer = document.querySelector('#studio-composer')?.closest('form')
+    const trace = node.querySelector('.as-turn-details:not([open]) .as-trace')
+    const content = node.querySelector('.as-live-result, .as-saved-reply')
+    return Boolean(getComputedStyle(node).outlineStyle === 'none' && question?.matches('.as-question') && composer && trace && content
+      && (content.compareDocumentPosition(trace) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && (node.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && getComputedStyle(composer).position === 'static')
+  })
+  expect(order).toBe(true)
+  await expect(page.locator('#studio-composer')).toHaveCount(1)
 }
 
 for (const lang of ['en', 'zh-HK']) {
@@ -43,7 +57,7 @@ for (const lang of ['en', 'zh-HK']) {
     const js = readFileSync(`${directory}/shell-fixture.js`, 'utf8'), css = readFileSync(`${directory}/build.css`, 'utf8')
     const turns = Array.from({ length: 3 }, (_, position) => {
       const prompt = `Earlier saved question ${position + 1}. ${'Keep this earlier discussion context available. '.repeat(10)}`
-      return { id: `80000000-0000-4000-8000-00000000000${position}`, position, prompt, task: null, reply: composeSavedReply(prompt, null, savedStudioEvidence), attached: null, live: { reply: reply(position === 2 ? savedAnswer : `Earlier model reply ${position + 1}.`) }, answerState: 'complete', receipts: null, requestId: null, createdAt: '2026-11-15T02:00:00Z' }
+      return { id: `80000000-0000-4000-8000-00000000000${position}`, position, prompt, task: null, reply: composeSavedReply(prompt, null, savedStudioEvidence), attached: null, live: { reply: reply(position === 2 ? longAnswer(savedAnswer) : `Earlier model reply ${position + 1}.`) }, answerState: 'complete', receipts: null, requestId: null, createdAt: '2026-11-15T02:00:00Z' }
     })
     const thread = { id: threadId, title: 'A long saved conversation', goal: turns[0].prompt, week: null, kind: 'research', sourceTitle: null, createdAt: '2026-11-15T02:00:00Z', updatedAt: '2026-11-15T02:00:00Z', turns }
     await page.addInitScript(({ key, thread }) => {
@@ -63,7 +77,7 @@ for (const lang of ['en', 'zh-HK']) {
         const input = request.postDataJSON()
         expect(input.threadId).toBe(threadId); expect(input.position).toBe(3)
         started(); await answerGate
-        const completed = reply(completedAnswer)
+        const completed = reply(longAnswer(completedAnswer))
         await page.evaluate(({ key, threadId, completed }) => {
           const stored = JSON.parse(localStorage.getItem(key) ?? '[]')
           const turn = stored.find((item: { id: string }) => item.id === threadId).turns[3]
@@ -86,6 +100,7 @@ for (const lang of ['en', 'zh-HK']) {
     await page.locator('#studio-composer').fill('Continue this saved discussion.')
     await page.locator('#studio-composer').press('Enter')
     await answerStarted
+    await expectReadable(page, page.locator('.as-live-result').last().getByRole('status'))
     release()
     await expectReadable(page, page.getByText(completedAnswer, { exact: true }))
     expect(answerRequests).toBe(1)

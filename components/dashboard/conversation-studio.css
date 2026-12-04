@@ -129,7 +129,7 @@
 #aiso-studio .as-conversation .as-question { width: fit-content; max-width: min(85%, 640px); margin: 0 0 0 auto; }
 #aiso-studio .as-answer-label { display: flex; align-items: center; gap: 8px; color: var(--as-blue); font-size: 12px; font-weight: 600; }
 #aiso-studio .as-research { border-block: 1px solid var(--as-line); font-size: 12px; }
-#aiso-studio .as-research > summary { font-weight: 600; }
+#aiso-studio .as-research > h3 { font-weight: 600; }
 #aiso-studio .as-result-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #aiso-studio .as-toast { margin-top: 13px; font-size: 12px; color: var(--as-blue); }
 #aiso-studio .as-toast:empty { margin: 0; }
@@ -143,7 +143,6 @@
 #aiso-studio .as-live-result { border: 0; border-left: 3px solid var(--as-warn); border-radius: 0; padding: 2px 0 2px 16px; background: transparent; }
 #aiso-studio .as-live-header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 #aiso-studio .as-live-header h3 { font-size: 13px; font-weight: 600; }
-#aiso-studio .as-live-header .as-live-flag { padding: 0 8px; border-radius: 9999px; font-size: 12px; line-height: 22px; }
 #aiso-studio .as-saved-context-quiet { padding: 0; background: transparent; border: 0; color: var(--as-muted); font-size: 13px; }
 /* Reuse the shared scan evidence UI, applying the Studio surface only in this scope. */
 #aiso-studio [data-testid="owned-scan-evidence"] { border-color: var(--as-line); border-radius: 10px; padding: 15px; background: var(--as-panel); color: var(--as-ink); }
@@ -200,16 +199,10 @@
 /* Studio redesign R1: brand avatar, evidence trace, thread search. Existing tokens only. */
 #aiso-studio .as-avatar { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 9999px; background: var(--as-ink); color: var(--as-bg); font-size: 13px; font-weight: 600; }
 #aiso-studio .as-brand-switcher button { gap: 10px; }
-#aiso-studio .as-trace { border: 1px solid var(--as-line); border-radius: 8px; background: var(--as-panel); }
-#aiso-studio .as-trace > summary { display: flex; min-height: 44px; align-items: center; padding: 0 12px; cursor: pointer; color: var(--as-muted); font-size: 13px; }
 #aiso-studio .as-trace-steps { display: grid; gap: 4px; margin: 0; padding: 0 12px 12px; list-style: none; }
 #aiso-studio .as-trace-steps li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 32px; color: var(--as-ink); font-size: 13px; }
 #aiso-studio .as-trace-steps li[data-status="done"] svg { color: var(--as-blue); }
 #aiso-studio .as-trace-steps li[data-status="unavailable"] svg { color: var(--as-warn); }
-/* In the thread the trace is a quiet "used N sources" line above the reply, not a box. */
-#aiso-studio .as-conversation .as-trace { border: 0; background: transparent; }
-#aiso-studio .as-conversation .as-trace > summary { padding: 0; }
-#aiso-studio .as-conversation .as-trace[open] { border-left: 2px solid var(--as-line); padding-left: 12px; }
 #aiso-studio .as-live-result > ul { margin: 0; padding: 0; list-style: none; }
 #aiso-studio .as-search { min-height: 44px; border: 1px solid var(--as-line); border-radius: 8px; padding: 0 12px; background: var(--as-panel); color: var(--as-ink); }
 
@@ -231,10 +224,14 @@
 #aiso-studio .as-conclusion { border-left: 3px solid var(--as-blue); padding: 4px 0 4px 14px; }
 #aiso-studio .as-conclusion-headline { font-size: 16px; font-weight: 600; color: var(--as-ink); }
 
-/* Keep the follow-up composer available while a saved conversation grows. */
-#aiso-studio .as-chat-composer { position: sticky; bottom: 0; z-index: 3; background: var(--as-panel); box-shadow: 0 -4px 16px rgb(0 0 0 / .04); }
-#aiso-studio .as-saved-context > summary { cursor: pointer; min-height: 44px; display: list-item; padding: 10px 0; }
-#aiso-studio .as-saved-context[open] > summary { margin-bottom: 12px; }
+/* The composer follows the entire answer in the same reading flow. */
+#aiso-studio .as-chat-composer { margin-top: 20px; }
+/* Leave the answer label and first line below the dashboard's sticky section tabs. */
+#aiso-studio .as-answer { position: relative; scroll-margin-block-start: 4rem; }
+#aiso-studio .as-answer:focus { outline: none; }
+#aiso-studio .as-answer:focus-visible::before { content: ""; position: absolute; inset-block-start: 3px; inset-inline-start: -5px; block-size: 18px; border-inline-start: 2px solid var(--as-blue); }
+#aiso-studio .as-turn-details > summary { width: fit-content; min-height: 44px; padding: 10px 0; cursor: pointer; color: var(--as-muted); font-size: 14px; }
+#aiso-studio .as-turn-details[open] > summary { margin-bottom: 8px; }
 
 /* R3 A1: staff view banner. */
 #aiso-studio .as-staff-banner { margin-bottom: 16px; border-radius: 8px; padding: 10px 12px; background: var(--as-warnbg); color: var(--as-warn); font-size: 13px; font-weight: 600; }
@@ -249,15 +246,34 @@
 #aiso-studio .as-thread-menu-panel { position: absolute; right: 0; z-index: 20; min-width: 210px; padding: 6px; border: 1px solid var(--as-line); border-radius: 10px; background: var(--as-panel); box-shadow: 0 10px 28px rgb(0 0 0 / .14); }
 #aiso-studio .as-thread-menu-panel button { display: block; width: 100%; min-height: 44px; padding: 8px 10px; border-radius: 6px; text-align: left; }
 #aiso-studio .as-thread-menu-panel button:hover, #aiso-studio .as-thread-menu-panel button:focus-visible { background: var(--as-soft); }
-#aiso-studio .as-discussion-grid.as-has-rail { grid-template-columns: minmax(0, 1fr) 240px; }
-#aiso-studio .as-thread-rail { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-#aiso-studio .as-thread-rail .as-thread { padding: 8px 4px; }
-/* While evidence is open, it takes the side column next to the reply that opened it
-   instead of wrapping below the whole conversation; the rail returns on close. */
-#aiso-studio .as-discussion-grid.as-has-rail:has(.as-inspector) .as-thread-rail { display: none; }
-@media (max-width: 1100px) {
-  #aiso-studio .as-discussion-grid.as-has-rail { grid-template-columns: minmax(0, 1fr); }
-  #aiso-studio .as-thread-rail { display: none; }
+#aiso-studio .as-chat-layout { container: chat / inline-size; }
+#aiso-studio .as-chat-history { min-width: 0; }
+#aiso-studio .as-history-controls { display: flex; gap: 8px; justify-content: space-between; }
+#aiso-studio .as-history-controls button, #aiso-studio .as-mobile-bar button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding-inline: 10px; }
+#aiso-studio .as-history-controls svg, #aiso-studio .as-mobile-bar svg { width: 16px; height: 16px; flex-shrink: 0; }
+#aiso-studio .as-history-list { display: grid; gap: 6px; }
+#aiso-studio .as-chat-history .as-history-list { display: none; }
+#aiso-studio .as-chat-history .as-history-expanded { display: grid; padding-top: 10px; }
+#aiso-studio .as-history-toggle[aria-expanded="true"] .as-chevron { transform: rotate(180deg); }
+#aiso-studio .as-history-item { display: block; width: 100%; padding: 7px 10px; text-align: left; }
+#aiso-studio .as-history-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; line-height: 1.4; }
+#aiso-studio .as-history-item[aria-current="true"] { background: var(--as-soft); box-shadow: inset 3px 0 var(--as-blue); font-weight: 600; }
+#aiso-studio .as-all-threads { display: flex; align-items: center; min-height: 44px; padding-inline: 10px; color: var(--as-blue); text-decoration: underline; }
+@container chat (min-width: 740px) {
+  #aiso-studio .as-chat-columns { display: grid; grid-template-columns: clamp(165px, 21cqi, 220px) minmax(0, 1fr); align-items: start; gap: 20px; }
+  #aiso-studio .as-chat-history { position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow-y: auto; padding: 12px; border-radius: 10px; background: var(--as-side); }
+  #aiso-studio .as-chat-history .as-history-list { display: grid; margin-top: 14px; }
+  #aiso-studio .as-history-controls .as-history-toggle { display: none; }
+  #aiso-studio .as-history-new { width: 100%; }
+}
+@container chat (width < 740px) {
+  #aiso-studio .as-chat-history { position: sticky; top: 0; z-index: 5; padding-block: 6px; margin-bottom: 16px; border-bottom: 1px solid var(--as-line); background: var(--as-bg); }
+  #aiso-studio .as-history-expanded { max-height: 55dvh; overflow-y: auto; }
+  #aiso-studio .as-chat-columns .as-answer { scroll-margin-top: 72px; }
+  #aiso-studio .as-chat-history #studio-recent-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (min-width: 621px) {
+  #aiso-studio.as-shell > .as-sidebar { position: sticky; top: 0; align-self: start; max-height: 100dvh; overflow-y: auto; }
 }
 
 /* Conversation v2 Phase 2: quiet live answers with a safe Markdown subset. */

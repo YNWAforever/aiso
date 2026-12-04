@@ -10,15 +10,12 @@ import { CommandPalette } from '@/components/ui/command-palette'
 import { buildStudioTools } from '@/lib/conversation-studio/navigation'
 import { buildDashboardNav, type NavFeatures } from '@/lib/dashboard-nav'
 import { useStudioSession } from '@/components/dashboard/StudioSession'
-import { relativeTime } from '@/lib/conversation-studio/thread-list'
+import { StudioChatHistory } from '@/components/dashboard/StudioChatHistory'
 import './conversation-studio.css'
 
 const entries = [{ path: '/overview', key: 'nav.overview', Icon: Home }, { path: '', key: 'title', Icon: Sparkles }, { path: '/threads', key: 'threadsTitle', Icon: MessageSquare },
   { path: '/weekly', key: 'nav.weekly', Icon: ChartColumn },
   { path: '/documents', key: 'nav.documents', Icon: Files }, { path: '/connections', key: 'nav.connections', Icon: Unplug }, { path: '/tools', key: 'nav.tools', Icon: LayoutGrid }] as const
-
-/** Recent threads shown in the sidebar; the full, searchable list lives at /studio/threads. */
-const RECENT_LIMIT = 8
 
 /** Views a staff viewer may open (R3 A1); the rest read through the viewer's own account. */
 const STAFF_VIEWS = new Set(['', '/overview', '/threads', '/weekly'])
@@ -37,12 +34,13 @@ export function StudioShell({ children, clientId, brandName, brands, features, a
   const router = useRouter()
   const base = `/${lang}/dashboard/${clientId}/studio`
   const session = useStudioSession()
-  const recent = session.threads.filter(thread => !thread.archived)
   const [menuOpen, setMenuOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const menu = useRef<HTMLButtonElement>(null)
   const current = entries.find(entry => pathname === base + entry.path) ?? entries[0]
   const discussion = pathname === base && session.activeId !== null
+  const savedThreadId = discussion ? session.threads.find(thread => thread.id === session.activeId && thread.saveState === 'persisted')?.id : null
+  const translatedPath = pathname.replace(`/${lang}/`, `/${otherLang}/`) + (savedThreadId ? `?thread=${encodeURIComponent(savedThreadId)}` : '')
   function closeMenu() { setMenuOpen(false) }
   function goHome(fresh = false) {
     session.setActiveId(null)
@@ -67,7 +65,7 @@ export function StudioShell({ children, clientId, brandName, brands, features, a
     if (event.key === 'Escape' && menuOpen) { closeMenu(); menu.current?.focus() }
   }}>
     <nav className="as-mobile-bar" aria-label={t('sidebarLabel')}>
-      <button ref={menu} type="button" className="as-button px-3" aria-label={t(menuOpen ? 'closeNavigation' : 'openNavigation')} aria-expanded={menuOpen} aria-controls="studio-sidebar" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}</button>
+      <button ref={menu} type="button" className="as-button px-3" aria-label={t(menuOpen ? 'closeNavigation' : 'openNavigation')} aria-expanded={menuOpen} aria-controls="studio-sidebar" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />} {t('recentThreadsTitle')}</button>
       <span className="font-semibold">{brandName}</span>
     </nav>
     <aside id="studio-sidebar" className={`as-sidebar${menuOpen ? ' as-menu-open' : ''}`} aria-label={t('sidebarLabel')}>
@@ -79,14 +77,10 @@ export function StudioShell({ children, clientId, brandName, brands, features, a
         </MenuButton>
       </div>
       <button type="button" className="as-button as-primary flex items-center gap-2 px-3 font-semibold" onClick={() => goHome(true)}><Plus className="size-4 shrink-0" aria-hidden="true" />{t('newThread')}</button>
+      <StudioChatHistory base={base} activeId={discussion ? session.activeId : null} onSelect={openThread} onNavigate={closeMenu} />
       <nav aria-label={t('mainNavigationLabel')}><ul className="space-y-1">{entries.filter(entry => !staff || STAFF_VIEWS.has(entry.path)).map(({ path, key, Icon }) => <li key={key}>
         <Link href={base + path} className="as-nav-link" aria-current={current.key === key ? 'page' : undefined} onClick={() => { if (!path) session.setActiveId(null); closeMenu() }}><Icon className="size-4 shrink-0" aria-hidden="true" />{t(key)}</Link>
       </li>)}</ul></nav>
-      <section className="as-recent space-y-2" aria-labelledby="studio-recent-title">
-        <h2 id="studio-recent-title">{t('recentThreadsTitle')}</h2>
-        {session.readFailed ? <p className="as-note">{t('readUnavailable')}</p> : !session.hydrated ? <p className="as-muted as-small" aria-busy="true">{t('loadingThreads')}</p> : recent.length ? <><ul>{recent.slice(0, RECENT_LIMIT).map(thread => <li key={thread.id}><button type="button" className="as-thread w-full px-2 text-left" aria-pressed={discussion && session.activeId === thread.id} onClick={() => openThread(thread.id)}><span className="block truncate">{thread.title}</span><span className="as-muted as-small">{(thread.saveState === 'persisted' && relativeTime(thread.updatedAt, new Date(), lang)) || t(thread.saveState === 'persisted' ? 'privateLabel' : 'temporaryLabel')}</span></button></li>)}</ul>
-          {recent.length > RECENT_LIMIT && <Link href={`${base}/threads`} className="as-small block px-2 underline" onClick={closeMenu}>{t('allThreads')}</Link>}</> : <p className="as-muted as-small">{t('recentThreadsEmpty')}</p>}
-      </section>
       <footer className="as-sidefoot as-muted as-small space-y-2"><p>{t('sidebarScope')} · {t('sidebarFlow')}</p>{staff
         ? <Link href={`/admin?lang=${lang}&view=brands`} className="flex items-center gap-2 underline">{t('staff.backToAdmin')}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>
         : <Link href={`/${lang}/dashboard/${clientId}?step=overview`} className="flex items-center gap-2 underline">{t('backToDashboard')}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>}</footer>
@@ -97,7 +91,7 @@ export function StudioShell({ children, clientId, brandName, brands, features, a
         <div className="flex flex-wrap items-center gap-2">
           <span className="as-locale"><Globe2 className="size-3.5" aria-hidden="true" />{t('localeLabel')}</span>
           <button type="button" className="as-button inline-flex min-w-11 items-center justify-center gap-2 px-3" onClick={() => setPaletteOpen(true)} aria-label={dashboard('shell.search')}><Search className="size-4" aria-hidden="true" /><span className="as-small as-kbd-hint" aria-hidden="true">⌘K</span></button>
-          <Link href={pathname.replace(`/${lang}/`, `/${otherLang}/`)} className="as-button inline-flex items-center px-3" hrefLang={otherLang}>{t('otherLanguage')}</Link>
+          <Link href={translatedPath} className="as-button inline-flex items-center px-3" hrefLang={otherLang}>{t('otherLanguage')}</Link>
         </div>
       </header>
       {staff && <p role="note" className="as-staff-banner">{t('staff.banner')}</p>}

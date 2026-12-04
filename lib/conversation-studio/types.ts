@@ -1,5 +1,6 @@
 import type { ObservationDetailDto } from '@/lib/observations/types'
 import type { OwnedResultEvidence } from '@/lib/result-evidence'
+import type { WeeklyPulse } from './weekly-view'
 import type { OwnerState } from '@/lib/integrations/search-console/state'
 
 export interface StudioInspectorReads {
@@ -52,6 +53,7 @@ export interface StudioReply {
   observations: StudioObservation[]
   scan: StudioEvidence['scan']
   opportunities?: StudioOpportunities
+  weeklyPulse?: WeeklyPulse
   researchSteps: ({ kind: 'loadWeek'; week: string; count: number } | { kind: 'loadOpportunities'; count: number } | { kind: 'selectRecords' | 'composeExtracts' })[]
   coverage: Record<'pulse' | 'citations' | 'scan' | 'live', 'present' | 'missing' | 'unsupported'>
 }
