@@ -108,7 +108,7 @@ export function useStudioActions({ clientId, brandName, brandDomain, features, e
       return <div key={id} data-studio-action={id} className="as-template space-y-2">
         <h3 ref={node => { headings.current[id] = node }} tabIndex={-1} className="flex items-start gap-2 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2"><Icon className="as-blue mt-0.5 size-4 shrink-0" aria-hidden="true" />{label}</h3>
         <span className="as-muted as-small block">{t(`skills.${id}.outcome`)}</span>
-        {!open && (!state || state.phase === 'rejected') && <button ref={node => { openingButtons.current[id] = node }} type="button" className="as-button px-3 font-semibold" disabled={busy} onClick={() => openAction(id)}>{t('actions.open')}</button>}
+        {!open && (!state || state.phase === 'rejected') && <button ref={node => { openingButtons.current[id] = node }} type="button" className="as-button px-3 font-semibold" aria-label={t('actions.startNamed', { action: label })} disabled={busy} onClick={() => openAction(id)}>{t('actions.open')}</button>}
         {open && (!state || state.phase === 'rejected') && <div ref={confirmationPanel} tabIndex={-1} role="group" aria-label={label} onKeyDown={event => { if (event.key === 'Escape' && !busy) { event.preventDefault(); cancelAction(id) } }} className="space-y-2 rounded-lg border border-border p-3 focus-visible:outline-2 focus-visible:outline-offset-2">
           <p className="font-semibold">{t(id === 'scan_brand' ? 'skills.scan_brand.confirmTitle' : `skills.${id}.actionConfirmTitle`)}</p>
           <p>{brandName}</p><p className="as-muted as-small">{id === 'scan_brand' ? t('skills.scan_brand.confirmBody', { domain: previewScope?.domain ?? '' }) : t(`skills.${id}.actionConfirmBody`)}</p>

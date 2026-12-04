@@ -6,7 +6,7 @@ import zh from '@/messages/zh-HK.json'
 import type { StudioOverview } from '@/lib/conversation-studio/overview'
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
-vi.mock('@/components/dashboard/StudioSession', () => ({ useStudioSession: () => ({ setActiveId: vi.fn(), setHomeDraft: vi.fn() }) }))
+vi.mock('@/components/dashboard/StudioSession', () => ({ useOptionalStudioSession: () => null, useStudioSession: () => ({ setActiveId: vi.fn(), setHomeDraft: vi.fn() }) }))
 const { StudioOverviewView, StudioWeeklyView } = await import('@/components/dashboard/StudioOverviewViews')
 
 const clientId = '11111111-1111-4111-8111-111111111111'

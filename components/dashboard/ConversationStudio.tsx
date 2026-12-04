@@ -158,6 +158,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
   const [lastThreadId, setLastThreadId] = useState<string | null>(null)
   const lastThreadKey = clientId ? `aiso:studio:last-thread:${clientId}` : null
   const [inspection, setInspection] = useState<{ navigationVersion: number; turnId: number; target: StudioEvidenceTarget; trigger: HTMLButtonElement } | null>(null)
+  const pickerTrigger = useRef<HTMLButtonElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
   const previousNavigation = useRef(navigationVersion)
   const focusBriefStart = useRef(false)
@@ -554,6 +555,11 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
     </button>
   }
 
+  function closePicker() {
+    setPickerOpen(false)
+    pickerTrigger.current?.focus()
+  }
+
   const composerForm = <form onSubmit={submit} className={`as-composer space-y-3${home ? '' : ' as-chat-composer'}`} aria-busy={busy}>
     {selectedAnswer && <div className="as-muted as-small space-y-2">
       <p role="status" className="font-semibold">{t('savedFollowups.selectedWeek', { week: studioDate(selectedAnswer.week, language) })}</p>
@@ -576,7 +582,27 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
           <span className="as-badge">{t('skillChip.label', { skill: t(`templates.${template}.label`) })}</span>
           <button type="button" onClick={() => updateDraft(draft, null)} className="as-button px-2 text-sm">{t('skillChip.clear')}</button>
         </>}
-        {!staffView && <button type="button" onClick={() => setPickerOpen(open => !open)} disabled={!clientId} aria-expanded={pickerOpen} aria-controls="studio-attach-picker" className="as-button inline-flex items-center gap-2 whitespace-nowrap px-3 disabled:opacity-60"><Paperclip className="size-4" aria-hidden="true" />{t('chooseDocuments')}</button>}
+        {!staffView && <div className="flex min-w-0 max-w-full flex-col items-start gap-2" onKeyDown={event => {
+          if (pickerOpen && event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            closePicker()
+          }
+        }}>
+          <button ref={pickerTrigger} type="button" onClick={() => setPickerOpen(open => !open)} disabled={!clientId} aria-expanded={pickerOpen} aria-controls="studio-attach-picker" className="as-button inline-flex items-center gap-2 whitespace-nowrap px-3 disabled:opacity-60"><Paperclip className="size-4" aria-hidden="true" />{t('chooseDocuments')}</button>
+          {pickerOpen && <div id="studio-attach-picker" role="group" aria-label={t('attach.pickerLabel')} className="as-note space-y-2">
+            {attachCandidates === null
+              ? <p>{t('attach.unavailable')}</p>
+              : attachCandidates.length === 0
+                ? <p>{t('attach.empty')}{basePath && <> <Link href={`${basePath}/sources`} className="underline">{t('attach.manageSources')}</Link></>}</p>
+                : <ul className="space-y-2">{attachCandidates.map(candidate => <li key={candidate.id}>
+                  <button type="button" aria-pressed={attachment?.id === candidate.id} onClick={() => { setAttachment(candidate); closePicker() }} className="as-button flex w-full items-center justify-between gap-3 px-3 text-left">
+                    <span className="[overflow-wrap:anywhere]">{candidate.label}</span>
+                    <span className="as-muted as-small shrink-0">{t('attach.version', { version: candidate.versionNumber })}</span>
+                  </button>
+                </li>)}</ul>}
+          </div>}
+        </div>}
         {attachment && <>
           <span className="as-badge">{t('attach.badge')} · {attachment.label}</span>
           <button type="button" onClick={() => setAttachment(null)} className="as-button px-2 text-sm">{t('attach.clear')}</button>
@@ -596,18 +622,6 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
         <Send className="size-4" aria-hidden="true" />{t(busy ? 'sending' : home ? 'send' : 'followUpSend')}
       </button>
     </div>
-    {!selectedAnswer && pickerOpen && <div id="studio-attach-picker" role="group" aria-label={t('attach.pickerLabel')} className="as-note space-y-2">
-      {attachCandidates === null
-        ? <p>{t('attach.unavailable')}</p>
-        : attachCandidates.length === 0
-          ? <p>{t('attach.empty')}{basePath && <> <Link href={`${basePath}/sources`} className="underline">{t('attach.manageSources')}</Link></>}</p>
-          : <ul className="space-y-2">{attachCandidates.map(candidate => <li key={candidate.id}>
-            <button type="button" aria-pressed={attachment?.id === candidate.id} onClick={() => { setAttachment(candidate); setPickerOpen(false) }} className="as-button flex w-full items-center justify-between gap-3 px-3 text-left">
-              <span className="[overflow-wrap:anywhere]">{candidate.label}</span>
-              <span className="as-muted as-small shrink-0">{t('attach.version', { version: candidate.versionNumber })}</span>
-            </button>
-          </li>)}</ul>}
-    </div>}
     {!selectedAnswer && !liveReady && attachment && <p className="as-muted as-small">{t('attach.savedNote')}</p>}
     {!selectedAnswer && live && !liveReady && <p role="status" className="as-muted as-small">{t(!live.platforms.length ? 'live.upgrade' : live.cap === 0 ? 'live.disabled' : liveExhausted || liveRemaining === 0 ? 'live.savedOnly' : 'live.selectPlatform')}</p>}
     <p id="studio-composer-help" className="as-muted as-small">{t(selectedAnswer ? weeklyUnavailable ? 'savedFollowups.unavailable' : unsupportedSelection ? 'savedFollowups.unsupported' : 'savedFollowups.scope' : lostSuggestionContext ? 'savedFollowups.contextChanged' : savedDraft ? 'savedFollowups.hint' : 'composerHelp')}</p>
@@ -729,7 +743,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
           </ul>
         </details>}
       </div> : <div id="studio-discussion" className={`space-y-5${inspectedTurn ? ' as-inspector-open' : ''}`}>
-        <StudioThreadHeader thread={current} onHome={openHome} originTitle={branchOrigin?.title ?? null} onOpenOrigin={branchOrigin ? () => openOtherThread(branchOrigin.id) : undefined} onUpdate={current.mine && !staffView ? async patch => (await updateThread(current.id, patch)).ok : undefined} onArchive={() => archiveThread(current.id, current.title)} onArchived={openHome} homeLabel={smeCopilot ? t('sections.backToChat') : undefined} />
+        <StudioThreadHeader thread={current} onHome={openHome} originTitle={branchOrigin?.title ?? null} onOpenOrigin={branchOrigin ? () => openOtherThread(branchOrigin.id) : undefined} onUpdate={current.mine && !staffView ? async patch => (await updateThread(current.id, patch)).ok : undefined} onArchive={() => archiveThread(current.id, current.title)} onArchived={openHome} homeLabel={smeCopilot ? t('sections.backToStudioHome') : undefined} />
         {current.saveState === 'failed' && <div role="alert" className="as-note space-y-2">
           <p>{t(current.saveError === 'STUDIO_THREAD_FULL' ? (unsavedThread ? 'saveLimits.threads' : 'saveLimits.turns') : unsavedThread ? 'saveLimits.unconfirmed' : 'saveFailed')}</p>
           {(unsavedThread || current.saveError === 'STUDIO_THREAD_FULL') && <div className="flex flex-wrap gap-2">

@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowLeft } from 'lucide-react'
+import { useOptionalStudioSession } from '@/components/dashboard/StudioSession'
 import type { ReactNode } from 'react'
 
 export type StudioSectionView = 'threads' | 'weekly' | 'documents' | 'connections' | 'tools'
@@ -34,9 +35,11 @@ export function StudioSectionHeader({ clientId, active, title, description, acti
 }) {
   const t = useTranslations('conversationStudio')
   const lang = useLocale()
+  const session = useOptionalStudioSession()
+  const currentThread = backThreadId ?? session?.activeId
   const base = `/${lang}/dashboard/${clientId}/studio`
   return <header className="space-y-4">
-    <Link href={backThreadId ? `${base}?thread=${encodeURIComponent(backThreadId)}` : base} className="as-link inline-flex min-h-11 items-center gap-1"><ArrowLeft className="size-4" aria-hidden="true" />{t('sections.backToChat')}</Link>
+    <Link href={currentThread && !currentThread.startsWith('local-') ? `${base}?thread=${encodeURIComponent(currentThread)}` : base} className="as-link inline-flex min-h-11 items-center gap-1"><ArrowLeft className="size-4" aria-hidden="true" />{t(currentThread ? 'sections.backToCurrentThread' : 'sections.backToStudioHome')}</Link>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 space-y-1"><h1>{title}</h1>{description && <p className="as-muted max-w-[65ch]">{description}</p>}</div>
       {action}
