@@ -2,6 +2,8 @@ import { afterAll, expect, it } from 'vitest'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { build } from 'vite'
+import { renderToReadableStream } from 'react-dom/server'
+import { StudioChatFixture } from '@/__tests__/helpers/studio-chat-fixture'
 import { ConversationStudio } from '@/components/dashboard/ConversationStudio'
 import { renderWithIntl } from '@/__tests__/helpers/intl'
 import { savedStudioEvidence } from '@/__tests__/helpers/studio-evidence'
@@ -26,19 +28,17 @@ afterAll(async () => {
   const entry = join(directory, 'chat-entry.tsx')
   const navigation = join(directory, 'chat-navigation.tsx')
   const link = join(directory, 'chat-link.tsx')
+  const serverStream = await renderToReadableStream(<StudioChatFixture lang="zh-HK" clientId="11111111-1111-4111-8111-111111111111" />)
+  writeFileSync(join(directory, 'chat-initial.html'), await new Response(serverStream).text())
   writeFileSync(navigation, `export function useRouter(){return {push:href=>{history.pushState(null,'',href);window.dispatchEvent(new PopStateEvent('popstate'))},refresh:()=>location.reload()}}`)
   writeFileSync(link, `import React from 'react';export default function Link({prefetch,...props}){return <a {...props}/>}`)
   writeFileSync(entry, `import React from 'react';
-import {createRoot} from 'react-dom/client';
-import {NextIntlClientProvider} from 'next-intl';
-import {ConversationStudio} from '@/components/dashboard/ConversationStudio';
-import {StudioSessionProvider} from '@/components/dashboard/StudioSession';
-import {readStudioTask} from '@/lib/conversation-studio/task-handoff';
-import {savedStudioEvidence} from '@/__tests__/helpers/studio-evidence';
-import en from '@/messages/en.json';import zh from '@/messages/zh-HK.json';
+import {createRoot,hydrateRoot} from 'react-dom/client';
+import {StudioChatFixture} from '@/__tests__/helpers/studio-chat-fixture';
 const lang=location.pathname.split('/')[1],clientId=location.pathname.split('/')[3];
-const params=new URLSearchParams(location.search);
-createRoot(document.getElementById('root')).render(<React.StrictMode><NextIntlClientProvider locale={lang} messages={lang==='zh-HK'?zh:en} timeZone="UTC"><StudioSessionProvider key={'fixture-owner:'+clientId} historyScope={'fixture-account:'+clientId+':fixture-owner'} clientId={clientId}><div id="aiso-studio"><ConversationStudio brandName="Chat fixture brand" clientId={clientId} evidence={savedStudioEvidence} smeCopilot sourceStatus="unavailable" initialDraft={params.get('ask')||''} initialTask={readStudioTask(params.get('task') ?? undefined)} live={{platforms:['gemini-flash'],cap:10}}/></div></StudioSessionProvider></NextIntlClientProvider></React.StrictMode>);
+const root=document.getElementById('root');
+const app=<React.StrictMode><StudioChatFixture lang={lang} clientId={clientId} search={location.search}/></React.StrictMode>;
+if(root.hasChildNodes()) hydrateRoot(root,app); else createRoot(root).render(app);
 `)
   await build({
     configFile: false, envDir: false, oxc: { jsx: { development: false } },

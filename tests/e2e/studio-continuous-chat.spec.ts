@@ -115,6 +115,38 @@ async function fixture(page: Page, lang: string, options: { holdList?: boolean; 
   return { copy: (lang === 'en' ? en : zh).conversationStudio, threads, requests, answers, unexpected, releaseList: listGate.release, releaseAppend: appendGate.release, appendStarted: appendStarted.promise, releaseDetail: detailGate.release, detailStarted: detailStarted.promise, releaseAnswer: answerGate.release, answerStarted: answerStarted.promise, completePending: () => pending?.() }
 }
 
+test('one weekly skill tap during reload survives hydration without sending a question', async ({ page, isMobile }) => {
+  const { copy, requests, threads, answers } = await fixture(page, 'zh-HK')
+  const directory = process.env.STUDIO_HTML_DIR ?? '.next/component-fixtures/STUDIO'
+  const markup = readFileSync(`${directory}/chat-initial.html`, 'utf8')
+  const js = readFileSync(`${directory}/chat-fixture.js`, 'utf8')
+  const home = page.url()
+  const hydration = gate()
+  await page.route(home, route => route.fulfill({ contentType: 'text/html', body:
+    `<!doctype html><html lang="zh-HK"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root">${markup}</div><script defer src="/hydrate.js"></script></body></html>` }))
+  await page.route(`${origin}/hydrate.js`, async route => {
+    await hydration.promise
+    await route.fulfill({ contentType: 'application/javascript', body: js })
+  })
+  await page.locator('#studio-composer').fill('Earlier unsent draft')
+  await page.reload({ waitUntil: 'commit' })
+  const weekly = page.getByRole('button', { name: copy.templates.pulse.label, exact: true })
+  try {
+    if (isMobile) await weekly.tap()
+    else await weekly.click()
+  } finally {
+    hydration.release()
+  }
+  const composer = page.locator('#studio-composer')
+  await expect(composer).toHaveValue(copy.templates.pulse.prompt)
+  await expect(page.getByRole('button', { name: copy.skillChip.clear })).toBeVisible()
+  await expect(composer).toBeFocused()
+  expect(page.url()).toBe(home)
+  expect(requests.filter(request => request.method !== 'GET')).toEqual([])
+  expect(threads.size).toBe(0)
+  expect(answers).toHaveLength(0)
+})
+
 for (const lang of ['en', 'zh-HK']) {
   test(`a new action-card question fills an empty home composer and preserves an existing draft in ${lang}`, async ({ page }) => {
     const state = await fixture(page, lang, { initialAsk: 'First handoff', initialTask: 'pulse' })
