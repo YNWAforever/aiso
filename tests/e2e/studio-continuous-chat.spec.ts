@@ -122,7 +122,8 @@ test('one weekly skill tap during reload survives hydration without sending a qu
   const js = readFileSync(`${directory}/chat-fixture.js`, 'utf8')
   const home = page.url()
   const hydration = gate()
-  await page.route(home, route => route.fulfill({ contentType: 'text/html', body:
+  // The card can paint before either the app or React's inline event replay has run.
+  await page.route(home, route => route.fulfill({ contentType: 'text/html', headers: { 'Content-Security-Policy': "script-src 'self'" }, body:
     `<!doctype html><html lang="zh-HK"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root">${markup}</div><script defer src="/hydrate.js"></script></body></html>` }))
   await page.route(`${origin}/hydrate.js`, async route => {
     await hydration.promise
@@ -145,6 +146,18 @@ test('one weekly skill tap during reload survives hydration without sending a qu
   expect(requests.filter(request => request.method !== 'GET')).toEqual([])
   expect(threads.size).toBe(0)
   expect(answers).toHaveLength(0)
+})
+
+test('loading recent discussions keeps a visible skill under the pointer', async ({ page }) => {
+  const { copy, releaseList } = await fixture(page, 'zh-HK', { holdList: true })
+  const weekly = page.getByRole('button', { name: copy.templates.pulse.label, exact: true })
+  await weekly.scrollIntoViewIfNeeded()
+  const box = await weekly.boundingBox()
+  if (!box) throw new Error('Weekly skill has no tap target')
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  releaseList()
+  await expect(page.getByRole('heading', { name: copy.examplesTitle })).toBeVisible()
+  expect(await weekly.evaluate((card, p) => card.contains(document.elementFromPoint(p.x, p.y)), point)).toBe(true)
 })
 
 for (const lang of ['en', 'zh-HK']) {
