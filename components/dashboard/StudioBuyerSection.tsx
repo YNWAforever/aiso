@@ -27,7 +27,7 @@ export function BuyingQuestionField({ questions, initial = '' }: { questions: st
         <input
           className={field}
           name="question"
-          placeholder={t('example')}
+          placeholder={initial || questions[0] || t('example')}
           required
           maxLength={500}
           value={question}

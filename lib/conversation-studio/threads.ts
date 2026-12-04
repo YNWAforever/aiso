@@ -7,8 +7,8 @@ import { readLimitedJson } from '@/lib/approvals/request'
 import { STUDIO_HOME_TEMPLATES, type StudioHomeTemplate } from './home'
 import { STUDIO_PROMPT_LIMIT, type StudioLiveReply } from './live-types'
 import { composeStudioTurn } from './compose-server'
-import { readWeeklyPulse, weeklyFollowupFocus, type WeeklyPulse } from './weekly-view'
-import { selectedWeekFocus } from './selected-week'
+import { readWeeklyPulse, weeklyFollowupFocus, weeklyObservation, type WeeklyPulse } from './weekly-view'
+import { focusWeeklyReply, selectedWeekFocus } from './selected-week'
 import { projectManagedAnswer, ANSWER_CONFLICT } from './live-store'
 import { parseStudioReceipts, type StudioReceipt } from './receipts'
 import { parseStudioSkill, skillForThread } from './skills'
@@ -632,11 +632,14 @@ export async function appendStudioTurn(request: Request, clientId: string, threa
     }
     let expectedPosition: number | null = input.previousTurnId === null ? 0 : null
     let priorWeek: WeeklyPulse | undefined
+    let followup: WeeklyPulse | undefined
     const focus = input.sourceTurnId ? selectedWeekFocus(input.prompt) : input.task === null ? weeklyFollowupFocus(input.prompt) : null
     if (input.previousTurnId) {
       const sourceId = input.sourceTurnId ?? input.previousTurnId
       const rows = await access.sql`
-        select id, position, reply->'weeklyPulse' as weekly_pulse, receipts from studio_thread_turns
+        select id, position, reply->'weeklyPulse' as weekly_pulse, receipts,
+          case when ${focus === 'example'} then reply->'observations' end as observations
+        from studio_thread_turns
         where id in (${input.previousTurnId}::uuid, ${sourceId}::uuid) and thread_id = ${threadId}::uuid
           and account_id = ${access.accountId}::uuid and client_id = ${access.clientId}::uuid
           and profile_id = ${access.profileId}::uuid`
@@ -645,7 +648,10 @@ export async function appendStudioTurn(request: Request, clientId: string, threa
       if (!prior) return respond({ error: 'STUDIO_THREAD_CHANGED' }, 409)
       expectedPosition = Number(prior.position) + 1
       if (focus && source) priorWeek = verifiedWeeklyPulse(source.weekly_pulse, parseStudioReceipts(source.receipts))
-      if (input.sourceTurnId && (!priorWeek || (priorWeek.status !== 'ready' && !priorWeek.selectedWeek))) return respond({ error: 'STUDIO_SOURCE_UNAVAILABLE' }, 409)
+      // An implicit follow-up can still report that its preceding week was missing.
+      followup = !input.sourceTurnId && priorWeek && priorWeek.status !== 'ready' ? { status: priorWeek.status, selectedWeek: priorWeek.selectedWeek } :
+        focusWeeklyReply(priorWeek, focus, focus === 'example' ? weeklyObservation(priorWeek, source?.observations) : undefined)
+      if (input.sourceTurnId && !followup) return respond({ error: 'STUDIO_SOURCE_UNAVAILABLE' }, 409)
     }
     let reply: StudioReply
     let receipts: StudioReceipt[] | null
@@ -656,7 +662,7 @@ export async function appendStudioTurn(request: Request, clientId: string, threa
         composed = await composeStudioTurn({
           accountId: access.accountId, clientId: access.clientId,
           language: input.language ?? 'en', prompt: input.prompt, task: input.task,
-          ...(focus && priorWeek && { followup: { ...priorWeek, ...(priorWeek.status === 'ready' && { focus: focus === 'summary' ? undefined : focus }), sourceTurnId: input.sourceTurnId } }),
+          ...(followup && { followup: { ...followup, sourceTurnId: input.sourceTurnId } }),
         })
       } catch { /* Optional saved context must not discard a durable chat prompt. */ }
       if (!composed && (input.sourceTurnId || (priorWeek?.status === 'ready' && (focus === 'changes' || focus === 'action')))) return unavailable()

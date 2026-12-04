@@ -44,7 +44,7 @@ export function StudioShell({ children, clientId, brandName, brands, features, a
   function closeMenu() { setMenuOpen(false) }
   function goHome(fresh = false) {
     session.setActiveId(null)
-    if (fresh) { session.setNewDraft(''); session.setNewTemplate(null) }
+    if (fresh) { session.setHomeDraft('') }
     closeMenu()
     if (pathname !== base) router.push(base)
   }

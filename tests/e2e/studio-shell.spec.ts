@@ -19,7 +19,7 @@ async function fixture(page: Page, lang: string, view = '', dark = false) {
     return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="${lang}" class="${dark ? 'dark' : ''}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Studio shell fixture</title><style>${css}</style></head><body><div id="root"></div><script>${js}</script></body></html>` })
   })
   await page.goto(`https://studio.fixture/${lang}/dashboard/${clientId}/studio${view}`)
-  await expect(page.locator('#aiso-studio.as-shell')).toBeVisible()
+  await expect(page.locator('#aiso-studio')).toBeVisible()
   return { copy: (lang === 'en' ? en : zh).conversationStudio, requests }
 }
 async function navigate(page: Page, label: string, copy: typeof en.conversationStudio) {
@@ -30,7 +30,64 @@ async function navigate(page: Page, label: string, copy: typeof en.conversationS
   await expect(link).toHaveAttribute('aria-current', 'page')
 }
 
+test('the first screen offers the composer before buying questions and reveals more questions on demand', async ({ page, isMobile }, testInfo) => {
+  if (isMobile) await page.setViewportSize({width: 390, height: 844})
+  await fixture(page, 'zh-HK', '?buying=1&dashboardChat=1')
+  await expect(page.getByRole('banner')).toBeVisible()
+  const composer = page.getByRole('textbox', {name: zh.conversationStudio.composerLabel})
+  const heading = page.getByRole('heading', {name: zh.studioImprovements.start.new})
+  // Measure from the top, even when desktop autofocus has scrolled the dashboard.
+  await composer.evaluate(element => {
+    for (let parent = element.parentElement; parent; parent = parent.parentElement) parent.scrollTop = 0
+  })
+  await expect(composer).toBeInViewport({ratio: 1})
+  expect((await composer.boundingBox())!.y).toBeLessThan((await heading.boundingBox())!.y)
+  const screenshot = testInfo.outputPath('studio-home.png')
+  await page.screenshot({path: screenshot})
+  await testInfo.attach('studio-home', {path: screenshot, contentType: 'image/png'})
+  await expect(page.getByText('What fees apply?', {exact: true})).toBeVisible()
+  const extra = page.getByRole('link', {name: 'Which documents do I need?', includeHidden: true})
+  await expect(extra).toBeHidden()
+  await page.getByText('更多問題', {exact: true}).click()
+  await expect(extra).toBeVisible()
+  await expect(extra).toHaveAttribute('href', /improvements\?from=question-1#start$/)
+})
+
 for (const lang of ['en', 'zh-HK']) {
+  test(`a multiline draft survives leaving Studio and browser Back in ${lang}`, async ({ page }) => {
+    const { copy } = await fixture(page, lang, '?buying=1')
+    const composer = page.locator('#studio-composer')
+    const leaveAndReturn = async () => {
+      const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
+      if (await toggle.isVisible()) await toggle.click()
+      await page.getByRole('link', { name: copy.backToDashboard, exact: true }).click()
+      await expect(page.getByTestId('dashboard-content')).toBeVisible()
+      await page.goBack()
+    }
+    const homeDraft = 'Line one\n草稿第二行'
+    const threadDraft = 'Follow up\n跟進問題'
+    await composer.fill(homeDraft)
+    await page.getByRole('link', { name: (lang === 'en' ? en : zh).studioImprovements.start.observation, exact: true }).first().click()
+    await expect(page).toHaveURL(/\/observations\?/)
+    await page.goBack()
+    await expect(composer).toHaveValue(homeDraft)
+    await page.reload()
+    await expect(composer).toHaveValue(homeDraft)
+    await page.locator('button[type="submit"]').click()
+    await expect(page.locator('.as-answer')).toBeVisible()
+    await composer.fill(threadDraft)
+    await leaveAndReturn()
+    await expect(composer).toHaveValue(threadDraft)
+    await page.reload()
+    await expect(composer).toHaveValue(threadDraft)
+    await composer.fill('')
+    await page.reload()
+    await expect(page.locator('.as-answer')).toBeVisible()
+    await expect(composer).toHaveValue('')
+    await page.goto(`https://studio.fixture/${lang}/dashboard/${clientId}/studio`)
+    await expect(composer).toHaveValue('')
+  })
+
   test(`Chat section tabs show the current section and return to Chat in ${lang}`, async ({ page }) => {
     const { copy } = await fixture(page, lang, '/weekly?sme=1')
     const sections = page.getByRole('navigation', { name: copy.sections.label })
@@ -64,6 +121,31 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.locator('.as-question').getByText(title, { exact: true })).toBeVisible()
     expect(new URL(page.url()).searchParams.get('thread')).toBe(threadId)
     expect(unexpectedRequests(requests)).toEqual([])
+  })
+
+  test(`a renamed discussion is searchable and reopens with its original question in ${lang}`, async ({ page }) => {
+    const { copy } = await fixture(page, lang)
+    const question = 'QA｜Which fees are shown?'
+    const title = 'QA｜Fee evidence review'
+    const composer = page.locator('#studio-composer')
+    await composer.fill('   ')
+    await expect(page.locator('button[type="submit"]')).toBeDisabled()
+    await composer.fill(question)
+    await composer.press('Enter')
+    const header = page.locator('#studio-discussion > header')
+    await header.getByLabel(copy.threadActions.label, { exact: true }).first().click()
+    await header.getByRole('button', { name: copy.threadActions.rename, exact: true }).click()
+    await header.getByRole('textbox', {name: copy.threadActions.rename}).fill(title)
+    await header.getByRole('button', { name: copy.threadActions.save, exact: true }).click()
+    await expect(header.getByRole('heading', {level: 1})).toHaveText(title)
+    await navigate(page, copy.threadsTitle, copy)
+    const search = page.getByRole('searchbox')
+    await search.fill('QA-absent-8604')
+    await expect(page.getByRole('status').filter({hasText: 'QA-absent-8604'})).toBeVisible()
+    await search.fill('Fee evidence review')
+    await page.locator('main .as-thread').filter({hasText: title}).click()
+    await expect(header.getByRole('heading', {level: 1})).toHaveText(title)
+    await expect(page.locator('.as-question')).toContainText(question)
   })
 
   test(`archive asks in a dialog, returns focus on cancel, and can be undone in ${lang}`, async ({ page }) => {
@@ -140,12 +222,17 @@ for (const lang of ['en', 'zh-HK']) {
     await page.locator('button[type="submit"]').click()
     await expect(page.getByText(copy.messageNotSent, { exact: true })).toBeVisible()
     await expect(composer).toHaveValue('Refused follow-up')
-    // Unknown outcome (network): the box stays empty and the discussion is read back.
+    // An unknown append is read back. Its draft retains the append key across reload.
     await composer.fill('Unconfirmed follow-up')
     await page.evaluate(() => localStorage.setItem('studio-fail-next-append', 'network'))
     await page.locator('button[type="submit"]').click()
     await expect(page.getByText(copy.messageUnconfirmed, { exact: true }).first()).toBeVisible()
+    await expect(composer).toHaveValue('Unconfirmed follow-up')
+    await page.reload()
+    await expect(composer).toHaveValue('Unconfirmed follow-up')
+    await page.locator('button[type="submit"]').click()
     await expect(composer).toHaveValue('')
+    await expect(page.locator('.as-question').filter({ hasText: 'Unconfirmed follow-up' })).toHaveCount(1)
     expect(unexpectedRequests(requests)).toEqual([])
   })
 
@@ -347,12 +434,62 @@ for (const lang of ['en', 'zh-HK']) {
     await expect.poll(() => paid).toBe(1)
   })
 
+  test(`scoped follow-ups cite a saved observation when weekly figures are missing in ${lang}`, async ({ page }) => {
+    const { copy } = await fixture(page, lang)
+    const composer = page.locator('#studio-composer')
+    await composer.fill(copy.templates.pulse.prompt)
+    await composer.press('Enter')
+    const ask = page.getByRole('button', { name: new RegExp(copy.savedFollowups.askAbout) }).first()
+    await expect(ask).toBeVisible()
+    await ask.click()
+    const suggestions = page.getByRole('group', { name: copy.savedFollowups.label })
+    await expect(suggestions.getByRole('button', { name: copy.savedFollowups.figures })).toBeVisible()
+    // The original reply has a genuine observation even if its aggregate failed to load.
+    await page.evaluate(brand => {
+      const key = `studio-threads:account-a:${brand}`
+      const threads = JSON.parse(localStorage.getItem(key)!)
+      threads[0].turns[0].reply.weeklyPulse = { status: 'unavailable', selectedWeek: '2026-10-26' }
+      localStorage.setItem(key, JSON.stringify(threads))
+    }, clientId)
+    await page.reload()
+    await ask.click()
+    await expect(suggestions.getByRole('button')).toHaveCount(1)
+    await suggestions.getByRole('button', { name: copy.savedFollowups.example }).click()
+    await expect(composer).toBeFocused()
+    const prompt = lang === 'en' ? 'For the previous answer, please cite one saved observation as an example.' : '針對上一個回答，請引用一條已保存的觀察作例子。'
+    await composer.fill(prompt)
+    await composer.press('Enter')
+    const answer = page.locator('.as-answer .as-conclusion').last()
+    await expect(answer).toContainText('Example Brand offers sourdough.')
+    await expect(answer.getByRole('link')).toHaveAttribute('href', /observations\?week=2026-10-26&observation=30000000-0000-4000-8000-000000000001$/)
+    await composer.fill(copy.savedFollowups.figures)
+    await composer.press('Enter')
+    await expect(page.locator('.as-question')).toHaveCount(2)
+    await page.getByRole('button', { name: copy.savedFollowups.useGeneral }).press('Enter')
+    await expect(composer).toBeFocused()
+    await expect(composer).toHaveValue(copy.savedFollowups.figures)
+    await expect(page.getByRole('button', { name: copy.followUpSend })).toBeEnabled()
+    await expect(page.locator('.as-question')).toHaveCount(2)
+    await composer.press('Enter')
+    await expect(page.locator('.as-question')).toHaveCount(3)
+    await expect(page.locator('.as-answer').last()).toHaveAttribute('id', /studio-answer-/)
+    await page.evaluate(brand => {
+      const key = `studio-threads:account-a:${brand}`
+      const threads = JSON.parse(localStorage.getItem(key)!)
+      threads[0].turns[0].reply.observations = []
+      localStorage.setItem(key, JSON.stringify(threads))
+    }, clientId)
+    await page.reload()
+    await expect(page.locator('.as-answer')).toHaveCount(3)
+    await expect(page.locator('.as-answer').first().getByRole('button', { name: new RegExp(copy.savedFollowups.askAbout) })).toHaveCount(0)
+  })
+
   test(`a selected historical answer keeps the draft and uses its saved week across a race and partial acknowledgment in ${lang}`, async ({ page, context }) => {
     const { copy } = await fixture(page, lang)
     const composer = page.locator('#studio-composer')
     const send = page.locator('button[type="submit"]')
     const askAbout = page.getByRole('button', { name: new RegExp(copy.savedFollowups.askAbout) })
-    const returns = page.getByRole('button', { name: copy.savedFollowups.useLatest })
+    const returns = page.getByRole('button', { name: copy.savedFollowups.useGeneral })
     const dated = (date: string) => lang === 'en' ? `Compare Pulse for the week of ${date}` : `比較 ${date} 這週的 Pulse 變化`
     for (const [index, week] of ['2026-10-19', '2026-10-26'].entries()) {
       await composer.fill(dated(week))
@@ -370,7 +507,7 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(composer).toBeFocused()
     await expect(composer).toHaveValue(unsupported)
     await expect(askAbout.first()).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.getByText(copy.savedFollowups.scope)).toBeVisible()
+    await expect(page.getByText(copy.savedFollowups.unsupported)).toBeVisible()
     await expect(send).toBeDisabled()
     await askAbout.nth(1).click()
     await expect(composer).toHaveValue(unsupported)
@@ -465,7 +602,7 @@ for (const lang of ['en', 'zh-HK']) {
     const latest = page.locator('.as-answer').last()
     await expect(latest).toContainText(copy.pulseAnswer.noPrevious)
     await expect(composer).toHaveValue('Keep this newer draft')
-    await page.getByRole('button', { name: copy.savedFollowups.useLatest }).click()
+    await page.getByRole('button', { name: copy.savedFollowups.useGeneral }).click()
     await expect(composer).toHaveValue('Keep this newer draft')
     await page.evaluate(brand => {
       const key = `studio-threads:account-a:${brand}`

@@ -59,7 +59,8 @@ export function StudioImprovementStart({
   const t = useTranslations('studioImprovements.start')
   const base = `/${lang}/dashboard/${clientId}/studio/improvements`
   const { next, suggestions = [], partial } = home ?? {}
-  const [suggestion, ...others] = suggestions
+  const suggestion = suggestions[0]
+  const others = next ? suggestions : suggestions.slice(1)
   const href = next
     ? `${base}?id=${next.id}${next.action === 'results' ? '#results' : ''}`
     : suggestion
@@ -71,16 +72,19 @@ export function StudioImprovementStart({
       {next || suggestion ? <p className="break-words">{next?.question ?? suggestion?.question}</p> : null}
       {!next && suggestion && <ImprovementSource origin={suggestion} lang={lang} clientId={clientId} />}
       {others.length > 0 && (
-        <ul className="space-y-2">
-          {others.map((candidate) => (
-            <li key={candidate.key}>
-              <Link className="underline" href={`${base}?from=${candidate.key}#start`}>
-                {candidate.question}
-              </Link>
-              <ImprovementSource origin={candidate} lang={lang} clientId={clientId} />
-            </li>
-          ))}
-        </ul>
+        <details>
+          <summary className="cursor-pointer font-medium">{t('moreQuestions')}</summary>
+          <ul className="mt-2 space-y-2">
+            {others.map((candidate) => (
+              <li key={candidate.key}>
+                <Link className="underline" href={`${base}?from=${candidate.key}#start`}>
+                  {candidate.question}
+                </Link>
+                <ImprovementSource origin={candidate} lang={lang} clientId={clientId} />
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {partial && <p className="as-muted text-sm">{t('partial')}</p>}
       <div className="flex flex-wrap items-center gap-4">

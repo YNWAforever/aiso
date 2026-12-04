@@ -155,6 +155,15 @@ export function StudioPulseAnswer({ reply, clientId, readOnly = false }: {
   const actionExample = pair?.improvementTarget === 'opposite' ? pair.opposite : pair
   const improvement = !readOnly && clientId && pair?.improvement && actionExample && (!directional || actionExample === example) ? pair.improvement : undefined
   const classified = records.filter(item => item.result === 'success' && typeof item.brandMentioned === 'boolean')
+  if (snapshot?.citedObservation) {
+    const observation = snapshot.citedObservation
+    const label = t('pairSource', { week: studioDate(observation.week, locale), platform: platformName(observation.platform) })
+    return <div className="as-conclusion min-w-0 space-y-2 [overflow-wrap:anywhere]">
+      <p className="as-conclusion-headline">{observation.question}</p>
+      <blockquote>{observation.excerpt}</blockquote>
+      {clientId ? <Link href={observationsHref(locale, clientId, { week: observation.week, observation: observation.id })} prefetch={false} className="underline">{label}</Link> : <p>{label}</p>}
+    </div>
+  }
   return <div className="as-conclusion min-w-0 space-y-2 [overflow-wrap:anywhere]">
     {snapshot ? (snapshot.status !== 'ready' || !snapshot.focus || snapshot.focus === 'figures') && <WeeklyPulseFigures snapshot={snapshot} /> : <p className="as-conclusion-headline">{!records.length ? t('empty') : weeks.size === 1 && week
       ? t('oneWeek', { count: records.length, week: studioDate(week, locale) }) : t('unmatched')}</p>}

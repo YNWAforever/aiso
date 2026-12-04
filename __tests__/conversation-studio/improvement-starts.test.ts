@@ -5,6 +5,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { loadWeeklyPulseComparison } from '@/lib/conversation-studio/weekly-sources'
 import { loadImprovementHome, loadImprovementStarts, resolvePulseImprovement } from '@/lib/conversation-studio/improvement-starts'
 import { readImprovement } from '@/lib/conversation-studio/page-improvements'
+import { loadObservationDetail, loadObservationSnapshot } from '@/lib/observations/store'
+import { parseObservationQuery } from '@/lib/observations/query'
+import { loadOwnedOpportunitySources } from '@/lib/opportunities/store'
+import { deriveSuggestions } from '@/lib/opportunities/rules'
 
 const state = vi.hoisted(() => ({ pg: null as PGlite | null }))
 vi.mock('server-only', () => ({}))
@@ -41,11 +45,22 @@ beforeAll(async () => {
     create table pulse_metrics(id uuid,run_item_id uuid,client_id uuid,question text,scan_week date,brand_mentioned boolean,classification_status text,raw_answer text,created_at timestamptz,platform text,
       prompt_snapshot jsonb,requested_model text,actual_model text,grounding text,search_evidence jsonb,collected_at timestamptz);
     create table outcome_events(account_id uuid,client_id uuid,kind text,conversions int);`)
+  await pg.exec(`alter table clients add brand_name text;
+    create table client_entities(client_id uuid,account_id uuid,display_name text,aliases jsonb);
+    alter table pulse_metrics add classifier_method text,add brand_snapshot jsonb,
+      add prompt_id uuid, add collection_outcome text, add provider_request_id text, add provider_citations jsonb,
+      add provider_finish_reason text, add classifier_version text, add sentiment text, add matched_text jsonb;
+    create table prompt_bank(id uuid,client_id uuid,question text,category text,language text,is_active boolean);
+    alter table pulse_runs add manifest jsonb;
+    alter table pulse_run_items add prompt_snapshot_id uuid;
+    alter table pulse_item_attempts add classification jsonb,add classifier_method text,
+      add provider_request_id text,add provider_citations jsonb,add provider_finish_reason text;`)
   for (const name of [
     '115_studio_page_improvements',
     '116_studio_buyer_sections',
     '117_studio_offer_reviews',
     '118_studio_goal_results',
+    '119_pulse_mention_conflicts',
   ]) {
     await pg.exec(readFileSync(`supabase/migrations/${name}.sql`, 'utf8'))
   }
@@ -56,7 +71,7 @@ afterAll(async () => {
 beforeEach(async () => {
   const pg = state.pg!
   await pg.exec(
-    `truncate clients cascade; truncate search_console_bindings,google_connections,search_console_page_queries,pulse_metrics,pulse_run_items,pulse_runs,pulse_item_attempts`,
+    `truncate clients cascade; truncate client_entities,search_console_bindings,google_connections,search_console_page_queries,pulse_metrics,pulse_run_items,pulse_runs,pulse_item_attempts`,
   )
   for (const owner of [scope, sibling, foreign])
     await pg.query('insert into clients values($1,$2,$3)', [owner.clientId, owner.accountId, domain])
@@ -424,6 +439,62 @@ describe('evidence-backed improvement starts', () => {
     expect(await starts(false)).toEqual({ candidates: [], partial: false })
     expect((await readImprovement(scope, id))?.inspection.origin).toEqual(candidate)
     expect((await state.pg!.query('select id from pulse_metrics where id=$1', [missed])).rows).toEqual([{ id: missed }])
+  })
+
+  it('keeps contradictory fees answers off the home, source form and direct link, filling the next slot', async () => {
+    const brand = '光大證券國際 (Everbright Securities International)'
+    const answer = '香港光大證券國際的手續費及佣金'
+    await state.pg!.query('update clients set brand_name=$1 where id=$2', [brand, scope.clientId])
+    const realMiss = await pulse('Are weekend services available?', '2026-02-01')
+    const reviewed = await pulse('An unrelated name?', '2026-02-02', { raw: answer })
+    await state.pg!.query("update pulse_metrics set classifier_method='openrouter-json-literal-guard' where id=$1", [reviewed])
+    const stale = []
+    for (let i=0;i<8;i++) {
+      const id = await pulse(`手續費 ${i}?`, '2026-02-04', { raw: answer, purpose: i % 2 ? 'canonical' : 'legacy' })
+      await state.pg!.query("update pulse_metrics set classifier_method='literal-absence' where id=$1", [id])
+      stale.push(id)
+    }
+    for (const result of [(await starts(false)).candidates, (await home()).suggestions]) {
+      expect(result?.map(row => row.kind === 'pulse' && row.observation)).toEqual([reviewed, realMiss])
+    }
+    expect(await resolvePulseImprovement(scope, stale[0])).toBeNull()
+    const filtered = (mention: string) => loadObservationSnapshot(scope.accountId, scope.clientId, parseObservationQuery(new URLSearchParams({v:'2', mention})))
+    expect((await filtered('absent'))?.items.map(row=>row.id).sort()).toEqual([reviewed, realMiss].sort())
+    expect((await filtered('unknown'))?.counts).toMatchObject({recordedRows:8, successfulRows:0})
+    expect((await filtered('mentioned'))?.counts.recordedRows).toBe(0)
+    for (const id of [stale[0], stale[1]]) {
+      expect(await loadObservationDetail(scope.accountId,scope.clientId,id)).toMatchObject({
+        result:'incomplete',brandMentioned:null,rawAnswer:answer,links:[],
+        classification:{status:'fallback',brandMentioned:null,sentiment:'unknown',matchedText:['光大證券國際']},
+        limitations:expect.arrayContaining(['mention-identity-unverified']),
+      })
+    }
+    const sources = await loadOwnedOpportunitySources(scope.accountId,scope.clientId)
+    expect(sources?.sources.flatMap(source=>deriveSuggestions(source)).map(item=>item.source.id).sort()).toEqual([realMiss,reviewed].sort())
+    expect((await state.pg!.query('select brand_mentioned from pulse_metrics where id=$1', [stale[0]])).rows)
+      .toEqual([{brand_mentioned:false}])
+  })
+
+  it('uses the accepted identity and visible names, while preserving semantic decisions and unresolved classifications', async () => {
+    const pg = state.pg!
+    await pg.query('update clients set brand_name=$1 where id=$2', ['New owner',scope.clientId])
+    const saved = { name:'舊品牌（Old Company）', aliases:['Original Agent'] }
+    const check = async (answer:string, expected:string|null, method:string|null='literal-absence', classification='classified') => {
+      const id=await pulse('Identity check?', '2026-02-10', {raw:answer,purpose:'canonical',classification})
+      await pg.query(`update pulse_item_attempts a set classification=$2 where a.item_id=(select run_item_id from pulse_metrics where id=$1)`,[id,JSON.stringify({identity:saved,method})])
+      const result=await loadObservationDetail(scope.accountId,scope.clientId,id)
+      expect(result?.classification.matchedText).toEqual(expected ? [expected] : [])
+      expect(result?.brandMentioned).toBe(expected || classification !== 'classified' ? null : false)
+    }
+    await check('The Original Agent says hello.', 'Original Agent')
+    await check('Old Company fees', 'Old Company', null)
+    await check('See [舊品牌](https://example.com)', '舊品牌')
+    await check('See [fees](https://example.com/舊品牌) or https://example.com/Old-Company.', null)
+    await check('Original Agentry and Old CompanyX are different.', null)
+    await check('New owner fees.', null)
+    await check('舊品牌', null, 'openrouter-json-literal-guard')
+    await check('舊品牌', null, 'human-review')
+    await check('舊品牌', null, 'literal-absence', 'fallback')
   })
 
   it.each([

@@ -9,8 +9,8 @@ export type AnswerAnalysisV2 = {
   /** Normalized literal excerpts, never consumer ranking. */
   matchedText:string[];mentionPosition:number|null;competitorsMentioned:string[]
 }
-// v7 uses visible answer text and includes context around late matches.
-export const ANALYSIS_VERSION='2026-12-02.v7'
+// v8 recognizes both written names in an explicitly bilingual display name.
+export const ANALYSIS_VERSION='2026-12-05.v8'
 
 /** Mask link destinations while preserving source offsets and visible link labels. */
 export function visibleAnswerText(answer: string) {
@@ -70,7 +70,12 @@ export function literalBrandEvidence(answer:string,brandName:string):{text:strin
  */
 export function brandForms(brandName:string,brandAliases:readonly string[]=[]):string[]{
   const forms:string[]=[],seen=new Set<string>()
-  for(const candidate of [brandName,...brandAliases]){
+  const display = normalize(brandName ?? '').trim()
+  const pair = /^([^()]+?)\s*\(([^()]+)\)$/u.exec(display)
+  const han = (value: string) => /\p{Script=Han}/u.test(value) && !/\p{Script=Latin}/u.test(value)
+  const latin = (value: string) => /\p{Script=Latin}/u.test(value) && !/\p{Script=Han}/u.test(value)
+  const bilingual = pair && ((han(pair[1]) && latin(pair[2])) || (latin(pair[1]) && han(pair[2])))
+  for(const candidate of [display,...(bilingual ? pair.slice(1) : []),...brandAliases]){
     const value=normalize(candidate??'').trim()
     if(!value)continue
     const key=value.toLowerCase()

@@ -181,8 +181,8 @@ export default async function StudioImprovementsPage({
             <input type="hidden" name="id" value={picked?.kind === 'pulse' ? picked.observation : randomUUID()} />
             <label className="block">
               {t('goal')}
-              <select className={field} name="goal">
-                {(['trials', 'orders', 'enquiries'] as const).map((key) => (
+              <select className={field} name="goal" defaultValue="enquiries">
+                {(['enquiries', 'orders', 'trials'] as const).map((key) => (
                   <option key={key} value={key}>
                     {t(`goals.${key}`)}
                   </option>

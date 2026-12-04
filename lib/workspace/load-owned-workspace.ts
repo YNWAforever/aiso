@@ -126,6 +126,7 @@ export async function loadOwnedWorkspace({ clientId, profile, scanId, withTaskCo
       where c.id = ${clientId} and c.account_id = ${accountId} and m.brand_mentioned = false
         and m.raw_answer ~ '[^[:space:]]'
         and to_jsonb(m)->>'classification_status'='classified'
+        and not exists (select 1 from pulse_mention_conflicts conflict where conflict.id=m.id and conflict.client_id=c.id and conflict.account_id=c.account_id and conflict.matched_name is not null)
       order by m.scan_week desc, m.id desc limit 10
     ` as ClientOverview['missedOpportunities'], []),
     read('setup', async () => {

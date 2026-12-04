@@ -41,6 +41,10 @@ export async function composeStudioTurn(input: {
     const evidence = { week: null, totalRecorded: 0, truncated: false, observations: [], scan: null }
     const reply = composeSavedReply(input.prompt, 'pulse', evidence)
     reply.weeklyPulse = input.followup
+    if (input.followup.citedObservation) {
+      reply.status = 'evidenced'
+      reply.coverage.pulse = 'present'
+    }
     if (input.followup.status === 'ready') {
       reply.coverage.pulse = 'present'
       if (input.followup.current.totalQueries > 0) reply.status = 'evidenced'

@@ -80,6 +80,21 @@ const pair = { status: 'matched' as const, question: 'Which rye loaves can I ord
   previous: { id: '30000000-0000-4000-8000-000000000002', week: previous.week, mentioned: true, excerpt: 'Cove Bakery sells a seeded rye.' } }
 const sourceSnapshot = { status: 'ready' as const, selectedWeek: current.week, current, previous, comparison: pair }
 
+it.each([
+  ['en', 'For the previous answer, please cite one saved observation as an example.'],
+  ['zh-HK', '針對上一個回答，請引用一條已保存的觀察作例子。'],
+])('recognizes a scoped observation request and cites the frozen source in %s', (locale, prompt) => {
+  expect(selectedWeekFocus(prompt)).toBe('example')
+  expect(selectedWeekFocus('Which external websites cite our competitors?')).toBeNull()
+  const citedObservation = { id: sample.id, week: sample.scanWeek, question: sample.question, platform: sample.platform, excerpt: sample.excerpt! }
+  const snapshot = readWeeklyPulse({ status: 'empty', selectedWeek: sample.scanWeek, citedObservation })
+  const html = renderWithIntl(<StudioPulseAnswer reply={{ ...baseReply, observations: [], weeklyPulse: snapshot }} clientId="cove" />, locale)
+  expect(html).toContain(sample.excerpt)
+  expect(html).toContain(sample.question)
+  expect(html).toContain(`href="/${locale}/dashboard/cove/observations?week=${sample.scanWeek}&amp;observation=${sample.id}"`)
+  expect(html).not.toContain((locale === 'en' ? en : zh).conversationStudio.pulseAnswer.noCurrent.split('{week}')[0])
+})
+
 it.each(['en', 'zh-HK'])('shows one qualified source finding with two dated, exact evidence links and one prominent action in %s', locale => {
   const reply = { ...baseReply, weeklyPulse: sourceSnapshot }
   const copy = (locale === 'en' ? en : zh).conversationStudio.pulseAnswer

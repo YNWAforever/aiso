@@ -296,6 +296,8 @@ it.each(['en', 'zh-HK'])('renders actionable live status and safe source links w
   expect(ui(2)).toContain('/>Gemini</label>')
   expect(ui(2)).not.toContain('/>ChatGPT</label>')
   expect(ui(2, [])).toContain(copy.upgrade)
+  expect(ui(2, [])).not.toContain('as-platform-picker')
+  expect(ui(2, [])).not.toMatch(/role="status" class="as-note"/)
   for (const removed of [copy.temporaryCap, copy.notice, copy.unverified, copy.usesQuota.replace('{count}', '1').replace('{cap}', '2')]) {
     expect(ui(2)).not.toContain(removed.replaceAll("'", '&#x27;'))
   }

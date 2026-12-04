@@ -105,10 +105,11 @@ async function loadMatchedSamples(
           a.grounding, a.search_evidence->'execution') as conditions,
         jsonb_build_object('id',m.id,'week',m.scan_week,'platform',i.platform,'market',i.snapshot->'market',
           'language',i.snapshot->'language','model',a.actual_model,'citations',a.provider_citations,
-          'mention',case when m.classification_status='classified' then m.brand_mentioned end) as sample
+          'mention',case when m.classification_status='classified' and conflict.matched_name is null then m.brand_mentioned end) as sample
       from pulse_run_items i join pulse_runs r on r.id=i.run_id and r.client_id=i.client_id and r.account_id=i.account_id
       join pulse_item_attempts a on a.id=i.accepted_attempt_id and a.item_id=i.id and a.client_id=i.client_id and a.account_id=i.account_id
       join pulse_metrics m on m.run_item_id=i.id and m.client_id=i.client_id
+      left join pulse_mention_conflicts conflict on conflict.id=m.id and conflict.client_id=i.client_id and conflict.account_id=i.account_id
       join periods p on a.finished_at >= p.first_day::timestamp at time zone 'UTC'
         and a.finished_at < (p.last_day+1)::timestamp at time zone 'UTC'
       where i.account_id=${accountId} and i.client_id=${clientId} and r.purpose='canonical'

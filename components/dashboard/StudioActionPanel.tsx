@@ -71,7 +71,7 @@ export function useStudioActions({ clientId, brandName, brandDomain, features, e
     const threadId = allocateThreadId()
     const turn: StudioTurn = { id: allocateId(), requestId: crypto.randomUUID(), prompt, task, reply: composeSavedReply(prompt, HOME_TASKS[task].capability, evidenceForHomeTask(evidence, task)) }
     const input: StudioTurnCreateInput = { prompt, task, requestId: turn.requestId, language: locale }
-    setThreads(previous => [{ id: threadId, title, goal: prompt, week: evidence.week, kind: 'research', turns: [turn], draft: '', template: null, saveState: 'unsaved', turnsLoaded: true, skill: skillId, visibility: 'private', pinned: false, archived: false, mine: true, branchOf: null }, ...previous])
+    setThreads(previous => [{ id: threadId, title, goal: prompt, week: evidence.week, kind: 'research', turns: [turn], saveState: 'unsaved', turnsLoaded: true, skill: skillId, visibility: 'private', pinned: false, archived: false, mine: true, branchOf: null }, ...previous])
     patch(skillId, { save: 'saving' })
     try {
       const serverId = await saveThread(threadId, { kind: 'research', title, goal: prompt, week: evidence.week, sourceTitle: null, skill: skillId })

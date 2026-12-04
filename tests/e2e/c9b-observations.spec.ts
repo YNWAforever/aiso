@@ -161,6 +161,31 @@ for (const lang of ['en', 'zh-HK']) {
     expect(url.searchParams.get('result')).toBe('no_overview')
   })
 
+  test(`shows the conflicting brand name alongside the saved answer in ${lang}`, async ({ page }) => {
+    const copy = await fixture(page, lang, true)
+    const row = {
+      ...response('incomplete').items[0], question: '光大證券國際嘅手續費同佣金點樣收費？',
+      platform: 'google-aio', hasAnswer: true, brandMentioned: null,
+    }
+    const answer = '香港光大證券國際的手續費及佣金會按賬戶類別收取。'
+    await page.route('**/api/clients/*/observations?*', route => route.fulfill({
+      json: { ...response(), items: [row], counts: { recordedRows: 1, successfulRows: 0, incompleteRows: 1 } },
+    }))
+    await page.route('**/api/clients/*/observations/*', route => route.fulfill({ json: { observation: {
+      ...row, rawAnswer: answer, limitations: ['mention-identity-unverified'],
+      classification: { status: 'fallback', method: 'literal-absence', brandMentioned: null, sentiment: 'unknown', matchedText: ['光大證券國際'] },
+      links: [], promptSnapshot: null, brandSnapshot: null,
+    } } }))
+    await page.locator('summary').filter({ hasText: copy.smeFilter }).first().click()
+    await page.getByRole('combobox', { name: copy.result, exact: true }).selectOption('incomplete')
+    await expect(page.getByRole('article')).toContainText(copy.smeMentionUnknown)
+    await page.getByRole('button', { name: copy.smeViewAnswer, exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByText(answer, {exact: true})).toBeVisible()
+    await expect(dialog.getByText(copy.mentionIdentityUnverified, {exact: true})).toBeVisible()
+    await expect(dialog.getByText(copy.smeNotMentioned, {exact: true})).toHaveCount(0)
+  })
+
   test(`T09 original answer modal retries, keeps filters and restores focus in ${lang}`,async({page})=>{
     await page.setViewportSize({width:375,height:900})
     const copy=await fixture(page,lang)

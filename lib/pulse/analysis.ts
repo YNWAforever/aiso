@@ -7,8 +7,10 @@ export type {AnswerAnalysisV2,CompetitorMatch} from './analysis-fallback'
 const describeCompetitor=(c:CompetitorMatch)=>typeof c==='string'?c
   :c.aliases?.length?`${c.name} (also written: ${c.aliases.join(', ')})`:c.name
 /** The same shape for the owner's own brand, including its configured aliases. */
-const describeBrand=(brandName:string,brandAliases:readonly string[])=>brandAliases.length
-  ?`${brandName} (also written: ${brandAliases.join(', ')})`:brandName
+function describeBrand(brandName:string,brandAliases:readonly string[]) {
+  const [display = '', ...aliases] = brandForms(brandName,brandAliases)
+  return aliases.length ? `${display} (also written: ${aliases.join(', ')})` : display
+}
 
 export type AnswerAnalysis = AnswerAnalysisV2
 
