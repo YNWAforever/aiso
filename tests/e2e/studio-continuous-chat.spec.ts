@@ -120,11 +120,12 @@ test('one weekly skill tap during reload survives hydration without sending a qu
   const directory = process.env.STUDIO_HTML_DIR ?? '.next/component-fixtures/STUDIO'
   const markup = readFileSync(`${directory}/chat-initial.html`, 'utf8')
   const js = readFileSync(`${directory}/chat-fixture.js`, 'utf8')
+  const css = readFileSync(`${directory}/chat-build.css`, 'utf8')
   const home = page.url()
   const hydration = gate()
   // The card can paint before either the app or React's inline event replay has run.
   await page.route(home, route => route.fulfill({ contentType: 'text/html', headers: { 'Content-Security-Policy': "script-src 'self'" }, body:
-    `<!doctype html><html lang="zh-HK"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root">${markup}</div><script defer src="/hydrate.js"></script></body></html>` }))
+    `<!doctype html><html lang="zh-HK"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root">${markup}</div><script defer src="/hydrate.js"></script></body></html>` }))
   await page.route(`${origin}/hydrate.js`, async route => {
     await hydration.promise
     await route.fulfill({ contentType: 'application/javascript', body: js })
@@ -133,8 +134,17 @@ test('one weekly skill tap during reload survives hydration without sending a qu
   await page.reload({ waitUntil: 'commit' })
   const weekly = page.getByRole('button', { name: copy.templates.pulse.label, exact: true })
   try {
-    if (isMobile) await weekly.tap()
-    else await weekly.click()
+    await expect(weekly).toHaveCount(1)
+    if (isMobile) {
+      await expect(page.locator('#studio-home header').getByRole('button', { name: copy.templates.pulse.label })).toBeVisible()
+      await expect(weekly).toBeInViewport({ ratio: 1 })
+      const point = await weekly.evaluate(card => {
+        const r = card.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      })
+      // Touch the point a user sees. Locator.tap() would scroll the card for us.
+      await page.touchscreen.tap(point.x, point.y)
+    } else await weekly.click()
   } finally {
     hydration.release()
   }
