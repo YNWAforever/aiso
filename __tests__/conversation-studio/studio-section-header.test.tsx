@@ -18,7 +18,7 @@ it.each(['en', 'zh-HK'])('renders the five Chat sections with one active tab in 
     expect(html).toContain(label)
   }
   expect(html).toContain(copy.sections.label)
-  expect(html).toContain(copy.sections.backToChat)
+  expect(html).toContain(copy.sections.backToStudioHome)
   expect(html).toContain(`href="${localeBase}"`)
   expect(html.match(/aria-current="page"/g)).toHaveLength(1)
   expect(html).toContain(`<h1>${copy.weekly.title}</h1>`)
@@ -29,5 +29,12 @@ it('keeps the legacy shell free of a second section nav', () => {
   const html = renderWithIntl(<StudioSectionHeader clientId={clientId} active="threads" title={copy.threadsTitle} description={copy.views.threads.description} />)
   expect(html).not.toContain(copy.sections.label)
   expect(html).not.toContain('aria-current')
-  expect(html).toContain(copy.sections.backToChat)
+  expect(html).toContain(copy.sections.backToStudioHome)
+})
+
+it('names the current conversation when the link opens a thread', () => {
+  const copy = en.conversationStudio
+  const html = renderWithIntl(<StudioSectionHeader clientId={clientId} active="threads" title={copy.threadsTitle} backThreadId={clientId} />)
+  expect(html).toContain(copy.sections.backToCurrentThread)
+  expect(html).toContain(`?thread=${clientId}`)
 })

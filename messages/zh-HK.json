@@ -280,7 +280,8 @@
     "description": "直接問，或選一個範本。把研究變成下一份有來源、可以交付的成果。",
     "sections": {
       "label": "對話分區",
-      "backToChat": "返回對話"
+      "backToStudioHome": "返回 Studio 首頁",
+      "backToCurrentThread": "返回目前對話"
     },
     "chatMore": {
       "threads": "延續之前的工作，查看所有討論。",
@@ -1131,6 +1132,7 @@
       "title": "動作",
       "note": "每個操作都要你確認後才會執行現有工作；單擊不會執行。",
       "open": "開始",
+      "startNamed": "開始{action}",
       "runNow": "確認執行",
       "cancel": "取消",
       "openResult": "睇結果",

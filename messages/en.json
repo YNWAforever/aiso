@@ -279,7 +279,8 @@
     "description": "Ask directly, or choose a template. Turn research into your next sourced, deliverable result.",
     "sections": {
       "label": "Chat sections",
-      "backToChat": "Back to Chat"
+      "backToStudioHome": "Back to Studio home",
+      "backToCurrentThread": "Back to current conversation"
     },
     "chatMore": {
       "threads": "Pick up earlier work and find every discussion.",
@@ -1129,6 +1130,7 @@
       "title": "Actions",
       "note": "Each action runs an existing job only after you confirm it. A single tap never runs anything.",
       "open": "Start",
+      "startNamed": "Start {action}",
       "runNow": "Confirm and run",
       "cancel": "Cancel",
       "openResult": "Open result",
