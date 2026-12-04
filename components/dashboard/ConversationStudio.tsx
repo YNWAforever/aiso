@@ -545,7 +545,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
 
   function skillButton(key: StudioHomeTemplate) {
     const Icon = templateIcons[key]
-    return <button key={key} type="submit" name="skill" value={key} disabled={busy} aria-labelledby={`studio-template-${key}`} aria-describedby={`studio-template-${key}-description`} className="as-template space-y-2 text-left">
+    return <button key={key} name="skill" value={key} disabled={busy} aria-labelledby={`studio-template-${key}`} aria-describedby={`studio-template-${key}-description`} className="as-template space-y-2 text-left">
       <span className="flex items-start gap-2 font-semibold"><Icon className="as-blue mt-0.5 size-4 shrink-0" aria-hidden="true" /><span id={`studio-template-${key}`}>{t(`templates.${key}.label`)}</span></span>
       <span id={`studio-template-${key}-description`} className="block space-y-2 as-muted">
         <span className="block">{t(`templates.${key}.description`)}</span>
