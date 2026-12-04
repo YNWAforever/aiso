@@ -43,8 +43,8 @@ for (const lang of ['en', 'zh-HK']) {
     let release!:()=>void
     const gate=new Promise<void>(resolve=>{release=resolve})
     await page.route('**/api/scan',async route=>{await gate;await route.fulfill({json:{id:scanB}})})
-    for(const skill of ['scan_brand','improve_page','monthly_report']) {
-      const card=page.locator(`[data-studio-action="${skill}"]`),open=card.getByRole('button',{name:copy.actions.open,exact:true})
+    for(const skill of ['scan_brand','improve_page','monthly_report'] as const) {
+      const card=page.locator(`[data-studio-action="${skill}"]`),open=card.getByRole('button',{name:copy.actions.startNamed.replace('{action}',skill === 'scan_brand' ? copy.skills.scan_brand.label : copy.skills[skill].actionLabel),exact:true})
       await open.focus();await page.keyboard.press('Enter')
       const panel=card.getByRole('group')
       await expect(panel).toBeFocused()
@@ -58,7 +58,7 @@ for (const lang of ['en', 'zh-HK']) {
     }
     expect(paid).toEqual([]);expect(creates()).toBe(0);expect(appends).toHaveLength(0)
     const scan=page.locator('[data-studio-action="scan_brand"]')
-    await scan.getByRole('button',{name:copy.actions.open,exact:true}).click()
+    await scan.getByRole('button',{name:copy.actions.open}).click()
     expect((await new AxeBuilder({page}).analyze()).violations).toEqual([])
     await scan.getByRole('button',{name:copy.actions.runNow,exact:true}).focus();await page.keyboard.press('Enter')
     await expect(scan.getByRole('heading',{level:3})).toBeFocused()
@@ -78,9 +78,9 @@ for (const lang of ['en', 'zh-HK']) {
     const gate = new Promise<void>(resolve => { finish = resolve })
     await page.route('**/api/scan', async route => { paid++; await gate; await route.fulfill({ json: { id: scanB } }) })
     const card = page.locator('[data-studio-action="scan_brand"]'), month = page.locator('[data-studio-action="monthly_report"]')
-    await card.getByRole('button', { name: copy.actions.open, exact: true }).click()
+    await card.getByRole('button', { name: copy.actions.open }).click()
     await card.getByRole('button', { name: copy.actions.runNow, exact: true }).click()
-    await expect(month.getByRole('button', { name: copy.actions.open, exact: true })).toBeDisabled()
+    await expect(month.getByRole('button', { name: copy.actions.open })).toBeDisabled()
     // The scan POST is issued asynchronously after the click: poll, never read once.
     await expect.poll(() => paid).toBe(1)
     finish()
@@ -109,7 +109,7 @@ for (const lang of ['en', 'zh-HK']) {
     let paid = 0
     await page.route('**/api/scan', route => { paid++; return route.fulfill({ json: { id: scanB } }) })
     const card = page.locator('[data-studio-action="scan_brand"]')
-    await card.getByRole('button', { name: copy.actions.open, exact: true }).click()
+    await card.getByRole('button', { name: copy.actions.open }).click()
     await card.getByRole('button', { name: copy.actions.runNow, exact: true }).click()
     await expect(card.getByText(copy.actions.save.unknown, { exact: true })).toBeVisible()
     await expect(card.getByRole('link', { name: copy.actions.reloadHistory })).toHaveAttribute('href', `/${lang}/dashboard/${client}/studio/threads`)
@@ -121,7 +121,7 @@ for (const lang of ['en', 'zh-HK']) {
     let paid = 0
     await page.route(`**/api/clients/${client}/agents/generate`, route => { paid++; expect(route.request().postDataJSON()).toEqual({ scanId: scanA }); return route.fulfill({ status: 202, json: { scanId: scanA, state: 'running' } }) })
     const card = page.locator('[data-studio-action="improve_page"]')
-    await card.getByRole('button', { name: copy.actions.open, exact: true }).click()
+    await card.getByRole('button', { name: copy.actions.open }).click()
     await card.getByRole('button', { name: copy.actions.runNow, exact: true }).click()
     await expect(card.getByText(copy.actions.pending, { exact: true })).toBeVisible()
     await expect(card.getByRole('link', { name: copy.actions.checkRecords })).toHaveAttribute('href', `/${lang}/dashboard/${client}?step=improve&scanId=${scanA}`)
@@ -133,7 +133,7 @@ for (const lang of ['en', 'zh-HK']) {
     let paid = 0
     await page.route(`**/api/clients/${client}/months/*`, route => { paid++; expect(route.request().url()).toMatch(/\/months\/2026-11$/); return route.fulfill({ json: { recorded: [] } }) })
     const card = page.locator('[data-studio-action="monthly_report"]')
-    await card.getByRole('button', { name: copy.actions.open, exact: true }).click()
+    await card.getByRole('button', { name: copy.actions.open }).click()
     await page.clock.setFixedTime(new Date('2026-11-30T16:00:01Z'))
     await card.getByRole('button', { name: copy.actions.runNow, exact: true }).click()
     await expect(card.getByText(copy.actions.save.retry, { exact: true })).toBeVisible()
@@ -148,7 +148,7 @@ for (const lang of ['en', 'zh-HK']) {
     let paid = 0
     await page.route('**/api/scan', route => { paid++; return route.fulfill({ status: 429, json: { error: 'AUTHENTICATED_SCAN_LIMIT_REACHED' } }) })
     const card = page.locator('[data-studio-action="scan_brand"]')
-    await card.getByRole('button', { name: copy.actions.open, exact: true }).click()
+    await card.getByRole('button', { name: copy.actions.open }).click()
     await card.getByRole('button', { name: copy.actions.runNow, exact: true }).click()
     await expect(card.getByText(copy.actions.refused.limit, { exact: true })).toBeVisible()
     await expect(card.getByText(copy.actions.unknown, { exact: true })).toHaveCount(0)
@@ -161,7 +161,7 @@ for (const lang of ['en', 'zh-HK']) {
     let paid = 0
     await page.route('**/api/scan', route => { paid++; return state === 'lost' ? route.abort('failed') : route.fulfill({ json: {} }) })
     const card = page.locator('[data-studio-action="scan_brand"]')
-    await card.getByRole('button', { name: copy.actions.open, exact: true }).click()
+    await card.getByRole('button', { name: copy.actions.open }).click()
     await card.getByRole('button', { name: copy.actions.runNow, exact: true }).click()
     await expect(card.getByText(copy.actions.unknown, { exact: true })).toBeVisible()
     await expect(card.getByRole('link', { name: copy.actions.checkRecords })).toHaveAttribute('href', `/${lang}/dashboard/${client}?step=results`)
