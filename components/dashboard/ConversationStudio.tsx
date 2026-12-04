@@ -30,6 +30,7 @@ import { StudioImprovementStart } from './StudioImprovementStart'
 import type { ImprovementHome } from '@/lib/conversation-studio/improvement-starts'
 import { evidenceForHomeTask, HOME_TASKS, STUDIO_FILTERS, STUDIO_HOME_TEMPLATES, type StudioFilter, type StudioHomeTemplate, type StudioSourceStatus } from '@/lib/conversation-studio/home'
 import { skillForTask } from '@/lib/conversation-studio/skills'
+import { readStudioTask } from '@/lib/conversation-studio/task-handoff'
 import { useStudioActions } from '@/components/dashboard/StudioActionPanel'
 import type { PlanFeatures } from '@/lib/plans/catalog'
 import { StudioSessionProvider, useOptionalStudioSession, useStudioSession, type StudioThread, type StudioTurn } from '@/components/dashboard/StudioSession'
@@ -521,17 +522,17 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
     void submitTurn(prompt, task)
   }
 
-  /** Review the task's question before explicitly sending it to the model. */
-  function submitSkill(key: StudioHomeTemplate) {
-    if (isInFlight()) return
+  // React replays this form action if the server-rendered card was tapped before hydration.
+  function selectSkill(data: FormData) {
+    const key = readStudioTask(data.get('skill'))
+    if (!key || isInFlight()) return
     updateDraft(t(`templates.${key}.prompt`), key)
     composer.current?.focus()
   }
 
-  /** One-tap skill card: the tap sends, so it never needs a second Send. */
   function skillButton(key: StudioHomeTemplate) {
     const Icon = templateIcons[key]
-    return <button key={key} type="button" aria-labelledby={`studio-template-${key}`} aria-describedby={`studio-template-${key}-description`} onClick={() => submitSkill(key)} className="as-template space-y-2 text-left">
+    return <button key={key} name="skill" value={key} aria-labelledby={`studio-template-${key}`} aria-describedby={`studio-template-${key}-description`} className="as-template space-y-2 text-left">
       <span className="flex items-start gap-2 font-semibold"><Icon className="as-blue mt-0.5 size-4 shrink-0" aria-hidden="true" /><span id={`studio-template-${key}`}>{t(`templates.${key}.label`)}</span></span>
       <span id={`studio-template-${key}-description`} className="block space-y-2 as-muted">
         <span className="block">{t(`templates.${key}.description`)}</span>
@@ -662,13 +663,13 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
           {/* The summary is the section heading, so the label is not shown twice. */}
           <summary><h2 id="studio-templates-title" className="inline">{t('templatesTitle')}</h2> <span className="as-muted as-small">{t('templatesDescription')}</span></summary>
           <section aria-labelledby="studio-templates-title" className="mt-1 space-y-3 pb-3">
-          {smeCopilot ? <div className="space-y-3">
+          {smeCopilot ? <form action={selectSkill} className="space-y-3">
             <div className="as-template-grid">{COPILOT_PRIMARY.map(skillButton)}</div>
             <details className="as-note as-disclosure">
               <summary>{t('moreSkills')}</summary>
               <div className="as-template-grid mt-3">{COPILOT_SECONDARY.map(skillButton)}</div>
             </details>
-          </div> : <>
+          </form> : <>
             <div className="as-filters" role="group" aria-label={t('templatesTitle')}>
               {STUDIO_FILTERS.map(key => <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)} className="as-filter">{t(`filters.${key}`)}</button>)}
             </div>
