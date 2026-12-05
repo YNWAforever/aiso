@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowRight } from 'lucide-react'
 import { useStudioSession } from '@/components/dashboard/StudioSession'
+import { monitoringHref } from '@/lib/observations/links'
 import { StudioSectionHeader } from '@/components/dashboard/StudioSectionHeader'
 import type { StudioHomeTemplate } from '@/lib/conversation-studio/home'
 import type { StudioOverview, StudioWeek } from '@/lib/conversation-studio/overview'
@@ -136,7 +137,7 @@ function WeeklyReport({ summary, selectedWeek, onStart }: { summary: NonNullable
   </section>
 }
 
-export function StudioWeeklyView({ clientId, weeks, selectedWeek = null, staffView = false, showTabs = false }: { clientId: string; weeks: StudioOverview['weeks']; selectedWeek?: string | null; staffView?: boolean; showTabs?: boolean }) {
+export function StudioWeeklyView({ clientId, weeks, selectedWeek = null, staffView = false, reportsRequirePro = false, showTabs = false }: { clientId: string; weeks: StudioOverview['weeks']; selectedWeek?: string | null; staffView?: boolean; reportsRequirePro?: boolean; showTabs?: boolean }) {
   const t = useTranslations('conversationStudio.weekly')
   const lang = useLocale()
   const start = useStartSkill(clientId)
@@ -144,12 +145,12 @@ export function StudioWeeklyView({ clientId, weeks, selectedWeek = null, staffVi
   const summary = weeks.status === 'ok' ? summarizeStudioWeeks(weeks.data) : null
   const missingWeek = selectedWeek !== null && summary?.latest.week !== selectedWeek
   return <main className="as-page space-y-6">
-    <StudioSectionHeader clientId={clientId} active="weekly" backThreadId={activeId && !activeId.startsWith('local-') ? activeId : null} showTabs={showTabs} title={t('title')} description={t('subtitle')} action={!staffView && <Link className="as-button inline-flex items-center px-3" href={`/${lang}/dashboard/${clientId}/reports`}>{t('clientReports')}</Link>} />
+    <StudioSectionHeader clientId={clientId} active="weekly" backThreadId={activeId && !activeId.startsWith('local-') ? activeId : null} showTabs={showTabs} title={t('title')} description={t('subtitle')} action={!staffView && <Link className="as-button inline-flex items-center px-3" href={`/${lang}/dashboard/${clientId}/reports`}>{t(reportsRequirePro ? 'clientReportsPro' : 'clientReports')}</Link>} />
     {weeks.status === 'unavailable'
       ? <p className="as-muted">{t('unavailable')}</p>
       : missingWeek
         ? <div className="as-empty space-y-2"><h2>{t('missingWeek', { week: selectedWeek })}</h2><Link className="as-button inline-flex items-center px-3" href={`/${lang}/dashboard/${clientId}/studio/weekly`}>{t('viewLatest')}</Link></div>
         : summary ? <WeeklyReport summary={summary} selectedWeek={selectedWeek} onStart={start} />
-          : <div className="as-empty space-y-2"><h2>{t('emptyTitle')}</h2><p className="as-muted">{t('empty')}</p></div>}
+          : <div className="as-empty space-y-2"><h2>{t('emptyTitle')}</h2><p className="as-muted">{t('empty')}</p>{!staffView && <Link className="as-button inline-flex items-center px-3" href={monitoringHref(lang, clientId)}>{t('monitoringStatus')}</Link>}</div>}
   </main>
 }

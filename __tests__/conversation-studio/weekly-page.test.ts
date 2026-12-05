@@ -12,7 +12,7 @@ const visit = (week?: string | string[]) => StudioWeeklyPage({
 })
 beforeEach(() => {
   vi.resetAllMocks()
-  mocks.gate.mockResolvedValue({ accountId: 'account', staff: false })
+  mocks.gate.mockResolvedValue({ accountId: 'account', staff: false, profile: {accounts: null} })
   mocks.weeks.mockResolvedValue({ status: 'empty' })
 })
 

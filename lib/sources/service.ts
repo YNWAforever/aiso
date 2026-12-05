@@ -110,8 +110,9 @@ export async function previewClientSource(clientId:string,request:Request):Promi
   const scope=await authorize(clientId)
   if(!await loadOwnedDraftClient(scope.accountId,clientId))throw new SourceServiceError('SOURCES_NOT_FOUND')
   const input=await body(request)
-  const sourceKey=text(input.sourceKey,'SOURCE_KEY_INVALID',120).toLowerCase()
   const preview=typeof input.csv==='string'?previewSourceImport({csv:input.csv}):previewSourceImport({rows:input.rows as {rowNumber:number;question:string;answer:string}[]})
+  if (input.sourceKey === undefined) return json({ ...preview, expectedLatestVersion: null })
+  const sourceKey = text(input.sourceKey, 'SOURCE_KEY_INVALID', 120).toLowerCase()
   const [source]=await db()`select latest_version from client_sources where account_id=${scope.accountId} and client_id=${clientId} and source_key=${sourceKey}`
   return json({...preview,expectedLatestVersion:Number(source?.latest_version??0)})
  }catch(error){return errorResponse(error)}

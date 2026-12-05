@@ -953,6 +953,8 @@
     "weekly": {
       "title": "Weekly report",
       "subtitle": "AI visibility week by week, from your saved weekly checks.",
+      "clientReportsPro": "Client reports (Pro)",
+      "monitoringStatus": "View weekly monitoring status",
       "clientReports": "Client reports",
       "week": "Week",
       "sov": "Share of answers",
@@ -4202,6 +4204,8 @@
       "origin": "Origin note (optional)",
       "question": "Question",
       "answer": "Answer",
+      "pairNumber": "Q&A pair {number}",
+      "removePair": "Remove Q&A pair {number}",
       "add": "Add another pair",
       "remove": "Remove",
       "csvHint": "First column question, second column answer. A header row named question and answer is skipped.",

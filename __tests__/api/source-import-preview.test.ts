@@ -16,6 +16,13 @@ it('preview is scoped, read-only and records current version independently of ag
  mocks.owner.mockResolvedValue(null)
  expect((await previewClientSource('foreign',request({sourceKey:'facts',csv:'Hours?,Open'}))).status).toBe(404)
 })
+it('previews CSV before the owner chooses a source key', async () => {
+ const response = await previewClientSource('client', request({csv:'question,answer\nHours?,Open'}))
+ expect(response.status).toBe(200)
+ expect(await response.json()).toMatchObject({validCount:1, invalidCount:0, expectedLatestVersion:null})
+ expect(mocks.sql).not.toHaveBeenCalled()
+ expect(mocks.write).not.toHaveBeenCalled()
+})
 it('formal import rejects a retry subset, unresolved duplicates and missing version precondition',async()=>{
  const base={sourceKey:'facts',label:'Facts',kind:'faq',importMethod:'csv',expectedLatestVersion:7,previewRowCount:2,previewContentHash:null}
  for(const extra of [{entries:[{question:'Hours?',answer:'Open'}]},{entries:[{question:'Hours?',answer:'Open'},{question:'Hours?',answer:'Closed'}]},{expectedLatestVersion:undefined,entries:[{question:'Hours?',answer:'Open'},{question:'Where?',answer:'HK'}]}])expect((await importClientSource('client',request({...base,...extra}))).status).toBe(400)

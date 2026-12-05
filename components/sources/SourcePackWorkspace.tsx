@@ -66,11 +66,12 @@ export function SourcePackWorkspace({
   const [method, setMethod] = useState<'paste' | 'csv'>('paste')
   const [originRef, setOriginRef] = useState('')
   const [pairs, setPairs] = useState<Draft[]>([{ ...EMPTY_PAIR }])
+  const focusNewPair = useRef(false)
   const [csv, setCsv] = useState('')
   const [approve, setApprove] = useState(false)
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState<string | null>(null)
-  const [preview,setPreview]=useState<(PreviewRows&{expectedLatestVersion:number})|null>(null)
+  const [preview,setPreview]=useState<(PreviewRows&{expectedLatestVersion:number|null})|null>(null)
   const [previewing,setPreviewing]=useState(false)
   async function loadPage(nextFilter:SourceFilter,more=false){
     const request=++pageRequest.current;setPagePending({pack,page,busy:true});setActionError(null)
@@ -95,10 +96,10 @@ export function SourcePackWorkspace({
     if(previewing)return
     setPreviewing(true);setImportError(null)
     try{
-      const response=await fetch(`${base}/import-preview`,{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({sourceKey,...(retry&&preview?{rows:preview.rows.filter(row=>row.errorCode!==null).map(({rowNumber,question,answer})=>({rowNumber,question,answer}))}:{csv})})})
+      const response=await fetch(`${base}/import-preview`,{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({sourceKey: sourceKey.trim() || undefined,...(retry&&preview?{rows:preview.rows.filter(row=>row.errorCode!==null).map(({rowNumber,question,answer})=>({rowNumber,question,answer}))}:{csv})})})
       const data=await response.json()
       if(!response.ok)throw new Error(data.error)
-      if(!Array.isArray(data.rows)||!Number.isInteger(data.expectedLatestVersion))throw new Error('SOURCE_PREVIEW_INVALID')
+      if(!Array.isArray(data.rows)||!(data.expectedLatestVersion === null && !sourceKey.trim()) && !Number.isInteger(data.expectedLatestVersion))throw new Error('SOURCE_PREVIEW_INVALID')
       setPreview(old=>retry&&old?{...mergePreviewRetry(old,data),expectedLatestVersion:old.expectedLatestVersion}:data)
     }catch(error){setImportError(messageFor(error instanceof Error?error.message:null))}
     finally{setPreviewing(false)}
@@ -153,9 +154,10 @@ export function SourcePackWorkspace({
     setImportError(null)
     setStatus('')
     try {
-      let expectedLatestVersion:number|undefined
-      if(method==='paste'){
-        const validation=await fetch(`${base}/import-preview`,{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({sourceKey,rows:pairs.map((pair,index)=>({...pair,rowNumber:index+1}))})})
+      let expectedLatestVersion = preview?.expectedLatestVersion ?? undefined
+      if(method==='paste' || expectedLatestVersion === undefined){
+        const rows = method === 'csv' && preview ? preview.rows.map(({rowNumber,question,answer}) => ({rowNumber,question,answer})) : pairs.map((pair,index) => ({...pair,rowNumber:index+1}))
+        const validation=await fetch(`${base}/import-preview`,{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({sourceKey,rows})})
         const checked=await validation.json()
         if(!validation.ok||checked.invalidCount||!Number.isSafeInteger(checked.expectedLatestVersion)){
           setImportError(messageFor(checked.rows?.find((row:{errorCode:string|null})=>row.errorCode)?.errorCode??checked.error??'SOURCE_PREVIEW_INVALID'));return
@@ -173,7 +175,7 @@ export function SourcePackWorkspace({
           importMethod: method,
           originRef: originRef.trim() ? originRef : null,
           approve,
-          ...(method === 'csv' && preview ? {entries:preview.rows.map(row=>row.entry),previewRowCount:preview.rows.length,previewContentHash:preview.contentHash,expectedLatestVersion:preview.expectedLatestVersion} : { entries: pairs,expectedLatestVersion }),
+          ...(method === 'csv' && preview ? {entries:preview.rows.map(row=>row.entry),previewRowCount:preview.rows.length,previewContentHash:preview.contentHash,expectedLatestVersion} : { entries: pairs,expectedLatestVersion }),
         }),
       })
       const payload = await response.json().catch(() => ({}))
@@ -377,7 +379,7 @@ export function SourcePackWorkspace({
           </label>
           <label className="block text-sm font-semibold text-dash-text">
             {t('import.key')}
-            <input className={field} value={sourceKey} readOnly={previewing||importing} onChange={event => {setSourceKey(event.target.value);setPreview(null)}} required maxLength={120} />
+            <input className={field} value={sourceKey} readOnly={previewing||importing} onChange={event => {setSourceKey(event.target.value);setPreview(old => old && ({...old, expectedLatestVersion: null}))}} required maxLength={120} />
             <span className="mt-1 block text-xs font-normal text-dash-muted">{t('import.keyHint')}</span>
           </label>
           <label className="block text-sm font-semibold text-dash-text">
@@ -410,12 +412,19 @@ export function SourcePackWorkspace({
             <fieldset className="space-y-4">
               <legend className="text-sm font-semibold text-dash-text">{t('import.methods.paste')}</legend>
               {pairs.map((pair, index) => (
-                <div key={index} className="rounded-lg border border-dash-border p-3">
+                <fieldset key={index} className="rounded-lg border border-dash-border p-3">
+                  <legend>{t('import.pairNumber', { number: index + 1 })}</legend>
                   <label className="block text-xs font-semibold text-dash-text">
                     {t('import.question')}
                     <input
                       className={field}
                       aria-label={t('import.question')}
+                      ref={node => {
+                        if (node && focusNewPair.current && index === pairs.length - 1) {
+                          focusNewPair.current = false
+                          node.focus()
+                        }
+                      }}
                       value={pair.question}
                       maxLength={4000}
                       onChange={event => setPairs(old => old.map((row, i) => i === index ? { ...row, question: event.target.value } : row))}
@@ -433,13 +442,13 @@ export function SourcePackWorkspace({
                     />
                   </label>
                   {pairs.length > 1 && (
-                    <button type="button" className={`${action} mt-3`} onClick={() => setPairs(old => old.filter((_, i) => i !== index))}>
+                    <button type="button" className={`${action} mt-3`} aria-label={t('import.removePair', {number: index + 1})} onClick={() => setPairs(old => old.filter((_, i) => i !== index))}>
                       {t('import.remove')}
                     </button>
                   )}
-                </div>
+                </fieldset>
               ))}
-              <button type="button" className={action} disabled={pairs.length>=200} onClick={() => setPairs(old => [...old, { ...EMPTY_PAIR }])}>
+              <button type="button" className={action} disabled={pairs.length>=200} onClick={() => { focusNewPair.current = true; setPairs(old => [...old, { ...EMPTY_PAIR }]) }}>
                 {t('import.add')}
               </button>
             </fieldset>
