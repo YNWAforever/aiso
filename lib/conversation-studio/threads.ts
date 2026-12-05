@@ -412,7 +412,7 @@ export async function createStudioThread(request: Request, clientId: string): Pr
   }
 }
 
-export async function getStudioThread(_request: Request, clientId: string, threadId: string): Promise<Response> {
+export async function getStudioThread(request: Request, clientId: string, threadId: string): Promise<Response> {
   try {
     const access = await authorizeStudioBrand(clientId)
     if (access instanceof Response) return access
@@ -439,6 +439,7 @@ export async function getStudioThread(_request: Request, clientId: string, threa
     if (!rows[0]) return notFound()
     // A shared thread's turns belong to its creator; read them by that principal,
     // never by the viewer's, so a viewer cannot even form a query for their own rows here.
+    if (request.method === 'HEAD') return new Response(null, { status: 200, headers: { 'Cache-Control': 'no-store' } })
     const ownerProfileId = String((rows[0] as Record<string, unknown>).profile_id)
     const turns = await access.sql`
       select id, position, prompt, task, reply, attached, live, receipts, request_id, created_at

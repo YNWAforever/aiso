@@ -48,6 +48,11 @@ export function fetchStudioThread(clientId: string, threadId: string, signal?: A
   return request<StudioThreadDetail>(`${base(clientId)}/${encodeURIComponent(threadId)}`, { signal })
 }
 
+export async function checkStudioThreadAccess(clientId: string, threadId: string, signal: AbortSignal) {
+  const response = await fetch(`${base(clientId)}/${encodeURIComponent(threadId)}`, { method: 'HEAD', cache: 'no-store', signal })
+  return response.status
+}
+
 /** Owner-only lifecycle: rename, pin, archive, share. A teammate's shared thread is read-only. */
 export function updateStudioThread(clientId: string, threadId: string, input: StudioThreadUpdateInput) {
   return request<{ thread: StudioThreadRecord }>(`${base(clientId)}/${encodeURIComponent(threadId)}`, {
