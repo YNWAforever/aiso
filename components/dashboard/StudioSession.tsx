@@ -389,7 +389,9 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
   async function undoArchive(): Promise<boolean> {
     if (!archivedUndo) return false
     const result = await updateThread(archivedUndo.threadId, { archived: false })
-    setArchivedUndo(result.ok ? null : { ...archivedUndo, failed: true })
+    setArchivedUndo(previous => previous?.threadId === archivedUndo.threadId
+      ? result.ok ? null : { ...previous, failed: true }
+      : previous)
     return result.ok
   }
 
@@ -404,6 +406,7 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
     if (!clientId) return false
     const result = await updateStudioThread(clientId, id, { archived: false })
     if (!result.ok) return false
+    setArchivedUndo(previous => previous?.threadId === id ? null : previous)
     const restored = threadFromRecord(result.data.thread)
     setThreads(previous => previous.some(thread => thread.id === id)
       ? previous.map(thread => thread.id === id ? { ...thread, archived: false, updatedAt: restored.updatedAt } : thread)

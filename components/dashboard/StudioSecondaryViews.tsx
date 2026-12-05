@@ -58,7 +58,7 @@ export function StudioThreads({ clientId, showTabs = false }: { clientId: string
     <HistoryResults key={JSON.stringify([clientId, lang, search, session.historyRevision])} base={base} query={search} restore={restore} onOpen={(id, pages) => {
       if (historyScope) window.history.replaceState({ ...window.history.state, studioHistory: { scope: historyScope, locale: lang, query, pages, returnTo: id } }, '')
     }} />
-    {session.hydrated && <ArchivedDiscussions />}
+    {session.hydrated && <ArchivedDiscussions onRestored={id => setRestore({ pages: 1, returnTo: id })} />}
   </main>
 }
 
@@ -215,7 +215,8 @@ function HistoryResults({ base, query, restore, onOpen }: { base: string; query:
  * The viewer's own archived discussions, read only when the section is opened.
  * Restore is the same owner-only update as Undo; the restored row rejoins the lists.
  */
-function ArchivedDiscussions() {
+function ArchivedDiscussions({ onRestored }: { onRestored: (id: string) => void }) {
+  const disclosure = useRef<HTMLElement>(null)
   const t = useTranslations('conversationStudio.threadActions')
   const session = useStudioSession()
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle')
@@ -234,10 +235,14 @@ function ArchivedDiscussions() {
     const ok = await session.restoreArchived(row.id)
     setBusy(null)
     setNotice({ title: row.title, ok })
-    if (ok) setRows(previous => previous.filter(item => item.id !== row.id))
+    if (ok) {
+      disclosure.current?.focus()
+      setRows(previous => previous.filter(item => item.id !== row.id))
+      onRestored(row.id)
+    }
   }
   return <details className="as-disclosure space-y-3 pb-3" onToggle={event => { if (event.currentTarget.open && state !== 'loading') void load() }}>
-    <summary>{t('archivedTitle')}</summary>
+    <summary ref={disclosure}>{t('archivedTitle')}</summary>
     <p className="as-small as-muted">{t('archivedHelp')}</p>
     <div aria-live="polite">{notice && <p className={notice.ok ? 'as-small' : 'as-note'}>{t(notice.ok ? 'restored' : 'restoreFailed', { title: notice.title })}</p>}</div>
     {state === 'loading' ? <p className="as-muted" aria-busy="true">{t('archivedLoading')}</p>
@@ -379,14 +384,20 @@ function DriveConnectionCard({ clientId, drive, notice }: { clientId: string; dr
   </ConnectionRow>
 }
 
-export function StudioConnections({ clientId, connection, driveNotice, showTabs = false }: { clientId: string; connection: StudioConnection; driveNotice?: StudioDriveNotice; showTabs?: boolean }) {
+export function StudioConnections({ clientId, connection, driveNotice, gscAccess = 'available', showTabs = false }: { clientId: string; gscAccess?: 'available' | 'plan' | 'disabled'; connection: StudioConnection; driveNotice?: StudioDriveNotice; showTabs?: boolean }) {
   const t = useTranslations('conversationStudio')
   const lang = useLocale()
   const gsc = gscConnectionStatus(connection)
+  const gscStatus = gscAccess === 'available' ? t(gsc.labelKey) : t(gscAccess === 'plan' ? 'connections.gscPlan' : 'connections.gscDisabled')
   return <main className="as-page space-y-6"><StudioSectionHeader clientId={clientId} active="connections" showTabs={showTabs} title={t('nav.connections')} description={t('views.connections.description')} />
     <ul className="as-record-list">
-      <ConnectionRow id="studio-gsc-title" title={t('connections.searchConsoleTitle')} status={t(gsc.labelKey)} tone={gsc.tone} action={<Link href={`/${lang}/dashboard/${clientId}/assets`} className="as-button inline-flex items-center gap-2 px-3">{t('connections.viewScope')}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>}>
+      <ConnectionRow id="studio-gsc-title" title={t('connections.searchConsoleTitle')} status={gscStatus} tone={gsc.tone} action={gscAccess === 'available' ? <Link href={`/${lang}/dashboard/${clientId}/assets#search-console`} className="as-button inline-flex items-center gap-2 px-3">{t('connections.viewScope')}<ArrowUpRight className="size-4" aria-hidden="true" /></Link> : <details className="as-disclosure">
+          <summary>{t('connections.viewScope')}</summary>
+          <p>{t('connections.gscScope')}</p>
+        </details>}>
         <p className="as-small as-muted">{t('sources.notQueried')}</p>
+        {(connection.sourceStatus === 'unavailable' || gsc.labelKey === 'connections.statusSyncUnavailable' || gsc.labelKey === 'evidence.sync.temporarily_unavailable') &&
+          <button type="button" className="as-button px-3" onClick={() => window.location.reload()}>{t('connections.retryGsc')}</button>}
         {gsc.dataThrough && <p className="as-small as-muted">{t('evidence.dataThrough')}: {gsc.dataThrough}</p>}
         {gsc.showCompleteness && <p className="as-small as-muted">{t('connections.completenessPending')}</p>}
       </ConnectionRow>
