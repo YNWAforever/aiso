@@ -672,8 +672,8 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
       <div className="min-w-0">
       {home && activeId ? <section className="as-empty space-y-3" aria-busy={!selectionError}>
         <h1>{t('discussionTitle')}</h1>
-        <p role={selectionError ? 'alert' : 'status'}>{t(selectionError ? 'readUnavailable' : 'loadingThreads')}</p>
-        {selectionError && <button type="button" className="as-button px-4" onClick={() => void refreshThread(activeId)}>{t('retry')}</button>}
+        <p role={selectionError ? 'alert' : 'status'}>{t(selectionError ?? 'loadingThreads')}</p>
+        {selectionError === 'readUnavailable' && <button type="button" className="as-button px-4" onClick={() => void refreshThread(activeId)}>{t('retry')}</button>}
         <button type="button" className="as-button px-4" onClick={openHome}>{t('newThread')}</button>
       </section> : home ? <div id="studio-home" className="as-home space-y-6">
         <header className="space-y-3">

@@ -851,6 +851,7 @@
     "saveFailed": "Saving this change was not confirmed. Keep this page open to retain your local draft, and check saved history before creating it again.",
     "backToDashboard": "Back to brand overview",
     "readUnavailable": "Your saved records could not be loaded. Reload to try again.",
+    "conversationUnavailable": "This conversation is unavailable",
     "planRequired": "Plan upgrade required",
     "manageConnections": "Manage data connections",
     "allThreads": "All discussions",

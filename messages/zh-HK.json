@@ -852,6 +852,7 @@
     "saveFailed": "未能確認這次修改是否已保存。請保持此頁開啟以保留本地草稿，重新建立前請先查看已保存記錄。",
     "backToDashboard": "返回品牌概覽",
     "readUnavailable": "暫時未能載入已儲存記錄，請重新載入再試。",
+    "conversationUnavailable": "此對話無法開啟。",
     "planRequired": "需要升級方案",
     "manageConnections": "管理資料連接",
     "allThreads": "所有討論",

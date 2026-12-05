@@ -143,7 +143,7 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
   const [readFailed, setReadFailed] = useState(false)
   const [historyRevision, setHistoryRevision] = useState(0)
   const [refreshingThreadId, setRefreshingThreadId] = useState<string | null>(null)
-  const [readErrorId, setReadErrorId] = useState<string | null>(null)
+  const [readError, setReadError] = useState<{ id: string; message: 'conversationUnavailable' | 'readUnavailable' } | null>(null)
   const [locationReady, setLocationReady] = useState(!clientId)
   const loadGenerations = useRef(new Map<string, number>())
   const inFlight = useRef(false)
@@ -185,14 +185,14 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
     if (!result.ok) {
       const denied = [401, 403, 404].includes(result.status)
       loadedThreads.current.delete(id)
-      setReadErrorId(id)
+      setReadError({ id, message: denied ? 'conversationUnavailable' : 'readUnavailable' })
       if (denied) setHistoryRevision(previous => previous + 1)
       setThreads(previous => denied
         ? previous.filter(item => item.id !== id)
         : previous.map(item => item.id === id ? { ...item, turnsError: true } : item))
       return
     }
-    setReadErrorId(previous => previous === id ? null : previous)
+    setReadError(previous => previous?.id === id ? null : previous)
     const pendingDraft = drafts.read(id).requestId
     if (pendingDraft && result.data.turns.some(turn => turn.requestId === pendingDraft)) drafts.acknowledge(id, pendingDraft)
     setThreads(previous => {
@@ -232,7 +232,7 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
           loadGenerations.current.set(sharedViewId, (loadGenerations.current.get(sharedViewId) ?? 0) + 1)
           loadedThreads.current.delete(sharedViewId)
           setRefreshingThreadId(previous => previous === sharedViewId ? null : previous)
-          setReadErrorId(sharedViewId)
+          setReadError({ id: sharedViewId, message: 'conversationUnavailable' })
           setThreads(previous => previous.filter(thread => thread.id !== sharedViewId))
           setHistoryRevision(previous => previous + 1)
         }
@@ -459,7 +459,7 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
   return { threads, setThreads, activeId: navigation.activeId, linkedTurnId: navigation.turnId, navigationVersion: navigation.version, historyScope,
     setActiveId: (activeId: string | null) => { setNavigation(previous => ({ activeId, version: previous.version + 1 })); setFeedback(null) },
     selectThread, refreshThread: (id: string) => loadThread(id, true), refreshingThreadId,
-    selectionError: readErrorId === navigation.activeId, saveThread, saveTurn, saveLive, updateThread, archiveThread, undoArchive, archivedUndo, loadArchived, restoreArchived, dismissArchivedUndo: () => setArchivedUndo(null), hydrated, readFailed, historyRevision, historyClientId: clientId,
+    selectionError: readError?.id === navigation.activeId ? readError.message : null, saveThread, saveTurn, saveLive, updateThread, archiveThread, undoArchive, archivedUndo, loadArchived, restoreArchived, dismissArchivedUndo: () => setArchivedUndo(null), hydrated, readFailed, historyRevision, historyClientId: clientId,
     feedback, setFeedback, drafts, composerDraft, setHomeDraft, busy,
     allocateId, allocateThreadId,
     isInFlight: () => inFlight.current,
