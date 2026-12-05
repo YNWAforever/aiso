@@ -308,6 +308,8 @@
       "pin": "Pin",
       "unpin": "Unpin",
       "share": "Share with brand",
+      "unpinnedNotice": "Unpinned",
+      "privateNotice": "Private",
       "unshare": "Make private",
       "archive": "Archive",
       "failed": "That change was not saved. The discussion is unchanged.",

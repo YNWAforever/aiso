@@ -1,5 +1,7 @@
 'use client'
 
+import { closeThreadMenu, dismissThreadMenu } from './studio-thread-menu'
+
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Activity, ArrowLeft, ArrowUpRight, Ellipsis, FilePenLine, FileText, Globe2, NotebookPen, Paperclip, ScanSearch, Search, Send, Sparkles } from 'lucide-react'
@@ -87,9 +89,9 @@ export function StudioThreadHeader({ thread, onHome, originTitle, onOpenOrigin, 
     <div className="flex items-center gap-2">
       <button type="button" onClick={onHome} className="as-button inline-flex items-center gap-2 px-3"><ArrowLeft className="size-4" aria-hidden="true" />{homeLabel ?? t('title')}</button>
       <div className="min-w-0 flex-1"><h1 className="as-thread-heading" title={thread.title}>{thread.title}</h1></div>
-      {onUpdate && thread.mine && <details className="as-thread-menu">
+      {onUpdate && thread.mine && <details className="as-thread-menu" onKeyDown={dismissThreadMenu}>
         <summary ref={menuSummary} className="as-button inline-flex items-center justify-center px-3" aria-label={t('threadActions.label')}><Ellipsis className="size-4" aria-hidden="true" /></summary>
-        <div role="group" aria-label={t('threadActions.label')} className="as-thread-menu-panel" onClick={event => event.currentTarget.closest('details')?.removeAttribute('open')}>
+        <div role="group" aria-label={t('threadActions.label')} className="as-thread-menu-panel" onClick={event => closeThreadMenu(event.currentTarget)}>
           <button type="button" aria-pressed={thread.pinned} onClick={() => void patch({ pinned: !thread.pinned })}>{t(thread.pinned ? 'threadActions.unpin' : 'threadActions.pin')}</button>
           <button type="button" aria-pressed={thread.visibility === 'shared'} onClick={() => void patch({ visibility: thread.visibility === 'shared' ? 'private' : 'shared' })}>{t(thread.visibility === 'shared' ? 'threadActions.unshare' : 'threadActions.share')}</button>
           <button type="button" onClick={() => { setRenaming(true); setTitleDraft(thread.title); setActionFailed(false) }}>{t('threadActions.rename')}</button>

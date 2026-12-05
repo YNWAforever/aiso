@@ -273,7 +273,12 @@ it('lets the owner rename, pin and share a thread; a teammate reads it but canno
   expect((await renamed.json()).thread).toMatchObject({ title: 'Renamed thread', pinned: true, mine: true, visibility: 'private' })
 
   const shared = await update(brandA, data.thread.id, { visibility: 'shared' })
-  expect((await shared.json()).thread.visibility).toBe('shared')
+  const sharedRecord = (await shared.json()).thread
+  expect(sharedRecord.visibility).toBe('shared')
+  const unpinned = await update(brandA, data.thread.id, { pinned: false })
+  expect((await unpinned.json()).thread).toMatchObject({ pinned: false, updatedAt: sharedRecord.updatedAt })
+  const pinned = await update(brandA, data.thread.id, { pinned: true })
+  expect((await pinned.json()).thread).toMatchObject({ pinned: true, updatedAt: sharedRecord.updatedAt })
 
   asA2()
   const listed = await (await listThreads(request('/api/studio'), { params: Promise.resolve({ clientId: brandA }) })).json() as { threads: Array<{ id: string; mine: boolean; visibility: string }> }

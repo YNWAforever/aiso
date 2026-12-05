@@ -563,7 +563,8 @@ export async function updateStudioThread(request: Request, clientId: string, thr
           when ${input.archived === undefined ? null : input.archived}::boolean is null then archived_at
           when ${input.archived === true}::boolean then clock_timestamp()
           else null end,
-        updated_at = clock_timestamp()
+        updated_at = case when ${input.title !== undefined || input.archived !== undefined}::boolean
+          then clock_timestamp() else updated_at end
       where id = ${threadId}::uuid
         and account_id = ${access.accountId}::uuid
         and client_id = ${access.clientId}::uuid
