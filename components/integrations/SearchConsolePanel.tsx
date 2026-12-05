@@ -328,7 +328,7 @@ export function SearchConsolePanel({ clientId, lang }: { clientId: string; lang:
   const emptyNotice = choosing ? pickerNotice({ properties: data.properties, propertiesFailed }) : null
 
   return (
-    <section className="mt-8 rounded-xl border border-border bg-card p-6 shadow-sm">
+    <section id="search-console" className="mt-8 scroll-mt-24 rounded-xl border border-border bg-card p-6 shadow-sm">
       <h2 className="text-lg font-bold text-foreground">{copy.panel_title}</h2>
       <p className="mt-1 text-sm text-muted-foreground">{copy.panel_caption}</p>
       <div className="mt-4"><SearchConsoleStateNotice state={data.state} lang={lang} /></div>
