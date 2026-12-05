@@ -1040,6 +1040,11 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(search).toHaveValue(query)
     await expect(rows).toHaveCount(52)
     await expect(match).toBeFocused()
+    await search.fill(title)
+    await expect(rows).toHaveCount(1)
+    await page.reload()
+    await expect(search).toHaveValue(title)
+    await expect(rows).toHaveCount(1)
     for (const unavailable of ['22000000-0000-4000-8000-000000000099', 'bad', '']) {
       missing.searchParams.set('turn', unavailable)
       await page.goto(missing.href)
