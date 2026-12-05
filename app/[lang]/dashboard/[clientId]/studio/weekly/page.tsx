@@ -1,3 +1,4 @@
+import { resolveCommercialEntitlement } from '@/lib/tier'
 import { notFound } from 'next/navigation'
 import { isStudioWeekDate } from '@/lib/conversation-studio/weekly-view'
 import { StudioWeeklyView } from '@/components/dashboard/StudioOverviewViews'
@@ -7,10 +8,10 @@ import { isSmeCopilotUiEnabled } from '@/lib/flags'
 
 export default async function StudioWeeklyPage({ params, searchParams }: PageProps<'/[lang]/dashboard/[clientId]/studio/weekly'>) {
   const { lang, clientId } = await params
-  const { accountId, staff } = await requireStudioBrand(lang, clientId, { allowStaff: true })
+  const { accountId, staff, profile } = await requireStudioBrand(lang, clientId, { allowStaff: true })
   const { week } = await searchParams
   if (week !== undefined && !isStudioWeekDate(week)) notFound()
   const selectedWeek = week ?? null
   const weeks = await loadStudioWeeks(accountId, clientId, selectedWeek)
-  return <StudioWeeklyView clientId={clientId} weeks={weeks} selectedWeek={selectedWeek} staffView={staff} showTabs={!staff && isSmeCopilotUiEnabled()} />
+  return <StudioWeeklyView clientId={clientId} weeks={weeks} selectedWeek={selectedWeek} staffView={staff} reportsRequirePro={!staff && !resolveCommercialEntitlement(profile.accounts).features.client_reports_online} showTabs={!staff && isSmeCopilotUiEnabled()} />
 }

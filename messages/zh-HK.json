@@ -954,6 +954,8 @@
     "weekly": {
       "title": "週報",
       "subtitle": "每週 AI 能見度，來自你已儲存的每週檢查。",
+      "clientReportsPro": "客戶報告（Pro）",
+      "monitoringStatus": "查看每週監測狀態",
       "clientReports": "客戶報告",
       "week": "週次",
       "sov": "回答佔比",
@@ -4204,6 +4206,8 @@
       "origin": "來源備註（可選）",
       "question": "問題",
       "answer": "答案",
+      "pairNumber": "第 {number} 組問答",
+      "removePair": "移除第 {number} 組問答",
       "add": "新增一組問答",
       "remove": "移除",
       "csvHint": "第一欄為問題，第二欄為答案。若標題列名為 question 與 answer，該列會被略過。",
