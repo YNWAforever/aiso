@@ -10,7 +10,7 @@ import type { StudioFirecrawlRead } from '@/lib/conversation-studio/firecrawl-ty
 import type { StudioHomeTemplate } from '@/lib/conversation-studio/home'
 import type { StudioReceipt } from '@/lib/conversation-studio/receipts'
 import type { StudioSkillId } from '@/lib/conversation-studio/skills'
-import { appendStudioTurn, createStudioThread, fetchArchivedStudioThreads, fetchStudioThread, fetchStudioThreads, finalizeStudioTurn, updateStudioThread } from '@/lib/conversation-studio/threads-client'
+import { appendStudioTurn, checkStudioThreadAccess, createStudioThread, fetchArchivedStudioThreads, fetchStudioThread, fetchStudioThreads, finalizeStudioTurn, updateStudioThread } from '@/lib/conversation-studio/threads-client'
 import type {
   StudioThreadCreateInput,
   StudioThreadRecord,
@@ -183,9 +183,11 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
     if (loadGenerations.current.get(id) !== generation) return
     setRefreshingThreadId(previous => previous === id ? null : previous)
     if (!result.ok) {
+      const denied = [401, 403, 404].includes(result.status)
       loadedThreads.current.delete(id)
       setReadErrorId(id)
-      setThreads(previous => ['UNAUTHENTICATED', 'NOT_FOUND'].includes(result.error)
+      if (denied) setHistoryRevision(previous => previous + 1)
+      setThreads(previous => denied
         ? previous.filter(item => item.id !== id)
         : previous.map(item => item.id === id ? { ...item, turnsError: true } : item))
       return
@@ -215,6 +217,43 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
       return existing ? previous.map(item => item.id === id ? updated : item) : [updated, ...previous]
     })
   }, [clientId, allocateId, drafts])
+
+  const sharedViewId = threads.find(thread => thread.id === navigation.activeId && !thread.mine && thread.turnsLoaded)?.id
+  useEffect(() => {
+    if (!clientId || !sharedViewId) return
+    const controller = new AbortController()
+    let checking = false
+    const check = async () => {
+      if (checking || document.visibilityState === 'hidden') return
+      checking = true
+      try {
+        const status = await checkStudioThreadAccess(clientId, sharedViewId, controller.signal)
+        if (!controller.signal.aborted && [401, 403, 404].includes(status)) {
+          loadGenerations.current.set(sharedViewId, (loadGenerations.current.get(sharedViewId) ?? 0) + 1)
+          loadedThreads.current.delete(sharedViewId)
+          setRefreshingThreadId(previous => previous === sharedViewId ? null : previous)
+          setReadErrorId(sharedViewId)
+          setThreads(previous => previous.filter(thread => thread.id !== sharedViewId))
+          setHistoryRevision(previous => previous + 1)
+        }
+      } catch {
+        // Retry a transport failure on the next tick or focus.
+      } finally {
+        checking = false
+      }
+    }
+    const timer = window.setInterval(check, 10_000)
+    window.addEventListener('focus', check)
+    window.addEventListener('pageshow', check)
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      window.removeEventListener('focus', check)
+      window.removeEventListener('pageshow', check)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [clientId, sharedViewId])
 
   const selectThread = useCallback((id: string, turnId?: string) => {
     outsideChat.current = false
@@ -373,6 +412,7 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
     const result = await updateStudioThread(clientId, id, patch)
     if (!result.ok) return { ok: false, error: result.error }
     const record = result.data.thread
+    if (patch.visibility !== undefined && record.visibility !== patch.visibility) return { ok: false, error: 'VISIBILITY_UPDATE_FAILED' }
     setThreads(previous => previous.map(thread => thread.id === id
       ? { ...thread, title: record.title, visibility: record.visibility, pinned: record.pinned, archived: record.archived, mine: record.mine, updatedAt: record.updatedAt }
       : thread))
