@@ -148,6 +148,30 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.locator('.as-question')).toContainText(question)
   })
 
+  test(`history actions preserve focus after pinning and sharing in ${lang}`, async ({ page }) => {
+    const { copy } = await fixture(page, lang)
+    const title = 'QA history actions'
+    await page.locator('#studio-composer').fill(title)
+    await page.locator('button[type="submit"]').click()
+    await expect.poll(() => new URL(page.url()).searchParams.get('thread')).toBeTruthy()
+    await navigate(page, copy.threadsTitle, copy)
+    const menu = page.getByLabel(copy.threadActions.menu.replace('{title}', title), { exact: true })
+    await menu.click()
+    const rename = page.getByRole('button', { name: copy.threadActions.rename, exact: true })
+    await rename.press('Escape')
+    await expect(rename).toBeHidden()
+    await expect(menu).toBeFocused()
+    for (const action of ['pin', 'share', 'unpin', 'unshare'] as const) {
+      await menu.click()
+      await page.getByRole('button', { name: copy.threadActions[action], exact: true }).click()
+      await expect(page.getByRole('status').filter({ hasText: {
+        pin: copy.pinnedLabel, share: copy.sharedLabel,
+        unpin: copy.threadActions.unpinnedNotice, unshare: copy.threadActions.privateNotice,
+      }[action] })).toBeVisible()
+      await expect(menu).toBeFocused()
+    }
+  })
+
   test(`archive asks in a dialog, returns focus on cancel, and can be undone in ${lang}`, async ({ page }) => {
     const { copy, requests } = await fixture(page, lang)
     const title = 'Discussion to archive'
