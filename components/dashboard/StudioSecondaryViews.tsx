@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject, type ReactNode } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { studioDate } from '@/lib/conversation-studio/format-date'
 import { ArrowUpRight, Ellipsis, FileText, Lock, MessageSquare } from 'lucide-react'
@@ -33,6 +33,7 @@ export function StudioThreads({ clientId, showTabs = false }: { clientId: string
   const session = useStudioSession()
   const [query, setQuery] = useState('')
   const [restore, setRestore] = useState<{ pages: number; returnTo: string } | null>(null)
+  const renameFocusRef = useRef<string | null>(null)
   const { historyScope } = session
   // Persist only the controls on this history entry. Every restored page is read
   // again under the active principal, including after reloading the linked answer.
@@ -44,6 +45,9 @@ export function StudioThreads({ clientId, showTabs = false }: { clientId: string
     setQuery(entry.query)
     setRestore({ pages: entry.pages, returnTo: entry.returnTo })
   }, [historyScope, lang])
+  function rememberSearch(value: string, pages = 1, returnTo = '') {
+    if (historyScope) window.history.replaceState({ ...window.history.state, studioHistory: { scope: historyScope, locale: lang, query: value, pages, returnTo } }, '')
+  }
   const base = `/${lang}/dashboard/${clientId}/studio`
   const search = query.trim()
   return <main className="as-page space-y-6"><StudioSectionHeader clientId={clientId} active="threads" showTabs={showTabs} title={t('threadsTitle')} />
@@ -51,18 +55,17 @@ export function StudioThreads({ clientId, showTabs = false }: { clientId: string
       <button type="button" className="as-button as-primary px-4" onClick={() => { session.setActiveId(null); session.setHomeDraft(''); router.push(base) }}>{t('newThread')}</button>
       <div className="min-w-0 flex-1 space-y-1">
         <label htmlFor="studio-thread-search" className="as-muted as-small block font-semibold">{t('threadSearch.label')}</label>
-        <input ref={focusLinkedSearch} id="studio-thread-search" type="search" maxLength={THREAD_SEARCH_LIMIT} value={query} onChange={event => { setQuery(event.target.value); setRestore(null) }} className="as-search block w-full min-w-0" />
+        <input ref={focusLinkedSearch} id="studio-thread-search" type="search" maxLength={THREAD_SEARCH_LIMIT} value={query} onChange={event => { setQuery(event.target.value); setRestore(null); renameFocusRef.current = null; rememberSearch(event.target.value) }} className="as-search block w-full min-w-0" />
       </div>
     </div>
     <StudioArchiveUndo />
-    <HistoryResults key={JSON.stringify([clientId, lang, search, session.historyRevision])} base={base} query={search} restore={restore} onOpen={(id, pages) => {
-      if (historyScope) window.history.replaceState({ ...window.history.state, studioHistory: { scope: historyScope, locale: lang, query, pages, returnTo: id } }, '')
-    }} />
+    <HistoryResults key={JSON.stringify([clientId, lang, search, session.historyRevision])} base={base} query={search} restore={restore} renameFocusRef={renameFocusRef}
+      onOpen={(id, pages) => rememberSearch(query, pages, id)} />
     {session.hydrated && <ArchivedDiscussions onRestored={id => setRestore({ pages: 1, returnTo: id })} />}
   </main>
 }
 
-function HistoryResults({ base, query, restore, onOpen }: { base: string; query: string; restore: { pages: number; returnTo: string } | null; onOpen: (id: string, pages: number) => void }) {
+function HistoryResults({ base, query, restore, renameFocusRef, onOpen }: { renameFocusRef: RefObject<string | null>; base: string; query: string; restore: { pages: number; returnTo: string } | null; onOpen: (id: string, pages: number) => void }) {
   const t = useTranslations('conversationStudio')
   const lang = useLocale()
   const router = useRouter()
@@ -128,10 +131,27 @@ function HistoryResults({ base, query, restore, onOpen }: { base: string; query:
     return result.ok
   }
   function startRename(thread: StudioThread) { setRenamingId(thread.id); setRenameDraft(thread.title); setActionFailed(false) }
+  function focusActions(id: string) {
+    const target = document.getElementById(`studio-thread-actions-${id}`) ?? document.getElementById('studio-thread-search')
+    target?.focus()
+  }
+  function cancelRename(id: string) {
+    setRenamingId(null)
+    focusActions(id)
+  }
+  useEffect(() => {
+    if (renameFocusRef.current && result.status !== 'loading') {
+      focusActions(renameFocusRef.current)
+      renameFocusRef.current = null
+    }
+  }, [renameFocusRef, result.status])
   async function saveRename(id: string) {
     const title = renameDraft.trim()
     if (!title) return
-    if (await act(id, { title })) setRenamingId(null)
+    if (await act(id, { title })) {
+      renameFocusRef.current = id
+      setRenamingId(null)
+    }
   }
   const closeMenu = (event: MouseEvent<HTMLButtonElement>) => {
     const details = event.currentTarget.closest('details')
@@ -187,7 +207,7 @@ function HistoryResults({ base, query, restore, onOpen }: { base: string; query:
               </Link>
               {thread.mine
                 ? <details className="relative shrink-0">
-                  <summary aria-label={t('threadActions.menu', { title: thread.title })} className="as-button inline-flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center px-2 text-sm [&::-webkit-details-marker]:hidden"><Ellipsis className="size-4" aria-hidden="true" /></summary>
+                  <summary id={`studio-thread-actions-${thread.id}`} aria-label={t('threadActions.menu', { title: thread.title })} className="as-button inline-flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center px-2 text-sm [&::-webkit-details-marker]:hidden"><Ellipsis className="size-4" aria-hidden="true" /></summary>
                   <div className="absolute right-0 top-full z-20 mt-1 w-48 space-y-1 rounded-lg border border-border bg-background p-1 shadow-e2">
                     <button type="button" className="as-button flex min-h-11 w-full items-center justify-start px-3 text-left text-sm" aria-pressed={thread.pinned} onClick={event => { closeMenu(event); void act(thread.id, { pinned: !thread.pinned }) }}>{t(thread.pinned ? 'threadActions.unpin' : 'threadActions.pin')}</button>
                     <button type="button" className="as-button flex min-h-11 w-full items-center justify-start px-3 text-left text-sm" aria-pressed={thread.visibility === 'shared'} onClick={event => { closeMenu(event); void act(thread.id, { visibility: thread.visibility === 'shared' ? 'private' : 'shared' }) }}>{t(thread.visibility === 'shared' ? 'threadActions.unshare' : 'threadActions.share')}</button>
@@ -197,12 +217,17 @@ function HistoryResults({ base, query, restore, onOpen }: { base: string; query:
                 </details>
                 : null}
             </div>
-            {renamingId === thread.id && <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void saveRename(thread.id) }}>
+            {renamingId === thread.id && <form className="mt-2 flex flex-wrap items-end gap-2" onKeyDown={event => {
+              if (event.key === 'Escape' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                event.preventDefault()
+                cancelRename(thread.id)
+              }
+            }} onSubmit={event => { event.preventDefault(); void saveRename(thread.id) }}>
               <label className="min-w-0 flex-1 space-y-1 text-sm"><span className="as-muted as-small block font-semibold">{t('threadActions.rename')}</span>
                 <input className="as-search block w-full min-w-0" value={renameDraft} maxLength={200} onChange={event => setRenameDraft(event.target.value)} autoFocus />
               </label>
               <button type="submit" className="as-button as-primary inline-flex min-h-11 min-w-11 items-center justify-center px-3 text-sm" disabled={!renameDraft.trim()}>{t('threadActions.save')}</button>
-              <button type="button" className="as-button inline-flex min-h-11 min-w-11 items-center justify-center px-3 text-sm" onClick={() => setRenamingId(null)}>{t('threadActions.cancel')}</button>
+              <button type="button" className="as-button inline-flex min-h-11 min-w-11 items-center justify-center px-3 text-sm" onClick={() => cancelRename(thread.id)}>{t('threadActions.cancel')}</button>
             </form>}
           </li>
         })}</ul>
