@@ -31,7 +31,7 @@ vi.mock('@/lib/conversation-studio/compose-server', () => ({
 }))
 
 import { GET as listThreads, POST as createThread } from '@/app/api/dashboard/clients/[clientId]/studio/threads/route'
-import { GET as getThread, PATCH as updateThread } from '@/app/api/dashboard/clients/[clientId]/studio/threads/[threadId]/route'
+import { GET as getThread, HEAD as checkAccess, PATCH as updateThread } from '@/app/api/dashboard/clients/[clientId]/studio/threads/[threadId]/route'
 import { PATCH as finalizeTurn, POST as appendTurn } from '@/app/api/dashboard/clients/[clientId]/studio/threads/[threadId]/turns/route'
 
 const accountA = '10000000-0000-4000-8000-000000000001'
@@ -109,6 +109,23 @@ afterEach(() => {
 
 afterAll(async () => {
   await state.pg?.close()
+})
+
+it('rechecks a shared viewer after the owner saves private', async () => {
+  const { data } = await create()
+  const id = data.thread.id
+  const context = { params: Promise.resolve({ clientId: brandA, threadId: id }) }
+  await update(brandA, id, { visibility: 'shared' })
+  asA2()
+  const shared = await checkAccess(request('/api/studio', 'HEAD'), context)
+  expect(shared.status).toBe(200)
+  expect(await shared.text()).toBe('')
+  asA()
+  expect((await (await update(brandA, id, { visibility: 'private' })).json()).thread.visibility).toBe('private')
+  asA2()
+  expect((await checkAccess(request('/api/studio', 'HEAD'), context)).status).toBe(404)
+  expect((await getThread(request('/api/studio'), context)).status).toBe(404)
+  expect((await (await listThreads(request('/api/studio'), context)).json()).threads).toEqual([])
 })
 
 it('creates and lists only the owning account + brand + creator profile', async () => {
