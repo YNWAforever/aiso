@@ -27,6 +27,11 @@ function focusLinkedSearch(input: HTMLInputElement | null) {
   if (input && window.location.hash === `#${input.id}`) input.focus()
 }
 
+function focusActions(id: string) {
+  const target = document.getElementById(`studio-thread-actions-${id}`) ?? document.getElementById('studio-thread-search')
+  target?.focus()
+}
+
 export function StudioThreads({ clientId, showTabs = false }: { clientId: string; showTabs?: boolean }) {
   const t = useTranslations('conversationStudio')
   const lang = useLocale()
@@ -141,10 +146,6 @@ function HistoryResults({ base, query, restore, onAction, onOpen }: { onAction: 
     return result.ok
   }
   function startRename(thread: StudioThread) { setRenamingId(thread.id); setRenameDraft(thread.title); setActionFailed(false) }
-  function focusActions(id: string) {
-    const target = document.getElementById(`studio-thread-actions-${id}`) ?? document.getElementById('studio-thread-search')
-    target?.focus()
-  }
   function cancelRename(id: string) {
     setRenamingId(null)
     focusActions(id)
