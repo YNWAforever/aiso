@@ -40,7 +40,7 @@ jobs:
       - name: Test sharing and revocation
         run: npx playwright test --config playwright.studio-sharing.config.ts --project ${{ matrix.project }} --reporter=list
       - name: Deliberately fail one check to verify merge protection
-        run: test "${{ matrix.layout }}" != "desktop"
+        run: test "${{ matrix.layout }}" != "mobile"
       - name: Upload failure traces
         if: failure()
         uses: actions/upload-artifact@v4
