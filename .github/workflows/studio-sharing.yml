@@ -39,6 +39,8 @@ jobs:
           cp "$STUDIO_HTML_DIR/fimmick-aeo.css" "$STUDIO_HTML_DIR/build.css"
       - name: Test sharing and revocation
         run: npx playwright test --config playwright.studio-sharing.config.ts --project ${{ matrix.project }} --reporter=list
+      - name: Deliberately fail one check to verify merge protection
+        run: test "${{ matrix.layout }}" != "desktop"
       - name: Upload failure traces
         if: failure()
         uses: actions/upload-artifact@v4
