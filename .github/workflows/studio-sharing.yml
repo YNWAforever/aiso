@@ -1,0 +1,48 @@
+name: Studio sharing
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-sharing-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  sharing:
+    name: Studio sharing (${{ matrix.layout }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - layout: desktop
+            project: chromium
+          - layout: mobile
+            project: mobile
+    env:
+      STUDIO_HTML_DIR: .next/component-fixtures/STUDIO
+      E2E_FIXTURE_MODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Build the Studio shell fixture
+        run: |
+          npx vitest run __tests__/components/studio-shell-fixture.test.tsx
+          cp "$STUDIO_HTML_DIR/fimmick-aeo.css" "$STUDIO_HTML_DIR/build.css"
+      - name: Test sharing and revocation
+        run: npx playwright test --config playwright.studio-sharing.config.ts --project ${{ matrix.project }} --reporter=list
+      - name: Upload failure traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-sharing-${{ matrix.layout }}
+          path: test-results/
+          if-no-files-found: ignore
