@@ -412,3 +412,6 @@ jobs:
           name: pr-gate-diagnostics
           if-no-files-found: warn
           path: artifacts/gate-summary.json
+      - name: Deliberately fail pr-gate for merge protection verification
+        if: always()
+        run: exit 1
