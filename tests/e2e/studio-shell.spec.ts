@@ -53,6 +53,64 @@ test('the first screen offers the composer before buying questions and reveals m
   await expect(extra).toHaveAttribute('href', /improvements\?from=question-1#start$/)
 })
 
+test('sharing and revoking a conversation updates teammate history, open tabs and direct links', { tag: '@studio-sharing' }, async ({ page: owner, context }) => {
+  const { copy } = await fixture(owner, 'en')
+  const title = 'QA brand sharing regression'
+  await owner.locator('#studio-composer').fill(title)
+  await owner.locator('button[type="submit"]').click()
+  await expect(owner).toHaveURL(/[?&]thread=[a-f0-9-]{36}/)
+  await expect(owner.locator('.as-answer')).toBeVisible()
+  const directLink = owner.url()
+  const teammate = await context.newPage()
+  await teammate.addInitScript(() => sessionStorage.setItem('studio-fixture-member', 'teammate'))
+  await fixture(teammate, 'en', '/threads')
+  const historyLink = teammate.url()
+  const search = teammate.getByRole('searchbox')
+  const result = teammate.locator('main .as-thread').filter({ hasText: title })
+  const noMatch = teammate.getByText(`No discussion matches “${title}”.`, { exact: true })
+
+  async function changeSharing(action: 'share' | 'unshare') {
+    const header = owner.locator('#studio-discussion > header')
+    await header.getByLabel(copy.threadActions.label, { exact: true }).first().click()
+    await header.getByRole('button', { name: copy.threadActions[action], exact: true }).click()
+  }
+  async function expectUnavailable() {
+    await expect(teammate.getByRole('alert').filter({ hasText: 'This conversation is unavailable' }))
+      .toHaveText('This conversation is unavailable', { timeout: 20_000 })
+    await expect(teammate.getByRole('heading', { name: title, exact: true })).toHaveCount(0)
+    await expect(teammate.locator('.as-question, .as-answer')).toHaveCount(0)
+    await expect(teammate.getByText(/reload|retry|try again/i)).toHaveCount(0)
+    await expect(teammate.getByRole('button', { name: /reload|retry|try again/i })).toHaveCount(0)
+  }
+
+  await search.fill(title)
+  await expect(noMatch).toBeVisible()
+  await changeSharing('share')
+  await teammate.goto(historyLink)
+  await search.fill(title)
+  await expect(result).toContainText(copy.sharedLabel)
+  await teammate.goto(directLink)
+  await expect(teammate.locator('.as-answer')).toBeVisible()
+  await expect(teammate.getByRole('heading', { name: title, exact: true })).toBeVisible()
+  await expect(teammate.getByText(copy.sharedReadOnlyBody, { exact: true })).toBeVisible()
+  await expect(teammate.locator('#studio-composer')).toHaveCount(0)
+  await expect(teammate.getByLabel(copy.threadActions.label, { exact: true })).toHaveCount(0)
+
+  const navigations: string[] = []
+  teammate.on('request', request => {
+    if (request.isNavigationRequest() && request.frame() === teammate.mainFrame()) navigations.push(request.url())
+  })
+  await changeSharing('unshare')
+  await expectUnavailable()
+  expect(navigations).toEqual([])
+  await teammate.goto(historyLink)
+  await search.fill(title)
+  await expect(noMatch).toBeVisible()
+  await expect(result).toHaveCount(0)
+  await teammate.goto(directLink)
+  await expectUnavailable()
+})
+
 for (const lang of ['en', 'zh-HK']) {
   test(`a multiline draft survives leaving Studio and browser Back in ${lang}`, async ({ page }) => {
     const { copy } = await fixture(page, lang, '?buying=1')

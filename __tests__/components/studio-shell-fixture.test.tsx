@@ -88,15 +88,18 @@ const studioKey=()=>{const account=new URLSearchParams(location.search).get('acc
 const studioRead=()=>{try{return JSON.parse(localStorage.getItem(studioKey())||'[]')}catch{return[]}};
 const studioWrite=list=>localStorage.setItem(studioKey(),JSON.stringify(list));
 const studioJson=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
-// Fixture rows created here belong to the viewer. Seeded shared rows may identify a different owner.
-const studioThread=t=>({id:t.id,title:t.title,goal:t.goal,week:t.week,kind:t.kind,sourceTitle:t.sourceTitle,createdAt:t.createdAt,updatedAt:t.updatedAt,turnCount:t.turns.length,mine:t.mine!==false,visibility:t.visibility||'private',pinned:Boolean(t.pinned),archived:Boolean(t.archived)});
+// Two tabs can share the fixture store while acting as different brand members.
+const studioViewer=()=>sessionStorage.getItem('studio-fixture-member') || 'owner';
+const studioMine=t=>t.mine!==false && (t.owner || 'owner')===studioViewer();
+const studioVisible=t=>studioMine(t) || t.visibility==='shared';
+const studioThread=t=>({id:t.id,title:t.title,goal:t.goal,week:t.week,kind:t.kind,sourceTitle:t.sourceTitle,createdAt:t.createdAt,updatedAt:t.updatedAt,turnCount:t.turns.length,mine:studioMine(t),visibility:t.visibility||'private',pinned:Boolean(t.pinned),archived:Boolean(t.archived)});
 function studioList(list, params) {
   const archived = params.get('archived') === '1';
   const query = params.get('q') || '';
   const locale = params.get('locale') || 'en';
   const copy = (locale === 'zh-HK' ? zh : en).conversationStudio;
   const limit = archived ? 200 : 50;
-  const visible = list.filter(item => Boolean(item.archived) === archived).map(item => {
+  const visible = list.filter(studioVisible).filter(item => Boolean(item.archived) === archived).map(item => {
     const skill = skillForThread({skill:item.skill, firstTask:item.turns[0]?.task});
     const key = threadSkillLabelKey(skill);
     const label = key?.split('.').reduce((obj, part) => obj[part], copy);
@@ -110,8 +113,10 @@ function studioList(list, params) {
   return studioJson({threads:page.map(({matches,turns,...record}) => record), truncated, nextCursor:truncated ? page.at(-1).id : null});
 }
 const studioFetch=window.fetch.bind(window);
-window.fetch=async(input,init={})=>{const url=typeof input==='string'?input:input.url;if(url.includes('/studio/dataforseo/settings'))return studioJson({enabled:true});if(url.includes('/studio/dataforseo'))return studioJson({snapshot:{status:'ok',locationPending:true,week:{weekStart:'2026-11-02',timeZone:'Asia/Hong_Kong',remaining:19,cap:20},locationCode:2344,languageCode:'zh-TW',keyword:'fixture',items:[]}});if(url.includes('/studio/search-console'))return studioJson({snapshot:{status:'ok',country:'hkg',completeness:'complete',window:{startDate:'2026-10-03',endDate:'2026-10-30',timeZone:'America/Los_Angeles',lagDays:3},totals:{clicks:20,impressions:500,ctr:0.04,position:4.9},topQueries:[{query:'buy widgets',clicks:5,impressions:100}]}});const match=url.match(new RegExp('/api/dashboard/clients/([^/]+)/studio/threads(?:/([^/?]+))?(?:/turns)?(?:[?](.*))?$'));if(!match)return studioFetch(input,init);const method=(init.method||'GET').toUpperCase();const list=studioRead();if(!match[2]){if(method==='GET'){return studioList(list,new URLSearchParams(match[3]||''))}const body=JSON.parse(init.body);const now=new Date().toISOString();const created={id:crypto.randomUUID(),title:body.title,goal:body.goal,week:body.week==null?null:body.week,kind:body.kind,sourceTitle:body.sourceTitle==null?null:body.sourceTitle,turns:[],createdAt:now,updatedAt:now};studioWrite([created,...list]);return studioJson({thread:studioThread(created)},201)}const found=list.find(item=>item.id===match[2]);if(!found){if(method==='GET'&&document.documentElement.dataset.scopeProbe==='fired')document.documentElement.dataset.scopeProbeMisses=String(Number(document.documentElement.dataset.scopeProbeMisses||'0')+1);return studioJson({error:'NOT_FOUND'},404)}if(method==='GET')return studioJson({thread:studioThread(found),turns:found.turns});if(method==='POST'){
-  if (found.mine === false) return studioJson({error:'NOT_FOUND'},404);
+window.fetch=async(input,init={})=>{const url=typeof input==='string'?input:input.url;if(url.includes('/studio/dataforseo/settings'))return studioJson({enabled:true});if(url.includes('/studio/dataforseo'))return studioJson({snapshot:{status:'ok',locationPending:true,week:{weekStart:'2026-11-02',timeZone:'Asia/Hong_Kong',remaining:19,cap:20},locationCode:2344,languageCode:'zh-TW',keyword:'fixture',items:[]}});if(url.includes('/studio/search-console'))return studioJson({snapshot:{status:'ok',country:'hkg',completeness:'complete',window:{startDate:'2026-10-03',endDate:'2026-10-30',timeZone:'America/Los_Angeles',lagDays:3},totals:{clicks:20,impressions:500,ctr:0.04,position:4.9},topQueries:[{query:'buy widgets',clicks:5,impressions:100}]}});const match=url.match(new RegExp('/api/dashboard/clients/([^/]+)/studio/threads(?:/([^/?]+))?(?:/turns)?(?:[?](.*))?$'));if(!match)return studioFetch(input,init);const method=(init.method||'GET').toUpperCase();const list=studioRead();if(!match[2]){if(method==='GET'){return studioList(list,new URLSearchParams(match[3]||''))}const body=JSON.parse(init.body);const now=new Date().toISOString();const created={id:crypto.randomUUID(),owner:studioViewer(),title:body.title,goal:body.goal,week:body.week==null?null:body.week,kind:body.kind,sourceTitle:body.sourceTitle==null?null:body.sourceTitle,turns:[],createdAt:now,updatedAt:now};studioWrite([created,...list]);return studioJson({thread:studioThread(created)},201)}const found=list.find(item=>item.id===match[2]);if(!found || !studioVisible(found)){if(method==='GET'&&document.documentElement.dataset.scopeProbe==='fired')document.documentElement.dataset.scopeProbeMisses=String(Number(document.documentElement.dataset.scopeProbeMisses||'0')+1);return studioJson({error:'NOT_FOUND'},404)}if(method==='HEAD')return new Response(null,{status:200});
+if(method==='GET')return studioJson({thread:studioThread(found),turns:found.turns});
+if(!studioMine(found))return studioJson({error:'NOT_FOUND'},404);
+if(method==='POST'){
   const body = JSON.parse(init.body);
   const existing = body.requestId && found.turns.find(turn => turn.requestId === body.requestId);
   if (existing) return existing.reply.weeklyPulse?.sourceTurnId === body.sourceTurnId ? studioJson({turn:existing}) : studioJson({error:'STUDIO_THREAD_CHANGED'},409);
