@@ -238,7 +238,19 @@ for (const lang of ['en', 'zh-HK']) {
   }) => {
     const { approverAccess: c } = await fixture(page, lang, 'C9D_APPROVERS')
     const bodies: Record<string, unknown>[] = []
-    await page.route('**/api/admin/accounts/*/approvers', (route) => {
+    const grant = {
+      id: 'event-grant', profileId: clientId, action: 'grant', reason: 'Grant reason',
+      previousRevision: 0, newRevision: 1, createdAt: '2026-09-07T00:00:00Z',
+      administrator: { profileId: clientId, displayName: 'Admin', role: 'platform_admin' },
+    }
+    let rosterReads = 0
+    await page.route('**/api/admin/accounts/*/approvers*', (route) => {
+      if (route.request().method() === 'GET') {
+        rosterReads++
+        return route.fulfill({ json: {
+          ...access, members: [{ ...access.members[0], active: true, revision: 1 }], events: [grant],
+        } })
+      }
       const body = route.request().postDataJSON()
       bodies.push(body)
       expect(body).toEqual({
@@ -248,27 +260,12 @@ for (const lang of ['en', 'zh-HK']) {
         expectedRevision: bodies.length <= 2 ? 0 : 1,
         requestId: expect.any(String),
       })
-      return route.fulfill(
-        bodies.length === 1
-          ? { status: 503, json: { error: 'APPROVAL_UNAVAILABLE' } }
-          : {
-              status: 200,
-              json: {
-                id: bodies.length === 2 ? 'event-grant' : 'event-revoke',
-                profileId: clientId,
-                action: body.action,
-                previousRevision: body.expectedRevision,
-                newRevision: Number(body.expectedRevision) + 1,
-                administrator: {
-                  profileId: clientId,
-                  displayName: 'Admin',
-                  role: 'platform_admin',
-                },
-                reason: body.reason,
-                createdAt: '2026-09-07T00:00:00Z',
-              },
-            },
-      )
+      // The first grant committed before its acknowledgement was lost.
+      if (bodies.length === 1) return route.fulfill({ status: 503, json: { error: 'APPROVAL_UNAVAILABLE' } })
+      if (bodies.length === 2) return route.fulfill({ status: 200, json: grant })
+      return route.fulfill({ status: 201, json: {
+        ...grant, id: 'event-revoke', action: 'revoke', reason: 'Revoke reason', previousRevision: 1, newRevision: 2,
+      } })
     })
     const reason = page.getByLabel(c.reason, { exact: true })
     await reason.fill('Grant reason')
@@ -281,6 +278,7 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.getByRole('status')).toHaveText(c.accessRecorded)
     expect(bodies[0]).toEqual(bodies[1])
     await expect(page.getByText('Grant reason', { exact: true })).toHaveCount(1)
+    expect(rosterReads).toBe(1)
     await page.getByLabel(c.action, { exact: true }).selectOption('revoke')
     await reason.fill('Revoke reason')
     await page.getByRole('button', { name: c.saveAccess, exact: true }).focus()
