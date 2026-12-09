@@ -1,4 +1,31 @@
 {
+  "adminBilling": {
+    "invoiceIssued": "Issued invoice {id}.",
+    "account": "Account",
+    "issueTitle": "Issue a one-off invoice",
+    "choose": "Choose an account…",
+    "description": "Description (3–500 chars)",
+    "amount": "Amount (dollars)",
+    "currency": "Currency",
+    "issue": "Issue invoice",
+    "openInvoice": "Open hosted invoice",
+    "repairTitle": "Repair a mirror",
+    "invoiceId": "Stripe invoice ID (in_…)",
+    "repair": "Repair invoice record",
+    "chooseFirst": "Choose an account first.",
+    "positive": "Enter a positive amount.",
+    "descriptionLength": "Enter an invoice description between 3 and 500 characters.",
+    "invalidInvoice": "Review the invoice details. {reason}",
+    "confirmSent": "I verified in Stripe that invoice {id} was sent.",
+    "mirrorOnly": "The invoice record was restored. Verify delivery in Stripe, then confirm below to reconcile the original request.",
+    "invoiceFailed": "Invoice submission could not be confirmed. Retry with the same details.",
+    "repairFailed": "Invoice record repair failed.",
+    "reconcile": "Check request {id} in Stripe before issuing another invoice.",
+    "issueHelp": "Stripe emails the invoice to the customer. Retrying the same submission reuses its invoice.",
+    "repairHelp": "Use the Stripe invoice ID to restore a missing local invoice record.",
+    "mirrorFailed": "Stripe created invoice {id}. Repair its local record below. {url}",
+    "mirrored": "Repaired invoice {id}."
+  },
   "studioImprovements": {
     "start": {
       "new": "Choose the next buying question",

@@ -204,7 +204,7 @@ describe('POST /api/stripe/webhook full lifecycle flow', () => {
     )
     expect(update).toBeTruthy()
     expect(update!.slice(1)).toEqual([
-      'paid', 'https://invoice.stripe.com/in_123', 'in_123',
+      'paid', 'paid', 'https://invoice.stripe.com/in_123', 'in_123',
     ])
   })
 
@@ -221,7 +221,7 @@ describe('POST /api/stripe/webhook full lifecycle flow', () => {
     const update = mocks.sql.mock.calls.find(call =>
       (call[0] as TemplateStringsArray).join('?').includes('update billing_invoices'),
     )
-    expect(update!.slice(1)).toEqual(['open', null, 'in_456'])
+    expect(update!.slice(1)).toEqual(['open', 'open', null, 'in_456'])
   })
 
   it('maps a deleted canonical subscription to Basic/cancelled', async () => {

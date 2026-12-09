@@ -101,6 +101,7 @@ describe('migration runner against a real branch', () => {
       'account_billing',
       'account_report_branding',
       'authenticated_scan_monthly_usage',
+      'billing_invoice_requests',
       'billing_invoices',
       'brand_month_snapshots',
       'client_report_reviews',

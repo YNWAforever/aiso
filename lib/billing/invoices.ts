@@ -34,11 +34,12 @@ export type BillingInvoiceRow = {
 export type IssueInvoiceOutcome =
   | { status: 'ok'; invoice: BillingInvoiceRow }
   | { status: 'account_not_found' }
+  | { status: 'conflict'; code: string }
   | { status: 'stripe_failed'; code: string }
   | { status: 'mirror_failed'; stripeInvoiceId: string; hostedInvoiceUrl: string | null }
 
 export type MirrorInvoiceOutcome =
-  | { status: 'ok'; invoice: BillingInvoiceRow }
+  | { status: 'ok'; invoice: BillingInvoiceRow; reconciledRequestId?: string; needsSendConfirmation?: boolean }
   | { status: 'stripe_failed'; code: string }
   | { status: 'not_found' }
   | { status: 'invalid'; code: string }
@@ -47,8 +48,7 @@ type StripeInvoiceShape = {
   id: string
   status: string
   hosted_invoice_url?: string | null
-  amount_due?: number | null
-  amount_total?: number | null
+  total?: number | null
   currency?: string | null
   description?: string | null
   metadata?: Record<string, string> | null
@@ -88,20 +88,6 @@ function mapInvoiceRow(row: Record<string, unknown> | undefined): BillingInvoice
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-async function voidInvoiceQuietly(stripeInvoiceId: string): Promise<void> {
-  try {
-    await stripe.invoices.voidInvoice(stripeInvoiceId)
-  } catch (error) {
-    // The invoice may already be paid or voided; the failure is logged rather
-    // than masking the outcome the caller is about to receive.
-    console.error(
-      '[billing] failed to void invoice after a failed issue:',
-      stripeInvoiceId,
-      error instanceof Error ? error.message : 'unknown error',
-    )
-  }
-}
-
 async function writeInvoiceMirror(args: {
   accountId: string
   stripeInvoiceId: string
@@ -123,8 +109,12 @@ async function writeInvoiceMirror(args: {
       ${args.hostedInvoiceUrl}, ${args.createdBy}::uuid
     )
     on conflict (stripe_invoice_id) do update
-      set status = excluded.status,
-          hosted_invoice_url = excluded.hosted_invoice_url,
+      set status = case when billing_invoices.status in ('paid','void') then billing_invoices.status
+                        when billing_invoices.status = 'uncollectible' and excluded.status in ('draft','open') then billing_invoices.status
+                        when billing_invoices.status = 'open' and excluded.status = 'draft' then billing_invoices.status
+                        else excluded.status end,
+          amount_cents = excluded.amount_cents,
+          hosted_invoice_url = coalesce(excluded.hosted_invoice_url, billing_invoices.hosted_invoice_url),
           updated_at = now()
     returning id, account_id, stripe_invoice_id, description, amount_cents,
               currency, status, hosted_invoice_url, created_by, created_at, updated_at
@@ -132,13 +122,9 @@ async function writeInvoiceMirror(args: {
   return mapInvoiceRow(rows[0] as Record<string, unknown> | undefined)
 }
 
-/**
- * Issue a one-off invoice and email it through Stripe. Writes nothing when
- * Stripe fails; if Stripe succeeded but the local mirror cannot be written the
- * outcome carries the Stripe id and hosted URL, and the route tells the admin to
- * re-run the mirror instead of re-issuing.
- */
+/** Reserve each submission before contacting Stripe. Replay each provider step with its own key. */
 export async function issueOneOffInvoice(input: {
+  requestId: string
   accountId: string
   description: string
   amountCents: number
@@ -148,24 +134,46 @@ export async function issueOneOffInvoice(input: {
   const account = await loadBillingAccount(input.accountId)
   if (!account) return { status: 'account_not_found' }
 
+  const sql = db()
+  const payload = JSON.stringify([input.description, input.amountCents, input.currency])
+  await sql`insert into billing_invoice_requests (request_id, account_id, created_by, payload, days_until_due)
+    values (${input.requestId}::uuid, ${account.id}::uuid, ${input.createdBy}::uuid, ${payload}::jsonb, ${invoiceDaysUntilDue()})
+    on conflict (request_id) do nothing`
+  const [receipt] = await sql`select days_until_due, sent_invoice_id, created_at > now() - interval '23 hours' as retryable
+    from billing_invoice_requests where request_id = ${input.requestId}::uuid and account_id = ${account.id}::uuid
+      and created_by = ${input.createdBy}::uuid and payload = ${payload}::jsonb`
+  if (!receipt) return { status: 'conflict', code: 'INVOICE_REQUEST_MISMATCH' }
+  if (receipt.sent_invoice_id) {
+    const rows = await sql`select * from billing_invoices where account_id = ${account.id}::uuid and stripe_invoice_id = ${receipt.sent_invoice_id}`
+    const invoice = mapInvoiceRow(rows[0])
+    if (invoice) return { status: 'ok', invoice }
+    const repaired = await mirrorOneOffInvoice(receipt.sent_invoice_id)
+    if (repaired.status === 'ok') return repaired
+    return { status: 'mirror_failed', stripeInvoiceId: receipt.sent_invoice_id, hostedInvoiceUrl: null }
+  }
+  if (!receipt.retryable) return { status: 'conflict', code: 'INVOICE_RECONCILIATION_REQUIRED' }
+  const key = (step: string) => ({ idempotencyKey: `aiso-invoice-${input.requestId.toLowerCase()}-${step}` })
   const customer = await ensureStripeCustomer(account)
   if (customer.status !== 'ok') return customer
 
   let stripeInvoiceId: string | null = null
+  let issued: StripeInvoiceShape
   let hostedInvoiceUrl: string | null = null
   try {
     const invoice = await stripe.invoices.create({
       customer: customer.customerId,
       collection_method: 'send_invoice',
-      days_until_due: invoiceDaysUntilDue(),
+      days_until_due: receipt.days_until_due,
+      currency: input.currency,
       auto_advance: false,
       description: input.description,
       metadata: {
         account_id: account.id,
         source: 'aiso_admin_one_off',
         created_by: input.createdBy,
+        request_id: input.requestId.toLowerCase(),
       },
-    }) as unknown as StripeInvoiceShape
+    }, key('create')) as unknown as StripeInvoiceShape
     stripeInvoiceId = invoice.id
 
     await stripe.invoiceItems.create({
@@ -174,29 +182,31 @@ export async function issueOneOffInvoice(input: {
       amount: input.amountCents,
       currency: input.currency,
       description: input.description,
-    })
+    }, key('item'))
 
-    const finalized = await stripe.invoices.finalizeInvoice(invoice.id) as unknown as StripeInvoiceShape
-    const sent = await stripe.invoices.sendInvoice(invoice.id) as unknown as StripeInvoiceShape
-    hostedInvoiceUrl = sent.hosted_invoice_url ?? finalized.hosted_invoice_url ?? null
+    const finalized = await stripe.invoices.finalizeInvoice(invoice.id, {}, key('finalize')) as unknown as StripeInvoiceShape
+    issued = await stripe.invoices.sendInvoice(invoice.id, {}, key('send')) as unknown as StripeInvoiceShape
+    hostedInvoiceUrl = issued.hosted_invoice_url ?? finalized.hosted_invoice_url ?? null
   } catch (error) {
     console.error(
       '[billing] one-off invoice issue failed:',
       error instanceof Error ? error.message : 'unknown error',
     )
-    if (stripeInvoiceId) await voidInvoiceQuietly(stripeInvoiceId)
     return { status: 'stripe_failed', code: 'INVOICE_CREATE_FAILED' }
   }
   if (!stripeInvoiceId) return { status: 'stripe_failed', code: 'INVOICE_CREATE_FAILED' }
 
   try {
+    await sql`update billing_invoice_requests set sent_invoice_id = ${stripeInvoiceId}
+      where request_id = ${input.requestId}::uuid and account_id = ${account.id}::uuid`
+    if (!isInvoiceStatus(issued.status)) return { status: 'mirror_failed', stripeInvoiceId, hostedInvoiceUrl }
     const mirrored = await writeInvoiceMirror({
       accountId: account.id,
       stripeInvoiceId,
       description: input.description,
-      amountCents: input.amountCents,
+      amountCents: issued.total ?? input.amountCents,
       currency: input.currency,
-      status: 'open',
+      status: issued.status,
       hostedInvoiceUrl,
       createdBy: input.createdBy,
     })
@@ -229,7 +239,7 @@ function invoiceDescription(invoice: StripeInvoiceShape): string {
  * path for a mirror write that failed after Stripe accepted the invoice, and the
  * same shape the webhook uses to keep statuses current.
  */
-export async function mirrorOneOffInvoice(stripeInvoiceId: string): Promise<MirrorInvoiceOutcome> {
+export async function mirrorOneOffInvoice(stripeInvoiceId: string, confirmedSent = false): Promise<MirrorInvoiceOutcome> {
   let invoice: StripeInvoiceShape
   try {
     const retrieved = await stripe.invoices.retrieve(stripeInvoiceId, { expand: ['lines'] })
@@ -263,7 +273,7 @@ export async function mirrorOneOffInvoice(stripeInvoiceId: string): Promise<Mirr
   if (!isInvoiceCurrency(currency)) {
     return { status: 'invalid', code: 'INVOICE_CURRENCY_UNSUPPORTED' }
   }
-  const amountCents = invoice.amount_due ?? invoice.amount_total ?? 0
+  const amountCents = invoice.total ?? 0
   if (!Number.isInteger(amountCents) || amountCents <= 0) {
     return { status: 'invalid', code: 'INVOICE_AMOUNT_MISSING' }
   }
@@ -280,6 +290,24 @@ export async function mirrorOneOffInvoice(stripeInvoiceId: string): Promise<Mirr
       createdBy,
     })
     if (!mirrored) return { status: 'stripe_failed', code: 'INVOICE_MIRROR_FAILED' }
+    const requestId = metadata.request_id
+    if (metadata.source === 'aiso_admin_one_off' && UUID_RE.test(requestId ?? '') && invoice.status !== 'draft') {
+      // Finalization alone can make an invoice open, even if its send failed.
+      const canConfirm = confirmedSent || invoice.status === 'paid'
+      const payload = JSON.stringify([invoice.description, amountCents, currency])
+      const [receipt] = await db()`with matching as (
+        select request_id, sent_invoice_id from billing_invoice_requests
+        where request_id = ${requestId}::uuid and account_id = ${accountId}::uuid
+          and created_by = ${createdBy}::uuid and payload = ${payload}::jsonb
+      ), confirmed as (
+        update billing_invoice_requests r set sent_invoice_id = ${invoice.id}
+        from matching m where r.request_id = m.request_id and r.sent_invoice_id is null and ${canConfirm}
+        returning r.request_id
+      ) select exists(select 1 from confirmed) or sent_invoice_id = ${invoice.id} as reconciled,
+               sent_invoice_id is null and not ${canConfirm} as needs_confirmation from matching`
+      if (receipt?.reconciled) return { status: 'ok', invoice: mirrored, reconciledRequestId: requestId }
+      if (receipt?.needs_confirmation) return { status: 'ok', invoice: mirrored, needsSendConfirmation: true }
+    }
     return { status: 'ok', invoice: mirrored }
   } catch (error) {
     console.error(
@@ -293,30 +321,23 @@ export async function mirrorOneOffInvoice(stripeInvoiceId: string): Promise<Mirr
 /**
  * Webhook path: update an existing mirrored one-off invoice's status. Never
  * creates a row — an invoice this app did not issue is not ours to mirror.
- * Returns false when there is no local row (or when the update failed).
+ * Returns false when there is no local row.
  */
 export async function updateOneOffInvoiceStatus(args: {
   stripeInvoiceId: string
   status: InvoiceStatus
   hostedInvoiceUrl: string | null
 }): Promise<boolean> {
-  try {
-    const rows = await db()`
-      update billing_invoices
-         set status = ${args.status},
-             hosted_invoice_url = coalesce(${args.hostedInvoiceUrl}, hosted_invoice_url),
-             updated_at = now()
-       where stripe_invoice_id = ${args.stripeInvoiceId}
-      returning id
-    `
-    return rows.length > 0
-  } catch (error) {
-    console.error(
-      '[billing] invoice status update failed:',
-      error instanceof Error ? error.message : 'unknown error',
-    )
-    return false
-  }
+  const rows = await db()`
+    update billing_invoices
+       set status = case when status in ('paid','void') then status
+                         when status = 'uncollectible' and ${args.status}::text = 'open' then status
+                         else ${args.status} end,
+           hosted_invoice_url = coalesce(${args.hostedInvoiceUrl}, hosted_invoice_url), updated_at = now()
+     where stripe_invoice_id = ${args.stripeInvoiceId}
+     returning id
+  `
+  return rows.length > 0
 }
 
 /** Invoices for one account, newest first. Account-scoped by construction. */

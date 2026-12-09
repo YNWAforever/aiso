@@ -85,9 +85,14 @@ export async function loadOwnedPulse({clientId,profile,withSignals=false}:{clien
    ), total as (select count(*)::int as n from answers)
    select null::text as name,count(*) filter(where a.brand_mentioned)::int as mentions,(select n from total) as answers from answers a
    union all
-   select x.name,count(*)::int as mentions,(select n from total) as answers from answers a cross join lateral (select distinct name from unnest(coalesce(a.competitors_mentioned,'{}'::text[])) as names(name)) as x
-   where x.name is not null and btrim(x.name) <> ''
-    group by x.name
+   select min(x.label) as name,count(*)::int as mentions,(select n from total) as answers
+    from answers a cross join lateral (
+      select lower(trim(normalize(name, NFKC))) as competitor_key, min(trim(name)) as label
+      from unnest(a.competitors_mentioned) names(name)
+      where trim(normalize(name, NFKC)) <> ''
+      group by lower(trim(normalize(name, NFKC)))
+    ) x
+   group by x.competitor_key
   `).map(row=>({name:typeof row.name==='string'?row.name:null,mentions:Number(row.mentions),answers:Number(row.answers)})),[]),
   read('alerts',async()=>{
    const [config]=await sql`select ac.enabled_sov, ac.sov_threshold, ac.enabled_wow, ac.wow_threshold from alert_configs ac join clients c on c.id=ac.client_id where c.id=${clientId} and c.account_id=${accountId} limit 1`

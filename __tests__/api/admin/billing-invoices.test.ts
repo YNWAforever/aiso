@@ -35,6 +35,7 @@ const INVOICE = {
   updatedAt: '2026-11-11T00:00:00Z',
 }
 
+const requestId = '00000000-0000-4000-a000-000000000001'
 function request(body: unknown): Request {
   return new Request('http://localhost/api/admin/billing/invoices', {
     method: 'POST',
@@ -65,6 +66,7 @@ describe('POST /api/admin/billing/invoices', () => {
   })
 
   it.each([
+    ['missing request id', { accountId: ACCOUNT_ID, description: 'Retainer', amountCents: 100, currency: 'hkd' }],
     ['missing account id', { description: 'Retainer', amountCents: 100, currency: 'usd' }],
     ['non-uuid account id', { accountId: 'brand-1', description: 'Retainer', amountCents: 100, currency: 'usd' }],
     ['short description', { accountId: ACCOUNT_ID, description: ' ab ', amountCents: 100, currency: 'usd' }],
@@ -79,7 +81,7 @@ describe('POST /api/admin/billing/invoices', () => {
 
   it('issues an invoice as the session admin', async () => {
     const response = await POST(request({
-      accountId: ACCOUNT_ID,
+      requestId, accountId: ACCOUNT_ID,
       description: '  Monthly retainer  ',
       amountCents: 5000,
       currency: 'usd',
@@ -89,7 +91,7 @@ describe('POST /api/admin/billing/invoices', () => {
     const body = await response.json()
     expect(body.ok).toBe(true)
     expect(mocks.issueOneOffInvoice).toHaveBeenCalledWith({
-      accountId: ACCOUNT_ID,
+      requestId, accountId: ACCOUNT_ID,
       description: 'Monthly retainer',
       amountCents: 5000,
       currency: 'usd',
@@ -104,7 +106,7 @@ describe('POST /api/admin/billing/invoices', () => {
     mocks.issueOneOffInvoice.mockResolvedValue(outcome)
 
     const response = await POST(request({
-      accountId: ACCOUNT_ID, description: 'Retainer', amountCents: 100, currency: 'usd',
+      requestId, accountId: ACCOUNT_ID, description: 'Retainer', amountCents: 100, currency: 'usd',
     }))
 
     expect(response.status).toBe(expected)
@@ -118,7 +120,7 @@ describe('POST /api/admin/billing/invoices', () => {
     })
 
     const response = await POST(request({
-      accountId: ACCOUNT_ID, description: 'Retainer', amountCents: 100, currency: 'usd',
+      requestId, accountId: ACCOUNT_ID, description: 'Retainer', amountCents: 100, currency: 'usd',
     }))
 
     expect(response.status).toBe(503)
@@ -133,7 +135,7 @@ describe('POST /api/admin/billing/invoices', () => {
     const response = await POST(request({ stripeInvoiceId: 'in_123' }))
 
     expect(response.status).toBe(200)
-    expect(mocks.mirrorOneOffInvoice).toHaveBeenCalledWith('in_123')
+    expect(mocks.mirrorOneOffInvoice).toHaveBeenCalledWith('in_123', false)
     expect(mocks.issueOneOffInvoice).not.toHaveBeenCalled()
   })
 

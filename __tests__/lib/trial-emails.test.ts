@@ -27,43 +27,24 @@ describe('daysSinceTrialStart', () => {
 describe('pendingTrialEmails', () => {
   const appUrl = 'https://app.example.com'
 
-  it('sends nothing before day 1', () => {
-    expect(pendingTrialEmails(0, 0, appUrl)).toEqual([])
-  })
-
-  it('sends only day 1 at day 1 with nothing sent yet', () => {
-    const due = pendingTrialEmails(1, 0, appUrl)
-
-    expect(due).toHaveLength(1)
-    expect(due[0].bit).toBe(EMAIL_DAY1)
-    expect(due[0].subject).toContain('Fix Pack')
-    expect(due[0].text).toContain(`${appUrl}/en/dashboard`)
-  })
-
-  it('does not resend day 1 once its bit is set', () => {
-    expect(pendingTrialEmails(1, EMAIL_DAY1, appUrl)).toEqual([])
-  })
-
-  it('catches up on every email due at once, in order, if a run was missed', () => {
-    const due = pendingTrialEmails(10, 0, appUrl)
-
-    expect(due.map(e => e.bit)).toEqual([EMAIL_DAY1, EMAIL_DAY5, EMAIL_DAY7, EMAIL_DAY10])
-  })
-
-  it('sends only the ones not yet marked in the bitmask', () => {
-    const due = pendingTrialEmails(10, EMAIL_DAY1 | EMAIL_DAY5, appUrl)
-
-    expect(due.map(e => e.bit)).toEqual([EMAIL_DAY7, EMAIL_DAY10])
-  })
-
-  it('sends nothing once every bit is set', () => {
-    const allSent = EMAIL_DAY1 | EMAIL_DAY5 | EMAIL_DAY7 | EMAIL_DAY10
-    expect(pendingTrialEmails(100, allSent, appUrl)).toEqual([])
-  })
-
-  it('interpolates the app URL into every email body', () => {
-    for (const email of pendingTrialEmails(10, 0, 'https://custom.example')) {
-      expect(email.text).toContain('https://custom.example')
+  it.each([
+    [0, 7, null], [1, 6, EMAIL_DAY1], [5, 2, EMAIL_DAY5], [6, 1, EMAIL_DAY7],
+    [7, 0, null], [8, -1, null], [11, -4, EMAIL_DAY10], [11, 1, EMAIL_DAY7],
+  ])('uses the recorded expiry at age %s with %s days remaining', (age, remaining, bit) => {
+    const due = pendingTrialEmails(age!, 0, appUrl, remaining!, null)
+    expect(due.map(email => email.bit)).toEqual(bit ? [bit] : [])
+    if (bit) {
+      expect(due[0].text).toContain(appUrl)
+      expect(pendingTrialEmails(age!, bit, appUrl, remaining!, null)).toEqual([])
     }
+  })
+  it('offers a saved pack only when its result is accessible', () => {
+    const path = '/en/dashboard/brand/result/scan'
+    expect(pendingTrialEmails(1, 0, appUrl, 6, path)[0].text).toContain(appUrl + path)
+    expect(pendingTrialEmails(1, 0, appUrl, 6, null)[0].text).toContain('Run a site scan')
+  })
+  it('quotes the catalog price on the final day', async () => {
+    const { getPlanDefinition } = await import('@/lib/plans/catalog')
+    expect(pendingTrialEmails(6, 0, appUrl, 1, null)[0].text).toContain(`$${getPlanDefinition('basic').monthlyPriceUsd}/month`)
   })
 })

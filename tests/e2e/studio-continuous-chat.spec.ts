@@ -21,7 +21,7 @@ type AnswerRequest = { prompt: string; platforms: string[]; language: string; th
 
 // These isolated responses model the published HTTP contract. They do not prove
 // live model execution or database isolation; backend and release checks do that.
-async function fixture(page: Page, lang: string, options: { holdList?: boolean; holdAppend?: boolean; loseAnswer?: boolean; pendingAnswer?: boolean; initialAsk?: string; preclaimError?: boolean; holdDetailRead?: number; failDetailRead?: number; holdAnswerResponse?: boolean; detailSnapshotAtRelease?: boolean; detailTitle?: string; initialTask?: string } = {}) {
+async function fixture(page: Page, lang: string, options: { failFirstList?: boolean; holdList?: boolean; holdAppend?: boolean; loseAnswer?: boolean; pendingAnswer?: boolean; initialAsk?: string; preclaimError?: boolean; holdDetailRead?: number; failDetailRead?: number; holdAnswerResponse?: boolean; detailSnapshotAtRelease?: boolean; detailTitle?: string; initialTask?: string } = {}) {
   const directory = process.env.STUDIO_HTML_DIR ?? '.next/component-fixtures/STUDIO'
   const js = readFileSync(`${directory}/chat-fixture.js`, 'utf8')
   const css = readFileSync(`${directory}/chat-build.css`, 'utf8')
@@ -47,6 +47,7 @@ async function fixture(page: Page, lang: string, options: { holdList?: boolean; 
     if (url.pathname === '/favicon.ico' && method === 'GET') return route.fulfill({ status: 204 })
     requests.push({ method, path: url.pathname })
     if (url.pathname === `${base}/threads` && method === 'GET') {
+      if (options.failFirstList && !listHeld) { listHeld = true; return route.fulfill({ status: 503, json: { error: 'UNAVAILABLE' } }) }
       const snapshot = [...threads.values()].map(record)
       if (options.holdList && !listHeld) { listHeld = true; await listGate.promise }
       return route.fulfill({ json: { threads: snapshot, truncated: false } })
@@ -250,6 +251,23 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.getByRole('log')).toContainText(first)
     expect(answers).toHaveLength(2)
     if (isMobile) await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  test(`saving a conversation preserves the failed history read until retry in ${lang}`, async ({ page, isMobile }) => {
+    const { copy, requests } = await fixture(page, lang, { failFirstList: true })
+    const history = page.getByRole('navigation', { name: copy.recentThreadsTitle, exact: true })
+    if (isMobile) await history.getByRole('button', { name: copy.recentThreadsTitle, exact: true }).click()
+    await expect(history).toContainText(copy.readUnavailable)
+    const title = 'Keep this conversation while history recovers.'
+    await page.locator('#studio-composer').fill(title)
+    await page.locator('button[type=submit]').click()
+    await expect(page.locator('.as-answer')).toContainText('MODEL REPLY 1')
+    await expect(history).toContainText(copy.readUnavailable)
+    await expect(history).toContainText(title)
+    await history.getByRole('button', { name: copy.retry, exact: true }).click()
+    await expect(history).not.toContainText(copy.readUnavailable)
+    await expect(history).toContainText(title)
+    expect(requests.filter(request => request.method === 'GET' && request.path === `${base}/threads`)).toHaveLength(2)
   })
 
   test(`a late initial thread list cannot erase a newly persisted conversation in ${lang}`, async ({ page }) => {

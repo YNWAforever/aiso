@@ -61,6 +61,9 @@ import { periodOf } from '@/lib/brand-month/period'
 import { readMonthPulseWeeks } from '@/lib/brand-month/store'
 import { loadObservationSnapshot } from '@/lib/observations/store'
 import { parseObservationQuery } from '@/lib/observations/query'
+import { buildCompetitorBars, buildPlatformGrid } from '@/lib/view-models/monitor-signals'
+import { buildPulseView } from '@/lib/view-models/pulse'
+import { readShareOfVoice, ALL_PLATFORMS } from '@/lib/pulse/share-of-voice'
 import { loadOwnedPulse } from '@/lib/workspace/load-owned-pulse'
 import { loadOwnedWorkspace } from '@/lib/workspace/load-owned-workspace'
 import { db } from '@/lib/db'
@@ -677,4 +680,24 @@ describe('weekly alert evidence', () => {
     expect((await readWeeklyEvidence(db(), crypto.randomUUID(), [CLIENT])).size).toBe(0)
     expect((await readWeeklyEvidence(db(), ACCOUNT, [crypto.randomUUID()])).size).toBe(0)
   })
+})
+
+it('counts each competitor once per answer and distinguishes unclassified answers from missing weeks', async () => {
+  await state.pg!.query(`insert into pulse_metrics(client_id,platform,question,raw_answer,scan_week,brand_mentioned,classification_status,competitors_mentioned)
+    values ($1,'gpt-4o','Which vendors?','Northstar and Rival',date_trunc('week',current_date),false,'classified',array['Northstar',' NORTHSTAR ','Rival']),
+           ($1,'gpt-4o','Which services?','NORTHSTAR',date_trunc('week',current_date),false,'classified',array['NORTHSTAR']),
+           ($1,'gemini-flash','Which vendors?','A saved answer',date_trunc('week',current_date),null,'failed',null),
+           ($1,'gpt-4o','Last week?','Brand',date_trunc('week',current_date)-interval '7 days',null,'failed',null)`, [CLIENT])
+  const owned = await loadOwnedPulse({ clientId: CLIENT, withSignals: true, profile: { account_id: ACCOUNT } })
+  const bars = buildCompetitorBars(owned?.competitors?.data)
+  expect(bars?.map(bar => [bar.name?.toLowerCase(), bar.mentions, bar.share])).toEqual([[undefined,0,0],['northstar',2,100],['rival',1,50]])
+  const benchmark = await readShareOfVoice(db(), ACCOUNT, CLIENT)
+  const ranked = benchmark!.subjects.filter(subject => subject.kind !== 'brand').map(subject => {
+    const { mentions, answers, share } = subject.cells[benchmark!.weeks[0]][ALL_PLATFORMS]
+    return [subject.label.toLowerCase(), mentions, answers, share]
+  })
+  expect(ranked).toEqual([['northstar',2,2,100],['rival',1,2,50]])
+  const grid = buildPlatformGrid(buildPulseView(owned!).observations.series)
+  expect(grid?.cells['gemini-flash']).toEqual(['notRun','unclassified'])
+  expect(grid?.cells['gpt-4o']).toEqual(['unclassified','absent'])
 })
