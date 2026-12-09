@@ -173,7 +173,7 @@ function allRelations() {
     'studio_mcp_calls',
     // 107: Phase 4 per-fix billing (account control, usage ledger, invoice
     // mirror); applied 2026-11-11 under a named approval.
-    'account_billing', 'fix_billing_events', 'billing_invoices',
+    'account_billing', 'fix_billing_events', 'billing_invoices', 'billing_invoice_requests',
     ...listMigrationFiles().flatMap(f => migrationCreatedIndexes(sqlFor(f))),
   ])
 }

@@ -138,6 +138,17 @@ export function ApproverAccessWorkspace({
         )
         return
       }
+      if (res.status === 200) {
+        // A replay acknowledges a historical event. Fetch the current roster and audit order.
+        request.current = null
+        setReason('')
+        setStatus('accessRecorded')
+        completed = true
+        lock.current = false
+        await load('reload')
+        requestAnimationFrame(() => statusRef.current?.focus())
+        return
+      }
       const event: AccessEventDTO = await res.json()
       setPage((old) =>
         old

@@ -18,7 +18,7 @@ export function StudioChatHistory({ base, activeId, onSelect, onNew, onNavigate 
 }) {
   const t = useTranslations('conversationStudio')
   const lang = useLocale()
-  const { threads, hydrated, readFailed } = useStudioSession()
+  const { threads, hydrated, readFailed, retryHistory } = useStudioSession()
   const visible = threads.filter(thread => !thread.archived)
   const selected = visible.find(thread => thread.id === activeId)
   const recent = visible.slice(0, 8)
@@ -38,7 +38,7 @@ export function StudioChatHistory({ base, activeId, onSelect, onNew, onNavigate 
     <div id="studio-history-list" className={`as-history-list${expanded ? ' as-history-expanded' : ''}`}>
       <h2 id="studio-recent-title">{t('recentThreadsTitle')}</h2>
       {!hydrated && <p className="as-muted as-small" aria-busy="true">{t('loadingThreads')}</p>}
-      {readFailed && <p className="as-muted as-small">{t('readUnavailable')}</p>}
+      {readFailed && <p className="as-muted as-small">{t('readUnavailable')} <button type="button" className="as-button px-3" onClick={retryHistory}>{t('retry')}</button></p>}
       {hydrated && !readFailed && !recent.length && <p className="as-muted as-small">{t('recentThreadsEmpty')}</p>}
       {!!recent.length && <ul>{recent.map(thread => <li key={thread.id}>
         <button type="button" className="as-thread as-history-item" title={thread.title} aria-current={thread.id === activeId ? 'true' : undefined} onClick={() => { close(); onSelect(thread.id) }}>

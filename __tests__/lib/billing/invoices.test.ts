@@ -51,6 +51,9 @@ import {
   updateOneOffInvoiceStatus,
 } from '@/lib/billing/invoices'
 
+const REQUEST_ID = '00000000-0000-4000-a000-000000000001'
+const receipt = [{ days_until_due: 14, retryable: true }]
+const key = (step: string) => ({ idempotencyKey: `aiso-invoice-${REQUEST_ID}-${step}` })
 const ACCOUNT_ID = '11111111-2222-4333-8444-555555555555'
 const ADMIN_ID = '99999999-8888-4777-8666-555555555555'
 
@@ -85,7 +88,7 @@ function lastQueryParams(): unknown[] {
 beforeEach(() => {
   vi.clearAllMocks()
   queries.length = 0
-  nextResults = []
+  nextResults = [[], receipt]
   accountsMock.loadBillingAccount.mockResolvedValue(ACCOUNT)
   accountsMock.ensureStripeCustomer.mockResolvedValue({ status: 'ok', customerId: 'cus_1' })
   stripeMock.invoiceCreate.mockResolvedValue({ id: 'in_123' })
@@ -104,6 +107,7 @@ describe('issueOneOffInvoice', () => {
     accountsMock.loadBillingAccount.mockResolvedValue(null)
 
     const outcome = await issueOneOffInvoice({
+      requestId: REQUEST_ID,
       accountId: ACCOUNT_ID,
       description: 'Monthly retainer',
       amountCents: 5000,
@@ -115,10 +119,12 @@ describe('issueOneOffInvoice', () => {
     expect(stripeMock.invoiceCreate).not.toHaveBeenCalled()
   })
 
-  it('creates, finalizes and sends a send-invoice one-off invoice, then mirrors it', async () => {
-    nextResults = [[INVOICE_ROW]]
+  it.each(['open', 'paid'])('mirrors the provider invoice as %s on issuance', async status => {
+    stripeMock.invoiceSend.mockResolvedValue({ id: 'in_123', status, total: 5000, amount_due: status === 'paid' ? 0 : 5000 })
+    nextResults = [[], receipt, [], [INVOICE_ROW]]
 
     const outcome = await issueOneOffInvoice({
+      requestId: REQUEST_ID,
       accountId: ACCOUNT_ID,
       description: 'Monthly retainer',
       amountCents: 5000,
@@ -130,6 +136,7 @@ describe('issueOneOffInvoice', () => {
     expect(stripeMock.invoiceCreate).toHaveBeenCalledWith({
       customer: 'cus_1',
       collection_method: 'send_invoice',
+      currency: 'usd',
       days_until_due: 14,
       auto_advance: false,
       description: 'Monthly retainer',
@@ -137,29 +144,31 @@ describe('issueOneOffInvoice', () => {
         account_id: ACCOUNT_ID,
         source: 'aiso_admin_one_off',
         created_by: ADMIN_ID,
+        request_id: REQUEST_ID,
       },
-    })
+    }, key('create'))
     expect(stripeMock.invoiceItemCreate).toHaveBeenCalledWith({
       customer: 'cus_1',
       invoice: 'in_123',
       amount: 5000,
       currency: 'usd',
       description: 'Monthly retainer',
-    })
-    expect(stripeMock.invoiceFinalize).toHaveBeenCalledWith('in_123')
-    expect(stripeMock.invoiceSend).toHaveBeenCalledWith('in_123')
-    expect(queries[0]).toMatch(/insert into billing_invoices/i)
+    }, key('item'))
+    expect(stripeMock.invoiceFinalize).toHaveBeenCalledWith('in_123', {}, key('finalize'))
+    expect(stripeMock.invoiceSend).toHaveBeenCalledWith('in_123', {}, key('send'))
+    expect(queries.at(-1)).toMatch(/insert into billing_invoices/i)
     expect(lastQueryParams()).toEqual([
-      ACCOUNT_ID, 'in_123', 'Monthly retainer', 5000, 'usd', 'open',
+      ACCOUNT_ID, 'in_123', 'Monthly retainer', 5000, 'usd', status,
       'https://invoice.stripe.com/in_123', ADMIN_ID,
     ])
   })
 
-  it('writes nothing and reports the failure when Stripe rejects the invoice', async () => {
+  it('retains the request and reports the failure when Stripe rejects the invoice', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     stripeMock.invoiceCreate.mockRejectedValue(new Error('stripe down'))
 
     const outcome = await issueOneOffInvoice({
+      requestId: REQUEST_ID,
       accountId: ACCOUNT_ID,
       description: 'Monthly retainer',
       amountCents: 5000,
@@ -168,16 +177,17 @@ describe('issueOneOffInvoice', () => {
     })
 
     expect(outcome).toEqual({ status: 'stripe_failed', code: 'INVOICE_CREATE_FAILED' })
-    expect(queries).toHaveLength(0)
+    expect(queries).toHaveLength(2)
     expect(stripeMock.invoiceVoid).not.toHaveBeenCalled()
     consoleError.mockRestore()
   })
 
-  it('voids the invoice it created when sending fails', async () => {
+  it('retains the invoice when the send outcome is ambiguous', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     stripeMock.invoiceSend.mockRejectedValue(new Error('send failed'))
 
     const outcome = await issueOneOffInvoice({
+      requestId: REQUEST_ID,
       accountId: ACCOUNT_ID,
       description: 'Monthly retainer',
       amountCents: 5000,
@@ -186,16 +196,17 @@ describe('issueOneOffInvoice', () => {
     })
 
     expect(outcome).toEqual({ status: 'stripe_failed', code: 'INVOICE_CREATE_FAILED' })
-    expect(stripeMock.invoiceVoid).toHaveBeenCalledWith('in_123')
-    expect(queries).toHaveLength(0)
+    expect(stripeMock.invoiceVoid).not.toHaveBeenCalled()
+    expect(queries).toHaveLength(2)
     consoleError.mockRestore()
   })
 
   it('reports the Stripe id when the local mirror cannot be written', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    nextResults = [new Error('db unavailable')]
+    nextResults = [[], receipt, [], new Error('db unavailable')]
 
     const outcome = await issueOneOffInvoice({
+      requestId: REQUEST_ID,
       accountId: ACCOUNT_ID,
       description: 'Monthly retainer',
       amountCents: 5000,
@@ -214,11 +225,12 @@ describe('issueOneOffInvoice', () => {
 })
 
 describe('mirrorOneOffInvoice', () => {
-  it('upserts the mirror from the canonical Stripe invoice', async () => {
+  it.each([3000, 0])('stores the issued total when the remaining amount due is %i', async amountDue => {
     stripeMock.invoiceRetrieve.mockResolvedValue({
       id: 'in_123',
       status: 'paid',
-      amount_due: 5000,
+      amount_due: amountDue,
+      total: 5000,
       currency: 'usd',
       hosted_invoice_url: 'https://invoice.stripe.com/in_123',
       description: 'Monthly retainer',
@@ -233,6 +245,7 @@ describe('mirrorOneOffInvoice', () => {
     if (outcome.status === 'ok') expect(outcome.invoice.status).toBe('paid')
     expect(stripeMock.invoiceRetrieve).toHaveBeenCalledWith('in_123', { expand: ['lines'] })
     const upsert = queries[0]!
+    expect(upsert).toContain('amount_cents = excluded.amount_cents')
     expect(upsert).toMatch(/on conflict \(stripe_invoice_id\) do update/i)
     expect(lastQueryParams()).toEqual([
       ACCOUNT_ID, 'in_123', 'Monthly retainer', 5000, 'usd', 'paid',
@@ -284,7 +297,7 @@ describe('updateOneOffInvoiceStatus', () => {
 
     expect(queries[0]).toMatch(/update billing_invoices/i)
     expect(queries[0]).toMatch(/where stripe_invoice_id =/i)
-    expect(lastQueryParams()).toEqual(['paid', null, 'in_123'])
+    expect(lastQueryParams()).toEqual(['paid', 'paid', null, 'in_123'])
   })
 
   it('returns false when no local row matches (a Stripe invoice this app did not issue)', async () => {

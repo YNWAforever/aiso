@@ -1,4 +1,31 @@
 {
+  "adminBilling": {
+    "invoiceIssued": "已開立發票 {id}。",
+    "account": "帳戶",
+    "issueTitle": "開立單次發票",
+    "choose": "選擇帳戶…",
+    "description": "說明（3 至 500 個字元）",
+    "amount": "金額（元）",
+    "currency": "貨幣",
+    "issue": "開立發票",
+    "openInvoice": "開啟網上發票",
+    "repairTitle": "修復本地發票記錄",
+    "invoiceId": "Stripe 發票編號（in_…）",
+    "repair": "修復發票記錄",
+    "chooseFirst": "請先選擇帳戶。",
+    "positive": "請輸入大於零的金額。",
+    "descriptionLength": "請輸入 3 至 500 個字元的發票描述。",
+    "invalidInvoice": "請核對發票資料。{reason}",
+    "confirmSent": "我已在 Stripe 核實發票 {id} 已寄出。",
+    "mirrorOnly": "已修復發票記錄。請先在 Stripe 核實發票已寄出，再於下方確認以核對原有請求。",
+    "invoiceFailed": "未能確認發票是否已開立。請使用相同資料重試。",
+    "repairFailed": "未能修復發票記錄。",
+    "reconcile": "請先在 Stripe 核對請求 {id}，再開立另一張發票。",
+    "issueHelp": "Stripe 會將發票電郵給客戶。重試相同請求會沿用原有發票。",
+    "repairHelp": "輸入 Stripe 發票編號以修復缺少的本地記錄。",
+    "mirrorFailed": "Stripe 已開立發票 {id}。請在下方修復本地記錄。{url}",
+    "mirrored": "已修復發票 {id}。"
+  },
   "studioImprovements": {
     "start": {
       "new": "選擇下一條購買前的問題",

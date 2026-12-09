@@ -21,7 +21,7 @@ function badRequest(error: string) {
  * Issue a one-off invoice (model C), or repair its local mirror after a Stripe
  * success whose database write failed.
  *
- * POST { accountId, description, amountCents, currency } -> issue + email.
+ * POST { requestId, accountId, description, amountCents, currency } -> issue + email.
  * POST { stripeInvoiceId } -> re-read from Stripe and upsert the mirror; never
  * issues a second invoice, which is why the mirror-failure path below returns
  * the Stripe id instead of telling the admin to retry blindly.
@@ -46,9 +46,9 @@ export async function POST(request: Request): Promise<Response> {
       return badRequest('stripeInvoiceId must be a Stripe invoice id')
     }
     try {
-      const outcome = await mirrorOneOffInvoice(stripeInvoiceId)
+      const outcome = await mirrorOneOffInvoice(stripeInvoiceId, body.confirmedSent === true)
       if (outcome.status === 'ok') {
-        return NextResponse.json({ ok: true, invoice: outcome.invoice })
+        return NextResponse.json({ ok: true, invoice: outcome.invoice, reconciledRequestId: outcome.reconciledRequestId, needsSendConfirmation: outcome.needsSendConfirmation })
       }
       if (outcome.status === 'not_found') {
         return NextResponse.json({ error: 'INVOICE_NOT_FOUND' }, { status: 404 })
@@ -85,10 +85,14 @@ export async function POST(request: Request): Promise<Response> {
     return badRequest('currency must be usd or hkd')
   }
 
+  const requestId = body.requestId
+  if (typeof requestId !== 'string' || !UUID_RE.test(requestId)) return badRequest('requestId must be a uuid')
+
   let outcome
   try {
     outcome = await issueOneOffInvoice({
       accountId,
+      requestId,
       description: trimmedDescription,
       amountCents,
       currency,
@@ -106,6 +110,8 @@ export async function POST(request: Request): Promise<Response> {
   switch (outcome.status) {
     case 'ok':
       return NextResponse.json({ ok: true, invoice: outcome.invoice }, { status: 201 })
+    case 'conflict':
+      return NextResponse.json({ error: outcome.code }, { status: 409 })
     case 'account_not_found':
       return NextResponse.json({ error: 'Account not found' }, { status: 404 })
     case 'stripe_failed':

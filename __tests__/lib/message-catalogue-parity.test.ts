@@ -151,7 +151,7 @@ describe('the parity check cannot pass vacuously', () => {
     // Adding a namespace is a deliberate edit here; deleting one from both
     // catalogues at once is exactly what set equality misses.
     expect(Object.keys(load(DEFAULT)).sort()).toEqual([
-      'accountUnlock', 'activation', 'adminDirectory',
+      'accountUnlock', 'activation', 'adminBilling', 'adminDirectory',
       'alertFeedback', 'approverAccess', 'assets', 'auth', 'authFlow', 'billing', 'brandAssistant', 'changeSets', 'checkItem', 'checks', 'citations', 'closedLoopVisibility', 'combinedReport', 'competitors', 'conversationStudio', 'dashboard',
       'delivery', 'designSystem', 'enterpriseOS', 'entities', 'errorPage', 'generatedWork', 'geoDetail', 'home', 'landing', 'maintenance', 'members', 'mentionReview', 'methodologyPage', 'month', 'monthQueue', 'monthlyReport', 'monthlyReview', 'nav',
       'notFound', 'notificationBell', 'observations', 'onboardingSetup', 'onboardingWizard', 'opportunities', 'outcomeIntegrations', 'outcomes', 'pillarCards', 'planNames', 'portfolio', 'pricing',

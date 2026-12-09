@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import { useTranslations } from 'next-intl'
 import type { PlanId } from '@/lib/plans/catalog'
 
 type BillingMode = 'included' | 'metered' | null
@@ -36,17 +37,25 @@ async function fetchOverview(): Promise<Overview | null> {
   return res.json()
 }
 
-async function postJson(url: string, body: Record<string, unknown>): Promise<{ ok: boolean; data: Record<string, unknown> }> {
+async function postJson(url: string, body: Record<string, unknown>): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
-  return { ok: res.ok, data }
+  return { ok: res.ok, status: res.status, data }
 }
 
-export function PerFixBillingPanel() {
+type InvoiceDetails = { accountId: string; description: string; amountCents: number; currency: string }
+
+function invoiceStorageKey(administratorId: string, invoice: InvoiceDetails) {
+  const { accountId, description, amountCents, currency } = invoice
+  return JSON.stringify(['admin-invoice', administratorId, { accountId, description, amountCents, currency }])
+}
+
+export function PerFixBillingPanel({ administratorId }: { administratorId: string }) {
+  const t = useTranslations('adminBilling')
   const [data, setData] = useState<Overview | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -61,6 +70,9 @@ export function PerFixBillingPanel() {
   const [currency, setCurrency] = useState<'usd' | 'hkd'>('usd')
   const [invoiceResult, setInvoiceResult] = useState<string>('')
   const [stripeInvoiceId, setStripeInvoiceId] = useState('')
+
+  const [awaitingConfirmation, setAwaitingConfirmation] = useState('')
+  const [confirmedSent, setConfirmedSent] = useState(false)
 
   const reload = () => {
     fetchOverview().then(result => {
@@ -136,37 +148,53 @@ export function PerFixBillingPanel() {
     try {
       const dollars = Number(amount)
       if (!invoiceAccountId) {
-        setError('Choose an account first.')
+        setError(t('chooseFirst'))
         return
       }
       if (!Number.isFinite(dollars) || dollars <= 0) {
-        setError('Enter a positive amount.')
+        setError(t('positive'))
         return
       }
-      const { ok, data: payload } = await postJson('/api/admin/billing/invoices', {
-        accountId: invoiceAccountId,
-        description,
-        amountCents: Math.round(dollars * 100),
-        currency,
-      })
+      const invoice = { accountId: invoiceAccountId, description: description.trim(), amountCents: Math.round(dollars * 100), currency }
+      if (invoice.description.length < 3 || invoice.description.length > 500) {
+        setError(t('descriptionLength'))
+        return
+      }
+      const storageKey = invoiceStorageKey(administratorId, invoice)
+      const requestId = sessionStorage.getItem(storageKey) ?? crypto.randomUUID()
+      sessionStorage.setItem(storageKey, requestId)
+      const { ok, status, data: payload } = await postJson('/api/admin/billing/invoices', { ...invoice, requestId })
+      if (status === 400) {
+        setError(t('invalidInvoice', { reason: String(payload.error ?? '') }))
+        return
+      }
       if (!ok) {
         const hosted = typeof payload.hostedInvoiceUrl === 'string' ? payload.hostedInvoiceUrl : ''
         const stripeId = typeof payload.stripeInvoiceId === 'string' ? payload.stripeInvoiceId : ''
         setError(
-          hosted
-            ? `Stripe invoice ${stripeId} was created but the local mirror failed. It is NOT lost: re-mirror it below. ${hosted}`
-            : String(payload.message ?? payload.error ?? 'Invoice failed.'),
+          stripeId
+            ? t('mirrorFailed', { id: stripeId, url: hosted })
+            : payload.error === 'INVOICE_RECONCILIATION_REQUIRED' ? t('reconcile', { id: requestId }) : t('invoiceFailed'),
         )
-        if (stripeId) setStripeInvoiceId(stripeId)
+        if (stripeId) {
+          setStripeInvoiceId(stripeId)
+          sessionStorage.setItem(JSON.stringify(['invoice-repair', administratorId, stripeId]), JSON.stringify({ storageKey, requestId }))
+        }
       } else {
-        const invoice = (payload.invoice ?? {}) as Record<string, unknown>
+        const invoice = payload.invoice as { stripeInvoiceId?: string; hostedInvoiceUrl?: string } | undefined
+        if (!invoice?.stripeInvoiceId) {
+          setError(t('invoiceFailed'))
+          return
+        }
+        sessionStorage.removeItem(storageKey)
+        setNotice(t('invoiceIssued', { id: invoice.stripeInvoiceId }))
         setInvoiceResult(String(invoice.hostedInvoiceUrl ?? ''))
         setDescription('')
         setAmount('')
         reload()
       }
     } catch {
-      setError('Invoice failed.')
+      setError(t('invoiceFailed'))
     } finally {
       setBusyKey(null)
     }
@@ -177,14 +205,37 @@ export function PerFixBillingPanel() {
     setError('')
     setNotice('')
     try {
-      const { ok, data: payload } = await postJson('/api/admin/billing/invoices', { stripeInvoiceId })
-      if (!ok) setError(String(payload.message ?? payload.error ?? 'Mirror repair failed.'))
+      const id = stripeInvoiceId.trim()
+      const { ok, data: payload } = await postJson('/api/admin/billing/invoices', {
+        stripeInvoiceId: id, ...(awaitingConfirmation === id && confirmedSent ? { confirmedSent: true } : {}),
+      })
+      if (!ok) setError(String(payload.message ?? payload.error ?? t('repairFailed')))
       else {
-        setNotice(`Mirrored ${stripeInvoiceId}.`)
+        if (payload.needsSendConfirmation) {
+          setAwaitingConfirmation(id)
+          setConfirmedSent(false)
+          setNotice(t('mirrorOnly'))
+          return
+        }
+        setAwaitingConfirmation('')
+        setConfirmedSent(false)
+        const repaired = payload.invoice as InvoiceDetails | undefined
+        if (repaired && typeof payload.reconciledRequestId === 'string') {
+          const key = invoiceStorageKey(administratorId, repaired)
+          if (sessionStorage.getItem(key) === payload.reconciledRequestId) sessionStorage.removeItem(key)
+        }
+        const repairKey = JSON.stringify(['invoice-repair', administratorId, id])
+        const saved = sessionStorage.getItem(repairKey)
+        if (saved) {
+          const { storageKey, requestId } = JSON.parse(saved)
+          if (sessionStorage.getItem(storageKey) === requestId) sessionStorage.removeItem(storageKey)
+          sessionStorage.removeItem(repairKey)
+        }
+        setNotice(t('mirrored', { id: stripeInvoiceId }))
         reload()
       }
     } catch {
-      setError('Mirror repair failed.')
+      setError(t('repairFailed'))
     } finally {
       setBusyKey(null)
     }
@@ -333,29 +384,32 @@ export function PerFixBillingPanel() {
       </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="mb-1 text-lg font-black text-slate-900">Issue a one-off invoice</h2>
+        <h2 className="mb-1 text-lg font-black text-slate-900">{t('issueTitle')}</h2>
         <p className="mb-3 text-sm text-slate-500">
-          Stripe emails the customer a hosted invoice. Nothing is written locally unless Stripe created the invoice
-          first; a failed mirror is reported with the Stripe id so it can be repaired here.
+          {t('issueHelp')}
         </p>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <fieldset disabled={busyKey === 'invoice'} className="grid gap-3 sm:grid-cols-2">
           <label className="text-sm">
-            <span className="mb-1 block text-slate-600">Account</span>
+            <span className="mb-1 block text-slate-600">{t('account')}</span>
             <select
               value={invoiceAccountId}
-              onChange={event => setInvoiceAccountId(event.target.value)}
+              onChange={event => {
+                setInvoiceAccountId(event.target.value)
+                setInvoiceResult('')
+                setNotice('')
+              }}
               className="min-h-11 w-full rounded-lg border border-slate-300 px-3"
             >
-              <option value="">Choose an account…</option>
+              <option value="">{t('choose')}</option>
               {data.accounts.map(account => (
                 <option key={account.accountId} value={account.accountId}>
-                  {account.ownerEmail ?? account.accountId}
+                  {[account.ownerEmail, account.accountId].filter(Boolean).join(' · ')}
                 </option>
               ))}
             </select>
           </label>
           <label className="text-sm">
-            <span className="mb-1 block text-slate-600">Description (3–500 chars)</span>
+            <span className="mb-1 block text-slate-600">{t('description')}</span>
             <input
               value={description}
               onChange={event => setDescription(event.target.value)}
@@ -364,7 +418,7 @@ export function PerFixBillingPanel() {
             />
           </label>
           <label className="text-sm">
-            <span className="mb-1 block text-slate-600">Amount (dollars)</span>
+            <span className="mb-1 block text-slate-600">{t('amount')}</span>
             <input
               value={amount}
               onChange={event => setAmount(event.target.value)}
@@ -373,7 +427,7 @@ export function PerFixBillingPanel() {
             />
           </label>
           <label className="text-sm">
-            <span className="mb-1 block text-slate-600">Currency</span>
+            <span className="mb-1 block text-slate-600">{t('currency')}</span>
             <select
               value={currency}
               onChange={event => setCurrency(event.target.value === 'hkd' ? 'hkd' : 'usd')}
@@ -383,7 +437,7 @@ export function PerFixBillingPanel() {
               <option value="hkd">HKD</option>
             </select>
           </label>
-        </div>
+        </fieldset>
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <button
             type="button"
@@ -391,33 +445,38 @@ export function PerFixBillingPanel() {
             onClick={issueInvoice}
             className="min-h-11 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
           >
-            Issue invoice
+            {t('issue')}
           </button>
           {invoiceResult && (
-            <a className="text-sm underline" href={invoiceResult} rel="noreferrer">Open hosted invoice</a>
+            <a className="text-sm underline" href={invoiceResult} rel="noreferrer">{t('openInvoice')}</a>
           )}
         </div>
         <div className="mt-5 border-t border-slate-200 pt-4">
-          <h3 className="text-sm font-semibold text-slate-900">Repair a mirror</h3>
+          <h3 className="text-sm font-semibold text-slate-900">{t('repairTitle')}</h3>
           <p className="mb-2 text-xs text-slate-500">
-            Use this when Stripe succeeded but billing_invoices did not get the row. It never issues a second invoice.
+            {t('repairHelp')}
           </p>
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-sm">
-              <span className="mb-1 block text-slate-600">Stripe invoice id (in_…)</span>
+              <span className="mb-1 block text-slate-600">{t('invoiceId')}</span>
               <input
                 value={stripeInvoiceId}
-                onChange={event => setStripeInvoiceId(event.target.value)}
+                disabled={busyKey === 'mirror'}
+                onChange={event => { setStripeInvoiceId(event.target.value); setAwaitingConfirmation(''); setConfirmedSent(false) }}
                 className="min-h-11 w-full rounded-lg border border-slate-300 px-3"
               />
             </label>
+            {awaitingConfirmation && awaitingConfirmation === stripeInvoiceId.trim() && <label className="text-sm">
+              <input type="checkbox" checked={confirmedSent} disabled={busyKey !== null} onChange={event => setConfirmedSent(event.target.checked)} />
+              {' '}{t('confirmSent', { id: awaitingConfirmation })}
+            </label>}
             <button
               type="button"
-              disabled={busyKey !== null || !stripeInvoiceId}
+              disabled={busyKey !== null || !stripeInvoiceId.trim() || (awaitingConfirmation === stripeInvoiceId.trim() && !confirmedSent)}
               onClick={repairMirror}
               className="min-h-11 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 disabled:opacity-40"
             >
-              Re-mirror
+              {t('repair')}
             </button>
           </div>
         </div>

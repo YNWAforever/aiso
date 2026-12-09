@@ -9,6 +9,8 @@ export const dynamic = 'force-dynamic'
 type TrialAccountRow = {
   id: string
   trial_started_at: string | Date
+  trial_ends_at: string | Date
+  pack_path: string | null
   trial_emails_sent: number
   email: string | null
 }
@@ -66,14 +68,22 @@ export async function GET(req: Request) {
     // driver builds each row via Object.fromEntries, so two columns sharing an
     // output name silently collide, last one wins. profiles.id is only needed
     // to break ties deterministically in ORDER BY, not in the SELECT list.
-    const rows = (await sql`
+    const recipients = async (accountId: string | null) => (await sql`
       SELECT DISTINCT ON (a.id)
-        a.id, a.trial_started_at, a.trial_emails_sent, u.email
+        a.id, a.trial_started_at, a.trial_ends_at, a.trial_emails_sent, u.email,
+        (select '/en/dashboard/' || c.id || '/result/' || s.id || '?pack=' || f.id
+         from scans s join clients c on c.id = s.client_id and c.account_id = a.id
+         join fix_packs f on f.scan_id = s.id
+         where s.account_id = a.id and s.score is not null
+           and f.llms_txt ~ '[^[:space:]]' and f.robots_patch ~ '[^[:space:]]' and f.faq_schema ~ '[^[:space:]]'
+         order by f.created_at desc, f.id desc limit 1) as pack_path
       FROM accounts a
       JOIN profiles p ON p.account_id = a.id
       LEFT JOIN neon_auth."user" u ON u.id = p.id
-      WHERE a.trial_started_at IS NOT NULL
+      WHERE a.id = coalesce(${accountId}, a.id)
+        AND a.trial_started_at IS NOT NULL AND a.trial_ends_at IS NOT NULL
         AND (a.stripe_subscription_id IS NULL OR a.stripe_subscription_id = '')
+        AND (a.override_plan IS NULL OR a.override_expires_at <= now())
         -- A removed member is not a recipient (migration 049).
         AND p.deactivated_at IS NULL
       -- Oldest active member, not whoever has the lowest uuid.
@@ -85,29 +95,24 @@ export async function GET(req: Request) {
     let failed = 0
     const errorCodes = new Set<string>()
 
-    for (const row of rows) {
-      if (!row.email) continue
-
-      const days = daysSinceTrialStart(row.trial_started_at)
-      let mask = Number(row.trial_emails_sent ?? 0)
-      const due = pendingTrialEmails(days, mask, appUrl)
-
-      for (const email of due) {
-        // Send-then-persist, not claim-then-send (contrast lib/alerts/evaluate.ts's
-        // deliverEmail). If the UPDATE below throws after a successful send, the
-        // bit is lost and the next cron run resends this one email — accepted here
-        // because these are low-stakes marketing emails, not billing-critical
-        // alerts, and a full claim/release ledger would be disproportionate.
-        try {
+    function dueFor(row: TrialAccountRow) {
+      const remainingDays = Math.ceil((new Date(row.trial_ends_at).getTime() - Date.now()) / 86_400_000)
+      return pendingTrialEmails(daysSinceTrialStart(row.trial_started_at), Number(row.trial_emails_sent ?? 0), appUrl, remainingDays, row.pack_path)
+    }
+    for (const candidate of await recipients(null)) {
+      if (!candidate.email || !dueFor(candidate).length) continue
+      try {
+        const [row] = await recipients(candidate.id)
+        if (!row?.email) continue
+        for (const email of dueFor(row)) {
           await sendTrialEmail({ to: row.email, subject: email.subject, text: email.text })
-          mask |= email.bit
-          await sql`UPDATE accounts SET trial_emails_sent = ${mask} WHERE id = ${row.id}`
+          await sql`UPDATE accounts SET trial_emails_sent = coalesce(trial_emails_sent, 0) | ${email.bit} WHERE id = ${row.id}`
           sent++
-        } catch (err) {
-          console.error(`[cron/trial-emails] failed to send to account ${row.id}:`, err)
-          failed++
-          errorCodes.add(providerErrorCode(err))
         }
+      } catch (err) {
+        console.error(`[cron/trial-emails] failed to send to account ${candidate.id}:`, err)
+        failed++
+        errorCodes.add(providerErrorCode(err))
       }
     }
 

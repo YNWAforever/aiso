@@ -141,6 +141,7 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
   const [busy, setBusy] = useState(false)
   const [hydrated, setHydrated] = useState(!clientId)
   const [readFailed, setReadFailed] = useState(false)
+  const [historyAttempt, setHistoryAttempt] = useState(0)
   const [historyRevision, setHistoryRevision] = useState(0)
   const [refreshingThreadId, setRefreshingThreadId] = useState<string | null>(null)
   const [readError, setReadError] = useState<{ id: string; message: 'conversationUnavailable' | 'readUnavailable' } | null>(null)
@@ -170,7 +171,7 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
       setHydrated(true)
     })
     return () => { cancelled = true }
-  }, [clientId])
+  }, [clientId, historyAttempt])
 
   const loadThread = useCallback(async (id: string, force = false) => {
     if (!clientId || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) || (!force && loadedThreads.current.has(id))) return
@@ -319,7 +320,6 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
       setThreads(previous => previous.map(thread => thread.id === localId
         ? { ...thread, id: record.id, saveState: 'persisted', updatedAt: record.updatedAt, branchOf: record.branchOf ?? thread.branchOf ?? null }
         : thread))
-      setReadFailed(false)
       setNavigation(previous => previous.activeId === localId ? { ...previous, activeId: record.id } : previous)
       setFeedback(previous => previous && previous.threadId === localId ? { ...previous, threadId: record.id } : previous)
       setHistoryRevision(previous => previous + 1)
@@ -385,7 +385,6 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
         turns,
       }
     }))
-    setReadFailed(false)
     setHistoryRevision(previous => previous + 1)
     return { ok: true, position: record.position, threadId }
   }
@@ -459,7 +458,7 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
   return { threads, setThreads, activeId: navigation.activeId, linkedTurnId: navigation.turnId, navigationVersion: navigation.version, historyScope,
     setActiveId: (activeId: string | null) => { setNavigation(previous => ({ activeId, version: previous.version + 1 })); setFeedback(null) },
     selectThread, refreshThread: (id: string) => loadThread(id, true), refreshingThreadId,
-    selectionError: readError?.id === navigation.activeId ? readError.message : null, saveThread, saveTurn, saveLive, updateThread, archiveThread, undoArchive, archivedUndo, loadArchived, restoreArchived, dismissArchivedUndo: () => setArchivedUndo(null), hydrated, readFailed, historyRevision, historyClientId: clientId,
+    selectionError: readError?.id === navigation.activeId ? readError.message : null, saveThread, saveTurn, saveLive, updateThread, archiveThread, undoArchive, archivedUndo, loadArchived, restoreArchived, dismissArchivedUndo: () => setArchivedUndo(null), hydrated, readFailed, retryHistory: () => setHistoryAttempt(previous => previous + 1), historyRevision, historyClientId: clientId,
     feedback, setFeedback, drafts, composerDraft, setHomeDraft, busy,
     allocateId, allocateThreadId,
     isInFlight: () => inFlight.current,
