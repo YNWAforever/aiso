@@ -109,6 +109,7 @@ function WeeklyReport({ summary, selectedWeek, onStart }: { summary: NonNullable
         <h2 id="studio-weekly-summary" className="as-small as-muted font-semibold">{t(selectedWeek ? 'selectedLabel' : 'latestLabel', { week: latest.week })}</h2>
         <p className="as-metric">{latestPercent === null ? t(latest.totalQueries === 0 ? 'noAnswersValue' : 'rateUnavailableValue') : `${latestPercent}%`}</p>
         <p className="as-small as-muted">{t('mentionsValue', { mentions: summary.latest.brandMentions, total: summary.latest.totalQueries })}</p>
+        {latest.partial && <p className="as-small as-muted max-w-[52ch]"><span className="as-badge mr-2">{t('partial')}</span>{t('partialNote')}</p>}
       </div>
       <p className="as-small as-muted max-w-[34ch]">{comparison()}</p>
     </div>
@@ -119,7 +120,7 @@ function WeeklyReport({ summary, selectedWeek, onStart }: { summary: NonNullable
           const value = weekPercent(week)
           return <li key={week.week} className="space-y-1 rounded-md px-2 py-2">
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <span className="as-small font-semibold">{week.week}{index === 0 && !selectedWeek && <span className="as-badge ml-2">{t('latest')}</span>}</span>
+              <span className="as-small font-semibold">{week.week}{index === 0 && !selectedWeek && <span className="as-badge ml-2">{t('latest')}</span>}{week.partial && <span className="as-badge ml-2">{t('partial')}</span>}</span>
               <span className="as-small as-muted">{t('mentionsValue', { mentions: week.brandMentions, total: week.totalQueries })}</span>
               <span className="as-small font-semibold tabular-nums">{value === null ? t(week.totalQueries === 0 ? 'noAnswersValue' : 'rateUnavailableValue') : `${value}%`}</span>
             </div>

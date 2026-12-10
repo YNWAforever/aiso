@@ -80,11 +80,11 @@ export function requestedPulseWeek(prompt: string): string | null {
 
 function readWeek(value: unknown): StudioWeek | null {
   if (!value || typeof value !== 'object') return null
-  const { week, sovScore, brandMentions, totalQueries } = value as Partial<StudioWeek>
+  const { week, sovScore, brandMentions, totalQueries, partial } = value as Partial<StudioWeek>
   if (!isStudioWeekDate(week) || (sovScore !== null && (typeof sovScore !== 'number' || !Number.isFinite(sovScore) || sovScore < 0 || sovScore > 100)) ||
       typeof totalQueries !== 'number' || !Number.isSafeInteger(totalQueries) || typeof brandMentions !== 'number' ||
       !Number.isSafeInteger(brandMentions) || brandMentions < 0 || totalQueries < brandMentions) return null
-  return { week, sovScore, brandMentions, totalQueries }
+  return { week, sovScore, brandMentions, totalQueries, ...(partial === true && { partial }) }
 }
 
 function readPairSource(value: unknown, week: string): PulsePairSource | null {

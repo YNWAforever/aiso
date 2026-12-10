@@ -70,7 +70,10 @@ export async function loadStudioOutputs(clientId: string): Promise<StudioOutputs
     // Service independently authenticates and scopes both ownership and list SQL.
     const page = await listAuthenticatedDrafts(clientId, new URLSearchParams({ limit: '50' }))
     return { items: page.items.map(({ id, title, status, revision, updatedAt }) => ({ id, title, status, revision, updatedAt })), truncated: page.nextCursor !== null }
-  } catch { return null }
+  } catch (error) {
+    console.error({ event: 'studio_outputs_unavailable', code: error instanceof Error && 'code' in error ? String(error.code) : 'unknown' })
+    return null
+  }
 }
 
 export type StudioConnection = { sourceStatus: StudioSourceStatus; state: OwnerState | null; dfs?: StudioDfsBrandSettings; firecrawl?: StudioFirecrawlBrandSettings; drive?: StudioDriveConnection }

@@ -180,6 +180,16 @@ export async function listOwnedDrafts(accountId:string,clientId:string,query:Wor
     where d.source_kind in ('pulse-metric','scan-check') and d.account_id=${accountId} and d.client_id=${clientId}
       and (${query.cursor===null} or (d.created_at,d.id)<(${query.cursor?.createdAt??null}::timestamptz,${query.cursor?.id??null}::uuid))
     order by d.created_at desc,d.id desc limit ${query.limit+1}`
-  const items=(rows.slice(0,query.limit) as Row[]).map(dto),last=items.at(-1)
-  return {items,nextCursor:rows.length>query.limit&&last ? encodeWorkItemCursor({createdAt:last.createdAt,id:last.id}) : null}
+  const page=rows.slice(0,query.limit) as Row[]
+  // One stored row that no longer validates must not take the whole list down:
+  // that row stays unexposed (fail closed) and is logged by id, the rest load.
+  const items=page.flatMap(row=>{
+    try{return [dto(row)]}catch(error){
+      console.error({event:'work_item_unreadable',id:row.id,reason:error instanceof Error?error.message.slice(0,200):'unknown'})
+      return []
+    }
+  })
+  // The cursor follows the last row read, readable or not, so paging never stalls on a bad row.
+  const last=page.at(-1)
+  return {items,nextCursor:rows.length>query.limit&&last ? encodeWorkItemCursor({createdAt:last.created_at,id:last.id}) : null}
 }
