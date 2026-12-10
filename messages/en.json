@@ -426,6 +426,8 @@
       "replyLabel": "Saved evidence reply",
       "savedSummary": "Saved evidence summary",
       "insufficient": "Not enough evidence",
+      "savedForLive": "Saved records given to the AI",
+      "savedForLiveNote": "These are the brand’s saved records the AI reply above was given. The AI may also have used its own web search; the numbers in its reply open these sources.",
       "comparisonLimit": "Not enough evidence for a verified competitor comparison. Saved observations below are context only; they do not establish rankings or market-wide visibility.",
       "summaryScope": "This summary reports saved records only. It does not verify historical model statements as current facts.",
       "questionLimit": "Not enough evidence to verify an answer to this question. Any keyword-matched excerpts below are context only; try a saved-data template for a structured summary.",
@@ -932,8 +934,8 @@
     "brandAttribution": "BY FIMMICK",
     "otherLanguage": "繁中",
     "trace": {
-      "summary": "Evidence used · {count, plural, one {# source} other {# sources}}",
-      "summaryRunning": "Reading evidence · {count, plural, one {# source} other {# sources}}",
+      "summary": "How this answer was made · {count, plural, one {# step} other {# steps}}",
+      "summaryRunning": "Working on this answer · {count, plural, one {# step} other {# steps}}",
       "done": "Done",
       "pending": "Running",
       "unavailable": "Unavailable"
@@ -1035,7 +1037,12 @@
     "answerAction": {
       "scan": "Review the scan behind this brief",
       "report": "Open reports for this scan",
-      "observation": "Read the saved {platform} answer to “{question}”"
+      "observation": "Read the saved {platform} answer to “{question}”",
+      "fixFirst": "Fix these first",
+      "fixFailing": "failing",
+      "fixWarning": "warning",
+      "fixMore": "{count, plural, one {# more check needs} other {# more checks need}} attention after these.",
+      "workItem": "Turn a fix into a work item"
     },
     "pulseAnswer": {
       "originalReply": "Original model reply",
@@ -1110,6 +1117,7 @@
     "copilotTitle": "What would help your next customer choose you?",
     "copilotDescription": "Improve a page for a buying question, or ask about your brand’s saved results.",
     "moreSkills": "More skills",
+    "citeSource": "Open source {number}",
     "oneTapHint": "Fill in a question, edit it, then Send.",
     "execution": {
       "preview": "Will read: {reads}. Live answers: {live}.",

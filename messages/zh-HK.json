@@ -427,6 +427,8 @@
       "replyLabel": "已儲存證據回覆",
       "savedSummary": "已儲存證據摘要",
       "insufficient": "證據不足",
+      "savedForLive": "提供給 AI 的已儲存紀錄",
+      "savedForLiveNote": "以下是提供給上方 AI 回覆的品牌已儲存紀錄。AI 亦可能使用了自己的網上搜尋；回覆中的編號會開啟這些來源。",
       "comparisonLimit": "現有證據不足以作可靠的競爭對手比較。以下已儲存觀察僅供參考，不能確立排名或整體市場可見度。",
       "summaryScope": "此摘要只整理已儲存紀錄，並未核實歷史模型陳述是否仍屬實。",
       "questionLimit": "現有證據不足以核實此問題的答案。以下關鍵字相符摘錄僅供參考；可選擇已儲存資料範本查看結構化摘要。",
@@ -933,8 +935,8 @@
     "brandAttribution": "BY FIMMICK",
     "otherLanguage": "EN",
     "trace": {
-      "summary": "已使用證據 · {count} 個來源",
-      "summaryRunning": "正在讀取證據 · {count} 個來源",
+      "summary": "這個回答的製作步驟 · {count} 個",
+      "summaryRunning": "正在處理這個回答 · {count} 個步驟",
       "done": "完成",
       "pending": "進行中",
       "unavailable": "暫時無法使用"
@@ -1036,7 +1038,12 @@
     "answerAction": {
       "scan": "查看這份簡報引用的掃描結果",
       "report": "開啟此掃描的報告頁面",
-      "observation": "查看 {platform} 就「{question}」給出的已儲存回答"
+      "observation": "查看 {platform} 就「{question}」給出的已儲存回答",
+      "fixFirst": "先修正這幾項",
+      "fixFailing": "未通過",
+      "fixWarning": "有警告",
+      "fixMore": "之後還有 {count} 項檢查需要處理。",
+      "workItem": "把修正轉成工作項目"
     },
     "pulseAnswer": {
       "originalReply": "模型原有回答",
@@ -1112,6 +1119,7 @@
     "copilotDescription": "針對購買問題改善網頁，或查問品牌已有的搜尋及 AI 回答記錄。",
 
     "moreSkills": "更多技能",
+    "citeSource": "開啟來源 {number}",
     "oneTapHint": "填入問題，修改後再傳送。",
     "execution": {
       "preview": "會讀：{reads}。即時回答：{live} 次。",

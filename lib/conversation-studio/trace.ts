@@ -4,7 +4,10 @@
  * real state. Nothing is listed for a source the turn never queried, and a
  * pending or failed read is never shown as done.
  */
-type Read = { pending?: boolean; error?: string } | undefined
+type Read = { pending?: boolean; error?: string; snapshot?: { status?: string } | null } | undefined
+
+// A snapshot that came back without data (off, not connected, failed) did not read anything.
+const READ_STATUSES = new Set(['ok', 'empty', 'provisional'])
 
 export type TraceStepKey = 'saved' | 'attached' | 'gsc' | 'dfs' | 'firecrawl' | 'live'
 export type TraceStatus = 'done' | 'pending' | 'unavailable'
@@ -20,7 +23,9 @@ type TraceTurn = {
 
 function status(read: NonNullable<Read>): TraceStatus {
   if (read.pending) return 'pending'
-  return read.error ? 'unavailable' : 'done'
+  if (read.error) return 'unavailable'
+  const snapshotStatus = read.snapshot?.status
+  return snapshotStatus && !READ_STATUSES.has(snapshotStatus) ? 'unavailable' : 'done'
 }
 
 export function traceSteps(turn: TraceTurn): TraceStep[] {

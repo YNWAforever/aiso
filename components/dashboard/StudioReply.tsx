@@ -16,6 +16,7 @@ import { isWeeklyPulseQuestion } from '@/lib/conversation-studio/reply'
 import { areConsecutiveWeeks, isStudioWeekDate, pulseChange, readWeeklyPulse, weekPercent, type WeeklyPulse } from '@/lib/conversation-studio/weekly-view'
 import { buildWorkItemDraftBody, readSavedDraftId, workItemDraftErrorKey } from '@/lib/conversation-studio/work-item-draft'
 import { plainExcerpt } from '@/lib/conversation-studio/plain-text'
+import { rankScanFixes } from '@/lib/conversation-studio/citations'
 
 type DraftSaveState = { status: 'idle' | 'saving' | 'saved' | 'error' | 'changed'; draftId?: string; error?: string }
 
@@ -85,9 +86,24 @@ export function StudioNextAction({ reply, clientId, onOpenEvidence }: {
     const nav = buildDashboardNav({ lang: locale, clientId: encodeURIComponent(clientId), scanId: reply.scan.id, features: {} })
     const href = reply.template === 'report' ? nav.find(section => section.key === 'reports')?.href
       : nav.find(section => section.key === 'scan')?.items.find(item => item.key === 'results')?.href
-    if (href) return <Link href={href} prefetch={false} className="as-button inline-flex items-center gap-2 px-3">
+    const link = href && <Link href={href} prefetch={false} className="as-button inline-flex items-center gap-2 px-3">
       {t(reply.template === 'report' ? 'report' : 'scan')}<ArrowUpRight className="size-4" aria-hidden="true" />
     </Link>
+    if (reply.template === 'report') return link || null
+    // A brief leads with the three fixes that weigh most in the score, so the
+    // reader sees priority in plain words, then can turn one into a work item.
+    const fixes = rankScanFixes(reply.scan, locale)
+    const top = fixes.slice(0, 3)
+    if (!top.length) return link || null
+    return <div className="as-fix-first space-y-2">
+      <h3 className="font-semibold">{t('fixFirst')}</h3>
+      <ol className="list-decimal space-y-1 pl-5">{top.map(fix => <li key={fix.key}>{fix.title} · <span className="as-muted">{t(fix.assessment === 'fail' ? 'fixFailing' : 'fixWarning')}</span></li>)}</ol>
+      {fixes.length > top.length && <p className="as-muted as-small">{t('fixMore', { count: fixes.length - top.length })}</p>}
+      <div className="as-result-actions">
+        <Link href={`/${locale}/dashboard/${encodeURIComponent(clientId)}/opportunities`} prefetch={false} className="as-button as-primary inline-flex items-center gap-2 px-3">{t('workItem')}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>
+        {link}
+      </div>
+    </div>
   }
   const index = reply.observations.findIndex(record => record.excerpt?.trim())
   if (index < 0 || !onOpenEvidence) return null
@@ -241,7 +257,7 @@ export function StudioPulseExcerpts({ reply, clientId, onOpenEvidence }: { reply
   </>
 }
 
-export function StudioReplyView({ reply, clientId, prompt = '', pulseAnswerShown = false, nextActionShown = false, readOnly = false, number = 1, part, gsc, dfs, firecrawl, onBranchBrief, onOpenEvidence }: { reply: StudioReply; part?: 'primary' | 'details'; clientId?: string; prompt?: string; pulseAnswerShown?: boolean; nextActionShown?: boolean; /** R3 A1 staff view: no draft saving and no links into the viewer's own dashboard. */ readOnly?: boolean; evidence: StudioEvidence; id: string; number?: number; liveEnabled?: boolean; gsc?: StudioGscRead; dfs?: StudioDfsRead; firecrawl?: StudioFirecrawlRead; onBranchBrief?: () => void; onOpenEvidence?: OpenStudioEvidence }) {
+export function StudioReplyView({ reply, clientId, prompt = '', pulseAnswerShown = false, nextActionShown = false, readOnly = false, number = 1, part, gsc, dfs, firecrawl, onBranchBrief, onOpenEvidence, liveAnswered = false }: { reply: StudioReply; part?: 'primary' | 'details'; liveAnswered?: boolean; clientId?: string; prompt?: string; pulseAnswerShown?: boolean; nextActionShown?: boolean; /** R3 A1 staff view: no draft saving and no links into the viewer's own dashboard. */ readOnly?: boolean; evidence: StudioEvidence; id: string; number?: number; liveEnabled?: boolean; gsc?: StudioGscRead; dfs?: StudioDfsRead; firecrawl?: StudioFirecrawlRead; onBranchBrief?: () => void; onOpenEvidence?: OpenStudioEvidence }) {
   const t = useTranslations('conversationStudio.evidence')
   const studio = useTranslations('conversationStudio')
   const lang = useLocale()
@@ -273,8 +289,9 @@ export function StudioReplyView({ reply, clientId, prompt = '', pulseAnswerShown
     </section>}
     <section className="as-result space-y-3">
     <p className="as-result-kicker">{t('savedSummary')}</p>
-    <h3>{opportunityTask ? studio('templates.opportunity.label') : t(reply.status === 'evidenced' ? 'savedSummary' : 'insufficient')}</h3>
-    <p className="as-note">{opportunityTask ? studio('templates.opportunity.limit') : t(reply.template === 'competitors' ? 'comparisonLimit' : reply.template ? 'summaryScope' : 'questionLimit')}</p>
+    {/* Under an AI reply, the saved-records verdict would contradict the answer above it: say what these records are instead. */}
+    <h3>{opportunityTask ? studio('templates.opportunity.label') : liveAnswered ? t('savedForLive') : t(reply.status === 'evidenced' ? 'savedSummary' : 'insufficient')}</h3>
+    <p className="as-note">{opportunityTask ? studio('templates.opportunity.limit') : liveAnswered ? t('savedForLiveNote') : t(reply.template === 'competitors' ? 'comparisonLimit' : reply.template ? 'summaryScope' : 'questionLimit')}</p>
     <div className="flex flex-wrap gap-2"><span className="as-badge as-badge-amber">{studio('honesty.searchDemandPending')}</span></div>
     {opportunityTask && reply.opportunities && <>
       {reply.opportunities.partial && reply.opportunities.suggestions.length > 0 && <p className="as-badge as-badge-amber">{studio('templates.opportunity.partial')}</p>}
@@ -344,7 +361,7 @@ export function StudioSavedEvidence({ reply, evidence, id, liveEnabled = false }
             {t(link.kind === 'provider-citation' ? 'providerCitation' : 'textLink')}: <a href={link.url} target="_blank" rel="noopener noreferrer" className="underline">{link.title || link.url}</a><span className="as-small as-muted block">{link.url}</span>
           </li>)}</ul> : <p>{t('citationsMissing')}</p>}
         </li>)}</ul>
-        {reply.scan && <div id={`${id}-scan`} tabIndex={-1} className="mt-3"><p>{t('latestScan')} · {t('recordedAt')}: {date(reply.scan.recordedAt)}</p>
+        {reply.scan && <div id={`${id}-scan`} tabIndex={-1} className="mt-3"><p>[{reply.observations.length + 1}] {t('latestScan')} · {t('recordedAt')}: {date(reply.scan.recordedAt)}</p>
           <details className="as-muted as-small"><summary>{t('technicalDetails')}</summary><p className="[overflow-wrap:anywhere]">{t('scanId')}: {reply.scan.id}</p></details></div>}
       </section>
       <p className="as-note my-3">{liveEnabled ? live('savedScope') : t('liveLimit')}</p>

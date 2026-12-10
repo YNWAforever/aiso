@@ -1,4 +1,5 @@
 import 'server-only'
+import { studioCitationPrompt } from './citations'
 import { createHash, randomUUID } from 'node:crypto'
 import type { StudioBrandAccess } from './threads'
 import type { StudioLiveReply } from './live-types'
@@ -16,7 +17,7 @@ export type StudioAnswerEnvelope = {
   error?: string
   status?: number
 }
-export type OwnedAnswerTurn = { id: string; prompt: string; live: unknown; savedContext: string | null; pulseTemplate: boolean; savedWeeklyFollowup: boolean }
+export type OwnedAnswerTurn = { id: string; prompt: string; live: unknown; savedContext: string | null; pulseTemplate: boolean; savedWeeklyFollowup: boolean; improveTask?: boolean }
 export const ANSWER_PENDING = 'STUDIO_ANSWER_PENDING'
 export const ANSWER_UNKNOWN = 'STUDIO_ANSWER_UNKNOWN'
 export const ANSWER_CONFLICT = 'STUDIO_ANSWER_CONFLICT'
@@ -51,7 +52,7 @@ export function projectManagedAnswer(value: unknown) {
 /** All joins retain both parent and child ownership; callers have also authorized the active brand. */
 export async function readOwnedAnswerTurn(access: StudioBrandAccess, threadId: string, position: number): Promise<OwnedAnswerTurn | null> {
   const rows = await access.sql`
-    select u.id, u.prompt, u.live, u.reply, u.receipts
+    select u.id, u.prompt, u.live, u.reply, u.receipts, u.task
     from studio_thread_turns u join studio_threads t
       on t.id = u.thread_id and t.account_id = u.account_id and t.client_id = u.client_id and t.profile_id = u.profile_id
     where u.thread_id = ${threadId}::uuid and u.position = ${position}
@@ -66,6 +67,7 @@ export async function readOwnedAnswerTurn(access: StudioBrandAccess, threadId: s
   const receipts = parseStudioReceipts(row.receipts)
   let saved: string | null = null
   let savedWeeklyFollowup = false
+  let citationList: string | null = null
   if (receipts?.some(receipt => receipt.kind === 'compose') && row.reply && typeof row.reply === 'object') {
     // PostgreSQL may reorder JSONB keys. Keep the two dated totals ahead of long source extracts.
     const { weeklyPulse, ...rest } = row.reply
@@ -73,10 +75,13 @@ export async function readOwnedAnswerTurn(access: StudioBrandAccess, threadId: s
     savedWeeklyFollowup = Boolean(snapshot?.sourceTurnId) || (snapshot?.status === 'ready' && (snapshot.focus === 'action' || snapshot.focus === 'changes'))
     const change = snapshot?.status === 'ready' ? pulseChange(snapshot.current, snapshot.previous) : null
     saved = JSON.stringify({ weeklyPulse: snapshot, weeklyChangeInPercentagePoints: change?.consecutive ? change.delta : undefined, ...rest })
+    // The numbered list matches the evidence panel, so a reader can open every [n] the model cites.
+    citationList = studioCitationPrompt({ observations: Array.isArray(rest.observations) ? rest.observations : [], scan: rest.scan ?? null })
   }
-  const savedContext = saved ? `${saved.slice(0, 4_000)}${saved.length > 4_000 ? '\n[Saved record excerpt truncated at 4,000 characters.]' : ''}` : null
+  const excerpt = saved ? `${saved.slice(0, 4_000)}${saved.length > 4_000 ? '\n[Saved record excerpt truncated at 4,000 characters.]' : ''}` : null
+  const savedContext = excerpt && citationList ? `<numbered_sources>\n${citationList}\n</numbered_sources>\n${excerpt}` : excerpt
   return { id: String(row.id), prompt: String(row.prompt), live: row.live ?? null, savedContext, savedWeeklyFollowup,
-    pulseTemplate: Boolean(saved && row.reply.template === 'pulse') }
+    pulseTemplate: Boolean(saved && row.reply.template === 'pulse'), improveTask: row.task === 'improve' }
 }
 
 /** One short CAS statement commits the claim before quota reservation or external work. */

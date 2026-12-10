@@ -19,4 +19,12 @@ describe('traceSteps', () => {
       expect(traceSteps({ gsc: read })[1]!.status).not.toBe('done')
     }
   })
+
+  it('reports a read whose snapshot came back without data as unavailable, not done', () => {
+    expect(traceSteps({ firecrawl: { snapshot: { status: 'disconnected' } } })[1]).toEqual({ key: 'firecrawl', status: 'unavailable' })
+    expect(traceSteps({ dfs: { snapshot: { status: 'disabled' } } })[1]!.status).toBe('unavailable')
+    for (const status of ['ok', 'empty', 'provisional']) {
+      expect(traceSteps({ gsc: { snapshot: { status } } })[1]!.status).toBe('done')
+    }
+  })
 })

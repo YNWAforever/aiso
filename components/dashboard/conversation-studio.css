@@ -303,6 +303,8 @@ html:has(#aiso-studio), :has(> #aiso-studio) { overflow-anchor: none; }
 #aiso-studio .as-md-list { margin: 0; padding-left: 20px; }
 #aiso-studio .as-md-list li + li { margin-top: 4px; }
 #aiso-studio .as-md-code { border-radius: 4px; padding: 1px 5px; background: var(--as-soft); font-size: 12.5px; }
+#aiso-studio .as-cite { display: inline; margin: 0 1px; padding: 0 2px; border-radius: 4px; color: var(--as-blue, #2563eb); font-size: 0.85em; font-weight: 600; vertical-align: super; line-height: 1; text-decoration: underline; text-underline-offset: 2px; }
+#aiso-studio .as-cite:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 #aiso-studio .as-md-pre { margin: 0; padding: 12px; border: 1px solid var(--as-line); border-radius: 8px; background: var(--as-side); overflow-x: auto; }
 #aiso-studio .as-md-pre code { white-space: pre; font-size: 12.5px; }
 #aiso-studio .as-md-quote { margin: 0; padding-left: 12px; border-left: 2px solid var(--as-line); color: var(--as-muted); }
