@@ -21,7 +21,7 @@ beforeAll(async () => {
   await state.pg.exec('create table clients(id uuid primary key, account_id uuid, brand_name text, status text);')
   await state.pg.exec('create table studio_live_weekly_usage(account_id uuid, client_id uuid, week_start date, answer_count integer check (answer_count >= 0), primary key (account_id, client_id, week_start));')
   await state.pg.exec('create table studio_threads(id uuid primary key, account_id uuid, client_id uuid, profile_id uuid);')
-  await state.pg.exec('create table studio_thread_turns(id uuid primary key, thread_id uuid, account_id uuid, client_id uuid, profile_id uuid, position integer, prompt text, live jsonb, reply jsonb, receipts jsonb);')
+  await state.pg.exec('create table studio_thread_turns(id uuid primary key, thread_id uuid, account_id uuid, client_id uuid, profile_id uuid, position integer, prompt text, live jsonb, reply jsonb, receipts jsonb, task text);')
   await state.pg.query("insert into clients values($1,$2,'Owned Brand','active'),($3,$4,'FOREIGN SECRET','active')", [brand, state.accountId, foreign, '10000000-0000-4000-8000-000000000002'])
   await state.pg.query('insert into studio_threads values($1,$2,$3,$4)', [threadId, state.accountId, brand, profileId])
   await state.pg.query("insert into studio_thread_turns values($1,$2,$3,$4,$5,1,'Question',null,null,null)", ['50000000-0000-4000-8000-000000000001', threadId, state.accountId, brand, profileId])

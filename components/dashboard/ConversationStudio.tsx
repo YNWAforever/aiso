@@ -16,6 +16,8 @@ import { type StudioEvidence, type StudioEvidenceTarget, type StudioInspectorRea
 import { StudioNextAction, StudioPulseAnswer, StudioPulseExcerpts, StudioReplyView } from './StudioReply'
 import { StudioEvidenceInspector } from '@/components/dashboard/StudioEvidenceInspector'
 import { StudioLiveActions, StudioLiveReplyView } from '@/components/dashboard/StudioLiveReply'
+import { studioCitationSources } from '@/lib/conversation-studio/citations'
+import { filledTemplateValue } from '@/lib/conversation-studio/template-title'
 import { StudioGscSnapshotView } from '@/components/dashboard/StudioGscSnapshot'
 import { StudioDfsSnapshotView } from '@/components/dashboard/StudioDfsSnapshot'
 import { StudioFirecrawlSnapshotView } from '@/components/dashboard/StudioFirecrawlSnapshot'
@@ -98,10 +100,11 @@ export function StudioThreadHeader({ thread, onHome, originTitle, onOpenOrigin, 
     return ok
   }
   return <header className="space-y-3">
-    <div className="flex items-center gap-2">
+    {/* On a phone the title gets its own full-width line under Back and the menu, instead of a 60px gap between them. */}
+    <div className="as-thread-header-row flex flex-wrap items-center gap-2">
       <button type="button" onClick={onHome} className="as-button inline-flex items-center gap-2 px-3"><ArrowLeft className="size-4" aria-hidden="true" />{homeLabel ?? t('title')}</button>
-      <div className="min-w-0 flex-1"><h1 className="as-thread-heading" title={thread.title}>{thread.title}</h1></div>
-      {onUpdate && thread.mine && <details className="as-thread-menu" onKeyDown={dismissThreadMenu}>
+      <div className="order-last min-w-0 basis-full sm:order-none sm:basis-0 sm:flex-1"><h1 className="as-thread-heading" title={thread.title}>{thread.title}</h1></div>
+      {onUpdate && thread.mine && <details className="as-thread-menu ml-auto sm:ml-0" onKeyDown={dismissThreadMenu}>
         <summary ref={menuSummary} className="as-button inline-flex items-center justify-center px-3" aria-label={t('threadActions.label')}><Ellipsis className="size-4" aria-hidden="true" /></summary>
         <div role="group" aria-label={t('threadActions.label')} className="as-thread-menu-panel" onClick={event => closeThreadMenu(event.currentTarget)}>
           <button type="button" aria-pressed={thread.pinned} onClick={() => void patch({ pinned: !thread.pinned })}>{t(thread.pinned ? 'threadActions.unpin' : 'threadActions.pin')}</button>
@@ -394,8 +397,11 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
     // An edited template question is the member's own words, so it names the discussion.
     // An unedited one gets the task's name and today's date: otherwise every discussion
     // started from the same task would share one title in the history.
-    const edited = task !== null && prompt !== t(`templates.${task}.prompt`).trim()
-    const title = boundedTitle(task && !edited ? t('templateTitle', { label: t(`templates.${task}.label`), date: studioDate(new Date().toISOString(), language) }) : prompt)
+    const template = task ? t(`templates.${task}.prompt`).trim() : ''
+    const edited = task !== null && prompt !== template
+    // Filling in the template's [placeholder] (say, a page URL) keeps it the task: name it by the task and that value.
+    const filled = task && edited ? filledTemplateValue(template, prompt) : null
+    const title = boundedTitle(task && (!edited || filled) ? t('templateTitle', { label: t(`templates.${task}.label`), date: filled ?? studioDate(new Date().toISOString(), language) }) : prompt)
     const kind = task === 'brief' ? 'brief' : 'research'
     // A staff view reads no provider or Google data: those routes bill and scope to the viewer's own account.
     const research = studioResearchReads(task)
@@ -829,6 +835,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
             const model = liveTurn?.reply
             const partialOriginal = pulse && Object.values(liveTurn?.stream ?? {}).some(Boolean)
             const hasDetails = saved && !awaitingPulse && Boolean(observed || reply.scan || reply.researchSteps.length || reply.opportunities?.suggestions.length || model?.answers.length || partialOriginal || attached || receipts?.length || gsc || dfs || firecrawl)
+            const citations = saved ? { sources: studioCitationSources(reply), label: (number: number) => t('citeSource', { number }), onOpen: openEvidence } : undefined
             const savedProps = { prompt, reply, clientId: actionClient, readOnly: !actionClient, evidence: evidenceForHomeTask(evidence, task), id: `studio-${current.id}-${index}`, number: index + 1, gsc, dfs, firecrawl, onOpenEvidence: openEvidence }
             const canExport = clientId && current.mine && !staffView && current.saveState === 'persisted' && turnSaveState === 'saved' && position !== undefined && (features?.platform_access?.length ?? 1) > 0
             const secondaryActions = (canBranch || canExport) && <div className="as-result-actions">
@@ -850,6 +857,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
                   {current.mine && serverId && turnSaveState === 'saved' && answerWeek && canAskAboutWeek && receipts?.some(receipt => receipt.kind === 'compose') &&
                     <button type="button" className="as-button px-3" aria-label={t('savedFollowups.askAboutWeek', { week: studioDate(answerWeek, language), number: index + 1 })} aria-pressed={selectedAnswer?.id === serverId} onClick={() => chooseAnswer({ id: serverId, week: answerWeek })}>{t('savedFollowups.askAbout')}</button>}
                   {liveTurn && <StudioLiveReplyView {...liveTurn} number={index + 1} cap={live?.cap} feedbackOnly={pulse} showActions={false}
+                    citations={citations}
                     refreshing={busy || refreshingThreadId === current.id} onRefresh={current.mine ? () => void refreshThread(current.id) : undefined}
                     onStop={live?.streaming && liveTurn.pending && busy ? stopAnswer : undefined}
                     onRetry={current.mine && liveTurn.error && liveTurn.error !== 'STUDIO_QUOTA_EXCEEDED' ? () => retryPrompt(prompt, task ?? null) : undefined} />}
@@ -864,10 +872,10 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
                       {pulse && <StudioPulseExcerpts reply={reply} clientId={staffView ? undefined : clientId} onOpenEvidence={openEvidence} />}
                       {pulse && (hasModelAnswer || partialOriginal) && <section className="space-y-2">
                         <h3>{t('pulseAnswer.originalReply')}</h3>
-                        <StudioLiveReplyView stream={liveTurn?.stream} reply={model && { ...model, answers: model.answers.filter(answer => answer.coverage === 'present' && answer.answer) }} number={index + 1} showActions={false} />
+                        <StudioLiveReplyView stream={liveTurn?.stream} reply={model && { ...model, answers: model.answers.filter(answer => answer.coverage === 'present' && answer.answer) }} number={index + 1} showActions={false} citations={citations} />
                       </section>}
                       {model && <StudioLiveActions reply={model} onOpenEvidence={openEvidence} />}
-                      {!pulse && <StudioReplyView {...savedProps} part="details" />}
+                      {!pulse && <StudioReplyView {...savedProps} part="details" liveAnswered={hasModelAnswer} />}
                       <StudioTurnTrace attached={attached} gsc={gsc} dfs={dfs} firecrawl={firecrawl} live={liveTurn} receipts={receipts} />
                       <StudioAttachedSource attached={attached} liveAttachment={model?.attachment ?? null} documents={inspector.documents} />
                       {gsc?.snapshot && <StudioGscSnapshotView gsc={gsc} />}

@@ -6,7 +6,7 @@ import type { StudioLiveReply } from '@/lib/conversation-studio/live-types'
 import { safeEvidenceUrl } from '@/lib/pulse/provider-citations'
 import { platformName } from '@/lib/brand-month/labels'
 import { Sparkles } from 'lucide-react'
-import { StudioMarkdown } from './StudioMarkdown'
+import { StudioMarkdown, type StudioCitations } from './StudioMarkdown'
 
 export function StudioLiveActions({ reply, onOpenEvidence }: { reply: StudioLiveReply; onOpenEvidence?: OpenStudioEvidence }) {
   const t = useTranslations('conversationStudio.live')
@@ -33,8 +33,10 @@ export function StudioLiveActions({ reply, onOpenEvidence }: { reply: StudioLive
   </div>)}</div>
 }
 
-export function StudioLiveReplyView({ reply, pending, error, stream, number = 1, cap = 10, onOpenEvidence, onRefresh, refreshing = false, onStop, onRetry, feedbackOnly = false, showActions = true }: {
+export function StudioLiveReplyView({ reply, pending, error, stream, number = 1, cap = 10, onOpenEvidence, onRefresh, refreshing = false, onStop, onRetry, feedbackOnly = false, showActions = true, citations }: {
   reply?: StudioLiveReply
+  /** Numbered sources of this turn; `[n]` markers outside them are dropped. */
+  citations?: StudioCitations
   pending?: boolean
   error?: string
   stream?: Record<string, string>
@@ -70,7 +72,7 @@ export function StudioLiveReplyView({ reply, pending, error, stream, number = 1,
       <p className="as-note">{t('streaming')}</p>
       {!feedbackOnly && partial.map(([platform, text]) => <div key={platform} className="space-y-1">
         {partial.length > 1 && <h4 className="font-semibold">{platformName(platform)}</h4>}
-        {text ? <div className="as-answer-body"><StudioMarkdown text={text} /></div> : <p className="as-note">{t('streamingPending')}</p>}
+        {text ? <div className="as-answer-body"><StudioMarkdown text={text} citations={citations} /></div> : <p className="as-note">{t('streamingPending')}</p>}
       </div>)}
     </div>}
     {error && <p role={error === 'STUDIO_ANSWER_PENDING' ? 'status' : 'alert'} className={error === 'STUDIO_QUOTA_EXCEEDED' ? 'as-note as-live-exhausted' : 'as-note'}>{t(error === 'STUDIO_QUOTA_EXCEEDED' ? 'exhausted' : error === 'STUDIO_BUDGET_EXCEEDED' ? 'budget' : error === 'INVALID_STUDIO_INPUT' ? 'invalid' : error === 'UPGRADE_REQUIRED' ? 'upgrade' : error === 'STUDIO_ATTACH_UNAVAILABLE' ? 'attachUnavailable' : error === 'STUDIO_ANSWER_PENDING' ? 'pending' : error === 'STUDIO_ANSWER_UNKNOWN' ? 'answerUnknown' : error === 'STUDIO_ANSWER_CONFLICT' ? 'answerConflict' : 'unavailable', { cap })}</p>}
@@ -85,7 +87,7 @@ export function StudioLiveReplyView({ reply, pending, error, stream, number = 1,
           {!single && <h4 className="font-semibold">{platformName(item.platform)}</h4>}
           {item.coverage !== 'present' && <span className={item.coverage === 'missing' ? 'as-badge as-badge-amber' : 'as-badge'}>{t('coverage')}: {t(`status.${item.coverage}`)}</span>}
         </div>}
-        {item.answer ? <div className="as-answer-body"><StudioMarkdown text={item.answer} /></div> : <p className="as-note">{t('missing')}</p>}
+        {item.answer ? <div className="as-answer-body"><StudioMarkdown text={item.answer} citations={citations} /></div> : <p className="as-note">{t('missing')}</p>}
       </li>)}</ul>
       {showActions && <StudioLiveActions reply={reply} onOpenEvidence={onOpenEvidence} />}
       {showActions && reply.attachment && <p className="as-muted as-small">{reply.attachment.truncated

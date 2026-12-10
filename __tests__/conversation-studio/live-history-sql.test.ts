@@ -24,7 +24,7 @@ beforeAll(async () => {
     create table clients(id uuid primary key, account_id uuid, brand_name text, status text);
     create table studio_live_weekly_usage(account_id uuid, client_id uuid, week_start date, answer_count integer check (answer_count >= 0), primary key (account_id, client_id, week_start));
     create table studio_threads(id uuid primary key, account_id uuid, client_id uuid, profile_id uuid);
-    create table studio_thread_turns(id uuid primary key, thread_id uuid, account_id uuid, client_id uuid, profile_id uuid, position integer, prompt text, live jsonb, reply jsonb, receipts jsonb);
+    create table studio_thread_turns(id uuid primary key, thread_id uuid, account_id uuid, client_id uuid, profile_id uuid, position integer, prompt text, live jsonb, reply jsonb, receipts jsonb, task text);
     create table pulse_metrics(id uuid, client_id uuid, scan_week date, grounding text, run_item_id uuid);
     create table pulse_runs(id uuid, account_id uuid, scan_week date);
     create table pulse_run_items(id uuid, account_id uuid, run_id uuid);
