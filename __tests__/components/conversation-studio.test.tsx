@@ -185,7 +185,9 @@ it.each(['en', 'zh-HK'])('shows the server-composed receipts in the evidence tra
   expect(html).toContain(copy.observations)
   expect(html).toContain(copy.count.replace('{count}', '3'))
   expect(html).toContain(copy.truncated)
-  expect(html).toContain(copy.digest.replace('{digest}', 'cdef0123'))
+  // The stored answer is named plainly; its digest stays an audit value, not visible text.
+  expect(html).toContain(copy.composeLabel)
+  expect(html).not.toContain(copy.digest.replace('{digest}', 'cdef0123'))
   // A turn saved before B1 has no receipts and shows no receipt claim.
   expect(renderWithIntl(<StudioTurnTrace />, lang)).not.toContain(copy.title)
 })

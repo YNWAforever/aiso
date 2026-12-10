@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { observationsHref } from '@/lib/observations/links'
 import type { ImprovementHome, ImprovementOrigin } from '@/lib/conversation-studio/improvement-starts'
+import { platformName } from '@/lib/brand-month/labels'
 
 export function ImprovementSource({
   origin,
@@ -31,7 +32,7 @@ export function ImprovementSource({
     )
   return (
     <div className="as-muted space-y-1 text-sm">
-      <p>{t('pulse', { platform: origin.platform, date: origin.observed })}</p>
+      <p>{t('pulse', { platform: platformName(origin.platform), date: origin.observed })}</p>
       <Link
         className="underline"
         href={observationsHref(lang, clientId, {

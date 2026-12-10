@@ -10,6 +10,7 @@ import { studioDate } from '@/lib/conversation-studio/format-date'
 import { focusWeeklyReply, selectedWeekFocus } from '@/lib/conversation-studio/selected-week'
 import { readWeeklyPulse, weeklyFollowupFocus, weeklyObservation, weeklySuggestions } from '@/lib/conversation-studio/weekly-view'
 import { composeSavedReply, isWeeklyPulseQuestion } from '@/lib/conversation-studio/reply'
+import { composeConclusion } from '@/lib/conversation-studio/conclusion'
 import { composeBriefDraft } from '@/lib/conversation-studio/brief'
 import { type StudioEvidence, type StudioEvidenceTarget, type StudioInspectorReads, type StudioOpportunities } from '@/lib/conversation-studio/types'
 import { StudioNextAction, StudioPulseAnswer, StudioPulseExcerpts, StudioReplyView } from './StudioReply'
@@ -39,7 +40,6 @@ import { StudioSessionProvider, useOptionalStudioSession, useStudioSession, type
 import { relativeTime } from '@/lib/conversation-studio/thread-list'
 import type { StudioThreadUpdateInput } from '@/lib/conversation-studio/threads-types'
 import Link from 'next/link'
-import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { StudioChatHistory } from '@/components/dashboard/StudioChatHistory'
 import { StudioArchiveUndo } from '@/components/dashboard/StudioArchiveUndo'
 import { platformName } from '@/lib/brand-month/labels'
@@ -76,8 +76,20 @@ export function StudioThreadHeader({ thread, onHome, originTitle, onOpenOrigin, 
   const [renaming, setRenaming] = useState(false)
   const [titleDraft, setTitleDraft] = useState(thread.title)
   const [actionFailed, setActionFailed] = useState(false)
-  const [confirmingArchive, setConfirmingArchive] = useState(false)
+  const [renameEmpty, setRenameEmpty] = useState(false)
+  const [renamed, setRenamed] = useState<string | null>(null)
   const menuSummary = useRef<HTMLElement>(null)
+  const renameInput = useRef<HTMLInputElement>(null)
+  /** Leaving the rename form returns focus to the menu it was opened from, not the page body. */
+  function closeRename() { setRenaming(false); setRenameEmpty(false); requestAnimationFrame(() => menuSummary.current?.focus()) }
+  async function archive() {
+    setActionFailed(false)
+    // Archive is reversible (Undo on Studio home and in Archived discussions), so it
+    // happens at once rather than behind a confirmation as well as an undo.
+    const ok = onArchive ? await onArchive() : await patch({ archived: true })
+    if (ok) onArchived?.()
+    else setActionFailed(true)
+  }
   async function patch(next: StudioThreadUpdateInput) {
     if (!onUpdate) return false
     setActionFailed(false)
@@ -94,25 +106,25 @@ export function StudioThreadHeader({ thread, onHome, originTitle, onOpenOrigin, 
         <div role="group" aria-label={t('threadActions.label')} className="as-thread-menu-panel" onClick={event => closeThreadMenu(event.currentTarget)}>
           <button type="button" aria-pressed={thread.pinned} onClick={() => void patch({ pinned: !thread.pinned })}>{t(thread.pinned ? 'threadActions.unpin' : 'threadActions.pin')}</button>
           <button type="button" aria-pressed={thread.visibility === 'shared'} onClick={() => void patch({ visibility: thread.visibility === 'shared' ? 'private' : 'shared' })}>{t(thread.visibility === 'shared' ? 'threadActions.unshare' : 'threadActions.share')}</button>
-          <button type="button" onClick={() => { setRenaming(true); setTitleDraft(thread.title); setActionFailed(false) }}>{t('threadActions.rename')}</button>
-          <button type="button" onClick={() => setConfirmingArchive(true)}>{t('threadActions.archive')}</button>
+          <button type="button" onClick={() => { setRenaming(true); setTitleDraft(thread.title); setActionFailed(false); setRenameEmpty(false); setRenamed(null) }}>{t('threadActions.rename')}</button>
+          <button type="button" onClick={() => void archive()}>{t('threadActions.archive')}</button>
         </div>
       </details>}
     </div>
-    <ConfirmDialog open={confirmingArchive} onOpenChange={setConfirmingArchive} destructive returnFocusRef={menuSummary}
-      title={t('threadActions.archiveConfirmTitle')} description={t('threadActions.archiveConfirmBody', { title: thread.title })}
-      confirmLabel={t('threadActions.archive')} cancelLabel={t('threadActions.cancel')}
-      onConfirm={async () => {
-        setActionFailed(false)
-        const ok = onArchive ? await onArchive() : await patch({ archived: true })
-        if (ok) onArchived?.()
-        else setActionFailed(true)
-      }} />
     {actionFailed && <p role="alert" className="as-note">{t('threadActions.failed')}</p>}
-    {renaming && <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); const title = titleDraft.trim(); if (!title) return; void patch({ title }).then(ok => { if (ok) setRenaming(false) }) }}>
-      <label className="min-w-0 flex-1 space-y-1 text-sm"><span className="as-muted as-small block font-semibold">{t('threadActions.rename')}</span><input className="as-search block w-full min-w-0" value={titleDraft} maxLength={200} onChange={event => setTitleDraft(event.target.value)} autoFocus /></label>
-      <button type="submit" className="as-button as-primary inline-flex min-h-11 items-center px-3 text-sm" disabled={!titleDraft.trim()}>{t('threadActions.save')}</button>
-      <button type="button" className="as-button inline-flex min-h-11 items-center px-3 text-sm" onClick={() => setRenaming(false)}>{t('threadActions.cancel')}</button>
+    {/* Always mounted, so the confirmation is announced when its text arrives. */}
+    <p role="status" className="as-muted as-small empty:hidden">{renamed && t('threadActions.renamed', { title: renamed })}</p>
+    {renaming && <form className="flex flex-wrap items-end gap-2" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); closeRename() } }} onSubmit={event => {
+      event.preventDefault()
+      const title = titleDraft.trim()
+      // An empty name is refused out loud, not silently ignored.
+      if (!title) { setRenameEmpty(true); renameInput.current?.focus(); return }
+      void patch({ title }).then(ok => { if (ok) { setRenamed(title); closeRename() } })
+    }}>
+      <label className="min-w-0 flex-1 space-y-1 text-sm"><span className="as-muted as-small block font-semibold">{t('threadActions.renameLabel')}</span><input ref={renameInput} className="as-search block w-full min-w-0" value={titleDraft} maxLength={200} aria-invalid={renameEmpty || undefined} aria-describedby={renameEmpty ? 'studio-rename-error' : undefined} onChange={event => { setTitleDraft(event.target.value); if (event.target.value.trim()) setRenameEmpty(false) }} autoFocus /></label>
+      <button type="submit" className="as-button as-primary inline-flex min-h-11 items-center px-3 text-sm">{t('threadActions.save')}</button>
+      <button type="button" className="as-button inline-flex min-h-11 items-center px-3 text-sm" onClick={closeRename}>{t('threadActions.cancel')}</button>
+      {renameEmpty && <p id="studio-rename-error" className="as-small w-full font-semibold">{t('threadActions.renameEmpty')}</p>}
     </form>}
     {thread.saveState !== 'persisted' && <span className="as-badge">{t(thread.saveState === 'failed' ? 'saveUnknownLabel' : 'temporaryLabel')}</span>}
     {thread.saveState === 'persisted' && (thread.visibility === 'shared' || thread.mine === false) && <span className="as-badge">{t(thread.mine === false ? 'sharedReadOnlyBody' : 'sharedLabel')}</span>}
@@ -228,8 +240,25 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
   // A branch's origin may no longer be in this list (archived, or another member's
   // private thread that was unshared); then the origin is shown without a link.
   const branchOrigin = current?.branchOf ? threads.find(thread => thread.id === current.branchOf!.threadId) ?? null : null
+  // The answer a branch started from, when its discussion's turns are already loaded here.
+  const originTurn = current?.branchOf ? branchOrigin?.turns.find(turn => turn.serverId === current.branchOf!.turnId) ?? null : null
+  const originHeadline = originTurn ? composeConclusion(originTurn.reply).headline : null
   const inspectedTurn = inspection?.navigationVersion === navigationVersion ? current?.turns.find(turn => turn.id === inspection.turnId) : undefined
   const { text: draft, template, selectedAnswer } = composerDraft
+  // A task prompt with a [placeholder] (the page to improve) arrives with the
+  // placeholder selected, so typing replaces it straight away.
+  const templatePrompt = template ? t(`templates.${template}.prompt`) : null
+  const placeholderPending = templatePrompt !== null && draft === templatePrompt
+  useEffect(() => {
+    const field = composer.current
+    if (!placeholderPending || !field || !templatePrompt) return
+    const start = templatePrompt.indexOf('['), end = templatePrompt.indexOf(']', start)
+    if (start < 0 || end <= start) return
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === field && field.value === templatePrompt) field.setSelectionRange(start, end + 1)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [placeholderPending, templatePrompt])
   const lastTurn = current?.turns.at(-1)
   const preceding = lastTurn?.saveState === 'failed' && current?.saveError ? current.turns.findLast(turn => turn.saveState === 'saved') : lastTurn
   const source = selectedAnswer ? current?.turns.find(turn => turn.serverId === selectedAnswer.id) : preceding
@@ -291,9 +320,9 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
   }, [latestTurnId, linkedTurnId, loadingTarget, missingTarget, navigationVersion, onThread, selectionError, turnsLoaded])
 
   function openHome() { setInspection(null); setAttachment(null); setActiveId(null) }
-  function openThread(id: string) { setInspection(null); selectThread(id) }
+  function openThread(id: string, turnId?: string) { setInspection(null); selectThread(id, turnId) }
   /** A person choosing another saved discussion: the attachment stays with the one it was picked in. */
-  function openOtherThread(id: string) { setAttachment(null); openThread(id) }
+  function openOtherThread(id: string, turnId?: string) { setAttachment(null); openThread(id, turnId) }
 
   /**
    * Stop an open SSE answer. The server still commits what it generated, so the
@@ -362,7 +391,11 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
     setFeedback(null)
     const id = current?.id ?? allocateThreadId()
     const task = selectedAnswer ? null : taskHint
-    const title = boundedTitle(task ? t(`templates.${task}.label`) : prompt)
+    // An edited template question is the member's own words, so it names the discussion.
+    // An unedited one gets the task's name and today's date: otherwise every discussion
+    // started from the same task would share one title in the history.
+    const edited = task !== null && prompt !== t(`templates.${task}.prompt`).trim()
+    const title = boundedTitle(task && !edited ? t('templateTitle', { label: t(`templates.${task}.label`), date: studioDate(new Date().toISOString(), language) }) : prompt)
     const kind = task === 'brief' ? 'brief' : 'research'
     // A staff view reads no provider or Google data: those routes bill and scope to the viewer's own account.
     const research = studioResearchReads(task)
@@ -751,7 +784,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
           </ul>
         </details>}
       </div> : <div id="studio-discussion" className={`space-y-5${inspectedTurn ? ' as-inspector-open' : ''}`}>
-        <StudioThreadHeader thread={current} onHome={openHome} originTitle={branchOrigin?.title ?? null} onOpenOrigin={branchOrigin ? () => openOtherThread(branchOrigin.id) : undefined} onUpdate={current.mine && !staffView ? async patch => (await updateThread(current.id, patch)).ok : undefined} onArchive={() => archiveThread(current.id, current.title)} onArchived={openHome} homeLabel={smeCopilot ? t('sections.backToStudioHome') : undefined} />
+        <StudioThreadHeader thread={current} onHome={openHome} originTitle={branchOrigin?.title ?? null} onOpenOrigin={branchOrigin ? () => openOtherThread(branchOrigin.id, current.branchOf?.turnId) : undefined} onUpdate={current.mine && !staffView ? async patch => (await updateThread(current.id, patch)).ok : undefined} onArchive={() => archiveThread(current.id, current.title)} onArchived={openHome} homeLabel={smeCopilot ? t('sections.backToStudioHome') : undefined} />
         {current.saveState === 'failed' && <div role="alert" className="as-note space-y-2">
           <p>{t(current.saveError === 'STUDIO_THREAD_FULL' ? (unsavedThread ? 'saveLimits.threads' : 'saveLimits.turns') : unsavedThread ? 'saveLimits.unconfirmed' : 'saveFailed')}</p>
           {(unsavedThread || current.saveError === 'STUDIO_THREAD_FULL') && <div className="flex flex-wrap gap-2">
@@ -760,6 +793,15 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
           </div>}
         </div>}
         {missingTarget && <p role="status" tabIndex={-1} ref={missingAnswer} className="as-note">{t('threadSearch.missingQuestion')}</p>}
+        {/* A branch starts empty; show what it was branched from, so the member is not facing a blank page. */}
+        {current.branchOf && current.turnsLoaded && !current.turns.length && <section aria-labelledby="studio-branch-origin" className="as-note space-y-2 [overflow-wrap:anywhere]">
+          <h2 id="studio-branch-origin" className="as-result-kicker">{t('branchOriginTitle')}</h2>
+          {originTurn ? <>
+            <p className="font-semibold">{originTurn.prompt}</p>
+            {originHeadline && <p>{t(`conclusion.${originHeadline.key}`, originHeadline.values)}</p>}
+          </> : <p className="as-muted">{t('branchOriginNotLoaded')}</p>}
+          {branchOrigin && <button type="button" className="as-button px-3" onClick={() => openOtherThread(branchOrigin.id, current.branchOf?.turnId)}>{t('branchOriginOpen')}</button>}
+        </section>}
         <h2 className="sr-only">{t('conversationLabel')}</h2>
         <div className="as-discussion-grid">
         <div role="log" aria-label={t('conversationLabel')} aria-live="polite" className="as-conversation space-y-8">

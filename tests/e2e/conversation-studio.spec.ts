@@ -6,6 +6,8 @@ import zh from '../../messages/zh-HK.json'
 import { savedStudioEvidence } from '../../__tests__/helpers/studio-evidence'
 import { platformName } from '../../lib/brand-month/labels'
 
+function escapeRegExp(text: string) { return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
+
 const LIVE_ANSWER_ROUTE = 'https://studio.fixture/api/dashboard/clients/*/studio/answer'
 
 async function fixture(page: Page, lang: string, empty = false, scan = false, liveCap?: number, quotaError = false, free = false, reads = false, opportunities: 'saved' | 'empty' | 'pending' = 'saved', attach: 'ready' | 'empty' | 'unavailable' = 'ready', streaming = false, remaining?: number) {
@@ -539,7 +541,7 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(log).not.toContainText('offers sourdough')
     await page.getByRole('button', { name: copy.title, exact: true }).click()
     const history = await openHistoryList(page, copy.recentThreadsTitle)
-    await history.getByRole('button').filter({ has: page.getByText(copy.templates.brief.label, { exact: true }) }).click()
+    await history.getByRole('button').filter({ hasText: copy.templates.brief.label }).click()
     await expect(composer).toHaveValue('Keep this draft')
     await expect(log).not.toContainText('unrelated helicopters')
     // Clear the selected task explicitly before asking an unrelated question.
@@ -633,7 +635,8 @@ for (const lang of ['en', 'zh-HK']) {
     await page.locator('button[type="submit"]').click()
     const header = page.locator('#studio-discussion > header')
     await expect(header).not.toContainText(copy.briefEyebrow)
-    await expect(header.getByRole('heading', { level: 1 })).toHaveText(copy.templates.brief.label)
+    // Unedited task sends are titled "<label> · <date>" so repeat runs of a task are told apart.
+    await expect(header.getByRole('heading', { level: 1 })).toHaveText(new RegExp(`^${escapeRegExp(copy.templates.brief.label)} · .+`))
     await expect(header).not.toContainText(copy.localeBadge)
     await expect(header).not.toContainText(copy.savedWeek.replace('{week}', '2026-10-26'))
     await expect(page.locator('.as-question')).toContainText(copy.templates.brief.prompt)
@@ -758,7 +761,7 @@ for (const lang of ['en', 'zh-HK']) {
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
     const title = copy.branchTitle.replace('{title}', copy.templates.pulse.label)
     const header = page.locator('#studio-discussion > header')
-    await expect(header.getByRole('heading', { level: 1 })).toHaveText(title)
+    await expect(header.getByRole('heading', { level: 1 })).toHaveText(new RegExp(`^${escapeRegExp(title)} · .+`))
     await expect(header).not.toContainText(copy.discussionEyebrow)
     await expect(header).toContainText(copy.branchedFrom.replace('{title}', copy.templates.pulse.label))
     await expect(header).not.toContainText(copy.templates.pulse.prompt)
@@ -784,13 +787,13 @@ for (const lang of ['en', 'zh-HK']) {
     await page.getByRole('button', { name: copy.title, exact: true }).click()
     const history = await openHistoryList(page, copy.recentThreadsTitle)
     await expect(history.getByRole('listitem')).toHaveCount(2)
-    await history.getByRole('button').filter({ has: page.getByText(copy.templates.pulse.label, { exact: true }) }).click()
+    await history.getByRole('button').filter({ hasText: new RegExp(`^${escapeRegExp(copy.templates.pulse.label)} · `) }).click()
     await expect(composer).toHaveValue('Keep source draft')
     await expect(page.locator('.as-question')).toHaveCount(1)
     await expect(header).not.toContainText(copy.discussionEyebrow)
     await page.getByRole('button', { name: copy.title, exact: true }).click()
     await openHistoryList(page, copy.recentThreadsTitle)
-    await history.getByRole('button').filter({ has: page.getByText(title, { exact: true }) }).click()
+    await history.getByRole('button').filter({ hasText: new RegExp(`^${escapeRegExp(title)} · `) }).click()
     await expect(composer).toHaveValue('Keep brief draft')
     await page.reload()
     await expect(page.locator('#studio-home')).toBeVisible()
@@ -834,7 +837,7 @@ for (const lang of ['en', 'zh-HK']) {
     await page.getByRole('button', { name: copy.title, exact: true }).click()
     await expect(page.locator('.as-toast')).toBeEmpty()
     const history = await openHistoryList(page, copy.recentThreadsTitle)
-    await history.getByRole('button').filter({ has: page.getByText(copy.templates.pulse.label, { exact: true }) }).click()
+    await history.getByRole('button').filter({ hasText: new RegExp(`^${escapeRegExp(copy.templates.pulse.label)} · `) }).click()
     await expect(composer).toHaveValue('Source-only unsent text')
     // The earlier card must still branch its own result, not the latest turn.
     await page.locator('.as-turn-details > summary').first().click()

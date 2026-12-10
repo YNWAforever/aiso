@@ -1,5 +1,6 @@
 import { useTranslations } from 'next-intl'
 import type { StudioFirecrawlRead } from '@/lib/conversation-studio/firecrawl-types'
+import { plainExcerpt } from '@/lib/conversation-studio/plain-text'
 
 const NOTES = new Set(['noUrl', 'urlTooLong', 'urlNotPublic', 'urlUnresolved', 'pageError', 'empty'])
 
@@ -26,6 +27,6 @@ export function StudioFirecrawlSnapshotView({ firecrawl }: { firecrawl?: StudioF
     <p className="as-small">{t(`status.${snapshot.status}`)}</p>
     {note && NOTES.has(note) && <p className="as-muted as-small">{t(`notes.${note}`)}</p>}
     {href && <p className="as-small"><a href={href} target="_blank" rel="noopener noreferrer nofollow" className="underline">{snapshot.title ?? href}</a></p>}
-    {snapshot.excerpt && <blockquote className="as-small whitespace-pre-wrap border-l-2 pl-3">{snapshot.excerpt}</blockquote>}
+    {snapshot.excerpt && <blockquote className="as-small whitespace-pre-wrap border-l-2 pl-3">{plainExcerpt(snapshot.excerpt)}</blockquote>}
   </section>
 }

@@ -40,10 +40,8 @@ export function StudioSectionHeader({ clientId, active, title, description, acti
   const base = `/${lang}/dashboard/${clientId}/studio`
   return <header className="space-y-4">
     <Link href={currentThread && !currentThread.startsWith('local-') ? `${base}?thread=${encodeURIComponent(currentThread)}` : base} className="as-link inline-flex min-h-11 items-center gap-1"><ArrowLeft className="size-4" aria-hidden="true" />{t(currentThread ? 'sections.backToCurrentThread' : 'sections.backToStudioHome')}</Link>
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0 space-y-1"><h1>{title}</h1>{description && <p className="as-muted max-w-[65ch]">{description}</p>}</div>
-      {action}
-    </div>
+    {/* Section tabs sit above the heading: navigation first, then the page it opened,
+        so the active tab and the heading no longer read as a repeated title. */}
     {showTabs && <nav aria-label={t('sections.label')} tabIndex={0} className="relative overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <ul className="flex w-max gap-1 py-1">
         {TABS.map(tab => {
@@ -58,5 +56,9 @@ export function StudioSectionHeader({ clientId, active, title, description, acti
         })}
       </ul>
     </nav>}
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0 space-y-1"><h1>{title}</h1>{description && <p className="as-muted max-w-[65ch]">{description}</p>}</div>
+      {action}
+    </div>
   </header>
 }

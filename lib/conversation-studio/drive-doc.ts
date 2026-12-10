@@ -3,6 +3,7 @@ import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 import type { StudioReply } from './types'
 import { DRIVE_DOC_NAME_MAX } from '@/lib/integrations/google-drive/client'
+import { platformName } from '@/lib/brand-month/labels'
 
 export type DriveDocLocale = 'en' | 'zh-HK'
 
@@ -73,7 +74,7 @@ export function buildStudioDriveDoc(input: {
     for (const item of reply.observations) {
       const lines = [
         `<strong>${esc(item.question)}</strong>`,
-        `${esc(item.platform)} · ${esc(item.scanWeek)} · ${esc(e(item.result === 'success' ? 'classified' : 'incomplete'))}`,
+        `${esc(platformName(item.platform))} · ${esc(item.scanWeek)} · ${esc(e(item.result === 'success' ? 'classified' : 'incomplete'))}`,
         `${esc(e('brandMention'))}: ${esc(e(item.brandMentioned === true ? 'mentionYes' : item.brandMentioned === false ? 'mentionNo' : 'unknown'))}`,
         item.excerpt ? `${esc(e('historicalQuote'))}<br><blockquote>${esc(item.excerpt)}</blockquote>` : esc(e('answerMissing')),
         `${esc(e('observationId'))}: ${esc(item.id)}`,

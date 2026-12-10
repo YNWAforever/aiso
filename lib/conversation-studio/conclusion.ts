@@ -1,4 +1,5 @@
 import type { StudioReply } from './types'
+import { platformName } from '@/lib/brand-month/labels'
 
 /**
  * Studio redesign R2: the conclusion that leads each answer (先講結論), shaped
@@ -33,7 +34,7 @@ function pulseLines(reply: StudioReply): ConclusionLine[] {
   const counts = mentionCounts(reply.observations)
   if (!counts.classified) return [{ key: 'pulseNone' }]
   const lines: ConclusionLine[] = [{ key: 'pulseMentions', values: { mentioned: counts.mentioned, classified: counts.classified } }]
-  lines.push({ key: 'pulsePlatforms', values: { platforms: counts.platforms.join(' · ') } })
+  lines.push({ key: 'pulsePlatforms', values: { platforms: counts.platforms.map(platformName).join(' · ') } })
   if (counts.unclassified) lines.push({ key: 'pulseUnclassified', values: { count: counts.unclassified } })
   return lines
 }
@@ -73,9 +74,14 @@ export function composeConclusion(reply: StudioReply): Conclusion {
       return { headline: { key: 'competitorsUnverified' }, findings: pulseLines(reply).filter(line => line.key !== 'pulseNone') }
     default: {
       const matched = reply.observations.length
-      return matched
-        ? { headline: { key: 'questionMatched', values: { count: matched } }, findings: pulseLines(reply).filter(line => line.key !== 'pulseNone') }
-        : { headline: { key: 'questionNone' }, findings: [] }
+      if (!matched) return { headline: { key: 'questionNone' }, findings: [] }
+      const findings: ConclusionLine[] = [{ key: 'questionMatched', values: { count: matched } }, ...pulseLines(reply).filter(line => line.key !== 'pulseNone')]
+      // A keyword match is context, not an answer: unless the saved records actually
+      // answer the question, the headline says so rather than leading with a count
+      // that the evidence section below then calls insufficient.
+      return reply.status === 'evidenced'
+        ? { headline: findings[0]!, findings: findings.slice(1) }
+        : { headline: { key: 'questionUnanswered' }, findings }
     }
   }
 }
