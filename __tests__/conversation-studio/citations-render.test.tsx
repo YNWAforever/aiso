@@ -1,8 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/__tests__/helpers/intl'
 import { StudioMarkdown } from '@/components/dashboard/StudioMarkdown'
-import { StudioNextAction } from '@/components/dashboard/StudioReply'
-import { savedStudioScan } from '@/__tests__/helpers/studio-evidence'
+import { StudioNextAction, StudioSavedEvidence } from '@/components/dashboard/StudioReply'
+import { savedStudioEvidence, savedStudioScan } from '@/__tests__/helpers/studio-evidence'
 import type { StudioReply } from '@/lib/conversation-studio/types'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
@@ -34,4 +34,20 @@ it.each(['en', 'zh-HK'])('leads a page brief with the three heaviest fixes and a
   expect(html).not.toContain('c10_headings')
   expect(html).toContain(copy.answerAction.workItem)
   expect(html).toContain(`/${locale}/dashboard/cove/opportunities`)
+})
+
+it.each(['en', 'zh-HK'])('numbers each scan check in the evidence panel, after the saved answers, in %s', locale => {
+  const copy = (locale === 'en' ? en : zh).conversationStudio
+  const scan = { ...savedStudioScan!, evidence: { ...savedStudioScan!.evidence, checks: [
+    { key: 'c1_robots', collection: 'complete', assessment: 'pass' },
+    { key: 'c10_headings', collection: 'complete', assessment: 'fail' },
+  ] } } as NonNullable<StudioReply['scan']>
+  const reply = { status: 'evidenced', template: 'brief', observations: savedStudioEvidence.observations, scan, researchSteps: [],
+    coverage: { pulse: 'present', citations: 'missing', scan: 'present', live: 'unsupported' } } as StudioReply
+  const html = renderWithIntl(<StudioSavedEvidence reply={reply} evidence={savedStudioEvidence} id="panel" />, locale)
+  // One saved answer is [1]; the failing check comes before the passing one.
+  expect(html).toMatch(/id="panel-check-c10_headings"[^>]*>\[2\]/)
+  expect(html).toMatch(/id="panel-check-c1_robots"[^>]*>\[3\]/)
+  expect(html).toContain(copy.answerAction.checkFail)
+  expect(html).toContain(copy.answerAction.checkPass)
 })
