@@ -5,32 +5,45 @@ import { getCheckActionCopy } from '@/lib/checkExplanations'
 
 const WEIGHTS: Record<string, number> = { ...CORE_PTS, ...EXT_PTS, ...GEO_PTS }
 
-export type ScanFix = { key: string; assessment: 'fail' | 'warn'; weight: number; title: string }
+export type ScanCheckState = 'fail' | 'warn' | 'pass' | 'unverified'
+export type ScanCheck = { key: string; state: ScanCheckState; weight: number; title: string }
+export type ScanFix = ScanCheck & { state: 'fail' | 'warn' }
+
+const STATE_ORDER: Record<ScanCheckState, number> = { fail: 0, warn: 1, pass: 2, unverified: 3 }
 
 /**
- * The latest scan's failing and warning checks, most important first: every
- * failure before any warning, then by the check's weight in the score. Titles
- * are the plain action names readers already see elsewhere, never check keys.
+ * Every check in the latest scan, most important first: failures, then
+ * warnings, then passes, then checks the scan could not assess; within each,
+ * by the check's weight in the score. Titles are the plain action names
+ * readers already see elsewhere, never check keys.
  */
-export function rankScanFixes(scan: StudioReply['scan'] | null | undefined, locale: string): ScanFix[] {
+export function orderedScanChecks(scan: StudioReply['scan'] | null | undefined, locale: string): ScanCheck[] {
   const checks = scan?.evidence?.checks ?? []
   return checks
-    .filter(check => check.collection === 'complete' && (check.assessment === 'fail' || check.assessment === 'warn'))
     .map(check => ({
-      key: check.key, assessment: check.assessment as 'fail' | 'warn', weight: WEIGHTS[check.key] ?? 0,
+      key: check.key,
+      state: (check.collection === 'complete' && (check.assessment === 'fail' || check.assessment === 'warn' || check.assessment === 'pass')
+        ? check.assessment : 'unverified') as ScanCheckState,
+      weight: WEIGHTS[check.key] ?? 0,
       title: getCheckActionCopy(check.key, locale)?.title ?? check.key,
     }))
-    .sort((a, b) => (a.assessment === b.assessment ? 0 : a.assessment === 'fail' ? -1 : 1) || b.weight - a.weight || a.key.localeCompare(b.key))
+    .sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || b.weight - a.weight || a.key.localeCompare(b.key))
+}
+
+/** The failing and warning checks only, in the same order. */
+export function rankScanFixes(scan: StudioReply['scan'] | null | undefined, locale: string): ScanFix[] {
+  return orderedScanChecks(scan, locale).filter((check): check is ScanFix => check.state === 'fail' || check.state === 'warn')
 }
 
 /**
  * One numbering for a turn's sources, shared by the live model prompt and the
  * evidence panel. Saved answers come first as [1]…[N] (the order the panel
- * already shows them), and the latest scan, when the turn carries one, is
- * [N+1]. A live reply's `[n]` marker is only clickable when `n` is in this list,
- * so the model cannot point a reader at a source that does not exist.
+ * already shows them), then each check of the latest scan in priority order,
+ * so a reply can point at the exact check behind a claim. A scan carrying no
+ * checks is one source. A live reply's `[n]` marker is only clickable when `n`
+ * is in this list, so the model cannot point a reader at a source that does not exist.
  */
-export type StudioCitationSource = { number: number; target: StudioEvidenceTarget; kind: 'observation' | 'scan' }
+export type StudioCitationSource = { number: number; target: StudioEvidenceTarget; kind: 'observation' | 'scan' | 'check' }
 
 type CitableReply = Pick<StudioReply, 'observations' | 'scan'>
 
@@ -39,19 +52,22 @@ export function studioCitationSources(reply: CitableReply | null | undefined): S
   const sources: StudioCitationSource[] = (reply.observations ?? []).map((_, index) => ({
     number: index + 1, target: `source-${index}` as const, kind: 'observation' as const,
   }))
-  if (reply.scan) sources.push({ number: sources.length + 1, target: 'scan', kind: 'scan' })
+  const checks = orderedScanChecks(reply.scan, 'en')
+  if (checks.length) for (const check of checks) sources.push({ number: sources.length + 1, target: `check-${check.key}`, kind: 'check' })
+  else if (reply.scan) sources.push({ number: sources.length + 1, target: 'scan', kind: 'scan' })
   return sources
 }
+
+const STATE_WORDS: Record<ScanCheckState, string> = { fail: 'failing', warn: 'warning', pass: 'passing', unverified: 'not verifiable from the saved scan' }
 
 /** The numbered list the model is told to cite from, ahead of the saved JSON. */
 export function studioCitationPrompt(reply: CitableReply | null | undefined): string | null {
   if (!reply) return null
   const lines = (reply.observations ?? []).map((item, index) =>
     `[${index + 1}] Saved ${platformName(item.platform)} answer, week of ${item.scanWeek}: ${JSON.stringify(String(item.question).slice(0, 160))}`)
-  if (reply.scan) {
-    const fixes = rankScanFixes(reply.scan, 'en').map(fix => `${fix.title} (${fix.assessment === 'fail' ? 'failing' : 'warning'}, weight ${fix.weight})`)
-    lines.push(`[${lines.length + 1}] Latest saved site scan of this brand's website (all of its checks are this one source).${fixes.length ? ` Checks to fix, most important first: ${fixes.join('; ')}.` : ''}`)
-  }
+  const checks = orderedScanChecks(reply.scan, 'en')
+  for (const check of checks) lines.push(`[${lines.length + 1}] Latest site scan check "${check.title}": ${STATE_WORDS[check.state]} (weight ${check.weight}). Cite this number for claims about this check.`)
+  if (!checks.length && reply.scan) lines.push(`[${lines.length + 1}] Latest saved site scan of this brand's website (no individual checks recorded)`)
   return lines.length ? lines.join('\n') : null
 }
 

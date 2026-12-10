@@ -7,7 +7,7 @@ export interface StudioInspectorReads {
   documents: { items: { id: string; label: string; versionId: string; versionNumber: number; approvedAt: string; importedAt: string }[]; truncated: boolean } | null
   searchConsole: OwnerState | null
 }
-export type StudioEvidenceTarget = 'saved' | 'scan' | `source-${number}` | `live-${number}`
+export type StudioEvidenceTarget = 'saved' | 'scan' | `source-${number}` | `live-${number}` | `check-${string}`
 export type OpenStudioEvidence = (trigger: HTMLButtonElement, target?: StudioEvidenceTarget) => void
 
 export const STUDIO_TEMPLATES = ['brief', 'competitors', 'pulse', 'report', 'opportunity'] as const

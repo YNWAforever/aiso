@@ -16,7 +16,7 @@ import { isWeeklyPulseQuestion } from '@/lib/conversation-studio/reply'
 import { areConsecutiveWeeks, isStudioWeekDate, pulseChange, readWeeklyPulse, weekPercent, type WeeklyPulse } from '@/lib/conversation-studio/weekly-view'
 import { buildWorkItemDraftBody, readSavedDraftId, workItemDraftErrorKey } from '@/lib/conversation-studio/work-item-draft'
 import { plainExcerpt } from '@/lib/conversation-studio/plain-text'
-import { rankScanFixes } from '@/lib/conversation-studio/citations'
+import { orderedScanChecks, rankScanFixes } from '@/lib/conversation-studio/citations'
 
 type DraftSaveState = { status: 'idle' | 'saving' | 'saved' | 'error' | 'changed'; draftId?: string; error?: string }
 
@@ -97,7 +97,7 @@ export function StudioNextAction({ reply, clientId, onOpenEvidence }: {
     if (!top.length) return link || null
     return <div className="as-fix-first space-y-2">
       <h3 className="font-semibold">{t('fixFirst')}</h3>
-      <ol className="list-decimal space-y-1 pl-5">{top.map(fix => <li key={fix.key}>{fix.title} · <span className="as-muted">{t(fix.assessment === 'fail' ? 'fixFailing' : 'fixWarning')}</span></li>)}</ol>
+      <ol className="list-decimal space-y-1 pl-5">{top.map(fix => <li key={fix.key}>{fix.title} · <span className="as-muted">{t(fix.state === 'fail' ? 'fixFailing' : 'fixWarning')}</span></li>)}</ol>
       {fixes.length > top.length && <p className="as-muted as-small">{t('fixMore', { count: fixes.length - top.length })}</p>}
       <div className="as-result-actions">
         <Link href={`/${locale}/dashboard/${encodeURIComponent(clientId)}/opportunities`} prefetch={false} className="as-button as-primary inline-flex items-center gap-2 px-3">{t('workItem')}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>
@@ -114,6 +114,7 @@ export function StudioNextAction({ reply, clientId, onOpenEvidence }: {
 }
 
 const DFS_RAN = new Set(['ok', 'empty'])
+const CHECK_STATE_KEYS = { fail: 'checkFail', warn: 'checkWarn', pass: 'checkPass', unverified: 'checkUnverified' } as const
 
 function WeeklyPulseFigures({ snapshot }: { snapshot: WeeklyPulse }) {
   const t = useTranslations('conversationStudio.pulseAnswer')
@@ -337,6 +338,8 @@ export function StudioSavedEvidence({ reply, evidence, id, liveEnabled = false }
   const t = useTranslations('conversationStudio.evidence')
   const live = useTranslations('conversationStudio.live')
   const lang = useLocale()
+  const action = useTranslations('conversationStudio.answerAction')
+  const scanChecks = orderedScanChecks(reply.scan, lang)
   const date = (value: string | null) => value ? <time dateTime={value}>{studioDate(value, lang, true)}</time> : t('unknown')
   return <div className="space-y-3">
     <section id={`${id}-saved`} tabIndex={-1} className="space-y-3">
@@ -361,7 +364,11 @@ export function StudioSavedEvidence({ reply, evidence, id, liveEnabled = false }
             {t(link.kind === 'provider-citation' ? 'providerCitation' : 'textLink')}: <a href={link.url} target="_blank" rel="noopener noreferrer" className="underline">{link.title || link.url}</a><span className="as-small as-muted block">{link.url}</span>
           </li>)}</ul> : <p>{t('citationsMissing')}</p>}
         </li>)}</ul>
-        {reply.scan && <div id={`${id}-scan`} tabIndex={-1} className="mt-3"><p>[{reply.observations.length + 1}] {t('latestScan')} · {t('recordedAt')}: {date(reply.scan.recordedAt)}</p>
+        {reply.scan && <div id={`${id}-scan`} tabIndex={-1} className="mt-3 space-y-2"><p>{scanChecks.length ? '' : `[${reply.observations.length + 1}] `}{t('latestScan')} · {t('recordedAt')}: {date(reply.scan.recordedAt)}</p>
+          {/* Each check is its own numbered source, so a reply's [n] opens the exact check. */}
+          {scanChecks.length > 0 && <ul className="space-y-1">{scanChecks.map((check, index) => <li key={check.key} id={`${id}-check-${check.key}`} tabIndex={-1} className="as-divider pt-1">
+            [{reply.observations.length + index + 1}] {check.title} · <span className={check.state === 'fail' ? 'as-badge as-badge-amber' : 'as-badge'}>{action(CHECK_STATE_KEYS[check.state])}</span>
+          </li>)}</ul>}
           <details className="as-muted as-small"><summary>{t('technicalDetails')}</summary><p className="[overflow-wrap:anywhere]">{t('scanId')}: {reply.scan.id}</p></details></div>}
       </section>
       <p className="as-note my-3">{liveEnabled ? live('savedScope') : t('liveLimit')}</p>

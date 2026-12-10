@@ -1043,7 +1043,11 @@
       "fixFailing": "未通過",
       "fixWarning": "有警告",
       "fixMore": "之後還有 {count} 項檢查需要處理。",
-      "workItem": "把修正轉成工作項目"
+      "workItem": "把修正轉成工作項目",
+      "checkFail": "未通過",
+      "checkWarn": "有警告",
+      "checkPass": "通過",
+      "checkUnverified": "未能核實"
     },
     "pulseAnswer": {
       "originalReply": "模型原有回答",

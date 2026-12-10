@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { rankScanFixes, splitCitations, studioCitationPrompt, studioCitationSources } from '@/lib/conversation-studio/citations'
+import { orderedScanChecks, rankScanFixes, splitCitations, studioCitationPrompt, studioCitationSources } from '@/lib/conversation-studio/citations'
 import type { StudioReply } from '@/lib/conversation-studio/types'
 
 const observation = (id: string) => ({ id, question: `Question ${id}?`, platform: 'gemini', scanWeek: '2026-11-30' }) as unknown as StudioReply['observations'][number]
@@ -9,15 +9,19 @@ const scan = (checks: { key: string; assessment: string; collection?: string }[]
 }) as unknown as NonNullable<StudioReply['scan']>
 
 describe('studioCitationSources', () => {
-  it('numbers saved answers first and the scan last, matching the evidence panel', () => {
-    expect(studioCitationSources({ observations: [observation('a'), observation('b')], scan: scan([]) })).toEqual([
+  it('numbers saved answers first, then each scan check in priority order', () => {
+    expect(studioCitationSources({ observations: [observation('a'), observation('b')], scan: scan([
+      { key: 'c10_headings', assessment: 'fail' }, { key: 'c1_robots', assessment: 'pass' }, { key: 'c2_llms_txt', assessment: 'fail' },
+    ]) })).toEqual([
       { number: 1, target: 'source-0', kind: 'observation' },
       { number: 2, target: 'source-1', kind: 'observation' },
-      { number: 3, target: 'scan', kind: 'scan' },
+      { number: 3, target: 'check-c2_llms_txt', kind: 'check' },
+      { number: 4, target: 'check-c10_headings', kind: 'check' },
+      { number: 5, target: 'check-c1_robots', kind: 'check' },
     ])
   })
 
-  it('makes the scan [1] when a turn has no saved answers (the Improve task)', () => {
+  it('keeps a scan with no recorded checks as one source', () => {
     expect(studioCitationSources({ observations: [], scan: scan([]) })).toEqual([{ number: 1, target: 'scan', kind: 'scan' }])
     expect(studioCitationSources(null)).toEqual([])
   })
@@ -58,13 +62,27 @@ describe('rankScanFixes', () => {
   })
 })
 
+describe('orderedScanChecks', () => {
+  it('orders failing, warning, passing, then unverifiable checks', () => {
+    expect(orderedScanChecks(scan([
+      { key: 'c19_topical_authority', assessment: 'fail', collection: 'not_collected' },
+      { key: 'c9_meta_desc', assessment: 'pass' },
+      { key: 'c6_llms_full_txt', assessment: 'warn' },
+      { key: 'c10_headings', assessment: 'fail' },
+    ]), 'en').map(check => `${check.key}:${check.state}`)).toEqual(['c10_headings:fail', 'c6_llms_full_txt:warn', 'c9_meta_desc:pass', 'c19_topical_authority:unverified'])
+  })
+})
+
 describe('studioCitationPrompt', () => {
-  it('lists every numbered source the model may cite, with the scan fixes in priority order', () => {
-    const prompt = studioCitationPrompt({ observations: [observation('a')], scan: scan([{ key: 'c10_headings', assessment: 'fail' }, { key: 'c2_llms_txt', assessment: 'fail' }]) })!
-    const lines = prompt.split('\n')
+  it('gives every check its own number, matching studioCitationSources', () => {
+    const reply = { observations: [observation('a')], scan: scan([{ key: 'c10_headings', assessment: 'fail' }, { key: 'c2_llms_txt', assessment: 'fail' }]) }
+    const lines = studioCitationPrompt(reply)!.split('\n')
+    expect(lines).toHaveLength(studioCitationSources(reply).length)
     expect(lines[0]).toMatch(/^\[1\] Saved \S+ answer, week of 2026-11-30: "Question a\?"$/)
-    expect(lines[1]).toMatch(/^\[2\] Latest saved site scan/)
-    expect(lines[1]!.indexOf('Review the website summary for tools')).toBeLessThan(lines[1]!.indexOf('heading'))
+    expect(lines[1]).toMatch(/^\[2\] Latest site scan check "Review the website summary for tools": failing \(weight 10\)/)
+    expect(lines[2]).toMatch(/^\[3\] Latest site scan check "[^"]+": failing \(weight 3\)/)
+    expect(lines.join(' ')).not.toContain('c10_headings')
     expect(studioCitationPrompt({ observations: [], scan: null })).toBeNull()
+    expect(studioCitationPrompt({ observations: [], scan: scan([]) })).toMatch(/^\[1\] Latest saved site scan/)
   })
 })

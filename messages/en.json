@@ -1042,7 +1042,11 @@
       "fixFailing": "failing",
       "fixWarning": "warning",
       "fixMore": "{count, plural, one {# more check needs} other {# more checks need}} attention after these.",
-      "workItem": "Turn a fix into a work item"
+      "workItem": "Turn a fix into a work item",
+      "checkFail": "failing",
+      "checkWarn": "warning",
+      "checkPass": "passing",
+      "checkUnverified": "not verified"
     },
     "pulseAnswer": {
       "originalReply": "Original model reply",
