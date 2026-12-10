@@ -122,7 +122,7 @@
    anchoring on the scroller would fight that, so it is off for whatever scrolls Studio:
    the dashboard's overflow column in the app, the document in a standalone page. */
 html:has(#aiso-studio), :has(> #aiso-studio) { overflow-anchor: none; }
-#aiso-studio .as-send-cost { font-weight: 500; font-size: 12px; opacity: .85; white-space: nowrap; }
+#aiso-studio .as-send-cost { font-weight: 500; font-size: 12px; white-space: nowrap; }
 #aiso-studio .as-send-cost::before { content: "·"; margin-right: 6px; }
 #aiso-studio .as-composer-footer { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
 #aiso-studio .as-composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; flex: 1; }
