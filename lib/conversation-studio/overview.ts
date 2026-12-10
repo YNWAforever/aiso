@@ -19,7 +19,13 @@ import type { StudioOpportunities } from './types'
  */
 type Section<T> = { status: 'ok'; data: T } | { status: 'empty' | 'unavailable' }
 
-export type StudioWeek = { week: string; sovScore: number | null; brandMentions: number; totalQueries: number }
+/**
+ * `partial` marks a week that has saved canonical answers but no all-platform
+ * rollup row yet (collection or classification is still incomplete). Its figures
+ * are computed the same way the portfolio computes them, so the Weekly report
+ * never shows an older week as "latest" while the portfolio shows a newer one.
+ */
+export type StudioWeek = { week: string; sovScore: number | null; brandMentions: number; totalQueries: number; partial?: true }
 export type StudioOverview = {
   visibility: Section<{ sovScore: number; brandMentions: number; totalQueries: number; platformCount: number; week: string }>
   /** Weekly rollup rows (all platforms), newest first; at most 12. */
@@ -33,22 +39,49 @@ const WEEK_LIMIT = 12
 const fail = (name: string) => { console.error(`[studio-overview] ${name} read failed`); return { status: 'unavailable' as const } }
 const iso = (value: unknown) => value instanceof Date ? value.toISOString() : String(value)
 
-/** Weekly rollup rows (all platforms) for one owned brand, newest first. */
+/**
+ * Weekly rows (all platforms) for one owned brand, newest first. A finished week
+ * comes from its rollup row; a week with canonical answers but no rollup yet is
+ * computed from those answers, exactly as `loadOwnedPortfolio` does, and marked
+ * `partial`.
+ */
 export async function loadStudioWeeks(accountId: string, clientId: string, throughWeek: string | null = null): Promise<StudioOverview['weeks']> {
   try {
     // Tenancy inside the statement: the client must be this account's.
     const rows = await db()`
-      select to_char(s.scan_week, 'YYYY-MM-DD') as scan_week, s.sov_score, s.brand_mentions, s.total_queries
-      from pulse_weekly_summary s join clients c on c.id = s.client_id
-      where s.client_id = ${clientId}::uuid and c.account_id = ${accountId}::uuid and s.platform is null
-        and s.scan_week <= coalesce(${throughWeek}::date, 'infinity'::date)
-      order by s.scan_week desc limit ${WEEK_LIMIT}`
-    const parsed = rows.flatMap(row => {
+      with owned as (
+        select id from clients where id = ${clientId}::uuid and account_id = ${accountId}::uuid
+      ), rollup as (
+        select s.scan_week, s.sov_score, s.brand_mentions, s.total_queries
+        from pulse_weekly_summary s join owned c on c.id = s.client_id
+        where s.platform is null
+      ), observed as (
+        select m.scan_week,
+          count(*) filter (where to_jsonb(m)->>'classification_status' = 'classified' and m.brand_mentioned = true and m.raw_answer ~ '[^[:space:]]')::int as brand_mentions,
+          count(*) filter (where to_jsonb(m)->>'classification_status' = 'classified' and m.raw_answer ~ '[^[:space:]]' and m.brand_mentioned is not null)::int as classified,
+          count(*) filter (where m.raw_answer ~ '[^[:space:]]')::int as collected
+        from pulse_metrics m join owned c on c.id = m.client_id
+        where (m.run_item_id is null or exists(
+            select 1 from pulse_run_items scope_item join pulse_runs scope_run
+              on scope_run.id = scope_item.run_id and scope_run.account_id = scope_item.account_id and scope_run.client_id = scope_item.client_id
+            where scope_item.id = m.run_item_id and scope_item.client_id = m.client_id and scope_run.purpose = 'canonical'))
+          and not exists (select 1 from rollup r where r.scan_week = m.scan_week)
+        group by m.scan_week
+      ), weeks as (
+        select scan_week, sov_score, brand_mentions, total_queries, false as partial from rollup
+        union all
+        select scan_week, case when classified > 0 then 100.0 * brand_mentions / classified end, brand_mentions, collected, true from observed
+      )
+      select to_char(scan_week, 'YYYY-MM-DD') as scan_week, sov_score, brand_mentions, total_queries, partial
+      from weeks
+      where scan_week <= coalesce(${throughWeek}::date, 'infinity'::date)
+      order by weeks.scan_week desc limit ${WEEK_LIMIT}`
+    const parsed = rows.flatMap((row): StudioWeek[] => {
       const sov = row.sov_score == null ? null : Number(row.sov_score)
       const mentions = Number(row.brand_mentions), total = Number(row.total_queries)
       return typeof row.scan_week === 'string' && row.brand_mentions != null && row.total_queries != null &&
         (sov === null || (Number.isFinite(sov) && sov >= 0 && sov <= 100)) && Number.isSafeInteger(mentions) && Number.isSafeInteger(total) && mentions >= 0 && mentions <= total
-        ? [{ week: row.scan_week, sovScore: sov, brandMentions: mentions, totalQueries: total }] : []
+        ? [{ week: row.scan_week, sovScore: sov, brandMentions: mentions, totalQueries: total, ...(row.partial === true && { partial: true as const }) }] : []
     })
     return parsed.length ? { status: 'ok', data: parsed } : { status: 'empty' }
   } catch { return fail('weeks') }

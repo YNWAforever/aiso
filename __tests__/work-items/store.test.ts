@@ -136,6 +136,19 @@ beforeEach(() => { vi.clearAllMocks(); mocks.sql.mockReturnValue(Promise.resolve
   expect(JSON.parse(Buffer.from(result.nextCursor!,'base64url').toString()).createdAt).toBe(pulse.created_at)
   expect(result.items[0]).not.toHaveProperty('account_id')
  })
+ it('skips and logs one unreadable row instead of failing the whole list', async () => {
+  const bad = '99999999-9999-4999-8999-999999999999'
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  mocks.sql.mockResolvedValue([{...row(),id:bad,edit_spec:{kind:'not-a-real-kind'}},row(),{...row(),id:account}])
+  const result = await listOwnedDrafts(account,id,{limit:2,cursor:null})
+  expect(result.items.map(item=>item.id)).toEqual([id])
+  // The bad row is never exposed, and is named in the server log.
+  expect(JSON.stringify(result.items)).not.toContain(bad)
+  expect(error).toHaveBeenCalledWith(expect.objectContaining({event:'work_item_unreadable',id:bad}))
+  // Paging continues from the last row read, so a bad row cannot stall it.
+  expect(JSON.parse(Buffer.from(result.nextCursor!,'base64url').toString()).id).toBe(id)
+  error.mockRestore()
+ })
 
 
 it.each(['en','zh-HK'] as const)('keeps maximal Pulse questions fully retained with bounded %s initial copy',locale=>{

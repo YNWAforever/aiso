@@ -419,6 +419,41 @@ for (const lang of ['en', 'zh-HK']) {
     expect(requests).toEqual([])
   })
 
+  test(`the composer's Send button never overlaps its tools on a 375px screen in ${lang}`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 })
+    const { copy } = await fixture(page, lang, false, false, 5)
+    await page.locator('#studio-composer').fill('A question')
+    const send = await page.locator('button[type="submit"]').boundingBox()
+    const choose = await page.getByRole('button', { name: copy.chooseDocuments, exact: true }).boundingBox()
+    expect(send && choose).toBeTruthy()
+    const overlaps = send!.x < choose!.x + choose!.width && choose!.x < send!.x + send!.width && send!.y < choose!.y + choose!.height && choose!.y < send!.y + send!.height
+    expect(overlaps).toBe(false)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+  })
+
+  test(`Send shows what it will spend in AI replies, and the cost goes when LIVE is off, in ${lang}`, async ({ page }) => {
+    const { copy, liveRequests } = await fixture(page, lang, false, false, 5, false, false, false, 'saved', 'ready', false, 4)
+    const send = page.locator('button[type="submit"]')
+    // Written out rather than derived from the ICU message, so a broken plural shows up here.
+    const cost = (count: number) => lang === 'en' ? `${count} AI ${count === 1 ? 'reply' : 'replies'} (4 left)` : `${count} 個 AI 回覆（尚餘 4 個）`
+    await page.locator('#studio-composer').fill('Which buying questions do we miss?')
+    // The first live platform is selected by default: Send names the one reply it uses.
+    await expect(send.locator('.as-send-cost')).toHaveText(cost(1))
+    // The cost is visual only; the button is still called Send and describes the full cost.
+    await expect(page.getByRole('button', { name: copy.send, exact: true })).toBeVisible()
+    await expect(send).toHaveAccessibleDescription(copy.live.sendCostDescriptionLeft.replace('{count}', '1').replace('{remaining}', '4'))
+    const picker = page.locator('.as-platform-picker')
+    await picker.locator('summary').click()
+    await picker.getByRole('checkbox', { name: 'ChatGPT', exact: true }).check()
+    await expect(send.locator('.as-send-cost')).toHaveText(cost(2))
+    for (const box of await picker.getByRole('checkbox').all()) await box.uncheck()
+    await expect(send.locator('.as-send-cost')).toHaveCount(0)
+    await expect(send).not.toHaveAttribute('aria-describedby')
+    await send.click()
+    await expect(page.locator('.as-answer .as-conclusion')).toBeVisible()
+    expect(liveRequests).toEqual([])
+  })
+
   test(`deselecting every live model still sends the weekly question from saved evidence in ${lang}`, async ({ page }) => {
     const { copy, liveRequests } = await fixture(page, lang, false, false, 5)
     const picker = page.locator('.as-platform-picker')

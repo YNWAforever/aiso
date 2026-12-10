@@ -252,6 +252,9 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
   // picker, or the user can never tick a platform again without reloading.
   const liveAvailable = Boolean(live && live.cap > 0 && live.platforms.length && !liveExhausted && liveRemaining !== 0)
   const liveReady = liveAvailable && platforms.length > 0
+  // What Send will spend, computed with the same rule submitTurn uses to ask LIVE,
+  // so the label on the button never promises a cost the send will not incur.
+  const sendCost = liveReady && !savedDraft && !staffView && clientId ? platforms.length : 0
   // A discussion whose creation was not confirmed cannot take more messages (it was never
   // saved, and an unknown create is never retried); the failure note offers the way on.
   const unsavedThread = Boolean(current && current.saveState === 'failed' && current.id.startsWith('local-'))
@@ -620,9 +623,12 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
           </fieldset>
         </details>}
       </div>}
-      <button type="submit" disabled={!draft.trim() || sendBlocked} className="as-button as-primary inline-flex items-center justify-center gap-2 px-4 font-semibold disabled:opacity-50">
+      <button type="submit" disabled={!draft.trim() || sendBlocked} aria-describedby={sendCost && !busy ? 'studio-send-cost' : undefined} className="as-button as-primary inline-flex items-center justify-center gap-2 px-4 font-semibold disabled:opacity-50">
         <Send className="size-4" aria-hidden="true" />{t(busy ? 'sending' : home ? 'send' : 'followUpSend')}
+        {/* Visible cost; the button's name stays "Send" and the full sentence is its description. */}
+        {sendCost > 0 && !busy && <span aria-hidden="true" className="as-send-cost">{liveRemaining === null ? t('live.sendCost', { count: sendCost }) : t('live.sendCostLeft', { count: sendCost, remaining: liveRemaining })}</span>}
       </button>
+      {sendCost > 0 && !busy && <span id="studio-send-cost" className="sr-only">{liveRemaining === null ? t('live.sendCostDescription', { count: sendCost }) : t('live.sendCostDescriptionLeft', { count: sendCost, remaining: liveRemaining })}</span>}
     </div>
     {!selectedAnswer && !liveReady && attachment && <p className="as-muted as-small">{t('attach.savedNote')}</p>}
     {!selectedAnswer && live && !liveReady && <p role="status" className="as-muted as-small">{t(!live.platforms.length ? 'live.upgrade' : live.cap === 0 ? 'live.disabled' : liveExhausted || liveRemaining === 0 ? 'live.savedOnly' : 'live.selectPlatform')}</p>}
