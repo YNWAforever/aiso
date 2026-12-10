@@ -15,6 +15,7 @@ import { composeConclusion } from '@/lib/conversation-studio/conclusion'
 import { isWeeklyPulseQuestion } from '@/lib/conversation-studio/reply'
 import { areConsecutiveWeeks, isStudioWeekDate, pulseChange, readWeeklyPulse, weekPercent, type WeeklyPulse } from '@/lib/conversation-studio/weekly-view'
 import { buildWorkItemDraftBody, readSavedDraftId, workItemDraftErrorKey } from '@/lib/conversation-studio/work-item-draft'
+import { plainExcerpt } from '@/lib/conversation-studio/plain-text'
 
 type DraftSaveState = { status: 'idle' | 'saving' | 'saved' | 'error' | 'changed'; draftId?: string; error?: string }
 
@@ -160,7 +161,7 @@ export function StudioPulseAnswer({ reply, clientId, readOnly = false }: {
     const label = t('pairSource', { week: studioDate(observation.week, locale), platform: platformName(observation.platform) })
     return <div className="as-conclusion min-w-0 space-y-2 [overflow-wrap:anywhere]">
       <p className="as-conclusion-headline">{observation.question}</p>
-      <blockquote>{observation.excerpt}</blockquote>
+      <blockquote>{plainExcerpt(observation.excerpt)}</blockquote>
       {clientId ? <Link href={observationsHref(locale, clientId, { week: observation.week, observation: observation.id })} prefetch={false} className="underline">{label}</Link> : <p>{label}</p>}
     </div>
   }
@@ -213,7 +214,7 @@ export function StudioPulseExcerpts({ reply, clientId, onOpenEvidence }: { reply
           return <li key={source.id}>
             {clientId ? <Link href={observationsHref(locale, clientId, { week: source.week, observation: source.id })} prefetch={false} className="underline"
               aria-label={pair.opposite ? `${title} · ${example.question}` : undefined}>{title}</Link> : title}
-            <blockquote>{source.excerpt}</blockquote>
+            <blockquote>{plainExcerpt(source.excerpt)}</blockquote>
           </li>
         })}</ul>
       </div>)}
@@ -222,7 +223,8 @@ export function StudioPulseExcerpts({ reply, clientId, onOpenEvidence }: { reply
     </>
   }
   const examples = records.flatMap((record, index) => {
-    const excerpt = record.excerpt?.trim()
+    // Strip Markdown before clipping, so the 140 characters are words, not syntax.
+    const excerpt = record.excerpt ? plainExcerpt(record.excerpt) : ''
     if (!excerpt) return []
     const characters = Array.from(excerpt)
     return [{ record, index, excerpt: characters.length > 140 ? `${characters.slice(0, 140).join('')}…` : excerpt }]
@@ -303,7 +305,7 @@ export function StudioReplyView({ reply, clientId, prompt = '', pulseAnswerShown
         <h3>{item.question}</h3>
         <div className="flex flex-wrap gap-2"><span className="as-badge">{platformName(item.platform)} · {studioDate(item.scanWeek, lang)}</span><span className={item.result === 'success' ? 'as-badge as-badge-blue' : 'as-badge as-badge-amber'}>{t(item.result === 'success' ? 'classified' : 'incomplete')}</span></div>
         <p>{t('brandMention')}: {t(item.brandMentioned === true ? 'mentionYes' : item.brandMentioned === false ? 'mentionNo' : 'unknown')}</p>
-        {item.excerpt ? <><p className="as-note">{t('historicalQuote')}</p><blockquote className="whitespace-pre-wrap border-l-2 pl-3">{item.excerpt}</blockquote></> : <p className="as-note">{t('answerMissing')}</p>}
+        {item.excerpt ? <><p className="as-note">{t('historicalQuote')}</p><blockquote className="whitespace-pre-wrap border-l-2 pl-3">{plainExcerpt(item.excerpt)}</blockquote></> : <p className="as-note">{t('answerMissing')}</p>}
         <button type="button" className="as-button px-3" onClick={event => onOpenEvidence?.(event.currentTarget, `source-${index}`)} aria-haspopup="dialog">{t('open')} [{index + 1}]</button>
       </li>)}</ul>
     </>}
@@ -333,7 +335,7 @@ export function StudioSavedEvidence({ reply, evidence, id, liveEnabled = false }
         {reply.observations.length === 0 && !reply.scan && <p>{t('noSources')}</p>}
         <ul className="space-y-4">{reply.observations.map((item, index) => <li id={`${id}-source-${index}`} tabIndex={-1} key={item.id} className="as-divider space-y-1 pt-3">
           <p>[{index + 1}] {platformName(item.platform)} · {studioDate(item.scanWeek, lang)}</p><p>{item.question}</p>
-          {item.excerpt && <blockquote className="whitespace-pre-wrap border-l-2 pl-3">{item.excerpt}</blockquote>}
+          {item.excerpt && <blockquote className="whitespace-pre-wrap border-l-2 pl-3">{plainExcerpt(item.excerpt)}</blockquote>}
           <details className="as-muted as-small"><summary>{t('technicalDetails')}</summary><p className="[overflow-wrap:anywhere]">{t('observationId')}: {item.id}</p></details>
           <p>{t('recordedAt')}: {date(item.recordedAt)} · {t('collectedAt')}: {date(item.collectedAt)}</p>
           <p>{t('model')}: {item.model ?? t('unknown')} · {t('market')}: {item.market ?? t('unknown')}</p>

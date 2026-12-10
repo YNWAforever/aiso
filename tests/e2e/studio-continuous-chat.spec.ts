@@ -421,6 +421,9 @@ for (const lang of ['en', 'zh-HK']) {
     await page.getByRole('button', { name: state.copy.templates.improve.label, exact: true }).click()
     await expect(composer).toHaveValue(state.copy.templates.improve.prompt)
     await expect(composer).toBeFocused()
+    // The page placeholder arrives selected, so typing a URL replaces it.
+    const placeholder = state.copy.templates.improve.prompt.match(/\[[^\]]+\]/)![0]
+    await expect.poll(() => composer.evaluate((field: HTMLTextAreaElement) => field.value.slice(field.selectionStart, field.selectionEnd))).toBe(placeholder)
     expect(state.requests.filter(request => request.method !== 'GET')).toEqual([])
     await composer.fill('An edited question without a public URL.')
     await page.locator('button[type=submit]').click()

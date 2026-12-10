@@ -51,7 +51,16 @@ describe('composeConclusion', () => {
   })
 
   it('a free question reports how many saved answers matched', () => {
-    expect(composeConclusion(composeSavedReply('sourdough', null, evidence)).headline).toEqual({ key: 'questionMatched', values: { count: 4 } })
+    const conclusion = composeConclusion(composeSavedReply('sourdough', null, evidence))
+    // A free-text match is context only, so the headline never leads with the count.
+    expect(conclusion.headline).toEqual({ key: 'questionUnanswered' })
+    expect(conclusion.findings[0]).toEqual({ key: 'questionMatched', values: { count: 4 } })
+  })
+
+  it('names platforms the way a reader knows them, not by runtime key', () => {
+    const named: StudioEvidence = { ...evidence, observations: evidence.observations.map((item, index) => ({ ...item, platform: index % 2 ? 'gpt-4o' : 'claude-haiku' })) }
+    const line = composeConclusion(composeSavedReply('', 'pulse', named)).findings.find(item => item.key === 'pulsePlatforms')
+    expect(line?.values?.platforms).toBe('Claude · ChatGPT')
   })
 
   it('every key it can emit exists in both locales', () => {

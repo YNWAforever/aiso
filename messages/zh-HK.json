@@ -332,6 +332,9 @@
       "menu": "討論操作：{title}",
       "rename": "重新命名",
       "save": "儲存名稱",
+      "renameLabel": "討論名稱",
+      "renameEmpty": "請輸入這個討論的名稱。",
+      "renamed": "已重新命名為「{title}」。",
       "cancel": "取消",
       "pin": "置頂",
       "unpin": "取消置頂",
@@ -414,7 +417,7 @@
         "label": "改善一個現有頁面",
         "description": "由頁面和證據開始，整理可以交付的修改建議。",
         "output": "修改清單 → 工作項目",
-        "prompt": "檢視這個品牌最近一次已儲存的掃描，哪些頁面檢查需要改善？請標示已儲存證據未能核實的部分。",
+        "prompt": "要改善的頁面：[貼上頁面網址]。根據這個品牌最近一次已儲存的掃描，這個頁面有哪些檢查需要改善？請標示已儲存證據未能核實的部分。",
         "limit": "只整理屬於此帳戶的已儲存掃描證據。新頁面檢查及儲存工作項目：未支援。"
       }
     },
@@ -752,7 +755,7 @@
       "noEstimatedNumbers": "缺少資料時顯示『待核實』，不填入推算數字。",
       "mentionsCoverage": "HK／繁中：ChatGPT 提及覆蓋目前只限美國／英文，此處不顯示香港 ChatGPT 分數。",
       "missingIsNotZero": "不將沒有回應的問題計作零提及",
-      "searchDemandPending": "搜尋需求：待核實",
+      "searchDemandPending": "搜尋量尚未核實",
       "pending": "待核實"
     },
     "filters": {
@@ -771,9 +774,13 @@
     "branchOpened": "已另開討論，並儲存在此品牌工作室。",
     "branchUnavailable": "此訊息仍在儲存中，儲存後才可另開討論。",
     "branchTitle": "分支 · {title}",
+    "templateTitle": "{label} · {date}",
     "branchContextPrompt": "在另一個討論延續這項工作。工作目標：{goal}\n\n分支問題：{prompt}\n\n先前已儲存結果：{summary}",
     "branchedFrom": "分支自：{title}",
     "branchedFromUnknown": "分支自另一個討論",
+    "branchOriginTitle": "由這個回答分支出來",
+    "branchOriginNotLoaded": "這裡未有載入原本的回答。",
+    "branchOriginOpen": "打開原本的回答",
     "followUpSent": "訊息已儲存在此討論。",
     "threadChanged": "傳送訊息前，這個討論已有更新。請先查看最新回覆，再傳送草稿。",
     "saveWorkItemDraft": "保存為工作項目草稿",
@@ -807,20 +814,21 @@
       "completenessPending": "部分日子的資料可能仍未齊全",
       "gscPlan": "此方案未包括 Search Console",
       "gscDisabled": "此工作區未開放 Search Console",
+      "gscDisabledHelp": "Search Console 由你的 Fimmick 團隊為整個工作區開啟。請聯絡他們開啟，然後在「頁面及資產」連接。",
       "gscScope": "連接後，Studio 可讀取此品牌已連結 Search Console 資源的香港搜尋數據。",
       "retryGsc": "重新讀取 Search Console 狀態",
       "viewScope": "查看連接範圍",
       "savedOnly": "只讀取已儲存的綁定及同步狀態。本次未查詢搜尋資料，未執行同步或香港篩選。",
       "firecrawlScope": "公開頁面 URL、擷取時間、引用段落；目前未連接，沒有擷取頁面。",
       "dfsSerpPending": "香港／繁中搜尋結果待核實",
-      "dfsSettingsNote": "預設關閉。計劃內：每回合最多查詢一次，每個品牌每個香港週最多 20 次。",
+      "dfsSettingsNote": "新品牌預設關閉此功能。計劃內：每回合最多查詢一次，每個品牌每個香港週最多 20 次。",
       "dfsEnable": "為此品牌啟用搜尋結果",
       "dfsDisable": "為此品牌關閉搜尋結果",
       "dfsEnabled": "此品牌已啟用",
       "dfsDisabled": "此品牌未啟用",
       "dfsSettingsSaved": "已儲存設定。",
       "dfsSettingsError": "未能儲存此設定，請再試一次。",
-      "firecrawlSettingsNote": "預設關閉。每回合最多擷取一個公開頁面，只在該回合包含網址時進行。",
+      "firecrawlSettingsNote": "新品牌預設關閉此功能。每回合最多擷取一個公開頁面，只在該回合包含網址時進行。",
       "firecrawlEnable": "為此品牌啟用公開頁擷取",
       "firecrawlDisable": "為此品牌關閉公開頁擷取",
       "firecrawlEnabled": "此品牌已啟用",
@@ -939,7 +947,7 @@
       "opportunities": "機會",
       "composeLabel": "已儲存回答",
       "count": "（{count}）",
-      "truncated": "已截斷",
+      "truncated": "只包括最近的記錄",
       "digest": "回答參考 {digest}"
     },
     "threadSearch": {
@@ -1092,6 +1100,7 @@
       "reportInsufficient": "已儲存證據暫時不足以製作報告。",
       "competitorsUnverified": "競爭對手比較待核實：已儲存紀錄沒有經核實的競爭對手數據。",
       "questionMatched": "有 {count} 個已儲存回答與你的問題相符。",
+      "questionUnanswered": "已儲存的記錄未能直接回答這個問題。可在下方選擇任務查看結構化摘要，或選擇即時模型向 AI 提問。",
       "questionNone": "沒有已儲存回答與你的問題相符。"
     },
     "staff": {
@@ -1112,7 +1121,7 @@
       "readsNothing": "暫時沒有新資料",
       "readsKeywordDemand": "關鍵字需求"
     },
-    "chatMoreTitle": "Chat 更多",
+    "chatMoreTitle": "更多對話功能",
     "connectAssistant": {
       "title": "連接你的助理",
       "body": "外部助理可以透過六個唯讀工具讀取此品牌的已保存記錄：品牌證據、掃描檢查、內容機會、品牌來源、待辦草稿及 Search Console 狀態。每次呼叫都會重新授權並記錄審計。",

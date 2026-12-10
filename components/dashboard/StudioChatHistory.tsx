@@ -1,7 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import { ChevronDown, History, Plus } from 'lucide-react'
+import { ChevronDown, History, Pin, Plus } from 'lucide-react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { useStudioSession } from '@/components/dashboard/StudioSession'
@@ -19,7 +19,8 @@ export function StudioChatHistory({ base, activeId, onSelect, onNew, onNavigate 
   const t = useTranslations('conversationStudio')
   const lang = useLocale()
   const { threads, hydrated, readFailed, retryHistory } = useStudioSession()
-  const visible = threads.filter(thread => !thread.archived)
+  // Pinned first, as on the Discussions page; a stable sort keeps the server's order within each group.
+  const visible = threads.filter(thread => !thread.archived).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
   const selected = visible.find(thread => thread.id === activeId)
   const recent = visible.slice(0, 8)
   if (selected && !recent.includes(selected)) recent[recent.length - 1] = selected
@@ -43,7 +44,7 @@ export function StudioChatHistory({ base, activeId, onSelect, onNew, onNavigate 
       {!!recent.length && <ul>{recent.map(thread => <li key={thread.id}>
         <button type="button" className="as-thread as-history-item" title={thread.title} aria-current={thread.id === activeId ? 'true' : undefined} onClick={() => { close(); onSelect(thread.id) }}>
           <span className="as-history-title">{thread.title}</span>
-          <span className="as-muted as-small">{thread.saveState === 'persisted' ? relativeTime(thread.updatedAt, new Date(), lang) : t('temporaryLabel')}</span>
+          <span className="as-muted as-small">{thread.pinned && <><Pin className="as-history-pin" aria-hidden="true" />{t('pinnedLabel')} · </>}{thread.saveState === 'persisted' ? relativeTime(thread.updatedAt, new Date(), lang) : t('temporaryLabel')}</span>
         </button>
       </li>)}</ul>}
       {base && <Link className="as-all-threads" href={`${base}/threads${visible.length ? '#studio-thread-search' : ''}`} onClick={event => {

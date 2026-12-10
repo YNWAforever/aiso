@@ -9,7 +9,6 @@ import { studioDate } from '@/lib/conversation-studio/format-date'
 import { ArrowUpRight, Ellipsis, FileText, Lock, MessageSquare } from 'lucide-react'
 import { threadFromRecord, useStudioSession, type StudioThread } from '@/components/dashboard/StudioSession'
 import { StudioArchiveUndo } from '@/components/dashboard/StudioArchiveUndo'
-import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { groupThreads, matchesThread, relativeTime, THREAD_SEARCH_LIMIT, threadSkillLabelKey } from '@/lib/conversation-studio/thread-list'
 import type { StudioInspectorReads } from '@/lib/conversation-studio/types'
 import type { StudioConnection, StudioDriveConnection, StudioOutputs } from '@/lib/conversation-studio/secondary'
@@ -133,39 +132,39 @@ function HistoryResults({ base, query, restore, onAction, onOpen }: { onAction: 
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [actionFailed, setActionFailed] = useState(false)
-  const [archiving, setArchiving] = useState<{ id: string; title: string } | null>(null)
-  const archiveReturn = useRef<HTMLElement | null>(null)
+  const [renameEmpty, setRenameEmpty] = useState(false)
   async function act(id: string, patch: { title?: string; pinned?: boolean; archived?: boolean; visibility?: 'private' | 'shared' }) {
     setActionFailed(false)
     const result = await session.updateThread(id, patch)
     if (result.ok) {
       const message = patch.pinned !== undefined ? t(patch.pinned ? 'pinnedLabel' : 'threadActions.unpinnedNotice')
-        : patch.visibility ? t(patch.visibility === 'shared' ? 'sharedLabel' : 'threadActions.privateNotice') : ''
+        : patch.visibility ? t(patch.visibility === 'shared' ? 'sharedLabel' : 'threadActions.privateNotice')
+        : patch.title ? t('threadActions.renamed', { title: patch.title }) : ''
       onAction(id, page.number, message)
     } else setActionFailed(true)
     return result.ok
   }
-  function startRename(thread: StudioThread) { setRenamingId(thread.id); setRenameDraft(thread.title); setActionFailed(false) }
+  function startRename(thread: StudioThread) { setRenamingId(thread.id); setRenameDraft(thread.title); setActionFailed(false); setRenameEmpty(false) }
   function cancelRename(id: string) {
     setRenamingId(null)
+    setRenameEmpty(false)
     focusActions(id)
   }
   async function saveRename(id: string) {
     const title = renameDraft.trim()
-    if (!title) return
-    if (await act(id, { title })) setRenamingId(null)
+    // An empty name is refused out loud, not silently ignored.
+    if (!title) { setRenameEmpty(true); document.getElementById(`studio-rename-${id}`)?.focus(); return }
+    if (await act(id, { title })) { setRenamingId(null); setRenameEmpty(false) }
+  }
+  async function archive(id: string, title: string) {
+    setActionFailed(false)
+    // Archive is reversible, so it happens at once; the Undo above the list is where focus goes.
+    if (await session.archiveThread(id, title)) requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-archive-undo]')?.focus())
+    else setActionFailed(true)
   }
   return <>
     {visible.length > 0 && <p className="as-small as-muted">{t('threadSearch.loaded', { count: visible.length })}</p>}
     {actionFailed && <p role="alert" className="as-note">{t('threadActions.failed')}</p>}
-    <ConfirmDialog open={archiving !== null} onOpenChange={open => { if (!open) setArchiving(null) }} destructive returnFocusRef={archiveReturn}
-      title={t('threadActions.archiveConfirmTitle')} description={archiving ? t('threadActions.archiveConfirmBody', { title: archiving.title }) : undefined}
-      confirmLabel={t('threadActions.archive')} cancelLabel={t('threadActions.cancel')}
-      onConfirm={async () => {
-        if (!archiving) return
-        setActionFailed(false)
-        if (!await session.archiveThread(archiving.id, archiving.title)) setActionFailed(true)
-      }} />
     {result.status === 'failed' && <p role="alert" className="as-note">{t('readUnavailable')} <button type="button" className="as-button px-3" onClick={() => fetchPage(result.rows.length ? page.cursor : null, result.rows.length ? page.number : 1)}>{t('retry')}</button></p>}
     {result.status === 'loading' && <p role="status" className="as-muted" aria-busy="true">{t('loadingThreads')}</p>}
     {result.status === 'ready' && !visible.length && (query
@@ -207,7 +206,7 @@ function HistoryResults({ base, query, restore, onAction, onOpen }: { onAction: 
                     <button type="button" className="as-button flex min-h-11 w-full items-center justify-start px-3 text-left text-sm" aria-pressed={thread.pinned} onClick={event => { closeThreadMenu(event.currentTarget); void act(thread.id, { pinned: !thread.pinned }) }}>{t(thread.pinned ? 'threadActions.unpin' : 'threadActions.pin')}</button>
                     <button type="button" className="as-button flex min-h-11 w-full items-center justify-start px-3 text-left text-sm" aria-pressed={thread.visibility === 'shared'} onClick={event => { closeThreadMenu(event.currentTarget); void act(thread.id, { visibility: thread.visibility === 'shared' ? 'private' : 'shared' }) }}>{t(thread.visibility === 'shared' ? 'threadActions.unshare' : 'threadActions.share')}</button>
                     <button type="button" className="as-button flex min-h-11 w-full items-center justify-start px-3 text-left text-sm" onClick={event => { closeThreadMenu(event.currentTarget); startRename(thread) }}>{t('threadActions.rename')}</button>
-                    <button type="button" className="as-button flex min-h-11 w-full items-center justify-start px-3 text-left text-sm" onClick={event => { archiveReturn.current = event.currentTarget.closest('details')?.querySelector('summary') ?? null; closeThreadMenu(event.currentTarget); setArchiving({ id: thread.id, title: thread.title }) }}>{t('threadActions.archive')}</button>
+                    <button type="button" className="as-button flex min-h-11 w-full items-center justify-start px-3 text-left text-sm" onClick={event => { closeThreadMenu(event.currentTarget); void archive(thread.id, thread.title) }}>{t('threadActions.archive')}</button>
                   </div>
                 </details>
                 : null}
@@ -218,11 +217,12 @@ function HistoryResults({ base, query, restore, onAction, onOpen }: { onAction: 
                 cancelRename(thread.id)
               }
             }} onSubmit={event => { event.preventDefault(); void saveRename(thread.id) }}>
-              <label className="min-w-0 flex-1 space-y-1 text-sm"><span className="as-muted as-small block font-semibold">{t('threadActions.rename')}</span>
-                <input className="as-search block w-full min-w-0" value={renameDraft} maxLength={200} onChange={event => setRenameDraft(event.target.value)} autoFocus />
+              <label className="min-w-0 flex-1 space-y-1 text-sm"><span className="as-muted as-small block font-semibold">{t('threadActions.renameLabel')}</span>
+                <input id={`studio-rename-${thread.id}`} className="as-search block w-full min-w-0" value={renameDraft} maxLength={200} aria-invalid={renameEmpty || undefined} aria-describedby={renameEmpty ? `studio-rename-error-${thread.id}` : undefined} onChange={event => { setRenameDraft(event.target.value); if (event.target.value.trim()) setRenameEmpty(false) }} autoFocus />
               </label>
-              <button type="submit" className="as-button as-primary inline-flex min-h-11 min-w-11 items-center justify-center px-3 text-sm" disabled={!renameDraft.trim()}>{t('threadActions.save')}</button>
+              <button type="submit" className="as-button as-primary inline-flex min-h-11 min-w-11 items-center justify-center px-3 text-sm">{t('threadActions.save')}</button>
               <button type="button" className="as-button inline-flex min-h-11 min-w-11 items-center justify-center px-3 text-sm" onClick={() => cancelRename(thread.id)}>{t('threadActions.cancel')}</button>
+              {renameEmpty && <p id={`studio-rename-error-${thread.id}`} className="as-small w-full font-semibold">{t('threadActions.renameEmpty')}</p>}
             </form>}
           </li>
         })}</ul>
@@ -335,7 +335,7 @@ function DfsSettings({ clientId, settings }: { clientId: string; settings: Studi
       setState('saved')
     } catch { setState('error') }
   }
-  return <ConnectionRow id="studio-dfs-title" title={t('evidence.dataForSeo')} status={t(!settings.credentialsConfigured ? 'connections.notConfigured' : enabled ? 'connections.dfsEnabled' : 'connections.dfsDisabled')} tone={settings.credentialsConfigured && enabled ? 'ok' : 'neutral'} tag={t('connections.planned')}
+  return <ConnectionRow id="studio-dfs-title" title={t('evidence.dataForSeo')} status={t(!settings.credentialsConfigured ? 'connections.notConfigured' : enabled ? 'connections.dfsEnabled' : 'connections.dfsDisabled')} tone={settings.credentialsConfigured && enabled ? 'ok' : 'neutral'} tag={settings.credentialsConfigured ? undefined : t('connections.planned')}
     action={<button type="button" className="as-button px-3" disabled={state === 'saving'} onClick={toggle}>{t(enabled ? 'connections.dfsDisable' : 'connections.dfsEnable')}</button>}>
     <p className="as-small as-muted">{t('connections.dfsSettingsNote')}</p>
     <p className="as-small as-muted">{t('connections.dfsSerpPending')}</p>
@@ -415,6 +415,8 @@ export function StudioConnections({ clientId, connection, driveNotice, gscAccess
           <summary>{t('connections.viewScope')}</summary>
           <p>{t('connections.gscScope')}</p>
         </details>}>
+        {/* Disabled is a workspace setting a member cannot change here; say who can. */}
+        {gscAccess === 'disabled' && <p className="as-small">{t('connections.gscDisabledHelp')}</p>}
         <p className="as-small as-muted">{t('sources.notQueried')}</p>
         {(connection.sourceStatus === 'unavailable' || gsc.labelKey === 'connections.statusSyncUnavailable' || gsc.labelKey === 'evidence.sync.temporarily_unavailable') &&
           <button type="button" className="as-button px-3" onClick={() => window.location.reload()}>{t('connections.retryGsc')}</button>}

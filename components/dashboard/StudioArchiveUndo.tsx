@@ -14,7 +14,7 @@ export function StudioArchiveUndo() {
   return <div role="status" aria-live="polite" aria-atomic="true">
     {undo && <div className="as-note flex flex-wrap items-center gap-3">
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t(undo.failed ? 'undoFailed' : 'archivedNotice', { title: undo.title })}</span>
-      <button type="button" className="as-button px-3 font-semibold" onClick={() => void session!.undoArchive()}>{t('undo')}</button>
+      <button type="button" data-archive-undo className="as-button px-3 font-semibold" onClick={() => void session!.undoArchive()}>{t('undo')}</button>
       <button type="button" className="as-button px-3" onClick={session!.dismissArchivedUndo}>{t('dismiss')}</button>
     </div>}
   </div>

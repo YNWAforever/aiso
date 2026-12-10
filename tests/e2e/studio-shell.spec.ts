@@ -191,11 +191,21 @@ for (const lang of ['en', 'zh-HK']) {
     await composer.fill(question)
     await composer.press('Enter')
     const header = page.locator('#studio-discussion > header')
-    await header.getByLabel(copy.threadActions.label, { exact: true }).first().click()
+    const menu = header.getByLabel(copy.threadActions.label, { exact: true }).first()
+    await menu.click()
     await header.getByRole('button', { name: copy.threadActions.rename, exact: true }).click()
-    await header.getByRole('textbox', {name: copy.threadActions.rename}).fill(title)
+    const name = header.getByRole('textbox', { name: copy.threadActions.renameLabel })
+    // An empty name is refused with a message, not ignored.
+    await name.fill('   ')
+    await header.getByRole('button', { name: copy.threadActions.save, exact: true }).click()
+    await expect(name).toHaveAccessibleDescription(copy.threadActions.renameEmpty)
+    await expect(name).toBeFocused()
+    await name.fill(title)
     await header.getByRole('button', { name: copy.threadActions.save, exact: true }).click()
     await expect(header.getByRole('heading', {level: 1})).toHaveText(title)
+    // Saving confirms the new name and returns focus to the menu it came from.
+    await expect(header.getByRole('status').filter({ hasText: copy.threadActions.renamed.replace('{title}', title) })).toBeVisible()
+    await expect(menu).toBeFocused()
     await navigate(page, copy.threadsTitle, copy)
     const search = page.getByRole('searchbox')
     await search.fill('QA-absent-8604')
@@ -230,27 +240,16 @@ for (const lang of ['en', 'zh-HK']) {
     }
   })
 
-  test(`archive asks in a dialog, returns focus on cancel, and can be undone in ${lang}`, async ({ page }) => {
+  test(`archive happens at once and can be undone, with no second confirmation, in ${lang}`, async ({ page }) => {
     const { copy, requests } = await fixture(page, lang)
     const title = 'Discussion to archive'
     await page.locator('#studio-composer').fill(title)
     await page.locator('button[type="submit"]').click()
     await expect.poll(() => new URL(page.url()).searchParams.get('thread')).toMatch(/^[a-f0-9-]{36}$/)
     const header = page.locator('#studio-discussion > header')
-    const menu = header.getByLabel(copy.threadActions.label, { exact: true }).first()
-    await menu.click()
+    await header.getByLabel(copy.threadActions.label, { exact: true }).first().click()
     await header.getByRole('button', { name: copy.threadActions.archive, exact: true }).click()
-    const dialog = page.getByRole('alertdialog', { name: copy.threadActions.archiveConfirmTitle })
-    await expect(dialog).toBeVisible()
-    await expect(dialog).toContainText(title)
-    expect((await new AxeBuilder({ page }).include('[role="alertdialog"]').analyze()).violations).toEqual([])
-    await page.keyboard.press('Escape')
-    await expect(dialog).toHaveCount(0)
-    // The menu item that opened the dialog is gone; focus lands on the menu button instead.
-    await expect(menu).toBeFocused()
-    await menu.click()
-    await header.getByRole('button', { name: copy.threadActions.archive, exact: true }).click()
-    await page.getByRole('alertdialog').getByRole('button', { name: copy.threadActions.archive, exact: true }).click()
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
     const undo = page.getByRole('status').filter({ hasText: copy.threadActions.archivedNotice.replace('{title}', title) })
     await expect(undo).toBeVisible()
     await expect(page.locator('#studio-discussion')).toHaveCount(0)
@@ -259,6 +258,12 @@ for (const lang of ['en', 'zh-HK']) {
     await page.reload()
     await navigate(page, copy.threadsTitle, copy)
     await expect(page.getByRole('main').getByText(title, { exact: true }).first()).toBeVisible()
+    // From the Discussions list too, archive is one step and focus lands on Undo.
+    const menu = page.getByLabel(copy.threadActions.menu.replace('{title}', title), { exact: true })
+    await menu.click()
+    await page.getByRole('button', { name: copy.threadActions.archive, exact: true }).click()
+    await expect(page.getByRole('alertdialog')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: copy.threadActions.undo, exact: true })).toBeFocused()
     expect(unexpectedRequests(requests)).toEqual([])
   })
 
@@ -271,7 +276,6 @@ for (const lang of ['en', 'zh-HK']) {
     const header = page.locator('#studio-discussion > header')
     await header.getByLabel(copy.threadActions.label, { exact: true }).first().click()
     await header.getByRole('button', { name: copy.threadActions.archive, exact: true }).click()
-    await page.getByRole('alertdialog').getByRole('button', { name: copy.threadActions.archive, exact: true }).click()
     await expect(page.locator('#studio-discussion')).toHaveCount(0)
     // Past the Undo window: a reload drops the notice; the discussion is only under Archived.
     await page.reload()

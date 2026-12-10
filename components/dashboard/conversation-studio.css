@@ -124,6 +124,7 @@
 html:has(#aiso-studio), :has(> #aiso-studio) { overflow-anchor: none; }
 #aiso-studio .as-send-cost { font-weight: 500; font-size: 12px; white-space: nowrap; }
 #aiso-studio .as-send-cost::before { content: "·"; margin-right: 6px; }
+#aiso-studio .as-history-pin { display: inline; width: 12px; height: 12px; margin-right: 4px; vertical-align: -1px; }
 #aiso-studio .as-composer-footer { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
 #aiso-studio .as-composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; flex: 1; }
 #aiso-studio .as-platform-picker { min-width: 0; max-width: 100%; color: var(--as-muted); font-size: 12px; }

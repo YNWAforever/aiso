@@ -48,7 +48,8 @@ export function StudioTurnTrace(turn: Props) {
       <ul className="as-trace-steps">
         {receipts.map(receipt => <li key={receipt.kind} data-receipt={receipt.kind}>
           {receipt.kind === 'compose'
-            ? <span className="as-muted as-small">{t('receipts.digest', { digest: receipt.digest.slice(0, 8) })}</span>
+            // The digest is an audit value, not reading material: name the step, keep the digest out of view.
+            ? <span title={receipt.digest}>{t('receipts.composeLabel')}</span>
             : <>
               <span>{receipt.kind === 'pulse-week' && receipt.id ? t('receipts.pulseWeek', { id: receipt.id }) : t(receiptKey[receipt.kind])}</span>
               <span className="as-muted as-small">{t('receipts.count', { count: receipt.records })}</span>
