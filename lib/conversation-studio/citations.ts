@@ -30,6 +30,9 @@ export function orderedScanChecks(scan: StudioReply['scan'] | null | undefined, 
     .sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || b.weight - a.weight || a.key.localeCompare(b.key))
 }
 
+/** How many fixes the reply leads with, in the "Fix these first" box and in the AI's answer alike. */
+export const FIX_FIRST_COUNT = 3
+
 /** The failing and warning checks only, in the same order. */
 export function rankScanFixes(scan: StudioReply['scan'] | null | undefined, locale: string): ScanFix[] {
   return orderedScanChecks(scan, locale).filter((check): check is ScanFix => check.state === 'fail' || check.state === 'warn')
@@ -66,7 +69,12 @@ export function studioCitationPrompt(reply: CitableReply | null | undefined): st
   const lines = (reply.observations ?? []).map((item, index) =>
     `[${index + 1}] Saved ${platformName(item.platform)} answer, week of ${item.scanWeek}: ${JSON.stringify(String(item.question).slice(0, 160))}`)
   const checks = orderedScanChecks(reply.scan, 'en')
-  for (const check of checks) lines.push(`[${lines.length + 1}] Latest site scan check "${check.title}": ${STATE_WORDS[check.state]} (weight ${check.weight}). Cite this number for claims about this check.`)
+  // The same three the reply's "Fix these first" box shows, so the AI and the box never disagree.
+  const fixFirst = new Map(rankScanFixes(reply.scan, 'en').slice(0, FIX_FIRST_COUNT).map((fix, index) => [fix.key, index + 1]))
+  for (const check of checks) {
+    const rank = fixFirst.get(check.key)
+    lines.push(`[${lines.length + 1}] Latest site scan check "${check.title}": ${STATE_WORDS[check.state]} (weight ${check.weight}).${rank ? ` FIX FIRST #${rank}.` : ''} Cite this number for claims about this check.`)
+  }
   if (!checks.length && reply.scan) lines.push(`[${lines.length + 1}] Latest saved site scan of this brand's website (no individual checks recorded)`)
   return lines.length ? lines.join('\n') : null
 }
