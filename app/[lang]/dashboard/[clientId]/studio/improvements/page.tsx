@@ -9,6 +9,7 @@ import { UUID } from '@/lib/outcome-integrations/input'
 import { normalizeBrandDomain } from '@/lib/integrations/search-console/binding'
 import { observationsHref } from '@/lib/observations/links'
 import { requireStudioBrand, loadStudioOutputs } from '@/lib/conversation-studio/secondary'
+import { plainWorkTitle } from '@/lib/conversation-studio/plain-title'
 import {
   HISTORY_PAGE_SIZE,
   listImprovements,
@@ -457,7 +458,7 @@ export default async function StudioImprovementsPage({
                   <StudioImprovementForm
                     key={row.id}
                     action={action}
-                    submit={t('attach', { title: row.title })}
+                    submit={t('attach', { title: plainWorkTitle(row.title, lang) })}
                   >
                     {inputs('attach')}
                     <input type="hidden" name="workItem" value={row.id} />

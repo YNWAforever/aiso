@@ -25,7 +25,9 @@ type Section<T> = { status: 'ok'; data: T } | { status: 'empty' | 'unavailable' 
  * are computed the same way the portfolio computes them, so the Weekly report
  * never shows an older week as "latest" while the portfolio shows a newer one.
  */
-export type StudioWeek = { week: string; sovScore: number | null; brandMentions: number; totalQueries: number; partial?: true }
+export type StudioWeek = { week: string; sovScore: number | null; brandMentions: number; totalQueries: number; partial?: true
+  /** Answers the rate is computed over, when that differs from all recorded answers (no rollup yet). */
+  classifiedQueries?: number }
 export type StudioOverview = {
   visibility: Section<{ sovScore: number; brandMentions: number; totalQueries: number; platformCount: number; week: string }>
   /** Weekly rollup rows (all platforms), newest first; at most 12. */
@@ -68,20 +70,25 @@ export async function loadStudioWeeks(accountId: string, clientId: string, throu
           and not exists (select 1 from rollup r where r.scan_week = m.scan_week)
         group by m.scan_week
       ), weeks as (
-        select scan_week, sov_score, brand_mentions, total_queries, false as partial from rollup
+        select scan_week, sov_score, brand_mentions, total_queries, null::int as classified, false as partial from rollup
         union all
-        select scan_week, case when classified > 0 then 100.0 * brand_mentions / classified end, brand_mentions, collected, true from observed
+        select scan_week, case when classified > 0 then 100.0 * brand_mentions / classified end, brand_mentions, collected, classified, true from observed
       )
-      select to_char(scan_week, 'YYYY-MM-DD') as scan_week, sov_score, brand_mentions, total_queries, partial
+      -- Only the newest week can still be collecting. An older week without a rollup will not
+      -- change any more, so it is not labelled partial (its rate base is shown instead).
+      select to_char(scan_week, 'YYYY-MM-DD') as scan_week, sov_score, brand_mentions, total_queries,
+        partial and scan_week = (select max(newest.scan_week) from weeks newest) as partial, classified
       from weeks
       where scan_week <= coalesce(${throughWeek}::date, 'infinity'::date)
       order by weeks.scan_week desc limit ${WEEK_LIMIT}`
     const parsed = rows.flatMap((row): StudioWeek[] => {
       const sov = row.sov_score == null ? null : Number(row.sov_score)
       const mentions = Number(row.brand_mentions), total = Number(row.total_queries)
+      const classified = row.classified == null ? null : Number(row.classified)
+      const rateBase = classified !== null && Number.isSafeInteger(classified) && classified >= mentions && classified < total ? { classifiedQueries: classified } : {}
       return typeof row.scan_week === 'string' && row.brand_mentions != null && row.total_queries != null &&
         (sov === null || (Number.isFinite(sov) && sov >= 0 && sov <= 100)) && Number.isSafeInteger(mentions) && Number.isSafeInteger(total) && mentions >= 0 && mentions <= total
-        ? [{ week: row.scan_week, sovScore: sov, brandMentions: mentions, totalQueries: total, ...(row.partial === true && { partial: true as const }) }] : []
+        ? [{ week: row.scan_week, sovScore: sov, brandMentions: mentions, totalQueries: total, ...(row.partial === true && { partial: true as const }), ...rateBase }] : []
     })
     return parsed.length ? { status: 'ok', data: parsed } : { status: 'empty' }
   } catch { return fail('weeks') }

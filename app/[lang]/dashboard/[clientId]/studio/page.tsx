@@ -24,12 +24,14 @@ import { readStudioAsk, readStudioTask } from '@/lib/conversation-studio/task-ha
 
 export default async function StudioPage({ params, searchParams }: {
   params: Promise<{ lang: string; clientId: string }>
-  searchParams: Promise<{ ask?: string; task?: string }>
+  searchParams: Promise<{ ask?: string; task?: string; thread?: string }>
 }) {
   const { lang, clientId } = await params
   // Action cards carry one question and the task it is about. Both only prefill;
   // the user still presses Send, so quota and writes keep their existing path.
-  const { ask, task } = await searchParams
+  const { ask, task, thread } = await searchParams
+  // A discussion link renders its loading state, not Studio home, until the client opens it.
+  const linkedThread = typeof thread === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(thread)
   const initialDraft = readStudioAsk(ask)
   const initialTask = readStudioTask(task)
   const profile = await requireAuth(lang)
@@ -109,7 +111,7 @@ export default async function StudioPage({ params, searchParams }: {
   const improvementHome = brand.status === 'active' && brand.domain
     ? await loadImprovementHome({ accountId: profile.account_id, clientId }, String(brand.domain), sourceStatus === 'bound')
     : undefined
-  return <ConversationStudio key={clientId} clientId={clientId} improvementHome={improvementHome} brandName={brand.brand_name} evidence={evidence} opportunities={opportunities} live={live} sourceStatus={sourceStatus} inspector={inspector} attachCandidates={attachCandidates} initialDraft={initialDraft} initialTask={initialTask} smeCopilot={isSmeCopilotUiEnabled()} brandDomain={brand.domain ?? null} features={resolveCommercialEntitlement(profile.accounts).features} searchConsoleOffered={isFeatureEnabled('search_console') && Boolean(resolveCommercialEntitlement(profile.accounts).features.search_console)} />
+  return <ConversationStudio key={clientId} clientId={clientId} linkedThread={linkedThread} improvementHome={improvementHome} brandName={brand.brand_name} evidence={evidence} opportunities={opportunities} live={live} sourceStatus={sourceStatus} inspector={inspector} attachCandidates={attachCandidates} initialDraft={initialDraft} initialTask={initialTask} smeCopilot={isSmeCopilotUiEnabled()} brandDomain={brand.domain ?? null} features={resolveCommercialEntitlement(profile.accounts).features} searchConsoleOffered={isFeatureEnabled('search_console') && Boolean(resolveCommercialEntitlement(profile.accounts).features.search_console)} />
 }
 
 /**
