@@ -86,6 +86,7 @@ export function StudioThreadHeader({ thread, onHome, originTitle, onOpenOrigin, 
   function closeRename() { setRenaming(false); setRenameEmpty(false); requestAnimationFrame(() => menuSummary.current?.focus()) }
   async function archive() {
     setActionFailed(false)
+    setRenamed(null)
     // Archive is reversible (Undo on Studio home and in Archived discussions), so it
     // happens at once rather than behind a confirmation as well as an undo.
     const ok = onArchive ? await onArchive() : await patch({ archived: true })
@@ -95,6 +96,8 @@ export function StudioThreadHeader({ thread, onHome, originTitle, onOpenOrigin, 
   async function patch(next: StudioThreadUpdateInput) {
     if (!onUpdate) return false
     setActionFailed(false)
+    // A rename confirmation describes the last action only; pinning or sharing replaces it.
+    setRenamed(null)
     const ok = await onUpdate(next)
     if (!ok) setActionFailed(true)
     return ok
@@ -147,6 +150,8 @@ type Props = { brandName: string; evidence: StudioEvidence; clientId?: string; o
   initialDraft?: string
   /** The task that question is about, so Chat opens on the same unit as the card. */
   initialTask?: StudioHomeTemplate | null
+  /** The page was opened from a link to one saved discussion. */
+  linkedThread?: boolean
   /** Approved SME copilot IA: question-first landing and one-tap skills. */
   smeCopilot?: boolean
   /** Slice 4 action skills: the brand's domain (scan) and plan features (gates). */
@@ -159,7 +164,7 @@ export function ConversationStudio(props: Props) {
   const session = useOptionalStudioSession()
   return session ? <StudioConversation {...props} embedded /> : <StudioSessionProvider key={props.clientId ?? props.brandName} clientId={props.clientId} initialDraft={props.initialDraft}><StudioConversation {...props} /></StudioSessionProvider>
 }
-function StudioConversation({ brandName, evidence, clientId, opportunities, live, sourceStatus = 'unavailable', inspector = { documents: null, searchConsole: null }, attachCandidates = null, embedded = false, staffView = false, smeCopilot = false, brandDomain = null, improvementHome, features, initialDraft = '', initialTask = null, searchConsoleOffered = true }: Props & { embedded?: boolean }) {
+function StudioConversation({ linkedThread = false, brandName, evidence, clientId, opportunities, live, sourceStatus = 'unavailable', inspector = { documents: null, searchConsole: null }, attachCandidates = null, embedded = false, staffView = false, smeCopilot = false, brandDomain = null, improvementHome, features, initialDraft = '', initialTask = null, searchConsoleOffered = true }: Props & { embedded?: boolean }) {
   const t = useTranslations('conversationStudio')
   const language = useLocale()
   const [platforms, setPlatforms] = useState<string[]>(live?.platforms.slice(0, 1) ?? [])
@@ -202,6 +207,17 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
     window.history.replaceState(window.history.state, '', url)
     composer.current?.focus()
   }, [activeId, smeCopilot, setHomeDraft, t])
+
+  // The session restores a linked discussion when it mounts. If it mounted earlier, on
+  // another Studio page, open the link here so its loading state cannot stay up.
+  useEffect(() => {
+    if (!linkedThread || navigationVersion !== 0) return
+    const timer = setTimeout(() => {
+      const id = new URL(window.location.href).searchParams.get('thread')
+      if (id && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) selectThread(id.toLowerCase())
+    }, 100)
+    return () => clearTimeout(timer)
+  }, [linkedThread, navigationVersion, selectThread])
 
   useEffect(() => {
     if (activeId || (!initialDraft && !initialTask)) return
@@ -355,10 +371,10 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
     // where it came from; no turn is copied.
     setThreads(previous => [{ id, title, goal: source.goal, week: source.week, kind, sourceTitle, turns: [], saveState: 'unsaved', turnsLoaded: true, skill: skillForTask(turn.task), visibility: 'private', pinned: false, archived: false, mine: true, branchOf }, ...previous])
     drafts.edit(id, { text: seed, template: turn.task ?? null })
-    const saving = saveThread(id, { kind, title, goal: source.goal, week: source.week, sourceTitle, branchOf })
+    // Nothing is written yet: the branch is saved, with its lineage, when its first message is sent.
     focusBriefStart.current = true
     openThread(id)
-    void saving.then(saved => { if (saved) setFeedback({ id: turn.id, threadId: saved, key: 'branchOpened' }) })
+    setFeedback({ id: turn.id, threadId: id, key: 'branchOpened' })
   }
 
   function updateDraft(value: string, template: StudioHomeTemplate | null = null, suggestedPrompt?: string) {
@@ -414,6 +430,10 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
     const submitted = { ...composerDraft, requestId }
     drafts.write(id, submitted)
     if (current) {
+      // A branch is only a local draft until now; save it before its first turn is appended.
+      if (current.saveState === 'unsaved' && current.branchOf) {
+        void saveThread(id, { kind: current.kind, title: current.title, goal: current.goal, week: current.week, sourceTitle: current.sourceTitle, branchOf: current.branchOf })
+      }
       setThreads(previous => previous.map(thread => thread.id === activeId ? { ...thread, turns: [...thread.turns.filter(item => item.id !== turn.id), turn] } : thread))
     } else {
       setThreads(previous => [{ id, title, goal: prompt, week: evidence.week, kind, turns: [turn], saveState: 'unsaved', turnsLoaded: true, skill: skillForTask(task), visibility: 'private', pinned: false, archived: false, mine: true, branchOf: null }, ...previous])
@@ -715,10 +735,10 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
       <div className={showChatHistory ? 'as-chat-layout' : undefined}><div className={showChatHistory ? 'as-chat-columns' : undefined}>
       {showChatHistory && <StudioChatHistory base={basePath ? `${basePath}/studio` : undefined} activeId={activeId} onSelect={openOtherThread} onNew={() => { setHomeDraft(''); openHome(); requestAnimationFrame(() => composer.current?.focus()) }} />}
       <div className="min-w-0">
-      {home && activeId ? <section className="as-empty space-y-3" aria-busy={!selectionError}>
+      {home && (activeId || (linkedThread && navigationVersion === 0)) ? <section className="as-empty space-y-3" aria-busy={!selectionError}>
         <h1>{t('discussionTitle')}</h1>
         <p role={selectionError ? 'alert' : 'status'}>{t(selectionError ?? 'loadingThreads')}</p>
-        {selectionError === 'readUnavailable' && <button type="button" className="as-button px-4" onClick={() => void refreshThread(activeId)}>{t('retry')}</button>}
+        {selectionError === 'readUnavailable' && activeId && <button type="button" className="as-button px-4" onClick={() => void refreshThread(activeId)}>{t('retry')}</button>}
         <button type="button" className="as-button px-4" onClick={openHome}>{t('newThread')}</button>
       </section> : home ? <div id="studio-home" className="as-home space-y-6">
         <header className="space-y-3">
@@ -790,7 +810,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
           </ul>
         </details>}
       </div> : <div id="studio-discussion" className={`space-y-5${inspectedTurn ? ' as-inspector-open' : ''}`}>
-        <StudioThreadHeader thread={current} onHome={openHome} originTitle={branchOrigin?.title ?? null} onOpenOrigin={branchOrigin ? () => openOtherThread(branchOrigin.id, current.branchOf?.turnId) : undefined} onUpdate={current.mine && !staffView ? async patch => (await updateThread(current.id, patch)).ok : undefined} onArchive={() => archiveThread(current.id, current.title)} onArchived={openHome} homeLabel={smeCopilot ? t('sections.backToStudioHome') : undefined} />
+        <StudioThreadHeader key={current.id} thread={current} onHome={openHome} originTitle={branchOrigin?.title ?? null} onOpenOrigin={branchOrigin ? () => openOtherThread(branchOrigin.id, current.branchOf?.turnId) : undefined} onUpdate={current.mine && !staffView ? async patch => (await updateThread(current.id, patch)).ok : undefined} onArchive={() => archiveThread(current.id, current.title)} onArchived={openHome} homeLabel={smeCopilot ? t('sections.backToStudioHome') : undefined} />
         {current.saveState === 'failed' && <div role="alert" className="as-note space-y-2">
           <p>{t(current.saveError === 'STUDIO_THREAD_FULL' ? (unsavedThread ? 'saveLimits.threads' : 'saveLimits.turns') : unsavedThread ? 'saveLimits.unconfirmed' : 'saveFailed')}</p>
           {(unsavedThread || current.saveError === 'STUDIO_THREAD_FULL') && <div className="flex flex-wrap gap-2">

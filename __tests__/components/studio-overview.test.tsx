@@ -4,6 +4,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 import type { StudioOverview } from '@/lib/conversation-studio/overview'
+import { studioDate } from '@/lib/conversation-studio/format-date'
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/components/dashboard/StudioSession', () => ({ useOptionalStudioSession: () => null, useStudioSession: () => ({ setActiveId: vi.fn(), setHomeDraft: vi.fn() }) }))
@@ -51,6 +52,13 @@ describe.each(['en', 'zh-HK'] as const)('Studio overview in %s', lang => {
     expect(render(lang, <StudioWeeklyView clientId={clientId} weeks={{ status: 'ok', data: [] }} />)).toContain(weekly.emptyTitle)
   })
 
+  it('shows readable dates and names the classified answers a rate is computed over', () => {
+    const html = render(lang, <StudioWeeklyView clientId={clientId} weeks={{ status: 'ok', data: [{ week: '2026-12-07', sovScore: 9.7, brandMentions: 3, totalQueries: 40, classifiedQueries: 31 }] }} />)
+    expect(html).toContain(studioDate('2026-12-07', lang))
+    expect(html).not.toMatch(/>2026-12-07</)
+    expect(html).toContain(lang === 'en' ? '3 brand mentions in 31 classified answers · 40 recorded' : '31 個已分類回答中有 3 次品牌提及 · 共 40 個已記錄')
+  })
+
   it('distinguishes absent reports, gaps, missing rates, empty collection and a measured zero', () => {
     const weekly = (lang === 'en' ? en : zh).conversationStudio.weekly
     const latest = { week: '2026-10-19', totalQueries: 20, brandMentions: 0, sovScore: 0 }
@@ -58,13 +66,13 @@ describe.each(['en', 'zh-HK'] as const)('Studio overview in %s', lang => {
     const report = (rows: NonNullable<Extract<StudioOverview['weeks'], { status: 'ok' }>['data']>, week = latest.week) => render(lang,
       <StudioWeeklyView clientId={clientId} selectedWeek={week} weeks={{ status: 'ok', data: rows }} />)
     const html = report([latest, earlier])
-    expect(html).toContain(weekly.selectedLabel.replace('{week}', latest.week))
-    expect(html).toContain(weekly.gap.replace('{week}', earlier.week))
+    expect(html).toContain(weekly.selectedLabel.replace('{week}', studioDate(latest.week, lang)))
+    expect(html).toContain(weekly.gap.replace('{week}', studioDate(earlier.week, lang)))
     expect(html).toContain('0%')
     expect(html).toContain('width:0%')
     expect(report([{ ...latest, sovScore: null }])).toContain(weekly.rateUnavailable)
     expect(report([{ ...latest, totalQueries: 0 }])).toContain(weekly.noAnswers)
-    expect(report([earlier])).toContain(weekly.missingWeek.replace('{week}', latest.week))
+    expect(report([earlier])).toContain(weekly.missingWeek.replace('{week}', studioDate(latest.week, lang)))
     expect(report([earlier])).not.toContain('20%')
   })
 

@@ -1,5 +1,6 @@
 'use client'
 
+import { studioDate } from '@/lib/conversation-studio/format-date'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
@@ -93,12 +94,18 @@ export function StudioOverviewView({ clientId, brandName, overview }: { clientId
 
 function WeeklyReport({ summary, selectedWeek, onStart }: { summary: NonNullable<ReturnType<typeof summarizeStudioWeeks>>; selectedWeek: string | null; onStart: (skill: StudioHomeTemplate, prompt?: string) => void }) {
   const t = useTranslations('conversationStudio.weekly')
+  const lang = useLocale()
+  const day = (week: string) => studioDate(week, lang)
+  // The rate is over classified answers; say so on the line itself when that is not every answer.
+  const counts = (week: StudioWeek) => week.classifiedQueries === undefined
+    ? t('mentionsValue', { mentions: week.brandMentions, total: week.totalQueries })
+    : t('mentionsClassified', { mentions: week.brandMentions, classified: week.classifiedQueries, total: week.totalQueries })
   const latestPercent = weekPercent(summary.latest)
   const { delta, latest, previous } = summary
   function comparison() {
     if (latestPercent === null) return t(latest.totalQueries === 0 ? 'noAnswers' : 'rateUnavailable')
     if (!previous) return t('noPrevious')
-    if (!areConsecutiveWeeks(latest, previous)) return t('gap', { week: previous.week })
+    if (!areConsecutiveWeeks(latest, previous)) return t('gap', { week: day(previous.week) })
     if (delta === null) return t('noComparison')
     if (delta === 0) return t('deltaFlat')
     return t(delta > 0 ? 'deltaUp' : 'deltaDown', { points: Math.abs(delta).toFixed(1) })
@@ -106,9 +113,9 @@ function WeeklyReport({ summary, selectedWeek, onStart }: { summary: NonNullable
   return <section className="as-card space-y-5" aria-labelledby="studio-weekly-summary">
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="space-y-1">
-        <h2 id="studio-weekly-summary" className="as-small as-muted font-semibold">{t(selectedWeek ? 'selectedLabel' : 'latestLabel', { week: latest.week })}</h2>
+        <h2 id="studio-weekly-summary" className="as-small as-muted font-semibold">{t(selectedWeek ? 'selectedLabel' : 'latestLabel', { week: day(latest.week) })}</h2>
         <p className="as-metric">{latestPercent === null ? t(latest.totalQueries === 0 ? 'noAnswersValue' : 'rateUnavailableValue') : `${latestPercent}%`}</p>
-        <p className="as-small as-muted">{t('mentionsValue', { mentions: summary.latest.brandMentions, total: summary.latest.totalQueries })}</p>
+        <p className="as-small as-muted">{counts(summary.latest)}</p>
         {latest.partial && <p className="as-small as-muted max-w-[52ch]"><span className="as-badge mr-2">{t('partial')}</span>{t('partialNote')}</p>}
       </div>
       <p className="as-small as-muted max-w-[34ch]">{comparison()}</p>
@@ -120,8 +127,8 @@ function WeeklyReport({ summary, selectedWeek, onStart }: { summary: NonNullable
           const value = weekPercent(week)
           return <li key={week.week} className="space-y-1 rounded-md px-2 py-2">
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <span className="as-small font-semibold">{week.week}{index === 0 && !selectedWeek && <span className="as-badge ml-2">{t('latest')}</span>}{week.partial && <span className="as-badge ml-2">{t('partial')}</span>}</span>
-              <span className="as-small as-muted">{t('mentionsValue', { mentions: week.brandMentions, total: week.totalQueries })}</span>
+              <span className="as-small font-semibold"><time dateTime={week.week}>{day(week.week)}</time>{index === 0 && !selectedWeek && <span className="as-badge ml-2">{t('latest')}</span>}{week.partial && <span className="as-badge ml-2">{t('partial')}</span>}</span>
+              <span className="as-small as-muted">{counts(week)}</span>
               <span className="as-small font-semibold tabular-nums">{value === null ? t(week.totalQueries === 0 ? 'noAnswersValue' : 'rateUnavailableValue') : `${value}%`}</span>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
@@ -150,7 +157,7 @@ export function StudioWeeklyView({ clientId, weeks, selectedWeek = null, staffVi
     {weeks.status === 'unavailable'
       ? <p className="as-muted">{t('unavailable')}</p>
       : missingWeek
-        ? <div className="as-empty space-y-2"><h2>{t('missingWeek', { week: selectedWeek })}</h2><Link className="as-button inline-flex items-center px-3" href={`/${lang}/dashboard/${clientId}/studio/weekly`}>{t('viewLatest')}</Link></div>
+        ? <div className="as-empty space-y-2"><h2>{t('missingWeek', { week: studioDate(selectedWeek, lang) })}</h2><Link className="as-button inline-flex items-center px-3" href={`/${lang}/dashboard/${clientId}/studio/weekly`}>{t('viewLatest')}</Link></div>
         : summary ? <WeeklyReport summary={summary} selectedWeek={selectedWeek} onStart={start} />
           : <div className="as-empty space-y-2"><h2>{t('emptyTitle')}</h2><p className="as-muted">{t('empty')}</p>{!staffView && <Link className="as-button inline-flex items-center px-3" href={monitoringHref(lang, clientId)}>{t('monitoringStatus')}</Link>}</div>}
   </main>

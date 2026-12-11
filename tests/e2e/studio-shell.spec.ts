@@ -3,6 +3,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { readFileSync, mkdirSync } from 'node:fs'
 import en from '../../messages/en.json'
 import zh from '../../messages/zh-HK.json'
+import { formatDisplayDate } from '../../lib/format/date'
 
 const clientId = '11111111-1111-4111-8111-111111111111'
 // Bound Studio asks Search Console on submit only (AC-Q); that on-demand call is expected.
@@ -432,9 +433,9 @@ for (const lang of ['en', 'zh-HK']) {
   test(`historical weekly report restores the draft and carries its date into a new discussion in ${lang}`, async ({ page }) => {
     const week = '2026-10-19'
     const { copy } = await fixture(page, lang, `/weekly?week=${week}`)
-    const report = page.getByRole('region', { name: copy.weekly.selectedLabel.replace('{week}', week) })
+    const report = page.getByRole('region', { name: copy.weekly.selectedLabel.replace('{week}', formatDisplayDate(week, lang)) })
     await expect(report.locator('.as-metric')).toHaveText('30%')
-    await expect(report).not.toContainText('2026-10-26')
+    await expect(report).not.toContainText(formatDisplayDate('2026-10-26', lang))
     await report.getByRole('button', { name: copy.weekly.openThread }).click()
     const composer = page.locator('#studio-composer')
     await expect(composer).toHaveValue(copy.weekly.openThreadPrompt.replace('{week}', week))
@@ -780,10 +781,10 @@ for (const lang of ['en', 'zh-HK']) {
   test(`missing historical report links directly to the latest saved week in ${lang}`, async ({ page }) => {
     const week = '2026-10-21'
     const { copy } = await fixture(page, lang, `/weekly?week=${week}`)
-    await expect(page.getByRole('heading', { name: copy.weekly.missingWeek.replace('{week}', week) })).toBeVisible()
+    await expect(page.getByRole('heading', { name: copy.weekly.missingWeek.replace('{week}', formatDisplayDate(week, lang)) })).toBeVisible()
     await expect(page.locator('.as-metric')).toHaveCount(0)
     await page.getByRole('link', { name: copy.weekly.viewLatest }).click()
-    await expect(page.getByRole('region', { name: copy.weekly.latestLabel.replace('{week}', '2026-10-26') }).locator('.as-metric')).toHaveText('37.5%')
+    await expect(page.getByRole('region', { name: copy.weekly.latestLabel.replace('{week}', formatDisplayDate('2026-10-26', lang)) }).locator('.as-metric')).toHaveText('37.5%')
   })
 
   test(`a rising week's primary action opens the lost mention on the correct platform in ${lang}`, async ({ page }) => {
@@ -832,9 +833,9 @@ for (const lang of ['en', 'zh-HK']) {
       await expect(weekly).toHaveAttribute('href', `/${lang}/dashboard/${brand}/studio/weekly?week=2026-10-26`)
       await weekly.click()
       await expect(page.getByRole('heading', { name: copy.weekly.title, exact: true })).toBeVisible()
-      const report = page.getByRole('region', { name: copy.weekly.selectedLabel.replace('{week}', '2026-10-26') })
-      await expect(report.getByRole('listitem').filter({ hasText: '2026-10-26' })).toContainText('37.5%')
-      await expect(report.getByRole('listitem').filter({ hasText: '2026-10-19' })).toContainText('30%')
+      const report = page.getByRole('region', { name: copy.weekly.selectedLabel.replace('{week}', formatDisplayDate('2026-10-26', lang)) })
+      await expect(report.getByRole('listitem').filter({ hasText: formatDisplayDate('2026-10-26', lang) })).toContainText('37.5%')
+      await expect(report.getByRole('listitem').filter({ hasText: formatDisplayDate('2026-10-19', lang) })).toContainText('30%')
       await page.getByRole('link', { name: copy.weekly.clientReports, exact: true }).click()
       await expect(page).toHaveURL(`https://studio.fixture/${lang}/dashboard/${brand}/reports`)
       await expect(page.getByTestId('dashboard-topbar')).toBeVisible()

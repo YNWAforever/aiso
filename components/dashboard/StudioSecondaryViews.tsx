@@ -1,5 +1,6 @@
 'use client'
 
+import { plainWorkTitle } from '@/lib/conversation-studio/plain-title'
 import { closeThreadMenu, dismissThreadMenu } from './studio-thread-menu'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -289,7 +290,7 @@ export function StudioDocuments({ clientId, documents, outputs, showTabs = false
     </section>
     <section className="space-y-3" aria-labelledby="studio-work-outputs"><div className="as-section-heading"><div className="flex flex-wrap items-baseline gap-2"><h2 id="studio-work-outputs">{t('views.documents.outputs')}</h2>{outputs && <span className="as-small as-muted">{t('views.documents.outputCount', { count: outputs.items.length })}</span>}</div><Link className="underline" href={`${base}/tasks`}>{t('views.documents.outputFlow')}</Link></div>
       {outputs === null ? <p className="as-note">{t('readUnavailable')}</p> : !outputs.items.length ? <p className="as-muted">{t('views.documents.emptyOutputs')}</p> : <ul className="as-record-list">{outputs.items.map(item => <li key={item.id}><Link className="as-record-link" href={`${base}/work-items/${encodeURIComponent(item.id)}/versions`}>
-        <FileText className="size-5 shrink-0 as-blue" aria-hidden="true" /><span className="min-w-0"><span className="block font-semibold">{item.title}</span><span className="as-small as-muted block">{t('views.documents.draftRevision', { revision: item.revision })} · {t('views.documents.updatedAt', { date: studioDate(item.updatedAt, lang) })}</span></span><ArrowUpRight className="size-4 shrink-0 ml-auto" aria-hidden="true" />
+        <FileText className="size-5 shrink-0 as-blue" aria-hidden="true" /><span className="min-w-0"><span className="block font-semibold">{plainWorkTitle(item.title, lang)}</span><span className="as-small as-muted block">{t('views.documents.draftRevision', { revision: item.revision })} · {t('views.documents.updatedAt', { date: studioDate(item.updatedAt, lang) })}</span></span><ArrowUpRight className="size-4 shrink-0 ml-auto" aria-hidden="true" />
       </Link></li>)}</ul>}
       {outputs?.truncated && <p className="as-note">{t('views.documents.outputsTruncated')}</p>}
     </section>
