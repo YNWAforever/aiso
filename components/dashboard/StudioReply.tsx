@@ -16,7 +16,7 @@ import { isWeeklyPulseQuestion } from '@/lib/conversation-studio/reply'
 import { areConsecutiveWeeks, isStudioWeekDate, pulseChange, readWeeklyPulse, weekPercent, type WeeklyPulse } from '@/lib/conversation-studio/weekly-view'
 import { buildWorkItemDraftBody, readSavedDraftId, workItemDraftErrorKey } from '@/lib/conversation-studio/work-item-draft'
 import { plainExcerpt } from '@/lib/conversation-studio/plain-text'
-import { orderedScanChecks, rankScanFixes } from '@/lib/conversation-studio/citations'
+import { FIX_FIRST_COUNT, orderedScanChecks, rankScanFixes } from '@/lib/conversation-studio/citations'
 
 type DraftSaveState = { status: 'idle' | 'saving' | 'saved' | 'error' | 'changed'; draftId?: string; error?: string }
 
@@ -93,7 +93,7 @@ export function StudioNextAction({ reply, clientId, onOpenEvidence }: {
     // A brief leads with the three fixes that weigh most in the score, so the
     // reader sees priority in plain words, then can turn one into a work item.
     const fixes = rankScanFixes(reply.scan, locale)
-    const top = fixes.slice(0, 3)
+    const top = fixes.slice(0, FIX_FIRST_COUNT)
     if (!top.length) return link || null
     return <div className="as-fix-first space-y-2">
       <h3 className="font-semibold">{t('fixFirst')}</h3>

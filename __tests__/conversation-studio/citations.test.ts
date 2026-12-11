@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { orderedScanChecks, rankScanFixes, splitCitations, studioCitationPrompt, studioCitationSources } from '@/lib/conversation-studio/citations'
+import { FIX_FIRST_COUNT, orderedScanChecks, rankScanFixes, splitCitations, studioCitationPrompt, studioCitationSources } from '@/lib/conversation-studio/citations'
 import type { StudioReply } from '@/lib/conversation-studio/types'
 
 const observation = (id: string) => ({ id, question: `Question ${id}?`, platform: 'gemini', scanWeek: '2026-11-30' }) as unknown as StudioReply['observations'][number]
@@ -86,3 +86,26 @@ describe('studioCitationPrompt', () => {
     expect(studioCitationPrompt({ observations: [], scan: scan([]) })).toMatch(/^\[1\] Latest saved site scan/)
   })
 })
+
+describe('FIX FIRST marking', () => {
+  it('marks exactly the three fixes the Fix these first box shows, in its order', () => {
+    // Three checks tie at weight 10; one passes, so the box shows the other two after crawler rules.
+    const reply = { observations: [], scan: scan([
+      { key: 'c5_extractability', assessment: 'fail' }, { key: 'c4_structured_data', assessment: 'fail' },
+      { key: 'c3_bot_access', assessment: 'pass' }, { key: 'c2_llms_txt', assessment: 'fail' },
+      { key: 'c1_robots', assessment: 'fail' }, { key: 'c17_citation_density', assessment: 'fail' },
+    ]) }
+    const box = rankScanFixes(reply.scan, 'en').slice(0, FIX_FIRST_COUNT).map(fix => fix.title)
+    const marked = studioCitationPrompt(reply)!.split('\n').flatMap(line => {
+      const match = line.match(/check "([^"]+)".*FIX FIRST #(\d)/)
+      return match ? [[Number(match[2]), match[1]] as const] : []
+    }).sort((a, b) => a[0] - b[0]).map(([, title]) => title)
+    expect(marked).toEqual(box)
+    expect(marked).toHaveLength(3)
+  })
+
+  it('marks nothing when no check fails or warns', () => {
+    expect(studioCitationPrompt({ observations: [], scan: scan([{ key: 'c1_robots', assessment: 'pass' }]) })).not.toContain('FIX FIRST')
+  })
+})
+
