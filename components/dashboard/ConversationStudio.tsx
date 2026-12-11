@@ -79,14 +79,15 @@ export function StudioThreadHeader({ thread, onHome, originTitle, onOpenOrigin, 
   const [titleDraft, setTitleDraft] = useState(thread.title)
   const [actionFailed, setActionFailed] = useState(false)
   const [renameEmpty, setRenameEmpty] = useState(false)
-  const [renamed, setRenamed] = useState<string | null>(null)
+  // Confirms the last header action (pin, share, rename), as the Discussions list does.
+  const [notice, setNotice] = useState<string | null>(null)
   const menuSummary = useRef<HTMLElement>(null)
   const renameInput = useRef<HTMLInputElement>(null)
   /** Leaving the rename form returns focus to the menu it was opened from, not the page body. */
   function closeRename() { setRenaming(false); setRenameEmpty(false); requestAnimationFrame(() => menuSummary.current?.focus()) }
   async function archive() {
     setActionFailed(false)
-    setRenamed(null)
+    setNotice(null)
     // Archive is reversible (Undo on Studio home and in Archived discussions), so it
     // happens at once rather than behind a confirmation as well as an undo.
     const ok = onArchive ? await onArchive() : await patch({ archived: true })
@@ -96,10 +97,13 @@ export function StudioThreadHeader({ thread, onHome, originTitle, onOpenOrigin, 
   async function patch(next: StudioThreadUpdateInput) {
     if (!onUpdate) return false
     setActionFailed(false)
-    // A rename confirmation describes the last action only; pinning or sharing replaces it.
-    setRenamed(null)
+    // The confirmation describes the last action only.
+    setNotice(null)
     const ok = await onUpdate(next)
     if (!ok) setActionFailed(true)
+    else setNotice(next.pinned !== undefined ? t(next.pinned ? 'pinnedLabel' : 'threadActions.unpinnedNotice')
+      : next.visibility ? t(next.visibility === 'shared' ? 'sharedLabel' : 'threadActions.privateNotice')
+      : next.title ? t('threadActions.renamed', { title: next.title }) : null)
     return ok
   }
   return <header className="space-y-3">
@@ -112,20 +116,20 @@ export function StudioThreadHeader({ thread, onHome, originTitle, onOpenOrigin, 
         <div role="group" aria-label={t('threadActions.label')} className="as-thread-menu-panel" onClick={event => closeThreadMenu(event.currentTarget)}>
           <button type="button" aria-pressed={thread.pinned} onClick={() => void patch({ pinned: !thread.pinned })}>{t(thread.pinned ? 'threadActions.unpin' : 'threadActions.pin')}</button>
           <button type="button" aria-pressed={thread.visibility === 'shared'} onClick={() => void patch({ visibility: thread.visibility === 'shared' ? 'private' : 'shared' })}>{t(thread.visibility === 'shared' ? 'threadActions.unshare' : 'threadActions.share')}</button>
-          <button type="button" onClick={() => { setRenaming(true); setTitleDraft(thread.title); setActionFailed(false); setRenameEmpty(false); setRenamed(null) }}>{t('threadActions.rename')}</button>
+          <button type="button" onClick={() => { setRenaming(true); setTitleDraft(thread.title); setActionFailed(false); setRenameEmpty(false); setNotice(null) }}>{t('threadActions.rename')}</button>
           <button type="button" onClick={() => void archive()}>{t('threadActions.archive')}</button>
         </div>
       </details>}
     </div>
     {actionFailed && <p role="alert" className="as-note">{t('threadActions.failed')}</p>}
     {/* Always mounted, so the confirmation is announced when its text arrives. */}
-    <p role="status" className="as-muted as-small empty:hidden">{renamed && t('threadActions.renamed', { title: renamed })}</p>
+    <p role="status" className="as-muted as-small empty:hidden">{notice}</p>
     {renaming && <form className="flex flex-wrap items-end gap-2" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); closeRename() } }} onSubmit={event => {
       event.preventDefault()
       const title = titleDraft.trim()
       // An empty name is refused out loud, not silently ignored.
       if (!title) { setRenameEmpty(true); renameInput.current?.focus(); return }
-      void patch({ title }).then(ok => { if (ok) { setRenamed(title); closeRename() } })
+      void patch({ title }).then(ok => { if (ok) closeRename() })
     }}>
       <label className="min-w-0 flex-1 space-y-1 text-sm"><span className="as-muted as-small block font-semibold">{t('threadActions.renameLabel')}</span><input ref={renameInput} className="as-search block w-full min-w-0" value={titleDraft} maxLength={200} aria-invalid={renameEmpty || undefined} aria-describedby={renameEmpty ? 'studio-rename-error' : undefined} onChange={event => { setTitleDraft(event.target.value); if (event.target.value.trim()) setRenameEmpty(false) }} autoFocus /></label>
       <button type="submit" className="as-button as-primary inline-flex min-h-11 items-center px-3 text-sm">{t('threadActions.save')}</button>
@@ -329,8 +333,9 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
     } else if (previousNavigation.current !== navigationVersion || focusBriefStart.current) {
       composer.current?.focus()
       if (focusBriefStart.current && composer.current) {
-        composer.current.setSelectionRange(0, 0)
-        composer.current.scrollTop = 0
+        // The seed only names the answer being followed up; the person types after it.
+        const end = composer.current.value.length
+        composer.current.setSelectionRange(end, end)
         focusBriefStart.current = false
       }
     }
@@ -360,10 +365,8 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
     }
     const id = allocateThreadId()
     const title = boundedTitle(t('branchTitle', { title: source.title }))
-    const summary = [t(turn.reply.status === 'evidenced' ? 'evidence.savedSummary' : 'evidence.insufficient'),
-      t(turn.reply.template === 'competitors' ? 'evidence.comparisonLimit' : turn.reply.template ? 'evidence.summaryScope' : 'evidence.questionLimit'),
-      t('honesty.searchDemandPending')].join(' ')
-    const seed = composeBriefDraft({ goal: source.goal, prompt: turn.prompt, summary }, context => t('branchContextPrompt', context))
+    // One short line naming the answer it follows; the branch screen already shows the rest.
+    const seed = composeBriefDraft({ goal: '', prompt: turn.prompt, summary: '' }, context => t('branchContextPrompt', context))
     const branchOf = { threadId: source.id, turnId: turn.serverId }
     const kind = source.kind
     const sourceTitle = kind === 'brief' ? source.title : undefined
@@ -826,7 +829,6 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
             <p className="font-semibold">{originTurn.prompt}</p>
             {originHeadline && <p>{t(`conclusion.${originHeadline.key}`, originHeadline.values)}</p>}
           </> : <p className="as-muted">{t('branchOriginNotLoaded')}</p>}
-          {branchOrigin && <button type="button" className="as-button px-3" onClick={() => openOtherThread(branchOrigin.id, current.branchOf?.turnId)}>{t('branchOriginOpen')}</button>}
         </section>}
         <h2 className="sr-only">{t('conversationLabel')}</h2>
         <div className="as-discussion-grid">

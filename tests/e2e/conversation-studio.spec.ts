@@ -768,16 +768,20 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(header).not.toContainText(copy.savedWeek.replace('{week}', '2026-10-26'))
     await expect(page.locator('.as-question')).toHaveCount(0)
     await expect(page.locator('.as-research')).toHaveCount(0)
-    const summary = [copy.evidence.savedSummary, copy.evidence.summaryScope, copy.honesty.searchDemandPending].join(' ')
-    await expect(composer).toHaveValue(copy.branchContextPrompt.replace('{goal}', copy.templates.pulse.prompt).replace('{prompt}', copy.templates.pulse.prompt).replace('{summary}', summary))
+    // One short line naming the answer it follows, with the caret after it for the follow-up.
+    const seed = copy.branchContextPrompt.replace('{prompt}', copy.templates.pulse.prompt)
+    await expect(composer).toHaveValue(seed)
     await expect(composer).toBeFocused()
     expect(await composer.evaluate(el => {
       const textarea = el as HTMLTextAreaElement
-      return { start: textarea.selectionStart, end: textarea.selectionEnd, scroll: textarea.scrollTop }
-    })).toEqual({ start: 0, end: 0, scroll: 0 })
+      return { start: textarea.selectionStart, end: textarea.selectionEnd }
+    })).toEqual({ start: seed.length, end: seed.length })
+    // The header's "Branched from …" is the one way back; the note repeats no second button.
+    await expect(page.getByRole('button', { name: copy.branchOriginOpen, exact: true })).toHaveCount(0)
     expect(liveRequests).toHaveLength(1)
     // Branching itself never dispatches. Explicit send keeps the original B2 shape.
-    const briefPrompt = await composer.inputValue()
+    // Send trims the seed's trailing space.
+    const briefPrompt = (await composer.inputValue()).trim()
     await page.locator('button[type="submit"]').click()
     await expect(page.getByText('MOCK LIVE ANSWER', { exact: true })).toBeAttached()
     await expect(toast).toHaveText(copy.followUpSent)
@@ -818,16 +822,12 @@ for (const lang of ['en', 'zh-HK']) {
     await composer.fill('Source-only unsent text')
     await page.locator('.as-turn-details > summary').last().click()
     await page.getByRole('button', { name: copy.branchBrief, exact: true }).last().click()
+    // The seed names only the selected turn's question, never answer or source bodies.
     const seed = await composer.inputValue()
-    expect(seed).toContain(copy.templates.pulse.prompt)
-    expect(seed).toContain('unrelated helicopters')
-    expect(seed).toContain(copy.evidence.insufficient)
-    expect(seed).toContain(copy.evidence.questionLimit)
-    expect(seed).toContain(copy.honesty.searchDemandPending)
+    expect(seed).toBe(copy.branchContextPrompt.replace('{prompt}', 'unrelated helicopters'))
     expect(seed).not.toMatch(/MOCK LIVE ANSWER|Example Brand offers sourdough|Approved brand facts|Source-only unsent text/)
-    expect(seed.length).toBeLessThanOrEqual(1000)
     await expect(composer).toBeFocused()
-    expect(await composer.evaluate(el => (el as HTMLTextAreaElement).selectionStart)).toBe(0)
+    expect(await composer.evaluate(el => (el as HTMLTextAreaElement).selectionStart)).toBe(seed.length)
     await expect(page.getByRole('log')).toBeEmpty()
     await expect(page.locator('.as-toast')).toHaveText(copy.branchOpened)
     await expect(page.getByRole('button', { name: copy.chooseDocuments, exact: true })).toBeEnabled()
@@ -843,8 +843,7 @@ for (const lang of ['en', 'zh-HK']) {
     await page.locator('.as-turn-details > summary').first().click()
     await page.getByRole('button', { name: copy.branchBrief, exact: true }).first().click()
     const earlierSeed = await composer.inputValue()
-    expect(earlierSeed).toContain(copy.evidence.savedSummary)
-    expect(earlierSeed).not.toContain('unrelated helicopters')
+    expect(earlierSeed).toBe(copy.branchContextPrompt.replace('{prompt}', copy.templates.pulse.prompt))
     expect(liveRequests).toHaveLength(2)
     expect(requests).toEqual([])
   })

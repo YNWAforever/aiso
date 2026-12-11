@@ -20,6 +20,10 @@ import type {
   StudioTurnRecord,
 } from '@/lib/conversation-studio/threads-types'
 
+/** One recent archive and what has happened to it since. */
+export type StudioArchiveUndoEntry = { threadId: string; title: string; state: 'archived' | 'failed' | 'restored' }
+const ARCHIVE_UNDO_LIMIT = 5
+
 export type StudioTurn = {
   id: number
   prompt: string
@@ -121,8 +125,9 @@ const savedId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 
 function useSessionState(clientId?: string, initialDraft = '', historyScope?: string) {
   const [threads, setThreads] = useState<StudioThread[]>([])
-  // The one archive that can still be undone (the API accepts archived:false; no list shows archived threads).
-  const [archivedUndo, setArchivedUndo] = useState<{ threadId: string; title: string; failed: boolean } | null>(null)
+  // Recent archives that can still be undone, newest first (the API accepts archived:false; no list
+  // shows archived threads). Each keeps its own Undo, so archiving a second one does not lose the first.
+  const [archivedUndos, setArchivedUndos] = useState<StudioArchiveUndoEntry[]>([])
   const [navigation, setNavigationState] = useState<StudioNavigation>({ activeId: null, version: 0 })
   const navigationIntent = useRef(navigation)
   const outsideChat = useRef(false)
@@ -422,15 +427,14 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
   /** Archive and remember it so the person can undo straight away. */
   async function archiveThread(id: string, title: string): Promise<boolean> {
     const result = await updateThread(id, { archived: true })
-    if (result.ok) setArchivedUndo({ threadId: id, title, failed: false })
+    if (result.ok) setArchivedUndos(previous => [{ threadId: id, title, state: 'archived' as const }, ...previous.filter(entry => entry.threadId !== id)].slice(0, ARCHIVE_UNDO_LIMIT))
     return result.ok
   }
-  async function undoArchive(): Promise<boolean> {
-    if (!archivedUndo) return false
-    const result = await updateThread(archivedUndo.threadId, { archived: false })
-    setArchivedUndo(previous => previous?.threadId === archivedUndo.threadId
-      ? result.ok ? null : { ...previous, failed: true }
-      : previous)
+  async function undoArchive(threadId: string): Promise<boolean> {
+    if (!archivedUndos.some(entry => entry.threadId === threadId)) return false
+    const result = await updateThread(threadId, { archived: false })
+    // A restore is confirmed in place, so the person hears it and has somewhere to go next.
+    setArchivedUndos(previous => previous.map(entry => entry.threadId === threadId ? { ...entry, state: result.ok ? 'restored' : 'failed' } : entry))
     return result.ok
   }
 
@@ -445,7 +449,7 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
     if (!clientId) return false
     const result = await updateStudioThread(clientId, id, { archived: false })
     if (!result.ok) return false
-    setArchivedUndo(previous => previous?.threadId === id ? null : previous)
+    setArchivedUndos(previous => previous.filter(entry => entry.threadId !== id))
     const restored = threadFromRecord(result.data.thread)
     setThreads(previous => previous.some(thread => thread.id === id)
       ? previous.map(thread => thread.id === id ? { ...thread, archived: false, updatedAt: restored.updatedAt } : thread)
@@ -458,7 +462,7 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
   return { threads, setThreads, activeId: navigation.activeId, linkedTurnId: navigation.turnId, navigationVersion: navigation.version, historyScope,
     setActiveId: (activeId: string | null) => { setNavigation(previous => ({ activeId, version: previous.version + 1 })); setFeedback(null) },
     selectThread, refreshThread: (id: string) => loadThread(id, true), refreshingThreadId,
-    selectionError: readError?.id === navigation.activeId ? readError.message : null, saveThread, saveTurn, saveLive, updateThread, archiveThread, undoArchive, archivedUndo, loadArchived, restoreArchived, dismissArchivedUndo: () => setArchivedUndo(null), hydrated, readFailed, retryHistory: () => setHistoryAttempt(previous => previous + 1), historyRevision, historyClientId: clientId,
+    selectionError: readError?.id === navigation.activeId ? readError.message : null, saveThread, saveTurn, saveLive, updateThread, archiveThread, undoArchive, archivedUndos, loadArchived, restoreArchived, dismissArchivedUndo: (threadId: string) => setArchivedUndos(previous => previous.filter(entry => entry.threadId !== threadId)), hydrated, readFailed, retryHistory: () => setHistoryAttempt(previous => previous + 1), historyRevision, historyClientId: clientId,
     feedback, setFeedback, drafts, composerDraft, setHomeDraft, busy,
     allocateId, allocateThreadId,
     isInFlight: () => inFlight.current,
