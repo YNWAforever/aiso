@@ -1,5 +1,5 @@
 import { PGlite } from '@electric-sql/pglite'
-import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({ pg: null as PGlite | null }))
 vi.mock('server-only', () => ({}))
@@ -9,7 +9,7 @@ vi.mock('@/lib/db', () => ({
     return (await state.pg!.query(text, values)).rows
   },
 }))
-import { loadStudioWeeks } from '@/lib/conversation-studio/overview'
+import { rollupRateBase, loadStudioWeeks } from '@/lib/conversation-studio/overview'
 
 const accountA = '10000000-0000-4000-8000-000000000001'
 const accountB = '10000000-0000-4000-8000-000000000002'
@@ -93,4 +93,20 @@ it('labels only the newest unrolled week partial; an older one keeps its rate ba
   const older = weeks.status === 'ok' ? weeks.data.find(week => week.week === '2026-09-28') : undefined
   expect(older).toEqual({ week: '2026-09-28', sovScore: 100, brandMentions: 1, totalQueries: 2, classifiedQueries: 1 })
   expect(weeks.status === 'ok' && weeks.data[0].partial).toBe(true)
+})
+
+describe('rollupRateBase', () => {
+  it('recovers the classified count a finished week’s rate was computed over', () => {
+    // Live AISO Dev Brand, week of 5 Oct 2026: 3 mentions, 40 recorded, stored rate 9.7%.
+    expect(rollupRateBase(3, 40, 9.7)).toBe(31)
+    expect(rollupRateBase(3, 40, 9.6774)).toBe(31)
+  })
+
+  it('adds nothing when the rate already equals mentions ÷ recorded answers, or nothing fits', () => {
+    expect(rollupRateBase(15, 40, 37.5)).toBeNull()
+    expect(rollupRateBase(1, 33, 3)).toBeNull()
+    expect(rollupRateBase(0, 40, 0)).toBeNull()
+    expect(rollupRateBase(3, 40, 2)).toBeNull() // would need more answers than were recorded
+    expect(rollupRateBase(3, 40, 9.9)).toBeNull() // no whole count gives 9.9%
+  })
 })

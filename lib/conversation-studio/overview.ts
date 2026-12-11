@@ -38,6 +38,18 @@ export type StudioOverview = {
 }
 
 const WEEK_LIMIT = 12
+
+/**
+ * The classified-answer count a stored rate implies, or null when the rate already equals
+ * mentions ÷ recorded answers or no whole count fits it. The stored rate has one decimal place.
+ */
+export function rollupRateBase(mentions: number, total: number, sov: number): number | null {
+  if (!(sov > 0) || !(total > 0) || !(mentions > 0)) return null
+  const close = (count: number) => Math.abs(Math.round(1000 * mentions / count) / 10 - sov) <= 0.05
+  if (close(total)) return null
+  const count = Math.round(100 * mentions / sov)
+  return count >= mentions && count < total && close(count) ? count : null
+}
 const fail = (name: string) => { console.error(`[studio-overview] ${name} read failed`); return { status: 'unavailable' as const } }
 const iso = (value: unknown) => value instanceof Date ? value.toISOString() : String(value)
 
@@ -84,7 +96,9 @@ export async function loadStudioWeeks(accountId: string, clientId: string, throu
     const parsed = rows.flatMap((row): StudioWeek[] => {
       const sov = row.sov_score == null ? null : Number(row.sov_score)
       const mentions = Number(row.brand_mentions), total = Number(row.total_queries)
-      const classified = row.classified == null ? null : Number(row.classified)
+      // A finished week stores its rate but not the classified count it was computed over.
+      // When that rate is not mentions ÷ recorded answers, recover the count from the rate.
+      const classified = row.classified == null ? (sov === null ? null : rollupRateBase(mentions, total, sov)) : Number(row.classified)
       const rateBase = classified !== null && Number.isSafeInteger(classified) && classified >= mentions && classified < total ? { classifiedQueries: classified } : {}
       return typeof row.scan_week === 'string' && row.brand_mentions != null && row.total_queries != null &&
         (sov === null || (Number.isFinite(sov) && sov >= 0 && sov <= 100)) && Number.isSafeInteger(mentions) && Number.isSafeInteger(total) && mentions >= 0 && mentions <= total
