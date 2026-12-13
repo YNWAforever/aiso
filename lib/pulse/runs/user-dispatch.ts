@@ -81,7 +81,7 @@ export async function readUserPulseOptions(scope:PulseScope){
  // Independent reads, so they go out together: run back to back over Neon's
  // HTTP driver they held the monitor panel on "loading" for ~4 s.
  const [prompts,[budget],runs,[canonical],[legacy],legacyRows]=await Promise.all([
-  sql`select language,market from prompt_bank p join clients c on c.id=p.client_id where c.id=${scope.clientId}::uuid and c.account_id=${scope.accountId} and p.is_active order by p.id limit ${MAX_PROMPTS+1}`,
+  sql`select language,market from prompt_bank p join clients c on c.id=p.client_id where c.id=${scope.clientId}::uuid and c.account_id=${scope.accountId} and p.is_active and p.purpose='monitor' order by p.id limit ${MAX_PROMPTS+1}`,
   sql`select (coalesce((select sum(reserved_units) from pulse_run_reservations where account_id=${scope.accountId} and scan_week=${week}::date),0)+coalesce((select sum(jsonb_array_length(r.manifest->'items')) from pulse_runs r where r.account_id=${scope.accountId} and r.scan_week=${week}::date and not exists(select 1 from pulse_run_reservations z where z.run_id=r.id and z.account_id=r.account_id)),0))::int as reserved`,
   sql`select id,scan_week,purpose from pulse_runs where account_id=${scope.accountId} and client_id=${scope.clientId}::uuid order by created_at desc,id desc limit 10`,
   sql`select id from pulse_runs where account_id=${scope.accountId} and client_id=${scope.clientId}::uuid and purpose='canonical' and scan_week=${week}::date`,

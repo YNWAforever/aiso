@@ -78,6 +78,7 @@ export async function loadCombinedReport(input: {
       where p.client_id = ${input.clientId}
         and c.account_id = ${input.accountId}
         and p.is_active = true
+        and p.purpose = 'monitor'
     `,
   ])
 

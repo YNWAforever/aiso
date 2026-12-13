@@ -1,5 +1,6 @@
 'use client'
 import {PromptBulkPanel} from './PromptBulkPanel'
+import { BuyingQuestionsSection } from './BuyingQuestionsSection'
 import { useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { PROMPT_CATEGORIES, promptCategoryLabelKey } from '@/lib/prompts/categories'
@@ -18,6 +19,11 @@ interface Props {
    */
   prompts: PromptBankItem[]
   onPromptsChange: (next: PromptBankItem[]) => void
+  /**
+   * Whether this account may keep buying questions (plan feature and flag, resolved
+   * on the server). False hides the section entirely; saved questions are kept.
+   */
+  citationOutreach?: boolean
 }
 
 // Sections are keyed on the value actually stored in prompt_bank.category. This
@@ -212,7 +218,7 @@ function AddPromptRow({ category, clientId, onAdd, onError, onStart, contextDefa
   )
 }
 
-export function PromptBankEditor({ clientId, prompts, onPromptsChange, contextDefaults }: Props) {
+export function PromptBankEditor({ clientId, prompts, onPromptsChange, contextDefaults, citationOutreach = false }: Props) {
   const t = useTranslations('pulse')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [error, setError]         = useState<string | null>(null)
@@ -227,7 +233,11 @@ export function PromptBankEditor({ clientId, prompts, onPromptsChange, contextDe
     onPromptsChange(current.current)
   }
 
-  const grouped = groupByCategory(prompts)
+  // `prompts` carries both purposes so edits and the parent's list stay one array,
+  // but the monitoring sections below must never list or count a buying question.
+  const monitorPrompts = prompts.filter(p => p.purpose !== 'outreach')
+  const buyingPrompts = prompts.filter(p => p.purpose === 'outreach')
+  const grouped = groupByCategory(monitorPrompts)
   // The canonical four always render, in order, even when empty — they are what
   // a user adds into. Anything else present (a legacy value, or NULL) gets a
   // trailing section so those rows stay visible and editable.
@@ -302,7 +312,7 @@ export function PromptBankEditor({ clientId, prompts, onPromptsChange, contextDe
 
   return (
     <div>
-      <PromptBulkPanel clientId={clientId} prompts={prompts} onPromptsChange={onPromptsChange}/>
+      <PromptBulkPanel clientId={clientId} prompts={monitorPrompts} onPromptsChange={next => onPromptsChange([...next, ...buyingPrompts])}/>
       <p role="status" className="text-sm text-muted-foreground" aria-live="polite">{status}</p>
       {error && (
         <p role="alert" className="text-xs text-red-600 mb-4">{error}</p>
@@ -339,6 +349,10 @@ export function PromptBankEditor({ clientId, prompts, onPromptsChange, contextDe
           )
         })}
       </div>
+      {citationOutreach && (
+        <BuyingQuestionsSection clientId={clientId} prompts={buyingPrompts} contextDefaults={contextDefaults}
+          onToggle={handleToggle} onDelete={handleDelete} onAdd={handleAdd} onError={setError} />
+      )}
     </div>
   )
 }

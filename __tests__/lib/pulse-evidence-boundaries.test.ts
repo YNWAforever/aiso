@@ -91,7 +91,7 @@ beforeAll(async () => {
     create table client_entities(client_id uuid primary key references clients(id),account_id uuid references accounts(id),
       display_name text,aliases jsonb not null default '[]'::jsonb,revision int not null default 1);
     create table prompt_bank(id uuid primary key,client_id uuid references clients(id),question text,
-      category text,language text,market text,is_active boolean default true,monitoring jsonb);
+      category text,language text,market text,is_active boolean default true,monitoring jsonb,purpose text not null default 'monitor');
     create table pulse_metrics(id uuid primary key default gen_random_uuid(),client_id uuid references clients(id),
       prompt_id uuid constraint pulse_metrics_prompt_id_fkey references prompt_bank(id),platform text,question text,
       raw_answer text,scan_week date,created_at timestamptz default now(),brand_mentioned boolean,

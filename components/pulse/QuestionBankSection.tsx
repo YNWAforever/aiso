@@ -13,9 +13,11 @@ interface Props {
   contextDefaults?: PromptContextDefaults
   initialPrompts: PromptBankItem[]
   isFirstTime: boolean   // true when prompt bank was just auto-generated
+  /** Shows the Buying questions section. Resolved on the server from plan and flag. */
+  citationOutreach?: boolean
 }
 
-export function QuestionBankSection({ clientId, initialPrompts, isFirstTime, contextDefaults }: Props) {
+export function QuestionBankSection({ clientId, initialPrompts, isFirstTime, contextDefaults, citationOutreach = false }: Props) {
   const t = useTranslations('pulse')
   const [showPanel, setShowPanel] = useState(false)
   // The single owner of the list. PromptBankEditor is controlled from here, so
@@ -27,7 +29,9 @@ export function QuestionBankSection({ clientId, initialPrompts, isFirstTime, con
   const [hasUnresolvedSave, setHasUnresolvedSave] = useState(false)
   const [bannerDismissed, setBannerDismissed] = useState(false)
 
-  const activeCount = prompts.filter(p => p.is_active).length
+  // Buying questions are listed and counted in their own section, never here.
+  const monitored = prompts.filter(p => p.purpose !== 'outreach')
+  const activeCount = monitored.filter(p => p.is_active).length
 
   // Takes the row the server created, so the new question is immediately
   // editable and deletable like any other. It used to fabricate a `temp-` id
@@ -45,7 +49,7 @@ export function QuestionBankSection({ clientId, initialPrompts, isFirstTime, con
           <div className="flex items-center gap-2 text-sm">
             <Sparkles className="size-4 text-primary shrink-0" />
             <span className="text-foreground/80">
-              {t('qb_banner', { count: prompts.length })}
+              {t('qb_banner', { count: monitored.length })}
             </span>
           </div>
           <button
@@ -60,7 +64,7 @@ export function QuestionBankSection({ clientId, initialPrompts, isFirstTime, con
 
       {/* Section header */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <p className="text-sm font-semibold text-foreground">{t('qb_count', { active: activeCount, total: prompts.length })}</p>
+        <p className="text-sm font-semibold text-foreground">{t('qb_count', { active: activeCount, total: monitored.length })}</p>
         <div className="flex gap-2">
           <button
             onClick={() => { setError(null); setShowPanel(true) }}
@@ -73,7 +77,7 @@ export function QuestionBankSection({ clientId, initialPrompts, isFirstTime, con
 
       {(hasUnresolvedSave || error) && <p role="alert" className="text-xs text-red-600 mb-3">{hasUnresolvedSave ? t('panel_save_unknown') : error}</p>}
 
-      <PromptBankEditor clientId={clientId} prompts={prompts} onPromptsChange={setPrompts} contextDefaults={contextDefaults} />
+      <PromptBankEditor clientId={clientId} prompts={prompts} onPromptsChange={setPrompts} contextDefaults={contextDefaults} citationOutreach={citationOutreach} />
 
       {/* Slide-in suggest panel */}
       {showPanel && (

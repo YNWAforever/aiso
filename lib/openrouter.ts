@@ -37,6 +37,8 @@ export type CallLabel =
   | 'pulse.suggest_questions'
   | 'report.summary_polish'
   | 'monthly_report.narrative_draft'
+  | 'outreach.draft_questions'
+  | 'outreach.page_judge'
 
 interface CallOptions {
   onEvidence?:(evidence:import('@/lib/pulse/runs/schema').ProviderEvidence)=>void

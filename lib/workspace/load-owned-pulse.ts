@@ -68,7 +68,7 @@ export async function loadOwnedPulse({clientId,profile,withSignals=false}:{clien
   ` as MissedObservation[],[]),
   read('prompts',async()=>await sql`
    select p.id,p.question,p.category,p.language,p.is_active from prompt_bank p join clients c on c.id=p.client_id
-   where c.id=${clientId} and c.account_id=${accountId} order by p.id limit ${MAX_PROMPTS}
+   where c.id=${clientId} and c.account_id=${accountId} and p.purpose='monitor' order by p.id limit ${MAX_PROMPTS}
   ` as OwnedPulse['prompts']['data'],[]),
  ])
  const [competitors, alerts, weekly] = !withSignals ? [] : await Promise.all([

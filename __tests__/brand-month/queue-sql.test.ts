@@ -49,7 +49,7 @@ beforeAll(async () => {
     create table site_edit_job_events(job_id uuid, account_id uuid, seq int, kind text, created_at timestamptz);
     create table site_edit_receipts(job_id uuid, account_id uuid, status text);
     create table work_item_delivery_events(id uuid primary key default gen_random_uuid(), account_id uuid, kind text, site_edit_job_id uuid, target_attestation_id uuid);
-    create table prompt_bank(id uuid primary key default gen_random_uuid(), client_id uuid, is_active boolean);
+    create table prompt_bank(id uuid primary key default gen_random_uuid(), client_id uuid, is_active boolean, purpose text not null default 'monitor');
     create table pulse_weekly_summary(client_id uuid, scan_week date, platform text);
     create table search_console_bindings(account_id uuid, client_id uuid, bound_at timestamptz);
     create table search_console_daily(account_id uuid, client_id uuid, synced_at timestamptz);
@@ -102,6 +102,11 @@ describe('readMonthQueue', () => {
     expect(await row(bakery)).toMatchObject({ monthSends: 7, nearCap: false })
     await q(`insert into site_edit_job_events values ($1, $2, 2, 'claim', '2025-11-04')`, [job, account])
     expect(await row(bakery)).toMatchObject({ monthSends: 8, nearCap: true })
+  })
+
+  it('does not count a buying question as an active monitored question', async () => {
+    await q("insert into prompt_bank (client_id, is_active, purpose) values ($1, true, 'outreach')", [bakery])
+    expect(await row(bakery)).toMatchObject({ activeQuestions: 0, pulseOverdue: false })
   })
 
   it('calls Pulse overdue only for a brand that has active questions', async () => {

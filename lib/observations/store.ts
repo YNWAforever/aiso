@@ -108,6 +108,7 @@ export async function loadObservationSnapshot(accountId: string, clientId: strin
     ), current_questions as (
       select p.id, p.question, p.category, p.language, p.is_active
       from prompt_bank p join owned c on c.id = p.client_id
+      where p.purpose = 'monitor'
       order by p.id limit ${MAX_PROMPTS + 1}
     )
     select exists(select 1 from owned) as owned,
