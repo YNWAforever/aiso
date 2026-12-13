@@ -11,7 +11,7 @@ import { focusWeeklyReply, selectedWeekFocus } from '@/lib/conversation-studio/s
 import { readWeeklyPulse, weeklyFollowupFocus, weeklyObservation, weeklySuggestions } from '@/lib/conversation-studio/weekly-view'
 import { composeSavedReply, isWeeklyPulseQuestion } from '@/lib/conversation-studio/reply'
 import { composeConclusion } from '@/lib/conversation-studio/conclusion'
-import { composeBriefDraft } from '@/lib/conversation-studio/brief'
+import { branchQuote, composeBriefDraft } from '@/lib/conversation-studio/brief'
 import { type StudioEvidence, type StudioEvidenceTarget, type StudioInspectorReads, type StudioOpportunities } from '@/lib/conversation-studio/types'
 import { StudioNextAction, StudioPulseAnswer, StudioPulseExcerpts, StudioReplyView } from './StudioReply'
 import { StudioEvidenceInspector } from '@/components/dashboard/StudioEvidenceInspector'
@@ -366,7 +366,7 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
     const id = allocateThreadId()
     const title = boundedTitle(t('branchTitle', { title: source.title }))
     // One short line naming the answer it follows; the branch screen already shows the rest.
-    const seed = composeBriefDraft({ goal: '', prompt: turn.prompt, summary: '' }, context => t('branchContextPrompt', context))
+    const seed = composeBriefDraft({ goal: '', prompt: branchQuote(turn.prompt), summary: '' }, context => t('branchContextPrompt', context))
     const branchOf = { threadId: source.id, turnId: turn.serverId }
     const kind = source.kind
     const sourceTitle = kind === 'brief' ? source.title : undefined
