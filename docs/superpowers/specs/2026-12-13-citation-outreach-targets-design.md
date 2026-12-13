@@ -1,6 +1,6 @@
 # Citation outreach, piece 1: outreach targets — design
 
-Status: draft for owner approval · 2026-12-13
+Status: approved · 2026-12-13
 
 ## Intent
 
