@@ -14,7 +14,7 @@ import { aioErrorCodes, aioRetryable } from './collection-reason'
 import { aioContextFor, isSupportedAioContext } from '../aio-keys'
 import { currentPulseModel } from '../aio-keys'
 import { AIO_MODEL, aiOverviewCollectorConfig, collectAiOverview } from '@/lib/pulse/aio'
-import { isOutreachEntitled, outreachSearchAllowance, SearchAllowanceExhausted } from '@/lib/outreach/allowance'
+import { claimOutreachSearchSlot, isOutreachEntitled, SearchAllowanceExhausted } from '@/lib/outreach/allowance'
 import { isFeatureEnabled } from '@/lib/flags'
 
 export type CollectAnswer = (item: LeasedItem, signal: AbortSignal) => Promise<ProviderEvidence>
@@ -37,15 +37,15 @@ const collect = collectWith(false)
 /**
  * Buying questions are always answered with search: natively on Perplexity and
  * Google AI Overviews, and with a requested web search everywhere else. Never
- * unsearched. Each requested search first takes a slot of the brand's weekly
- * outreach allowance; with none left it throws SearchAllowanceExhausted before
- * any provider call, so retries can never pass the ceiling.
+ * unsearched. Each requested search first claims a slot of the brand's weekly
+ * outreach allowance (`outreach_search_slots`, one atomic upsert); with none left
+ * it throws SearchAllowanceExhausted before any provider call, so neither retries
+ * nor overlapping consumers can pass the ceiling. Native platforms never claim.
  */
 const collectOutreach: CollectAnswer = async (item, signal) => {
   const grounding = groundingFor(item.platform, true)
   if (grounding === 'web') {
-    const allowance = await outreachSearchAllowance(db(), item.accountId, item.clientId, item.scanWeek, item.attemptId)
-    if (!allowance.allowed) throw new SearchAllowanceExhausted()
+    if (!(await claimOutreachSearchSlot(db(), item.accountId, item.clientId, item.scanWeek))) throw new SearchAllowanceExhausted()
   }
   const evidence = await callOpenRouterWithEvidence({ label:'pulse.platform',model:item.model,
     messages:promptCollectionMessages(item.snapshot),maxTokens:pulseAnswerMaxTokens(item.platform),signal,webSearch:grounding === 'web' })

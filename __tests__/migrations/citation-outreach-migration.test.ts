@@ -63,6 +63,20 @@ describe('121 citation outreach', () => {
     expect(sql).toMatch(/grant select, insert, update on public\.outreach_page_check_slots to aeo_app/)
   })
 
+  it('creates the per-brand weekly outreach web-search slot counter', () => {
+    const table = /create table if not exists public\.outreach_search_slots \(([\s\S]*?)\n\);/.exec(sql)?.[1] ?? ''
+    for (const col of ['account_id uuid not null', 'client_id uuid not null', 'week_start date not null', 'used integer not null default 0',
+      'created_at timestamptz not null default now()', 'updated_at timestamptz not null default now()']) {
+      expect(table).toContain(col)
+    }
+    expect(table).toMatch(/primary key \(account_id, client_id, week_start\)/)
+    expect(table).toMatch(/foreign key \(client_id, account_id\)\s+references public\.clients \(id, account_id\)/)
+    expect(table).toMatch(/used between 0 and 30/)
+    expect(table).toMatch(/extract\(isodow from week_start\) = 1/)
+    expect(sql).toMatch(/revoke all on public\.outreach_search_slots from public/)
+    expect(sql).toMatch(/grant select, insert, update on public\.outreach_search_slots to aeo_app/)
+  })
+
   it('grants the app select/insert/update only and creates no policy', () => {
     expect(sql).toMatch(/grant select, insert, update on public\.outreach_page_checks to aeo_app/)
     expect(sql).not.toMatch(/grant[^;]*\bdelete\b/i)

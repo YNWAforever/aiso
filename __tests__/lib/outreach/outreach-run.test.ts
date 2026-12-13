@@ -7,7 +7,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 const state = vi.hoisted(() => ({
   pg: null as PGlite | null,
   provider: vi.fn(),
-  allowance: null as null | ((...args: unknown[]) => unknown),
+  claim: null as null | ((...args: unknown[]) => unknown),
+  claims: [] as unknown[][],
   exhaustOneClassification: false,
   after: vi.fn(),
   pageCheck: vi.fn(),
@@ -49,8 +50,10 @@ vi.mock('@/lib/pulse/aio', async original => ({
 }))
 vi.mock('@/lib/outreach/allowance', async original => {
   const real = await original<typeof import('@/lib/outreach/allowance')>()
-  return { ...real, outreachSearchAllowance: (...args: Parameters<typeof real.outreachSearchAllowance>) =>
-    state.allowance ? state.allowance(...args) : real.outreachSearchAllowance(...args) }
+  return { ...real, claimOutreachSearchSlot: (...args: Parameters<typeof real.claimOutreachSearchSlot>) => {
+    state.claims.push(args)
+    return state.claim ? state.claim(...args) : real.claimOutreachSearchSlot(...args)
+  } }
 })
 
 vi.mock('next/server', async original => ({ ...await original<typeof import('next/server')>(), after: state.after }))
@@ -105,7 +108,8 @@ beforeEach(async () => {
   vi.stubEnv('FEATURE_CITATION_OUTREACH', '1')
   vi.stubEnv('OPENROUTER_API_KEY', 'offline-provider-fixture')
   state.provider.mockReset().mockResolvedValue(evidence)
-  state.allowance = null
+  state.claim = null
+  state.claims = []
   state.exhaustOneClassification = false
   state.after.mockReset()
   state.pageCheck.mockReset().mockResolvedValue({ checked: 0, skipped: 0, deferred: 0, ceilingReached: false })
@@ -186,9 +190,31 @@ describe('the searched-only outreach collector', () => {
     expect(rows.filter(row => ['gpt-4o', 'claude-haiku', 'gemini-flash'].includes(row.platform)).every(row => row.grounding === 'web')).toBe(true)
   })
 
+  it('claims one search slot per requested web search, and none for a native platform', async () => {
+    await deactivateMonitor()
+    await weekly()
+    const searched = state.provider.mock.calls.filter(([options]) => options.webSearch === true)
+    expect(searched.length).toBeGreaterThan(0)
+    expect(state.claims).toHaveLength(searched.length)
+    expect(state.claims.every(([, accountId, clientId]) => accountId === ACCOUNT && clientId === CLIENT)).toBe(true)
+    const { rows } = await state.pg!.query<{ used: number }>('select used from outreach_search_slots where client_id=$1', [CLIENT])
+    expect(rows).toEqual([{ used: searched.length }])
+  })
+
+  it('makes no requested web search once the slot table says the week is spent', async () => {
+    await deactivateMonitor()
+    await initialize()
+    await state.pg!.query('insert into outreach_search_slots(account_id,client_id,week_start,used) values ($1,$2,$3,30)', [ACCOUNT, CLIENT, currentScanWeek()])
+    await weekly()
+    expect(state.provider.mock.calls.filter(([options]) => options.webSearch === true)).toEqual([])
+    const { rows } = await state.pg!.query<{ n: number }>(`select count(*)::int as n from pulse_item_attempts a join pulse_run_items i on i.id=a.item_id
+      where i.platform='gpt-4o' and a.error_code='SEARCH_ALLOWANCE_EXHAUSTED'`)
+    expect(rows[0].n).toBeGreaterThan(0)
+  })
+
   it('blocks an outreach item with SEARCH_ALLOWANCE_EXHAUSTED and no provider call once the allowance is spent', async () => {
     await deactivateMonitor()
-    state.allowance = async () => ({ allowed: false, used: 30, cap: 30 })
+    state.claim = async () => false
     await weekly()
     expect(state.provider.mock.calls.map(([options]) => options.model).filter(model => !/perplexity/.test(model))).toEqual([])
     const { rows } = await state.pg!.query<{ platform: string; status: string; error_code: string | null; collection_status: string }>(`select i.platform,i.status,a.error_code,a.collection_status
@@ -262,7 +288,7 @@ describe('a terminal outreach run that is not completed', () => {
   it('checks pages once when the search allowance runs out, and is no longer pending', async () => {
     await deactivateMonitor()
     expect((await pending()).map(item => item.outreachPending)).toEqual([true])
-    state.allowance = async () => ({ allowed: false, used: 30, cap: 30 })
+    state.claim = async () => false
     const check = vi.fn(async (_run: DueRun) => ({}))
     await weekly(check)
     const [outreach] = await runs()
@@ -285,7 +311,7 @@ describe('a terminal outreach run that is not completed', () => {
 
   it('checks nothing when no outreach answer was saved, and stays pending', async () => {
     await deactivateMonitor()
-    state.allowance = async () => ({ allowed: false, used: 30, cap: 30 })
+    state.claim = async () => false
     state.provider.mockRejectedValue(Object.assign(new Error('rejected'), { name: 'ProviderRejected' }))
     await initialize()
     await state.pg!.exec(`update pulse_run_items set status='blocked' where platform<>'claude-haiku'`)

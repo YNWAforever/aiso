@@ -167,8 +167,11 @@ The owner chose A, because piece 4 depends on weekly history that Pulse already 
   (`lib/pulse/runs/service.ts`). *(Builder-check call.)*
 - Search allowance:
   - Outreach has its own per-brand weekly ceiling,
-    `OUTREACH_GROUNDED_ANSWERS_PER_BRAND_PER_WEEK = 30`, counting outreach-purpose
-    attempts with `grounding = 'web'`. It fails closed if usage can't be read.
+    `OUTREACH_GROUNDED_ANSWERS_PER_BRAND_PER_WEEK = 30`. Each requested web search
+    first claims a slot in `outreach_search_slots` (one conditional upsert per
+    brand-week, like the page-check slots), immediately before the provider call,
+    so overlapping consumers cannot pass it. Native platforms never claim; a failed
+    search keeps its slot. It fails closed if the claim can't be made.
   - The existing account-wide `webSearchAllowance` query must **exclude**
     outreach-purpose attempts, so outreach can never crowd out monitoring's searches.
     A test pins this.

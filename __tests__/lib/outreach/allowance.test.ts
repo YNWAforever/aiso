@@ -1,16 +1,17 @@
+import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { citationOutreachTab, isOutreachEntitled, outreachSearchAllowance } from '@/lib/outreach/allowance'
+import { citationOutreachTab, claimOutreachSearchSlot, isOutreachEntitled } from '@/lib/outreach/allowance'
 import { OUTREACH_GROUNDED_ANSWERS_PER_BRAND_PER_WEEK } from '@/lib/pulse/limits'
 
 const ACCOUNT = '10000000-0000-4000-8000-000000000001'
+const OTHER_ACCOUNT = '10000000-0000-4000-8000-000000000002'
 const CLIENT = '20000000-0000-4000-8000-000000000001'
 const OTHER_CLIENT = '20000000-0000-4000-8000-000000000002'
 const WEEK = '2026-10-05'
 let pg: PGlite
 
-// The production query against real PostgreSQL. A minimal shape of the ledger
-// tables: only the columns the allowance reads.
+// The production claim against real PostgreSQL with the real migrations.
 const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
   const text = strings.reduce((out, part, index) => out + (index ? `$${index}` : '') + part, '')
   return pg.query(text, values).then(result => result.rows)
@@ -19,74 +20,87 @@ const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
 beforeAll(async () => {
   pg = await PGlite.create()
   await pg.exec(`
-    create table pulse_runs(id uuid primary key, account_id uuid, client_id uuid, scan_week date, purpose text);
-    create table pulse_run_items(id uuid primary key, account_id uuid, client_id uuid, run_id uuid, platform text);
-    create table pulse_item_attempts(id uuid primary key default gen_random_uuid(), account_id uuid, client_id uuid, item_id uuid,
-      grounding text, collection_status text not null default 'succeeded');
+    create role aeo_app;
+    create table accounts(id uuid primary key,plan text,status text,stripe_subscription_id text,
+      trial_ends_at timestamptz,override_plan text,override_expires_at timestamptz);
+    create table clients(id uuid primary key,account_id uuid references accounts(id),brand_name text,
+      domain text,industry text,status text,competitors text[],created_at timestamptz default now(),unique(id,account_id));
+    create table client_entities(client_id uuid primary key references clients(id),account_id uuid references accounts(id),
+      display_name text,aliases jsonb not null default '[]'::jsonb,revision int not null default 1);
+    create table prompt_bank(id uuid primary key,client_id uuid references clients(id),question text,
+      category text,language text,market text,is_active boolean default true,monitoring jsonb);
+    create table pulse_metrics(id uuid primary key default gen_random_uuid(),client_id uuid references clients(id),
+      prompt_id uuid constraint pulse_metrics_prompt_id_fkey references prompt_bank(id),platform text,question text,
+      raw_answer text,scan_week date,created_at timestamptz default now(),brand_mentioned boolean,
+      sentiment text,mention_position integer,competitors_mentioned text[]);
+    create table ai_citation_log(id uuid primary key default gen_random_uuid(),pulse_run_id uuid,client_id uuid references clients(id),
+      cited_url text not null,cited_domain text not null,platform text not null,prompt_industry text,prompt_region text,
+      prompt_topic text,prompt_text text,cited_at timestamptz default now());
   `)
+  for (const file of ['057_pulse_run_ledger.sql', '058_pulse_classification_repair.sql', '060_provider_citations.sql', '061_competitors.sql',
+    '062_pulse_grounding.sql', '063_search_execution_evidence.sql', '065_pulse_run_identity_and_repair.sql', '066_pulse_attempt_grounding_grant.sql',
+    '067_user_pulse_intents.sql', '110_pulse_ai_overview_absent.sql', '111_pulse_collection_outcome.sql', '112_pulse_decline_run_scope.sql',
+    '113_pulse_legacy_aio_dispatch.sql', '119_pulse_mention_conflicts.sql', '121_citation_outreach.sql']) {
+    await pg.exec(readFileSync(`supabase/migrations/${file}`, 'utf8'))
+  }
 })
 afterAll(async () => { await pg.close() })
-beforeEach(async () => { await pg.exec('truncate pulse_runs, pulse_run_items, pulse_item_attempts') })
+beforeEach(async () => {
+  await pg.exec('truncate accounts cascade')
+  for (const [account, client] of [[ACCOUNT, CLIENT], [OTHER_ACCOUNT, OTHER_CLIENT]]) {
+    await pg.query("insert into accounts(id,plan,status) values ($1,'pro','active')", [account])
+    await pg.query("insert into clients(id,account_id,brand_name,status,competitors) values ($1,$2,'Acme','active','{}')", [client, account])
+  }
+})
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
-let seq = 0
-async function run(purpose: string, clientId = CLIENT, week = WEEK) {
-  const id = `30000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`
-  await pg.query('insert into pulse_runs values($1,$2,$3,$4,$5)', [id, ACCOUNT, clientId, week, purpose])
-  return id
-}
-async function attempts(runId: string, count: number, grounding: string | null, options: { platform?: string; status?: string; clientId?: string } = {}) {
-  const itemId = `40000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`
-  const clientId = options.clientId ?? CLIENT
-  await pg.query('insert into pulse_run_items values($1,$2,$3,$4,$5)', [itemId, ACCOUNT, clientId, runId, options.platform ?? 'claude-haiku'])
-  for (let i = 0; i < count; i++) {
-    await pg.query('insert into pulse_item_attempts(account_id,client_id,item_id,grounding,collection_status) values($1,$2,$3,$4,$5)',
-      [ACCOUNT, clientId, itemId, grounding, options.status ?? 'succeeded'])
-  }
-}
+const setUsed = (used: number, accountId = ACCOUNT, clientId = CLIENT, week = WEEK) =>
+  pg.query('insert into outreach_search_slots(account_id,client_id,week_start,used) values ($1,$2,$3,$4)', [accountId, clientId, week, used])
+const used = async (week = WEEK) => (await pg.query<{ used: number }>(
+  'select used from outreach_search_slots where account_id=$1 and client_id=$2 and week_start=$3', [ACCOUNT, CLIENT, week])).rows[0]?.used ?? 0
 
-describe('outreachSearchAllowance', () => {
-  it('allows the 30th web-searched attempt after 29', async () => {
-    await attempts(await run('outreach'), 29, 'web')
-    expect(await outreachSearchAllowance(sql, ACCOUNT, CLIENT, WEEK))
-      .toEqual({ allowed: true, used: 29, cap: OUTREACH_GROUNDED_ANSWERS_PER_BRAND_PER_WEEK })
+describe('claimOutreachSearchSlot', () => {
+  it('claims the first slot of the week from nothing', async () => {
+    expect(await claimOutreachSearchSlot(sql, ACCOUNT, CLIENT, WEEK)).toBe(true)
+    expect(await used()).toBe(1)
   })
 
-  it('refuses a 31st web-searched attempt once 30 are used', async () => {
-    await attempts(await run('outreach'), 30, 'web')
-    expect(await outreachSearchAllowance(sql, ACCOUNT, CLIENT, WEEK)).toEqual({ allowed: false, used: 30, cap: 30 })
+  it('grants exactly one of two concurrent claims at 29 used', async () => {
+    await setUsed(OUTREACH_GROUNDED_ANSWERS_PER_BRAND_PER_WEEK - 1)
+    const grants = await Promise.all([claimOutreachSearchSlot(sql, ACCOUNT, CLIENT, WEEK), claimOutreachSearchSlot(sql, ACCOUNT, CLIENT, WEEK)])
+    expect(grants.filter(Boolean)).toHaveLength(1)
+    expect(await used()).toBe(30)
   })
 
-  it('fails closed when the usage query throws', async () => {
+  it('refuses a claim once 30 are used', async () => {
+    await setUsed(30)
+    expect(await claimOutreachSearchSlot(sql, ACCOUNT, CLIENT, WEEK)).toBe(false)
+    expect(await used()).toBe(30)
+  })
+
+  it('never grants more than 30 a week, however many claims race', async () => {
+    const grants = await Promise.all(Array.from({ length: 40 }, () => claimOutreachSearchSlot(sql, ACCOUNT, CLIENT, WEEK)))
+    expect(grants.filter(Boolean)).toHaveLength(OUTREACH_GROUNDED_ANSWERS_PER_BRAND_PER_WEEK)
+  })
+
+  it('keeps each brand and week separate', async () => {
+    await setUsed(30)
+    await setUsed(30, OTHER_ACCOUNT, OTHER_CLIENT)
+    expect(await claimOutreachSearchSlot(sql, ACCOUNT, CLIENT, '2026-10-12')).toBe(true)
+    expect(await used('2026-10-12')).toBe(1)
+  })
+
+  it('cannot claim for a brand outside the account (fails closed)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await claimOutreachSearchSlot(sql, ACCOUNT, OTHER_CLIENT, WEEK)).toBe(false)
+    expect((await pg.query('select * from outreach_search_slots where account_id=$1', [ACCOUNT])).rows).toEqual([])
+  })
+
+  it('fails closed when the claim throws', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const broken = (() => Promise.reject(new Error('db down'))) as never
-    expect(await outreachSearchAllowance(broken, ACCOUNT, CLIENT, WEEK)).toEqual({ allowed: false, used: null, cap: 30 })
+    expect(await claimOutreachSearchSlot(broken, ACCOUNT, CLIENT, WEEK)).toBe(false)
     expect(error).toHaveBeenCalled()
-  })
-
-  it('does not count canonical or retest web attempts, native answers, other brands or other weeks', async () => {
-    const outreach = await run('outreach')
-    await attempts(outreach, 5, 'web')
-    await attempts(outreach, 4, 'native', { platform: 'perplexity-sonar' })
-    await attempts(await run('canonical'), 30, 'web')
-    await attempts(await run('retest'), 30, 'web')
-    await attempts(await run('outreach', OTHER_CLIENT), 30, 'web', { clientId: OTHER_CLIENT })
-    await attempts(await run('outreach', CLIENT, '2026-09-28'), 30, 'web')
-    expect(await outreachSearchAllowance(sql, ACCOUNT, CLIENT, WEEK)).toMatchObject({ allowed: true, used: 5 })
-  })
-
-  it('counts in-flight searched attempts claimed before this one, so a batch cannot overshoot', async () => {
-    const outreach = await run('outreach')
-    await attempts(outreach, 28, 'web')
-    // Four concurrent web attempts, still started; the caller is one of them.
-    for (let i = 0; i < 4; i++) await attempts(outreach, 1, null, { status: 'started' })
-    const { rows } = await pg.query<{ id: string }>("select id from pulse_item_attempts where collection_status='started' order by id")
-    const verdicts = await Promise.all(rows.map(row => outreachSearchAllowance(sql, ACCOUNT, CLIENT, WEEK, row.id)))
-    // Exactly the two remaining slots are granted, never more.
-    expect(verdicts.map(v => v.allowed)).toEqual([true, true, false, false])
-    // Native in-flight attempts never consume the allowance.
-    await attempts(outreach, 1, null, { status: 'started', platform: 'perplexity-sonar' })
-    expect((await outreachSearchAllowance(sql, ACCOUNT, CLIENT, WEEK, rows[0].id)).used).toBe(28)
   })
 })
 

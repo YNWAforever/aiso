@@ -10,6 +10,7 @@ describe('citation outreach operator docs', () => {
     const block = env.slice(env.lastIndexOf('# Citation outreach targets'), env.indexOf('FEATURE_CITATION_OUTREACH=') + 1)
     expect(block).toContain('FEATURE_PULSE_ATTEMPTS=1')
     expect(block).toContain('outreach_page_check_slots')
+    expect(block).toContain('outreach_search_slots')
     expect(block).toMatch(/google-aio[\s\S]*SERPAPI_API_KEY/)
   })
 
@@ -17,6 +18,7 @@ describe('citation outreach operator docs', () => {
     const line = read('CLAUDE.md').split(/\r?\n/).find(l => l.includes('**`121` (citation outreach targets)')) ?? ''
     expect(line).toContain('FEATURE_PULSE_ATTEMPTS=1')
     expect(line).toContain('outreach_page_check_slots')
+    expect(line).toContain('outreach_search_slots')
     expect(line).toMatch(/google-aio[\s\S]*SerpAPI/)
   })
 

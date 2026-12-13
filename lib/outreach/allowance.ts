@@ -1,6 +1,5 @@
 import type { db } from '@/lib/db'
 import { isFeatureEnabled } from '@/lib/flags'
-import { NATIVE_SEARCH_PLATFORMS } from '@/lib/pulse/grounding'
 import { OUTREACH_GROUNDED_ANSWERS_PER_BRAND_PER_WEEK } from '@/lib/pulse/limits'
 
 type Sql = ReturnType<typeof db>
@@ -35,41 +34,30 @@ export function citationOutreachTab(features: { citation_outreach?: boolean }): 
 }
 
 /**
- * Web-searched outreach attempts this brand has made this week, against
- * `OUTREACH_GROUNDED_ANSWERS_PER_BRAND_PER_WEEK`.
+ * Claims one of the brand's weekly outreach web-search slots
+ * (`outreach_search_slots`, against OUTREACH_GROUNDED_ANSWERS_PER_BRAND_PER_WEEK)
+ * immediately before a requested web search. One conditional upsert, so
+ * overlapping consumers can never claim more than the cap between them.
  *
- * Counts provider attempts on the brand's outreach run (a failed web search still
- * cost money, so failed attempts record `grounding='web'` too), never canonical or
- * retest attempts, which have their own account-wide cap.
- *
- * `ownAttemptId` is the caller's own started attempt. In-flight web attempts
- * claimed before it (lower id) count as used, so a batch claimed together is
- * granted exactly the remaining slots and can never push past the ceiling. Native
- * platforms never consume the allowance.
- *
- * Fails closed: if usage cannot be read, nothing is searched.
+ * Only requested (non-native) web searches claim; native search platforms never do.
+ * A slot is not refunded when the provider call then fails: a failed search still
+ * cost money. Fails closed: false when the week is spent or the claim could not be
+ * made, and the caller searches nothing.
  */
-export async function outreachSearchAllowance(sql: Sql, accountId: string, clientId: string, scanWeek: string, ownAttemptId?: string):
-  Promise<{ allowed: boolean; used: number | null; cap: number }> {
-  const cap = OUTREACH_GROUNDED_ANSWERS_PER_BRAND_PER_WEEK
+export async function claimOutreachSearchSlot(sql: Sql, accountId: string, clientId: string, scanWeek: string): Promise<boolean> {
   try {
-    const [row] = await sql`
-      select count(*)::int as used
-      from pulse_item_attempts a
-      join pulse_run_items i on i.id = a.item_id and i.account_id = a.account_id and i.client_id = a.client_id
-      join pulse_runs r on r.id = i.run_id and r.account_id = a.account_id and r.client_id = a.client_id
-      where a.account_id = ${accountId} and a.client_id = ${clientId}::uuid
-        and r.purpose = 'outreach' and r.scan_week = ${scanWeek}::date
-        and (a.grounding = 'web'
-          or (${ownAttemptId ?? null}::uuid is not null and a.collection_status = 'started' and a.id < ${ownAttemptId ?? null}::uuid
-            and not (i.platform = any(${NATIVE_SEARCH_PLATFORMS as string[]}::text[]))))
+    const rows = await sql`
+      insert into outreach_search_slots (account_id, client_id, week_start, used)
+      values (${accountId}, ${clientId}::uuid, ${scanWeek}::date, 1)
+      on conflict (account_id, client_id, week_start)
+      do update set used = outreach_search_slots.used + 1, updated_at = now()
+      where outreach_search_slots.used < ${OUTREACH_GROUNDED_ANSWERS_PER_BRAND_PER_WEEK}
+        and outreach_search_slots.account_id = ${accountId}
+      returning used
     `
-    const raw = (row as { used?: unknown } | undefined)?.used
-    const used = raw === null || raw === undefined ? null : Number(raw)
-    if (used === null || !Number.isSafeInteger(used) || used < 0) return { allowed: false, used: null, cap }
-    return { allowed: used < cap, used, cap }
+    return rows.length === 1
   } catch {
-    console.error('[outreach] search allowance could not be read; outreach web search refused')
-    return { allowed: false, used: null, cap }
+    console.error('[outreach] search slot could not be claimed; outreach web search refused')
+    return false
   }
 }
