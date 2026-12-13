@@ -24,6 +24,8 @@ function setup(opts: {
   now?: () => Date
 } = {}) {
   const saved: PageCheckRow[] = []
+  // The weekly slot counter: starts at this week's count, claims one slot at a time up to 60.
+  let claimed = opts.weekly === undefined ? 0 : opts.weekly
   const cited = opts.cited ?? [
     { url: 'https://reviews.example/best-crm', domain: 'reviews.example', answers: 5 },
     { url: 'https://blog.example/crm-guide', domain: 'blog.example', answers: 2 },
@@ -40,6 +42,11 @@ function setup(opts: {
     citedUrlsForRun: vi.fn(async () => cited),
     urlsNeedingCheck: vi.fn(async (_sql, _scope, urls: string[]) => (opts.needing ? opts.needing(urls) : urls)),
     pageChecksThisWeek: vi.fn(async () => (opts.weekly === undefined ? 0 : opts.weekly)),
+    claimPageCheckSlot: vi.fn(async () => {
+      if (claimed === null || claimed >= 60) return false
+      claimed++
+      return true
+    }),
     upsertPageCheck: vi.fn(async (_sql, _scope, row: PageCheckRow) => { saved.push(row) }),
     readPage: vi.fn(async (url: string) => (opts.page ? opts.page(url) : read())),
     fetcher: vi.fn(),
@@ -94,6 +101,7 @@ describe('checkOutreachPages', () => {
     expect(deps.readPage).not.toHaveBeenCalled()
     expect(deps.judge).not.toHaveBeenCalled()
     expect(result).toEqual({ checked: 0, skipped: 3, deferred: 0, ceilingReached: false })
+    expect(deps.claimPageCheckSlot).not.toHaveBeenCalled()
     expect(saved.map(({ url, outcome, pageType, brandNamed, competitorsNamed }) => ({ url, outcome, pageType, brandNamed, competitorsNamed }))).toEqual([
       { url: 'https://shop.acme.example/pricing', outcome: 'read', pageType: 'owned', brandNamed: true, competitorsNamed: [] },
       { url: 'https://rival.example/features', outcome: 'read', pageType: 'competitor', brandNamed: false, competitorsNamed: ['Rival Co'] },
@@ -127,20 +135,40 @@ describe('checkOutreachPages', () => {
     ])
   })
 
-  it('treats a judge that throws as a deferred error: nothing saved, never brand-not-named', async () => {
+  it('saves a judge that throws as an error row with no verdict, never brand-not-named', async () => {
     const judge = vi.fn(async () => { throw new Error('page judge returned an unreadable verdict') })
     const { deps, saved } = setup({ judge })
     const result = await checkOutreachPages(SCOPE, RUN, deps)
-    expect(saved).toEqual([])
-    expect(result).toEqual({ checked: 0, skipped: 0, deferred: 2, ceilingReached: false })
+    expect(saved.map(({ url, outcome, pageType, brandNamed, competitorsNamed, excerpt, model }) => ({ url, outcome, pageType, brandNamed, competitorsNamed, excerpt, model }))).toEqual([
+      { url: 'https://reviews.example/best-crm', outcome: 'error', pageType: null, brandNamed: null, competitorsNamed: [], excerpt: null, model: null },
+      { url: 'https://blog.example/crm-guide', outcome: 'error', pageType: null, brandNamed: null, competitorsNamed: [], excerpt: null, model: null },
+    ])
+    expect(result).toEqual({ checked: 2, skipped: 0, deferred: 0, ceilingReached: false })
   })
 
-  it('counts a failed judge call against this pass so repeated failures cannot pass the ceiling', async () => {
+  it('counts a failed judge call against the weekly ceiling', async () => {
     const judge = vi.fn(async () => { throw new Error('model down') })
     const cited = Array.from({ length: 4 }, (_, i) => ({ url: `https://site${i}.example/page`, domain: `site${i}.example`, answers: 1 }))
     const { deps } = setup({ cited, weekly: 58, judge })
-    expect(await checkOutreachPages(SCOPE, RUN, deps)).toEqual({ checked: 0, skipped: 0, deferred: 2, ceilingReached: true })
+    expect(await checkOutreachPages(SCOPE, RUN, deps)).toEqual({ checked: 2, skipped: 0, deferred: 0, ceilingReached: true })
     expect(judge).toHaveBeenCalledTimes(2)
+  })
+
+  it('claims a slot for a deferred read, so an unreadable robots.txt cannot loop for free', async () => {
+    const { deps, saved } = setup({ weekly: 59, page: url => (url.includes('reviews') ? { outcome: 'error', deferred: true } : read()) })
+    expect(await checkOutreachPages(SCOPE, RUN, deps)).toEqual({ checked: 0, skipped: 0, deferred: 1, ceilingReached: true })
+    expect(deps.readPage).toHaveBeenCalledTimes(1)
+    expect(saved).toEqual([])
+  })
+
+  it('claims each slot before any fetch: a refused claim means no read and no model call', async () => {
+    const { deps } = setup()
+    vi.mocked(deps.claimPageCheckSlot).mockResolvedValue(false)
+    expect(await checkOutreachPages(SCOPE, RUN, deps)).toEqual({ checked: 0, skipped: 0, deferred: 0, ceilingReached: true })
+    expect(deps.claimPageCheckSlot).toHaveBeenCalledTimes(1)
+    expect(deps.claimPageCheckSlot).toHaveBeenCalledWith(deps.sql, SCOPE, '2026-12-14')
+    expect(deps.readPage).not.toHaveBeenCalled()
+    expect(deps.judge).not.toHaveBeenCalled()
   })
 
   it('only checks the URLs the store says need it (recheck window)', async () => {
@@ -154,7 +182,7 @@ describe('checkOutreachPages', () => {
     const { deps } = setup({ entitled: false })
     expect(await checkOutreachPages(SCOPE, RUN, deps)).toEqual({ checked: 0, skipped: 0, deferred: 0, ceilingReached: false })
     expect(deps.entitled).toHaveBeenCalledWith(SCOPE)
-    for (const port of [deps.loadContext, deps.citedUrlsForRun, deps.urlsNeedingCheck, deps.pageChecksThisWeek, deps.upsertPageCheck, deps.readPage, deps.judge]) {
+    for (const port of [deps.loadContext, deps.citedUrlsForRun, deps.urlsNeedingCheck, deps.pageChecksThisWeek, deps.claimPageCheckSlot, deps.upsertPageCheck, deps.readPage, deps.judge]) {
       expect(port).not.toHaveBeenCalled()
     }
   })

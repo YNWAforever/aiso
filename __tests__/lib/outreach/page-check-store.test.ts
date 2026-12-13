@@ -17,7 +17,7 @@ vi.mock('@/lib/db', () => {
 
 import { db } from '@/lib/db'
 import {
-  citedUrlsForRun, listRecentOutreachRuns, loadPageCheckContext, pageChecksThisWeek, upsertPageCheck, urlsNeedingCheck,
+  citedUrlsForRun, claimPageCheckSlot, listRecentOutreachRuns, loadPageCheckContext, pageChecksThisWeek, upsertPageCheck, urlsNeedingCheck,
   type PageCheckRow,
 } from '@/lib/outreach/page-check-store'
 import { checkOutreachPages, sweepOutreachPageChecks } from '@/lib/outreach/page-checks'
@@ -142,15 +142,26 @@ describe('urlsNeedingCheck', () => {
   })
 })
 
-describe('pageChecksThisWeek', () => {
-  it('counts this week\'s reads, never skipped citations or earlier weeks', async () => {
-    await insertCheck('https://a.example/1', new Date('2026-12-14T00:00:00Z'))
-    await insertCheck('https://a.example/2', new Date('2026-12-15T10:00:00Z'))
-    await insertCheck('https://a.example/3', new Date('2026-12-15T10:00:00Z'), { pageType: null })
-    await insertCheck('https://acme.example/own', NOW, { pageType: 'owned' })
-    await insertCheck('https://a.example/old', new Date('2026-12-13T23:59:59Z'))
-    await insertCheck('https://a.example/theirs', NOW, { accountId: OTHER_ACCOUNT, clientId: OTHER_CLIENT })
+describe('pageChecksThisWeek and the slot counter', () => {
+  it('reads the slots this brand claimed this week: 0 before any, never another week or account', async () => {
+    expect(await pageChecksThisWeek(db(), SCOPE, WEEK)).toBe(0)
+    for (let i = 0; i < 3; i++) expect(await claimPageCheckSlot(db(), SCOPE, WEEK)).toBe(true)
+    expect(await claimPageCheckSlot(db(), SCOPE, '2026-12-07')).toBe(true)
+    expect(await claimPageCheckSlot(db(), { accountId: OTHER_ACCOUNT, clientId: OTHER_CLIENT }, WEEK)).toBe(true)
     expect(await pageChecksThisWeek(db(), SCOPE, WEEK)).toBe(3)
+  })
+
+  it('never grants more than 60 slots a week, however many claims race', async () => {
+    const grants = await Promise.all(Array.from({ length: 75 }, () => claimPageCheckSlot(db(), SCOPE, WEEK)))
+    expect(grants.filter(Boolean)).toHaveLength(60)
+    expect(await pageChecksThisWeek(db(), SCOPE, WEEK)).toBe(60)
+  })
+
+  it('cannot claim a slot for a brand outside the account', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await claimPageCheckSlot(db(), { accountId: ACCOUNT, clientId: OTHER_CLIENT }, WEEK)).toBe(false)
+    const { rows } = await state.pg!.query('select * from outreach_page_check_slots where account_id=$1', [ACCOUNT])
+    expect(rows).toEqual([])
   })
 
   it('returns null when the count cannot be read', async () => {
@@ -181,8 +192,9 @@ describe('tenancy', () => {
     await urlsNeedingCheck(db(), SCOPE, ['https://x.example/a'], NOW)
     await pageChecksThisWeek(db(), SCOPE, WEEK)
     await upsertPageCheck(db(), SCOPE, row())
+    await claimPageCheckSlot(db(), SCOPE, WEEK)
     await loadPageCheckContext(db(), SCOPE)
-    expect(state.statements.length).toBeGreaterThanOrEqual(5)
+    expect(state.statements.length).toBeGreaterThanOrEqual(6)
     for (const statement of state.statements) {
       expect(statement.text).toMatch(/account_id\s*=\s*\$\d+/)
       expect(statement.values).toContain(ACCOUNT)
@@ -239,5 +251,38 @@ describe('the repair sweep', () => {
     const check = vi.fn()
     expect(await sweepOutreachPageChecks({ deadlineAt: Date.now() + 45_000 }, { check })).toEqual({ runs: 0, checked: 0, skipped: 0, deferred: 0, failures: 0 })
     expect(check).not.toHaveBeenCalled()
+  })
+})
+
+describe('spend across passes (real SQL)', () => {
+  const judgement = { pageType: 'listicle' as const, competitorsNamed: [], brandNamed: false, excerpt: '', model: 'm', costUsd: null }
+  const readPage = async () => ({ outcome: 'read' as const, title: 'T', text: 'Page text' })
+  beforeEach(() => { vi.stubEnv('FEATURE_CITATION_OUTREACH', '1') })
+
+  it('saves a judge failure as error and does not judge the page again on the next pass', async () => {
+    const run = await makeRun()
+    await addAnswer(run, { citations: [{ url: 'https://reviews.example/best-crm' }] })
+    const judge = vi.fn(async () => { throw new Error('page judge returned an unreadable verdict') })
+    await checkOutreachPages(SCOPE, run, { readPage, judge })
+    await checkOutreachPages(SCOPE, run, { readPage, judge })
+    expect(judge).toHaveBeenCalledTimes(1)
+    const { rows } = await state.pg!.query('select outcome,page_type,brand_named from outreach_page_checks')
+    expect(rows).toEqual([{ outcome: 'error', page_type: null, brand_named: null }])
+  })
+
+  it('two concurrent passes for one brand never claim more than 60 slots', async () => {
+    const run = await makeRun()
+    await addAnswer(run, { citations: Array.from({ length: 50 }, (_, i) => ({ url: `https://site${i}.example/a` })) })
+    await addAnswer(run, { citations: Array.from({ length: 50 }, (_, i) => ({ url: `https://site${i + 50}.example/a` })) })
+    const reads = vi.fn(readPage)
+    const judge = vi.fn(async () => judgement)
+    const [one, two] = await Promise.all([
+      checkOutreachPages(SCOPE, run, { readPage: reads, judge }),
+      checkOutreachPages(SCOPE, run, { readPage: reads, judge }),
+    ])
+    expect(await pageChecksThisWeek(db(), SCOPE, (await import('@/lib/pulse/schedule')).currentScanWeek())).toBe(60)
+    expect(reads.mock.calls.length).toBe(60)
+    expect(one.checked + two.checked).toBe(60)
+    expect(one.ceilingReached && two.ceilingReached).toBe(true)
   })
 })

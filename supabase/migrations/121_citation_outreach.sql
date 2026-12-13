@@ -8,8 +8,11 @@
 --                                         brand number reads canonical runs only.
 --   outreach_page_checks                  one row per brand and cited URL: what
 --                                         was read and what the judge concluded.
+--   outreach_page_check_slots             per-brand weekly counter; a slot is claimed
+--                                         atomically before any page read, so the
+--                                         60-a-week ceiling holds across concurrent passes.
 --
--- No policy is created (036). aeo_app may select/insert/update the new table, never delete.
+-- No policy is created (036). aeo_app may select/insert/update the new tables, never delete.
 
 alter table public.prompt_bank
   add column if not exists purpose text not null default 'monitor',
@@ -98,6 +101,41 @@ begin
   if to_regrole('aeo_app') is not null then
     execute 'revoke all on public.outreach_page_checks from aeo_app';
     execute 'grant select, insert, update on public.outreach_page_checks to aeo_app';
+  end if;
+end
+$acl$;
+
+create table if not exists public.outreach_page_check_slots (
+  account_id uuid not null,
+  client_id uuid not null,
+  week_start date not null,
+  claimed integer not null default 0,
+  constraint outreach_page_check_slots_pkey primary key (account_id, client_id, week_start),
+  constraint outreach_page_check_slots_client_tenant_fkey
+    foreign key (client_id, account_id)
+    references public.clients (id, account_id)
+    on delete restrict,
+  -- OUTREACH_PAGE_CHECKS_PER_BRAND_PER_WEEK; the claim's own WHERE is the gate.
+  constraint outreach_page_check_slots_claimed_check check (claimed between 0 and 60),
+  constraint outreach_page_check_slots_week_check check (extract(isodow from week_start) = 1)
+);
+
+revoke all on public.outreach_page_check_slots from public;
+
+do $acl$
+begin
+  if to_regrole('anon') is not null then
+    execute 'revoke all on public.outreach_page_check_slots from anon';
+  end if;
+  if to_regrole('authenticated') is not null then
+    execute 'revoke all on public.outreach_page_check_slots from authenticated';
+  end if;
+  if to_regrole('service_role') is not null then
+    execute 'revoke all on public.outreach_page_check_slots from service_role';
+  end if;
+  if to_regrole('aeo_app') is not null then
+    execute 'revoke all on public.outreach_page_check_slots from aeo_app';
+    execute 'grant select, insert, update on public.outreach_page_check_slots to aeo_app';
   end if;
 end
 $acl$;

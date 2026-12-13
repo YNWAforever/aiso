@@ -51,6 +51,17 @@ describe('121 citation outreach', () => {
     expect(sql).toMatch(/on public\.outreach_page_checks \(client_id, checked_at\)/)
   })
 
+  it('creates the per-brand weekly page-check slot counter', () => {
+    const table = /create table if not exists public\.outreach_page_check_slots \(([\s\S]*?)\n\);/.exec(sql)?.[1] ?? ''
+    for (const col of ['account_id uuid not null', 'client_id uuid not null', 'week_start date not null', 'claimed integer not null']) {
+      expect(table).toContain(col)
+    }
+    expect(table).toMatch(/primary key \(account_id, client_id, week_start\)/)
+    expect(table).toMatch(/foreign key \(client_id, account_id\)\s+references public\.clients \(id, account_id\)/)
+    expect(table).toMatch(/claimed between 0 and 60/)
+    expect(sql).toMatch(/grant select, insert, update on public\.outreach_page_check_slots to aeo_app/)
+  })
+
   it('grants the app select/insert/update only and creates no policy', () => {
     expect(sql).toMatch(/grant select, insert, update on public\.outreach_page_checks to aeo_app/)
     expect(sql).not.toMatch(/grant[^;]*\bdelete\b/i)

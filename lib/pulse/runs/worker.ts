@@ -28,9 +28,15 @@ export type PulseWorkerPorts={
   coverage:(run:DueRun)=>Promise<RunCoverage>
   summarize:(run:DueRun)=>Promise<unknown>
   due:(run:DueRun)=>Promise<boolean>
-  /** Called once when an outreach run reaches `completed` (instead of summarize). Absent: nothing to do. */
-  checkOutreachPages?:(run:DueRun)=>Promise<unknown>
+  /** Called once when an outreach run is terminal (instead of summarize), with the worker's deadline. Absent: nothing to do. */
+  checkOutreachPages?:(run:DueRun,deadlineAt:number)=>Promise<unknown>
 }
+/**
+ * How far past the worker's deadline the after() page check may still read. The cron
+ * gives the worker 45 s (lib/pulse/runs/cron.ts) inside cron/pulse's 60 s maxDuration
+ * (vercel.json); after() work runs in that remaining time.
+ */
+export const OUTREACH_PAGE_CHECK_AFTER_GRACE_MS=15_000
 /**
  * An outreach run with nothing left to collect or classify and at least one saved answer.
  * A saved answer whose classification ran out of attempts is settled for outreach (ruling R4):
@@ -82,12 +88,14 @@ const defaultPorts:PulseWorkerPorts={refresh:async run=>{const target=await read
   claim:(run,owner,deadlineAt)=>claimDueItems(run,run.id,{owner,leaseUntil:new Date(deadlineAt),limit:5}),
   process:processLeasedItem,classify:(run,deadlineAt)=>classifySavedAnswers(run,run.id,deadlineAt),block:item=>commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'}),
   coverage:run=>readRunCoverage(run,run.id),summarize:run=>computeWeeklySummary(db(),{clientId:run.clientId,scanWeek:run.scanWeek}),due:hasDueItems,
-  checkOutreachPages:async run=>{
+  checkOutreachPages:async (run,workerDeadlineAt)=>{
     if(run.purpose!=='outreach')return
     const scope={accountId:run.accountId,clientId:run.clientId},runId=run.id
-    // After the response: page reads and model calls never hold up the worker. A check
-    // that does not finish is picked up by the daily repair sweep.
-    try{after(async()=>{try{await checkOutreachPages(scope,runId)}catch{console.error('[outreach] page check failed; the repair sweep will retry')}})}
+    // After the response: page reads and model calls never hold up the worker. The check
+    // stops reading on the worker's budget plus the after() grace, so it ends cleanly
+    // instead of being cut off; anything left is picked up by the daily repair sweep.
+    const deadlineAt=workerDeadlineAt+OUTREACH_PAGE_CHECK_AFTER_GRACE_MS
+    try{after(async()=>{try{await checkOutreachPages(scope,runId,{deadlineAt})}catch{console.error('[outreach] page check failed; the repair sweep will retry')}})}
     catch{console.error('[outreach] page check not scheduled; the repair sweep will retry')}
   }}
 
@@ -127,7 +135,7 @@ export async function consumeDuePulseWork(options:{deadlineAt:number;owner:strin
       // once nothing is left to collect or classify. Failed or blocked items (a spent search
       // allowance is terminal) never finish it as `completed`, but its saved answers still
       // have citations to check. No saved answer, no check.
-      if(run.purpose==='outreach'){if(isOutreachRunTerminal(coverage))await ports.checkOutreachPages?.(run)}
+      if(run.purpose==='outreach'){if(isOutreachRunTerminal(coverage))await ports.checkOutreachPages?.(run,options.deadlineAt)}
       else if(coverage.status==='completed'&&coverage.succeeded>0&&run.purpose!=='retest')await ports.summarize(run)
       hasDue=await ports.due(run)||hasDue
     }catch{errors++;hasDue=true}

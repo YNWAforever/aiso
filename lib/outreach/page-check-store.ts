@@ -1,7 +1,7 @@
 import type { db } from '@/lib/db'
 import { normalizeCitationUrl, registrableDomain } from '@/lib/citations/normalize'
 import { normalizeVerificationDomain } from '@/lib/domain-verification/schema'
-import { OUTREACH_EXCERPT_LIMIT, OUTREACH_PAGE_RECHECK_DAYS } from '@/lib/pulse/limits'
+import { OUTREACH_EXCERPT_LIMIT, OUTREACH_PAGE_CHECKS_PER_BRAND_PER_WEEK, OUTREACH_PAGE_RECHECK_DAYS } from '@/lib/pulse/limits'
 import type { PulseScope } from '@/lib/pulse/runs/schema'
 import type { PageCheckOutcome, PageType } from '@/lib/outreach/vocabulary'
 
@@ -34,7 +34,6 @@ export type PageCheckContext = {
 }
 
 const TITLE_LIMIT = 300
-const SKIPPED_PAGE_TYPES = ['owned', 'competitor', 'homepage']
 
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.trim() !== '').map(v => v.trim()) : []
@@ -84,25 +83,46 @@ export async function urlsNeedingCheck(sql: Sql, scope: PulseScope, urls: string
 }
 
 /**
- * Pages read for this brand in the UTC week starting `weekStart`, against
- * OUTREACH_PAGE_CHECKS_PER_BRAND_PER_WEEK. Owned, competitor and homepage rows are
- * recorded without a read and do not count. Null when the count cannot be read, so
- * the caller fails closed.
+ * Page-check slots this brand has claimed in the week starting `weekStart`
+ * (`outreach_page_check_slots`), against OUTREACH_PAGE_CHECKS_PER_BRAND_PER_WEEK.
+ * Owned, competitor and homepage citations never claim one. Null when the count
+ * cannot be read, so the caller fails closed.
  */
 export async function pageChecksThisWeek(sql: Sql, scope: PulseScope, weekStart: string): Promise<number | null> {
   try {
     const [row] = await sql`
-      select count(*)::int as n from outreach_page_checks
-      where account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid
-        and checked_at >= (${weekStart}::date)::timestamp at time zone 'UTC'
-        and checked_at < (${weekStart}::date + 7)::timestamp at time zone 'UTC'
-        and (page_type is null or not (page_type = any(${SKIPPED_PAGE_TYPES}::text[])))
+      select coalesce((select claimed from outreach_page_check_slots
+        where account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and week_start = ${weekStart}::date), 0)::int as n
     `
     const n = Number((row as { n?: unknown } | undefined)?.n)
     return Number.isSafeInteger(n) && n >= 0 ? n : null
   } catch {
     console.error('[outreach] weekly page-check count could not be read; no page is read')
     return null
+  }
+}
+
+/**
+ * Claims one of the brand's weekly page-check slots before any fetch or model call.
+ * One conditional upsert, so concurrent passes (the after() hook and the repair
+ * sweep) can never claim more than the cap between them. False when the week is
+ * spent or the claim could not be made (fail closed).
+ */
+export async function claimPageCheckSlot(sql: Sql, scope: PulseScope, weekStart: string): Promise<boolean> {
+  try {
+    const rows = await sql`
+      insert into outreach_page_check_slots (account_id, client_id, week_start, claimed)
+      values (${scope.accountId}, ${scope.clientId}::uuid, ${weekStart}::date, 1)
+      on conflict (account_id, client_id, week_start)
+      do update set claimed = outreach_page_check_slots.claimed + 1
+      where outreach_page_check_slots.claimed < ${OUTREACH_PAGE_CHECKS_PER_BRAND_PER_WEEK}
+        and outreach_page_check_slots.account_id = ${scope.accountId}
+      returning claimed
+    `
+    return rows.length === 1
+  } catch {
+    console.error('[outreach] page-check slot could not be claimed; no page is read')
+    return false
   }
 }
 

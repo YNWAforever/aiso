@@ -175,7 +175,7 @@ function allRelations() {
     // mirror); applied 2026-11-11 under a named approval.
     'account_billing', 'fix_billing_events', 'billing_invoices', 'billing_invoice_requests',
     // 121: citation outreach page checks; authored only.
-    'outreach_page_checks',
+    'outreach_page_checks', 'outreach_page_check_slots',
     ...listMigrationFiles().flatMap(f => migrationCreatedIndexes(sqlFor(f))),
   ])
 }

@@ -236,7 +236,7 @@ describe('completion', () => {
     const { rows: status } = await state.pg!.query<{ status: string }>('select status from pulse_runs where id=$1', [outreach.id])
     expect(status[0].status).toBe('completed')
     expect(check).toHaveBeenCalledTimes(1)
-    expect(check).toHaveBeenCalledWith(expect.objectContaining({ id: outreach.id, purpose: 'outreach' }))
+    expect(check).toHaveBeenCalledWith(expect.objectContaining({ id: outreach.id, purpose: 'outreach' }), expect.any(Number))
     const { rows } = await state.pg!.query<{ n: number }>('select count(*)::int as n from pulse_weekly_summary where client_id=$1', [CLIENT])
     expect(rows[0].n).toBe(0)
   })
@@ -269,7 +269,7 @@ describe('a terminal outreach run that is not completed', () => {
     const { rows } = await state.pg!.query<{ status: string }>('select status from pulse_runs where id=$1', [outreach.id])
     expect(rows[0].status).toBe('partial')
     expect(check).toHaveBeenCalledTimes(1)
-    expect(check).toHaveBeenCalledWith(expect.objectContaining({ id: outreach.id, purpose: 'outreach' }))
+    expect(check).toHaveBeenCalledWith(expect.objectContaining({ id: outreach.id, purpose: 'outreach' }), expect.any(Number))
     expect(await pending()).toEqual([])
   })
 
@@ -345,7 +345,8 @@ describe('the default page-check port', () => {
   it('schedules the page check inside after() for outreach runs only', async () => {
     const callbacks: Array<() => unknown> = []
     state.after.mockImplementation((callback: () => unknown) => { callbacks.push(callback) })
-    await consumeDuePulseWork({ mode: 'weekly', owner: 'offline-fixture', deadlineAt: Date.now() + 45_000 }, pulseWorkerPorts())
+    const deadlineAt = Date.now() + 45_000
+    await consumeDuePulseWork({ mode: 'weekly', owner: 'offline-fixture', deadlineAt }, pulseWorkerPorts())
     const all = await runs()
     const outreach = all.find(run => run.purpose === 'outreach')!
     expect(all.map(run => run.purpose).sort()).toEqual(['canonical', 'outreach'])
@@ -353,11 +354,14 @@ describe('the default page-check port', () => {
     expect(state.pageCheck).not.toHaveBeenCalled()
     await Promise.all(callbacks.map(callback => callback()))
     expect(state.pageCheck).toHaveBeenCalledTimes(1)
-    expect(state.pageCheck).toHaveBeenCalledWith({ accountId: ACCOUNT, clientId: CLIENT }, outreach.id)
+    expect(state.pageCheck).toHaveBeenCalledWith({ accountId: ACCOUNT, clientId: CLIENT }, outreach.id, { deadlineAt: expect.any(Number) })
+    // The hook stops on the worker's budget plus the after() grace inside the route's 60 s maxDuration.
+    const [, , { deadlineAt: hookDeadline }] = state.pageCheck.mock.calls[0] as [unknown, string, { deadlineAt: number }]
+    expect(hookDeadline).toBe(deadlineAt + 15_000)
   })
 
   it('ignores a non-outreach run handed to it', async () => {
-    await pulseWorkerPorts().checkOutreachPages!({ id: 'x', accountId: ACCOUNT, clientId: CLIENT, scanWeek: currentScanWeek(), allowedPlatforms: [], purpose: 'canonical' })
+    await pulseWorkerPorts().checkOutreachPages!({ id: 'x', accountId: ACCOUNT, clientId: CLIENT, scanWeek: currentScanWeek(), allowedPlatforms: [], purpose: 'canonical' }, Date.now() + 45_000)
     expect(state.after).not.toHaveBeenCalled()
   })
 })

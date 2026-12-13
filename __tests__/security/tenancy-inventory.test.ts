@@ -94,6 +94,7 @@ const TENANT_TABLES: Record<string, string> = {
   studio_thread_turns: 'account_id + client_id + profile_id (081)',
   studio_mcp_calls: 'account_id + client_id (106), profile id frozen without FK',
   outreach_page_checks: 'account_id + client_id (121)',
+  outreach_page_check_slots: 'account_id + client_id + week_start, the atomic weekly page-check ceiling (121)',
   local_trust_profiles: 'account_id (021)',
   local_trust_snapshots: 'account_id (021)',
   local_trust_actions: 'account_id (021)',

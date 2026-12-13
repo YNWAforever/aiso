@@ -12,7 +12,7 @@ import { readCitedPage } from '@/lib/outreach/page-fetch'
 import { robotsVerdict, type RobotsCacheEntry } from '@/lib/outreach/robots'
 import { judgePage, type PageJudgement } from '@/lib/outreach/judge'
 import {
-  citedUrlsForRun, listRecentOutreachRuns, loadPageCheckContext, pageChecksThisWeek, upsertPageCheck, urlsNeedingCheck,
+  citedUrlsForRun, claimPageCheckSlot, listRecentOutreachRuns, loadPageCheckContext, pageChecksThisWeek, upsertPageCheck, urlsNeedingCheck,
   type NamedEntity, type PageCheckContext, type PageCheckRow,
 } from '@/lib/outreach/page-check-store'
 
@@ -35,6 +35,7 @@ export type PageCheckDeps = {
   citedUrlsForRun: typeof citedUrlsForRun
   urlsNeedingCheck: typeof urlsNeedingCheck
   pageChecksThisWeek: typeof pageChecksThisWeek
+  claimPageCheckSlot: typeof claimPageCheckSlot
   upsertPageCheck: typeof upsertPageCheck
   readPage: typeof readCitedPage
   fetcher: PublicUrlFetch
@@ -54,7 +55,7 @@ async function isEntitled(scope: PulseScope): Promise<boolean> {
 function defaults(): Omit<PageCheckDeps, 'deadlineAt' | 'sql'> {
   return {
     now: () => new Date(), entitled: isEntitled, loadContext: loadPageCheckContext,
-    citedUrlsForRun, urlsNeedingCheck, pageChecksThisWeek, upsertPageCheck,
+    citedUrlsForRun, urlsNeedingCheck, pageChecksThisWeek, claimPageCheckSlot, upsertPageCheck,
     readPage: readCitedPage, fetcher: outreachFetcher, robots: robotsVerdict, judge: input => judgePage(input),
   }
 }
@@ -76,11 +77,14 @@ const NONE: PageCheckResult = { checked: 0, skipped: 0, deferred: 0, ceilingReac
  *
  * - Re-checks entitlement first: a brand that lost the plan feature or the flag gets no I/O.
  * - Only URLs never checked, or checked more than OUTREACH_PAGE_RECHECK_DAYS ago.
- * - At most OUTREACH_PAGE_CHECKS_PER_BRAND_PER_WEEK reads a week; an unreadable weekly
- *   count reads nothing.
- * - A deferred read (unreadable robots.txt) or a judge that throws saves nothing, so the
- *   page is retried; it is never recorded as "brand not named". A failed judge call
- *   still counts against this pass's ceiling, because it cost a read and a model call.
+ * - At most OUTREACH_PAGE_CHECKS_PER_BRAND_PER_WEEK reads a week. Each read first claims a
+ *   slot in `outreach_page_check_slots` with one conditional upsert, so concurrent passes
+ *   share the ceiling; an unreadable count or a refused claim reads nothing. Owned,
+ *   competitor and homepage citations claim no slot.
+ * - A judge that throws is saved as `error` with no verdict: it used a slot, it is never
+ *   "brand not named", and it waits out the recheck window like any other unread page.
+ * - A deferred read (unreadable robots.txt) saves nothing, so the page is retried by the
+ *   next pass (the hook or the daily sweep); its slot is spent, so retries are bounded.
  * - A failed save throws: a page check never reports success over a lost write.
  */
 export async function checkOutreachPages(scope: PulseScope, runId: string, deps: Partial<PageCheckDeps> = {}): Promise<PageCheckResult> {
@@ -91,15 +95,15 @@ export async function checkOutreachPages(scope: PulseScope, runId: string, deps:
   const cited = await d.citedUrlsForRun(d.sql, scope, runId)
   if (!cited.length) return { ...NONE }
   const needing = new Set(await d.urlsNeedingCheck(d.sql, scope, cited.map(page => page.url), d.now()))
-  const used = await d.pageChecksThisWeek(d.sql, scope, currentScanWeek(d.now()))
+  const week = currentScanWeek(d.now())
+  const used = await d.pageChecksThisWeek(d.sql, scope, week)
   if (used === null) return { ...NONE, ceilingReached: true }
 
   // One cache per pass: an 'unreadable' robots.txt is cached for 24 hours and must not
   // stop the next pass from trying again.
   const robotsCache = new Map<string, RobotsCacheEntry>()
   const competitors = context.competitors.map(({ name, aliases }) => ({ name, aliases }))
-  const result = { ...NONE }
-  let judgeFailures = 0
+  const result = { ...NONE, ceilingReached: used >= OUTREACH_PAGE_CHECKS_PER_BRAND_PER_WEEK }
   const save = (page: { url: string; domain: string }, row: Omit<PageCheckRow, 'url' | 'domain' | 'promptVersion'>) =>
     d.upsertPageCheck(d.sql, scope, { url: page.url, domain: page.domain, promptVersion: OUTREACH_PAGE_CHECK_VERSION, ...row })
 
@@ -111,8 +115,9 @@ export async function checkOutreachPages(scope: PulseScope, runId: string, deps:
       result.skipped++
       continue
     }
-    if (used + result.checked + judgeFailures >= OUTREACH_PAGE_CHECKS_PER_BRAND_PER_WEEK) { result.ceilingReached = true; continue }
+    if (result.ceilingReached) continue
     if (d.deadlineAt !== undefined && d.now().getTime() + READ_HEADROOM_MS >= d.deadlineAt) break
+    if (!(await d.claimPageCheckSlot(d.sql, scope, week))) { result.ceilingReached = true; continue }
 
     const read = await d.readPage(page.url, { fetcher: d.fetcher, robots: d.robots, robotsCache })
     if (read.outcome !== 'read') {
@@ -125,9 +130,10 @@ export async function checkOutreachPages(scope: PulseScope, runId: string, deps:
     try {
       verdict = await d.judge({ text: read.text, title: read.title, brand: context.brand, competitors })
     } catch {
-      // Unjudged is not "not named": retried on the next pass.
-      judgeFailures++
-      result.deferred++
+      // Unjudged is not "not named". Saved, so a page whose judging fails is not paid
+      // for again on every pass; it is retried after the recheck window.
+      await save(page, { outcome: 'error', pageType: null, brandNamed: null, competitorsNamed: [], title: read.title, excerpt: null, model: null, costUsd: null })
+      result.checked++
       continue
     }
     await save(page, { outcome: 'read', pageType: verdict.pageType, brandNamed: verdict.brandNamed, competitorsNamed: verdict.competitorsNamed,
