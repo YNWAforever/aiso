@@ -53,7 +53,7 @@ export async function readUserPulseRun(scope:PulseScope,runId:string):Promise<Us
   left join pulse_run_items i on i.run_id=r.id and i.account_id=r.account_id and i.client_id=r.client_id
   left join pulse_item_attempts a on a.item_id=i.id and a.account_id=r.account_id and a.client_id=r.client_id and a.attempt_number=i.attempt_count
   left join pulse_metrics m on m.run_item_id=i.id and m.client_id=r.client_id and m.scan_week=r.scan_week
-  where r.id=${runId}::uuid and r.account_id=${scope.accountId} and r.client_id=${scope.clientId}::uuid group by r.id`
+  where r.id=${runId}::uuid and r.account_id=${scope.accountId} and r.client_id=${scope.clientId}::uuid and r.purpose<>'outreach' group by r.id`
  if(!row)return null
  const repairRows=await db()`select m.id from pulse_metrics m
   join pulse_run_items i on i.id=m.run_item_id and i.client_id=m.client_id
@@ -82,8 +82,8 @@ export async function readUserPulseOptions(scope:PulseScope){
  // HTTP driver they held the monitor panel on "loading" for ~4 s.
  const [prompts,[budget],runs,[canonical],[legacy],legacyRows]=await Promise.all([
   sql`select language,market from prompt_bank p join clients c on c.id=p.client_id where c.id=${scope.clientId}::uuid and c.account_id=${scope.accountId} and p.is_active and p.purpose='monitor' order by p.id limit ${MAX_PROMPTS+1}`,
-  sql`select (coalesce((select sum(reserved_units) from pulse_run_reservations where account_id=${scope.accountId} and scan_week=${week}::date),0)+coalesce((select sum(jsonb_array_length(r.manifest->'items')) from pulse_runs r where r.account_id=${scope.accountId} and r.scan_week=${week}::date and not exists(select 1 from pulse_run_reservations z where z.run_id=r.id and z.account_id=r.account_id)),0))::int as reserved`,
-  sql`select id,scan_week,purpose from pulse_runs where account_id=${scope.accountId} and client_id=${scope.clientId}::uuid order by created_at desc,id desc limit 10`,
+  sql`select (coalesce((select sum(reserved_units) from pulse_run_reservations where account_id=${scope.accountId} and scan_week=${week}::date),0)+coalesce((select sum(jsonb_array_length(r.manifest->'items')) from pulse_runs r where r.account_id=${scope.accountId} and r.scan_week=${week}::date and r.purpose<>'outreach' and not exists(select 1 from pulse_run_reservations z where z.run_id=r.id and z.account_id=r.account_id)),0))::int as reserved`,
+  sql`select id,scan_week,purpose from pulse_runs where account_id=${scope.accountId} and client_id=${scope.clientId}::uuid and purpose<>'outreach' order by created_at desc,id desc limit 10`,
   sql`select id from pulse_runs where account_id=${scope.accountId} and client_id=${scope.clientId}::uuid and purpose='canonical' and scan_week=${week}::date`,
   sql`select exists(select 1 from pulse_metrics m join clients c on c.id=m.client_id where c.id=${scope.clientId}::uuid and c.account_id=${scope.accountId} and m.run_item_id is null and m.scan_week=${week}::date and (m.raw_answer ~ '[^[:space:]]' or m.collection_outcome='declined')) as present,
     exists(select 1 from pulse_legacy_aio_dispatch d where d.account_id=${scope.accountId} and d.client_id=${scope.clientId}::uuid and d.scan_week=${week}::date) as dispatched`,

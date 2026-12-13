@@ -48,7 +48,7 @@ export async function enqueueVisibilitySource(scope:OutcomeScope,kind:'deploymen
   }catch{urls=[];status='blocked';reason='TARGET_URL_UNSUPPORTED'}
   const [runs,pages]=await Promise.all([
     sql`select r.id,r.manifest from pulse_runs r where r.account_id=${scope.accountId}::uuid and r.client_id=${scope.clientId}::uuid
-      and r.status='completed' and created_at<${sourceAt}::timestamptz and manifest->>'version'='2026-10-26.v1' and manifest->'brand'->>'domain'=${String(source.domain)}
+      and r.purpose<>'outreach' and r.status='completed' and created_at<${sourceAt}::timestamptz and manifest->>'version'='2026-10-26.v1' and manifest->'brand'->>'domain'=${String(source.domain)}
       and jsonb_array_length(manifest->'items')>0
       and not exists(select 1 from jsonb_array_elements(manifest->'items') item where (
         item->>'contextVersion'='2026-10-26.v1' and item->'monitoring'->>'locale'=item->>'language'

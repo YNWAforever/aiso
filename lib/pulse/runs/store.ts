@@ -88,7 +88,7 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
        when not exists(select 1 from candidate) and exists(select 1 from snapshot cross join jsonb_array_elements(manifest->'items') item where item->>'language' not in ('en','zh-HK') or item->>'language' is null or item->>'market' is null or item->>'market' not in ('HK','TW','SG','JP','KR','US','UK','EU','AU','CA','global')) then 'PULSE_CONTEXT_UNCONFIRMED'
        when not exists(select 1 from pulse_run_reservations z join candidate r on r.id=z.run_id where z.account_id=${scope.accountId})
          and coalesce((select sum(reserved_units) from pulse_run_reservations where account_id=${scope.accountId} and scan_week=${input.scanWeek}::date),0)
-           +coalesce((select sum(jsonb_array_length(unreserved.manifest->'items')) from pulse_runs unreserved where unreserved.account_id=${scope.accountId} and unreserved.scan_week=${input.scanWeek}::date and not exists(select 1 from pulse_run_reservations z where z.run_id=unreserved.id and z.account_id=unreserved.account_id) and not exists(select 1 from candidate where candidate.id=unreserved.id)),0)
+           +coalesce((select sum(jsonb_array_length(unreserved.manifest->'items')) from pulse_runs unreserved where unreserved.account_id=${scope.accountId} and unreserved.scan_week=${input.scanWeek}::date and unreserved.purpose<>'outreach' and not exists(select 1 from pulse_run_reservations z where z.run_id=unreserved.id and z.account_id=unreserved.account_id) and not exists(select 1 from candidate where candidate.id=unreserved.id)),0)
            +coalesce((select jsonb_array_length(manifest->'items') from candidate),(select jsonb_array_length(manifest->'items') from snapshot))>${input.dispatch?.reservationCap??0} then 'PULSE_QUOTA_EXCEEDED'
        else null end as reason
     ), created as (
@@ -213,11 +213,14 @@ export async function commitAttempt(lease: LeasedItem, output: AttemptOutput): P
         and i.run_id = ${lease.runId}::uuid and i.account_id = ${lease.accountId} and i.client_id = ${lease.clientId}::uuid
         and (i.platform=${AIO_PLATFORM})=(${lease.platform}=${AIO_PLATFORM}) and i.status in ('queued','retry_wait') and i.next_attempt_at < (select next_attempt_at from accepted)
     ), projection as (
+      -- Outreach answers are not projected: pulse_metrics feeds the brand's numbers,
+      -- and buying questions must never reach them. Their ledger rows (items and
+      -- attempts, with citations) are the only record the outreach targets read.
       insert into pulse_metrics(client_id,prompt_id,platform,question,raw_answer,scan_week,run_item_id,provider_citations,grounding,search_evidence)
       select i.client_id,(select p.id from prompt_bank p where p.id = i.prompt_snapshot_id and p.client_id = i.client_id),
         i.platform,i.snapshot->>'question',${evidence?.answer ?? null},r.scan_week,i.id,
         ${evidence?.providerCitations == null ? null : JSON.stringify(evidence.providerCitations)}::jsonb,${evidence?.grounding ?? null},${evidence?.searchEvidence?JSON.stringify(evidence.searchEvidence):null}::jsonb
-      from accepted i join pulse_runs r on r.id = i.run_id where i.status = 'succeeded'
+      from accepted i join pulse_runs r on r.id = i.run_id where i.status = 'succeeded' and r.purpose <> 'outreach'
       on conflict(run_item_id) where run_item_id is not null do nothing returning id
     ), declined as (
       -- 111: the platform answered no such question. One row records that it was
@@ -226,7 +229,7 @@ export async function commitAttempt(lease: LeasedItem, output: AttemptOutput): P
       insert into pulse_metrics(client_id,prompt_id,platform,question,raw_answer,scan_week,run_item_id,collection_outcome)
       select i.client_id,(select p.id from prompt_bank p where p.id = i.prompt_snapshot_id and p.client_id = i.client_id),
         i.platform,i.snapshot->>'question',null,r.scan_week,i.id,'declined'
-      from accepted i join pulse_runs r on r.id = i.run_id where i.status = 'absent'
+      from accepted i join pulse_runs r on r.id = i.run_id where i.status = 'absent' and r.purpose <> 'outreach'
       on conflict(run_item_id) where run_item_id is not null do nothing returning id
     ) select 'committed' as outcome from accepted
       union all select case when accepted_attempt_id = ${lease.attemptId}::uuid and exists (

@@ -119,4 +119,12 @@ describe('inherited defaults and historical executive evidence',()=>{
   const withoutDomain=await createExecutiveReport(scope,i.manager,{start:date,end:date},'en')
   expect(withoutDomain.payload).toMatchObject({visibility:{answerPresence:1,citationShare:null,citationCoverage:0}})
  })
+ it('leaves outreach (buying-question) answers out of executive reports',async()=>{
+  const date=new Date().toISOString().slice(0,10)
+  const before=await createExecutiveReport(scope,i.manager,{start:date,end:date},'en')
+  expect(before.payload).toMatchObject({visibility:{observations:1}})
+  await h.pg!.query("insert into ai_observations(id,account_id,client_id,finished_at,snapshot,classification,classification_status,platform,actual_model,raw_answer,provider_citations,brand,purpose) values(gen_random_uuid(),$1,$2,clock_timestamp(),$3,$4,'classified','perplexity-sonar','model','Other is the pick',$5,$6,'outreach')",[i.account,i.client,JSON.stringify({question:'Best?',language:'en',market:'HK'}),JSON.stringify({brandMentioned:false,competitorsMentioned:['Other']}),JSON.stringify([{url:'https://list.example/a'}]),JSON.stringify({name:'Brand',domain:'example.com'})])
+  const after=await createExecutiveReport(scope,i.manager,{start:date,end:date},'en')
+  expect((after.payload as {visibility:unknown}).visibility).toEqual((before.payload as {visibility:unknown}).visibility)
+ })
 })

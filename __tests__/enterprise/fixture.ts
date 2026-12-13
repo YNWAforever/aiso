@@ -16,7 +16,7 @@ export async function enterpriseFixture(delegation=true){const pg=await PGlite.c
  create table google_connections(id uuid,account_id uuid,status text);
  create table search_console_bindings(account_id uuid,client_id uuid,connection_id uuid,site_url text,permission_level text,bound_domain text,backfill_pending boolean,bound_at timestamptz);
  create table search_console_daily(account_id uuid,client_id uuid,scope text,date date,synced_at timestamptz,clicks numeric,impressions numeric,position numeric);
- create table ai_observations(id uuid,account_id uuid,client_id uuid,finished_at timestamptz,run_id uuid,prompt_id uuid,snapshot jsonb,classification jsonb,classification_status text,platform text,actual_model text,requested_model text,raw_answer text,provider_citations jsonb,brand jsonb,grounding text,search_evidence jsonb);
+ create table ai_observations(id uuid,account_id uuid,client_id uuid,finished_at timestamptz,run_id uuid,prompt_id uuid,snapshot jsonb,classification jsonb,classification_status text,platform text,actual_model text,requested_model text,raw_answer text,provider_citations jsonb,brand jsonb,grounding text,search_evidence jsonb,purpose text not null default 'canonical');
  `)
  // Reproduce migration 037: future tables inherit broad role-specific DML.
  await pg.exec('alter default privileges in schema public grant select,insert,update,delete on tables to aeo_app;')
