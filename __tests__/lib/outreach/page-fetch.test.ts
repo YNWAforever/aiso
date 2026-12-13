@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { readCitedPage } from '@/lib/outreach/page-fetch'
-import { PublicUrlError } from '@/lib/security/public-url'
+import { createPublicUrlFetcher, PublicUrlError } from '@/lib/security/public-url'
 import type { RobotsVerdict } from '@/lib/outreach/robots'
 
 const URL_ = 'https://example.com/best-tools'
@@ -99,5 +99,66 @@ describe('readCitedPage', () => {
   it('maps anything else to error', async () => {
     expect(await readCitedPage(URL_, setup({ err: new Error('boom') }).deps)).toEqual({ outcome: 'error' })
     expect(await readCitedPage(URL_, setup({ res: new Response('x', { status: 500 }) }).deps)).toEqual({ outcome: 'error' })
+  })
+})
+
+// Ruling R6: a cited link that redirects elsewhere must respect the final URL's robots.txt.
+describe('readCitedPage after a redirect', () => {
+  const page = () => new Response(html('<h1>Top picks</h1><p>hello</p>'), { headers: { 'content-type': 'text/html' } })
+  function redirectingFetcher(finalUrl: string) {
+    return createPublicUrlFetcher({
+      exposeFinalUrl: true,
+      lookup: async () => [{ address: '93.184.216.34', family: 4 as const }],
+      fetchImpl: async (input) => {
+        const url = String(input)
+        if (url === URL_) return new Response(null, { status: 301, headers: { location: finalUrl } })
+        return page()
+      },
+    })
+  }
+  const verdicts = (byHost: Record<string, RobotsVerdict>) =>
+    vi.fn(async (url: string) => byHost[new URL(url).host] ?? 'allowed')
+
+  it('exposes the final URL on the response only when the fetcher opts in', async () => {
+    const res = await redirectingFetcher('https://other.example/landing')(URL_)
+    expect(res.url).toBe('https://other.example/landing')
+    const plain = createPublicUrlFetcher({
+      lookup: async () => [{ address: '93.184.216.34', family: 4 as const }],
+      fetchImpl: async (input) => (String(input) === URL_ ? new Response(null, { status: 301, headers: { location: 'https://other.example/landing' } }) : page()),
+    })
+    expect((await plain(URL_)).url).toBe('')
+  })
+
+  it('records disallowed, keeping no text, when the redirect target host disallows', async () => {
+    const robots = verdicts({ 'other.example': 'disallowed' })
+    const r = await readCitedPage(URL_, { fetcher: redirectingFetcher('https://other.example/landing'), robots, robotsCache: new Map() })
+    expect(r).toEqual({ outcome: 'disallowed' })
+    expect(robots.mock.calls.map(([u]) => u)).toEqual([URL_, 'https://other.example/landing'])
+  })
+
+  it('defers when the redirect target host has an unreadable robots.txt', async () => {
+    const robots = verdicts({ 'other.example': 'unreadable' })
+    const r = await readCitedPage(URL_, { fetcher: redirectingFetcher('https://other.example/landing'), robots, robotsCache: new Map() })
+    expect(r).toEqual({ outcome: 'error', deferred: true })
+  })
+
+  it('reads the page when the redirect target allows it', async () => {
+    const robots = verdicts({})
+    const r = await readCitedPage(URL_, { fetcher: redirectingFetcher('https://other.example/landing'), robots, robotsCache: new Map() })
+    expect(r.outcome).toBe('read')
+  })
+
+  it('also checks a same-host redirect to a disallowed path', async () => {
+    const robots = vi.fn(async (url: string) => (new URL(url).pathname === '/private' ? 'disallowed' : 'allowed') as RobotsVerdict)
+    const r = await readCitedPage(URL_, { fetcher: redirectingFetcher('https://example.com/private'), robots, robotsCache: new Map() })
+    expect(r).toEqual({ outcome: 'disallowed' })
+  })
+
+  it('uses whatever final URL the fetcher reports', async () => {
+    const res = page()
+    Object.defineProperty(res, 'url', { value: 'https://elsewhere.example/x' })
+    const robots = verdicts({ 'elsewhere.example': 'disallowed' })
+    const r = await readCitedPage(URL_, { fetcher: vi.fn(async () => res), robots, robotsCache: new Map() })
+    expect(r).toEqual({ outcome: 'disallowed' })
   })
 })

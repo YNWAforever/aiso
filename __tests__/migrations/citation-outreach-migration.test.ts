@@ -36,7 +36,10 @@ describe('121 citation outreach', () => {
   it('creates outreach_page_checks with tenancy, uniqueness and vocabularies', () => {
     const table = /create table if not exists public\.outreach_page_checks \(([\s\S]*?)\n\);/.exec(sql)?.[1] ?? ''
     for (const col of ['id uuid', 'account_id uuid not null', 'client_id uuid not null', 'url text not null',
-      'outcome text not null', 'page_type text', 'brand_named boolean', 'excerpt text', 'checked_at timestamptz not null']) {
+      'outcome text not null', 'page_type text', 'brand_named boolean', 'excerpt text', 'checked_at timestamptz not null',
+      // Spec §3 columns the page check writes and the targets tab reads.
+      'domain text', "competitors_named text[] not null default '{}'", 'title text', 'model text', 'cost_usd numeric',
+      'prompt_version text']) {
       expect(table).toContain(col)
     }
     expect(table).toMatch(/foreign key \(client_id, account_id\)\s+references public\.clients \(id, account_id\)/)

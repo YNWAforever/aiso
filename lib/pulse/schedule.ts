@@ -78,9 +78,11 @@ export async function selectPendingClientPage(sql: Sql, options: {
           and r.purpose='canonical' and r.scan_week=${options.scanWeek}::date and r.status='completed') as canonical_done,
         exists(select 1 from pulse_runs r where r.client_id=c.id and r.account_id=c.account_id
           and r.purpose='outreach' and r.scan_week=${options.scanWeek}::date and (r.status='completed' or (
-            -- Terminal (isOutreachRunTerminal): nothing left to collect or classify, one saved answer.
+            -- Terminal (isOutreachRunTerminal): nothing left to collect or classify (an exhausted
+            -- classification is settled, ruling R4), one saved answer.
             not exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id
-              and (i.status in ('queued','running','retry_wait') or (i.status='succeeded' and i.classification_status<>'classified')))
+              and (i.status in ('queued','running','retry_wait') or (i.status='succeeded' and i.classification_status<>'classified'
+                and not (i.classification_status='failed' and i.classification_attempt_count>=3))))
             and exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id and i.status='succeeded')))) as outreach_done,
         a.plan,a.status,a.stripe_subscription_id,a.trial_ends_at,a.override_plan,a.override_expires_at
       from clients c join accounts a on a.id=c.account_id
@@ -92,7 +94,8 @@ export async function selectPendingClientPage(sql: Sql, options: {
           and not exists(select 1 from pulse_runs r where r.client_id=c.id and r.account_id=c.account_id
             and r.purpose='outreach' and r.scan_week=${options.scanWeek}::date and (r.status='completed' or (
               not exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id
-                and (i.status in ('queued','running','retry_wait') or (i.status='succeeded' and i.classification_status<>'classified')))
+                and (i.status in ('queued','running','retry_wait') or (i.status='succeeded' and i.classification_status<>'classified'
+                and not (i.classification_status='failed' and i.classification_attempt_count>=3))))
               and exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id and i.status='succeeded'))))))
         and (a.override_plan is not null or a.plan in ('basic','pro','enterprise'))
         and (a.override_plan is not null or a.status not in ('past_due','cancelled'))

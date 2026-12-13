@@ -27,6 +27,13 @@ type PublicUrlFetcherOptions = {
   allowedProtocols?: ReadonlyArray<'http:' | 'https:'>
   /** Opt in to same-origin document redirects using the shared redirect budget. */
   readHtmlRedirect?: (html: string, page: URL) => URL | null
+  /**
+   * Opt in to reporting the URL that finally answered, after every redirect hop, as
+   * `response.url`. Off by default: scan checks deliberately see an empty `url`
+   * (scan-evidence-capture.test.ts). The outreach page reader needs it to apply the
+   * final host's robots.txt.
+   */
+  exposeFinalUrl?: boolean
 }
 
 export class PublicUrlError extends Error {
@@ -282,6 +289,7 @@ export function createPublicUrlFetcher(options: PublicUrlFetcherOptions = {}): P
         }
         if (!location) {
           emitFetchEvidence({ observedAt: new Date().toISOString(), provenance: 'validated-fetch', target: describeEvidenceUrl(currentUrl.href), collection: response.ok || response.status === 404 || response.status === 410 ? 'complete' : 'failed', httpStatus: response.status, signals: parsedHeaderSignals(response.headers) })
+          if (options.exposeFinalUrl) Object.defineProperty(response, 'url', { value: currentUrl.href, configurable: true })
           return response
         }
         if (redirects >= maxRedirects) {

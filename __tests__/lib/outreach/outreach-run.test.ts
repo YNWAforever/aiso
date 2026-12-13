@@ -8,6 +8,9 @@ const state = vi.hoisted(() => ({
   pg: null as PGlite | null,
   provider: vi.fn(),
   allowance: null as null | ((...args: unknown[]) => unknown),
+  exhaustOneClassification: false,
+  after: vi.fn(),
+  pageCheck: vi.fn(),
 }))
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/db', () => {
@@ -32,7 +35,10 @@ vi.mock('@/lib/openrouter', async original => ({
 // so a run can reach `completed`.
 vi.mock('@/lib/pulse/runs/classification', () => ({
   classifySavedAnswers: async (_scope: unknown, runId: string) => {
-    const result = await state.pg!.query("update pulse_run_items set classification_status='classified' where run_id=$1 and status='succeeded' returning id", [runId])
+    // Ruling R4 fixture: one saved answer whose classification ran out of attempts.
+    if (state.exhaustOneClassification) await state.pg!.query(`update pulse_run_items set classification_status='failed',classification_attempt_count=3
+      where id=(select id from pulse_run_items where run_id=$1 and status='succeeded' and classification_status<>'classified' order by id limit 1)`, [runId])
+    const result = await state.pg!.query("update pulse_run_items set classification_status='classified' where run_id=$1 and status='succeeded' and classification_status<>'failed' returning id", [runId])
     return result.rows.length
   },
 }))
@@ -47,7 +53,10 @@ vi.mock('@/lib/outreach/allowance', async original => {
     state.allowance ? state.allowance(...args) : real.outreachSearchAllowance(...args) }
 })
 
-import { consumeDuePulseWork, pulseWorkerPorts } from '@/lib/pulse/runs/worker'
+vi.mock('next/server', async original => ({ ...await original<typeof import('next/server')>(), after: state.after }))
+vi.mock('@/lib/outreach/page-checks', () => ({ checkOutreachPages: state.pageCheck }))
+
+import { consumeDuePulseWork, isOutreachRunTerminal, pulseWorkerPorts } from '@/lib/pulse/runs/worker'
 import type { DueRun } from '@/lib/pulse/runs/queue'
 import { currentScanWeek, selectPendingClientPage } from '@/lib/pulse/schedule'
 import { db } from '@/lib/db'
@@ -97,6 +106,9 @@ beforeEach(async () => {
   vi.stubEnv('OPENROUTER_API_KEY', 'offline-provider-fixture')
   state.provider.mockReset().mockResolvedValue(evidence)
   state.allowance = null
+  state.exhaustOneClassification = false
+  state.after.mockReset()
+  state.pageCheck.mockReset().mockResolvedValue({ checked: 0, skipped: 0, deferred: 0, ceilingReached: false })
   await state.pg!.exec('truncate accounts cascade')
   await state.pg!.query("insert into accounts(id,plan,status,stripe_subscription_id) values ($1,'pro','active','sub_fixture')", [ACCOUNT])
   await state.pg!.query("insert into clients(id,account_id,brand_name,status,competitors) values ($1,$2,'Fixture Brand','active','{}')", [CLIENT, ACCOUNT])
@@ -293,5 +305,59 @@ describe('a terminal outreach run that is not completed', () => {
     expect(rows[0].n).toBe(0)
     expect(check).not.toHaveBeenCalled()
     expect((await pending()).map(item => item.monitorPending)).toEqual([true])
+  })
+})
+
+describe('an outreach item whose classification ran out of attempts (ruling R4)', () => {
+  const pending = async () => (await selectPendingClientPage(db(), { limit: 5, scanWeek: currentScanWeek(), deadlineMs: Date.now() + 5_000 })).items
+  const coverage = { expected: 4, succeeded: 4, failed: 0, pending: 0, blocked: 0, absent: 0, classified: 3, mentioned: 0,
+    status: 'partial' as const, coverage: 1, mentionRate: 0 }
+
+  it('counts as settled in the worker predicate', () => {
+    expect(isOutreachRunTerminal(coverage)).toBe(false)
+    expect(isOutreachRunTerminal({ ...coverage, classificationExhausted: 1 })).toBe(true)
+    expect(isOutreachRunTerminal({ ...coverage, classified: 0, succeeded: 0, expected: 0, classificationExhausted: 0 })).toBe(false)
+    expect(isOutreachRunTerminal({ ...coverage, pending: 1, expected: 5, classificationExhausted: 1 })).toBe(false)
+  })
+
+  it('still checks the run pages once and leaves the brand no longer pending', async () => {
+    await deactivateMonitor()
+    state.exhaustOneClassification = true
+    const check = vi.fn(async (_run: DueRun) => ({}))
+    await weekly(check)
+    const { rows } = await state.pg!.query<{ n: number }>("select count(*)::int as n from pulse_run_items where classification_status='failed' and classification_attempt_count=3")
+    expect(rows[0].n).toBe(1)
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(await pending()).toEqual([])
+  })
+
+  it('does not change canonical runs: an exhausted monitor classification keeps the brand pending', async () => {
+    await state.pg!.query("delete from prompt_bank where purpose='outreach'")
+    state.exhaustOneClassification = true
+    const check = vi.fn(async (_run: DueRun) => ({}))
+    await weekly(check)
+    expect(check).not.toHaveBeenCalled()
+    expect((await pending()).map(item => item.monitorPending)).toEqual([true])
+  })
+})
+
+describe('the default page-check port', () => {
+  it('schedules the page check inside after() for outreach runs only', async () => {
+    const callbacks: Array<() => unknown> = []
+    state.after.mockImplementation((callback: () => unknown) => { callbacks.push(callback) })
+    await consumeDuePulseWork({ mode: 'weekly', owner: 'offline-fixture', deadlineAt: Date.now() + 45_000 }, pulseWorkerPorts())
+    const all = await runs()
+    const outreach = all.find(run => run.purpose === 'outreach')!
+    expect(all.map(run => run.purpose).sort()).toEqual(['canonical', 'outreach'])
+    expect(state.after).toHaveBeenCalledTimes(1)
+    expect(state.pageCheck).not.toHaveBeenCalled()
+    await Promise.all(callbacks.map(callback => callback()))
+    expect(state.pageCheck).toHaveBeenCalledTimes(1)
+    expect(state.pageCheck).toHaveBeenCalledWith({ accountId: ACCOUNT, clientId: CLIENT }, outreach.id)
+  })
+
+  it('ignores a non-outreach run handed to it', async () => {
+    await pulseWorkerPorts().checkOutreachPages!({ id: 'x', accountId: ACCOUNT, clientId: CLIENT, scanWeek: currentScanWeek(), allowedPlatforms: [], purpose: 'canonical' })
+    expect(state.after).not.toHaveBeenCalled()
   })
 })

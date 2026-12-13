@@ -276,6 +276,7 @@ export async function readRunCoverage(scope: PulseScope, runId: string) {
     count(*) filter(where i.status = 'blocked')::int as blocked,
     count(*) filter(where i.status = 'absent')::int as absent,
     count(*) filter(where i.status = 'succeeded' and i.classification_status = 'classified')::int as classified,
+    count(*) filter(where i.status = 'succeeded' and i.classification_status = 'failed' and i.classification_attempt_count >= 3)::int as classification_exhausted,
     count(*) filter(where i.status = 'succeeded' and i.classification_status = 'classified' and (a.classification->>'brandMentioned')::boolean)::int as mentioned
     from pulse_run_items i left join pulse_item_attempts a on a.id = i.accepted_attempt_id
     where i.account_id = ${scope.accountId} and i.client_id = ${scope.clientId}::uuid and i.run_id = ${runId}::uuid
@@ -283,7 +284,8 @@ export async function readRunCoverage(scope: PulseScope, runId: string) {
   const row = rows[0]
   if (!row) throw new Error('Coverage unavailable')
   const result = coverageFromCounts({ expected:Number(row.expected),succeeded:Number(row.succeeded),failed:Number(row.failed),pending:Number(row.pending),
-    blocked:Number(row.blocked),absent:Number(row.absent),classified:Number(row.classified),mentioned:Number(row.mentioned) })
+    blocked:Number(row.blocked),absent:Number(row.absent),classified:Number(row.classified),mentioned:Number(row.mentioned),
+    classificationExhausted:Number(row.classification_exhausted ?? 0) })
   await sql`update pulse_runs set status = ${result.status},updated_at = now()
     where id = ${runId}::uuid and account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and status <> 'completed' and status <> ${result.status}`
   return result

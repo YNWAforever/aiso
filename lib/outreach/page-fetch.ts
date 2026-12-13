@@ -74,6 +74,17 @@ export async function readCitedPage(url: string, deps: ReadCitedPageDeps): Promi
     res = await deps.fetcher(url, {
       headers: { 'user-agent': userAgent(), accept: 'text/html,application/xhtml+xml' },
     })
+    // The fetcher follows redirects itself. When the page that answered is not the
+    // cited URL, its own robots.txt decides too (ruling R6): a cited link must not
+    // carry us onto a page its site disallows.
+    const finalUrl = res.url || url
+    if (finalUrl !== url) {
+      const finalVerdict = await deps.robots(finalUrl, deps.fetcher, deps.robotsCache)
+      if (finalVerdict !== 'allowed') {
+        await res.body?.cancel().catch(() => {})
+        return finalVerdict === 'disallowed' ? { outcome: 'disallowed' } : { outcome: 'error', deferred: true }
+      }
+    }
     if (res.status === 401 || res.status === 403) return { outcome: 'blocked' }
     if (res.status < 200 || res.status >= 300) return { outcome: 'error' }
     const type = (res.headers.get('content-type') ?? '').toLowerCase()

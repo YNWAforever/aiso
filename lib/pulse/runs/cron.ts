@@ -3,6 +3,7 @@ import {appOrigin} from '@/lib/app-origin'
 import {startCronRun,finishCronRun} from '@/lib/cron/recordRun'
 import {currentScanWeek} from '@/lib/pulse/schedule'
 import {consumeDuePulseWork} from './worker'
+import {sweepOutreachPageChecks} from '@/lib/outreach/page-checks'
 import {readRepairCursor,readWeeklyEnqueue,saveWeeklyEnqueue,type WeeklyEnqueue} from './dispatch'
 
 export async function runLedgerCron(url:URL,secret:string){
@@ -25,11 +26,19 @@ export async function runLedgerCron(url:URL,secret:string){
     await finishCronRun(runId,'error',payload);return NextResponse.json(payload)
   }
   try{
+    const deadlineAt=Date.now()+45_000
     const result=await consumeDuePulseWork({mode:newIntent?'weekly':'repair',enqueue:newIntent?initial:master?.state,
-      deadlineAt:Date.now()+45_000,owner:`cron:${runId}`,afterRunId:cursor})
+      deadlineAt,owner:`cron:${runId}`,afterRunId:cursor})
+    // Repair mode also catches outreach page checks whose after() step did not finish,
+    // in whatever budget the consumer left. A sweep failure never fails the cron.
+    let outreachPageChecks:Awaited<ReturnType<typeof sweepOutreachPageChecks>>|null=null
+    if(mode==='repair'){
+      try{outreachPageChecks=await sweepOutreachPageChecks({deadlineAt})}
+      catch{console.error('[cron/pulse] outreach page-check sweep unavailable')}
+    }
     if(master&&result.enqueue)await saveWeeklyEnqueue(master.id,master.state,result.enqueue)
     const {enqueue,...safeResult}=result
-    const payload={...safeResult,mode,hop,done:result.outcome==='complete',...(newIntent?{enqueue}:{enqueueRootId:master?.id??null})}
+    const payload={...safeResult,...(mode==='repair'?{outreachPageChecks}:{}),mode,hop,done:result.outcome==='complete',...(newIntent?{enqueue}:{enqueueRootId:master?.id??null})}
     await finishCronRun(runId,result.outcome==='complete'?'ok':'error',payload)
     if(result.hasDue&&hop+1<200){
       const next=new URL('/api/cron/pulse',appOrigin());next.searchParams.set('mode',mode);next.searchParams.set('hop',String(hop+1))

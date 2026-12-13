@@ -51,10 +51,16 @@ create table if not exists public.outreach_page_checks (
   account_id uuid not null,
   client_id uuid not null,
   url text not null,
+  domain text,
   outcome text not null,
   page_type text,
+  competitors_named text[] not null default '{}',
   brand_named boolean,
+  title text,
   excerpt text,
+  model text,
+  cost_usd numeric,
+  prompt_version text,
   checked_at timestamptz not null default now(),
   constraint outreach_page_checks_client_tenant_fkey
     foreign key (client_id, account_id)

@@ -1,10 +1,12 @@
 import 'server-only'
+import { after } from 'next/server'
 import { currentPulseModel } from '../aio-keys'
 import { db } from '@/lib/db'
 import { currentScanWeek,selectPendingClientPage,type CandidateCursor } from '@/lib/pulse/schedule'
 import { pulseManifestFor } from '@/lib/pulse/manifest'
 import { outreachManifestFor } from '@/lib/outreach/manifest'
 import { isOutreachEntitled } from '@/lib/outreach/allowance'
+import { checkOutreachPages } from '@/lib/outreach/page-checks'
 import { computeWeeklySummary } from '@/lib/pulse/summary'
 import { claimDueItems,commitAttempt,createOrResumeRun,readRunCoverage } from './store'
 import { processLeasedItem } from './service'
@@ -29,9 +31,13 @@ export type PulseWorkerPorts={
   /** Called once when an outreach run reaches `completed` (instead of summarize). Absent: nothing to do. */
   checkOutreachPages?:(run:DueRun)=>Promise<unknown>
 }
-/** An outreach run with nothing left to collect or classify and at least one saved answer. Mirrored in schedule.ts. */
+/**
+ * An outreach run with nothing left to collect or classify and at least one saved answer.
+ * A saved answer whose classification ran out of attempts is settled for outreach (ruling R4):
+ * the page check reads its citations, not its classification. Mirrored in schedule.ts.
+ */
 export function isOutreachRunTerminal(coverage:RunCoverage):boolean{
-  return coverage.pending===0&&coverage.classified===coverage.succeeded&&coverage.succeeded>0
+  return coverage.pending===0&&coverage.classified+(coverage.classificationExhausted??0)===coverage.succeeded&&coverage.succeeded>0
 }
 async function initializeWeekly(deadlineAt:number,enqueue?:WeeklyEnqueue){
   const scanWeek=enqueue?.scanWeek??currentScanWeek()
@@ -75,7 +81,15 @@ async function initializeWeekly(deadlineAt:number,enqueue?:WeeklyEnqueue){
 const defaultPorts:PulseWorkerPorts={refresh:async run=>{const target=await readPulseTarget(run.clientId);return target?.accountId===run.accountId&&(run.purpose!=='outreach'||isOutreachEntitled(target))?target.allowedPlatforms:[]},now:()=>Date.now(),initialize:initializeWeekly,page:listPendingRunPage,unblock:unblockConfiguredItems,
   claim:(run,owner,deadlineAt)=>claimDueItems(run,run.id,{owner,leaseUntil:new Date(deadlineAt),limit:5}),
   process:processLeasedItem,classify:(run,deadlineAt)=>classifySavedAnswers(run,run.id,deadlineAt),block:item=>commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'}),
-  coverage:run=>readRunCoverage(run,run.id),summarize:run=>computeWeeklySummary(db(),{clientId:run.clientId,scanWeek:run.scanWeek}),due:hasDueItems}
+  coverage:run=>readRunCoverage(run,run.id),summarize:run=>computeWeeklySummary(db(),{clientId:run.clientId,scanWeek:run.scanWeek}),due:hasDueItems,
+  checkOutreachPages:async run=>{
+    if(run.purpose!=='outreach')return
+    const scope={accountId:run.accountId,clientId:run.clientId},runId=run.id
+    // After the response: page reads and model calls never hold up the worker. A check
+    // that does not finish is picked up by the daily repair sweep.
+    try{after(async()=>{try{await checkOutreachPages(scope,runId)}catch{console.error('[outreach] page check failed; the repair sweep will retry')}})}
+    catch{console.error('[outreach] page check not scheduled; the repair sweep will retry')}
+  }}
 
 /** Provider replacement for isolated acceptance; persistence stays real. */
 export function pulseWorkerPorts():PulseWorkerPorts{return {...defaultPorts}}
