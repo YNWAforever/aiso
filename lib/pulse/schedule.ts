@@ -46,7 +46,8 @@ type CandidateRow = Record<string, unknown> & {
  *
  * Questions are counted by purpose: `promptCount` and the canonical run are
  * monitor questions only. On the ledger path a brand with active buying
- * questions is also pending while its outreach run is unfinished, but only
+ * questions is also pending while its outreach run is neither completed nor
+ * terminal (isOutreachRunTerminal in runs/worker.ts), but only
  * TypeScript decides it is entitled to one (flag + citation_outreach).
  */
 export type CandidateCursor = { createdAt: string; clientId: string }
@@ -76,7 +77,11 @@ export async function selectPendingClientPage(sql: Sql, options: {
         exists(select 1 from pulse_runs r where r.client_id=c.id and r.account_id=c.account_id
           and r.purpose='canonical' and r.scan_week=${options.scanWeek}::date and r.status='completed') as canonical_done,
         exists(select 1 from pulse_runs r where r.client_id=c.id and r.account_id=c.account_id
-          and r.purpose='outreach' and r.scan_week=${options.scanWeek}::date and r.status='completed') as outreach_done,
+          and r.purpose='outreach' and r.scan_week=${options.scanWeek}::date and (r.status='completed' or (
+            -- Terminal (isOutreachRunTerminal): nothing left to collect or classify, one saved answer.
+            not exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id
+              and (i.status in ('queued','running','retry_wait') or (i.status='succeeded' and i.classification_status<>'classified')))
+            and exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id and i.status='succeeded')))) as outreach_done,
         a.plan,a.status,a.stripe_subscription_id,a.trial_ends_at,a.override_plan,a.override_expires_at
       from clients c join accounts a on a.id=c.account_id
       where c.status='active' and (
@@ -85,7 +90,10 @@ export async function selectPendingClientPage(sql: Sql, options: {
             and r.purpose='canonical' and r.scan_week=${options.scanWeek}::date and r.status='completed'))
         or (${outreachOn} and exists(select 1 from prompt_bank pb where pb.client_id=c.id and pb.is_active and pb.purpose='outreach')
           and not exists(select 1 from pulse_runs r where r.client_id=c.id and r.account_id=c.account_id
-            and r.purpose='outreach' and r.scan_week=${options.scanWeek}::date and r.status='completed')))
+            and r.purpose='outreach' and r.scan_week=${options.scanWeek}::date and (r.status='completed' or (
+              not exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id
+                and (i.status in ('queued','running','retry_wait') or (i.status='succeeded' and i.classification_status<>'classified')))
+              and exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id and i.status='succeeded'))))))
         and (a.override_plan is not null or a.plan in ('basic','pro','enterprise'))
         and (a.override_plan is not null or a.status not in ('past_due','cancelled'))
         and (${cursor?.createdAt??null}::timestamptz is null or (c.created_at,c.id)>(${cursor?.createdAt??null}::timestamptz,${cursor?.clientId??null}::uuid))

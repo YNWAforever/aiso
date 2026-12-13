@@ -49,6 +49,8 @@ vi.mock('@/lib/outreach/allowance', async original => {
 
 import { consumeDuePulseWork, pulseWorkerPorts } from '@/lib/pulse/runs/worker'
 import type { DueRun } from '@/lib/pulse/runs/queue'
+import { currentScanWeek, selectPendingClientPage } from '@/lib/pulse/schedule'
+import { db } from '@/lib/db'
 
 const ACCOUNT = '10000000-0000-4000-8000-000000000001'
 const CLIENT = '20000000-0000-4000-8000-000000000001'
@@ -234,5 +236,62 @@ describe('completion', () => {
     const { rows } = await state.pg!.query<{ n: number }>('select count(*)::int as n from pulse_weekly_summary where client_id=$1 and platform is null', [CLIENT])
     expect(rows[0].n).toBe(1)
     expect(check).not.toHaveBeenCalled()
+  })
+})
+
+describe('a terminal outreach run that is not completed', () => {
+  const pending = async () => (await selectPendingClientPage(db(), { limit: 5, scanWeek: currentScanWeek(), deadlineMs: Date.now() + 5_000 })).items
+  const failOne = async (purpose: string) => {
+    const { rows } = await state.pg!.query<{ id: string }>(`update pulse_run_items set status='failed',attempt_count=3 where id=(
+      select i.id from pulse_run_items i join pulse_runs r on r.id=i.run_id where r.purpose=$1 and i.platform='gpt-4o' order by i.id limit 1) returning id`, [purpose])
+    expect(rows).toHaveLength(1)
+  }
+
+  it('checks pages once when the search allowance runs out, and is no longer pending', async () => {
+    await deactivateMonitor()
+    expect((await pending()).map(item => item.outreachPending)).toEqual([true])
+    state.allowance = async () => ({ allowed: false, used: 30, cap: 30 })
+    const check = vi.fn(async (_run: DueRun) => ({}))
+    await weekly(check)
+    const [outreach] = await runs()
+    const { rows } = await state.pg!.query<{ status: string }>('select status from pulse_runs where id=$1', [outreach.id])
+    expect(rows[0].status).toBe('partial')
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(check).toHaveBeenCalledWith(expect.objectContaining({ id: outreach.id, purpose: 'outreach' }))
+    expect(await pending()).toEqual([])
+  })
+
+  it('checks pages once with one failed item and the rest saved and classified', async () => {
+    await deactivateMonitor()
+    await initialize()
+    await failOne('outreach')
+    const check = vi.fn(async (_run: DueRun) => ({}))
+    await weekly(check)
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(await pending()).toEqual([])
+  })
+
+  it('checks nothing when no outreach answer was saved, and stays pending', async () => {
+    await deactivateMonitor()
+    state.allowance = async () => ({ allowed: false, used: 30, cap: 30 })
+    state.provider.mockRejectedValue(Object.assign(new Error('rejected'), { name: 'ProviderRejected' }))
+    await initialize()
+    await state.pg!.exec(`update pulse_run_items set status='blocked' where platform<>'claude-haiku'`)
+    const check = vi.fn(async (_run: DueRun) => ({}))
+    await weekly(check)
+    expect(check).not.toHaveBeenCalled()
+    expect((await pending()).map(item => item.outreachPending)).toEqual([true])
+  })
+
+  it('leaves canonical runs on completed-only summaries: one failed item, no summary', async () => {
+    await state.pg!.query("delete from prompt_bank where purpose='outreach'")
+    await initialize()
+    await failOne('canonical')
+    const check = vi.fn(async (_run: DueRun) => ({}))
+    await weekly(check)
+    const { rows } = await state.pg!.query<{ n: number }>('select count(*)::int as n from pulse_weekly_summary where client_id=$1', [CLIENT])
+    expect(rows[0].n).toBe(0)
+    expect(check).not.toHaveBeenCalled()
+    expect((await pending()).map(item => item.monitorPending)).toEqual([true])
   })
 })

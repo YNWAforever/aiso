@@ -29,6 +29,10 @@ export type PulseWorkerPorts={
   /** Called once when an outreach run reaches `completed` (instead of summarize). Absent: nothing to do. */
   checkOutreachPages?:(run:DueRun)=>Promise<unknown>
 }
+/** An outreach run with nothing left to collect or classify and at least one saved answer. Mirrored in schedule.ts. */
+export function isOutreachRunTerminal(coverage:RunCoverage):boolean{
+  return coverage.pending===0&&coverage.classified===coverage.succeeded&&coverage.succeeded>0
+}
 async function initializeWeekly(deadlineAt:number,enqueue?:WeeklyEnqueue){
   const scanWeek=enqueue?.scanWeek??currentScanWeek()
   let after:CandidateCursor|null=enqueue?.after??null,exhausted=false,failures=0
@@ -105,8 +109,11 @@ export async function consumeDuePulseWork(options:{deadlineAt:number;owner:strin
       const coverage=await ports.coverage(run)
       coverages[run.id]=coverage;remaining+=coverage.pending;failed+=coverage.failed;blocked+=coverage.blocked
       unclassified+=coverage.succeeded-coverage.classified
-      // Outreach runs feed no brand number: no weekly summary, only their cited-page check.
-      if(coverage.status==='completed'&&run.purpose==='outreach')await ports.checkOutreachPages?.(run)
+      // Outreach runs feed no brand number: no weekly summary, only their cited-page check,
+      // once nothing is left to collect or classify. Failed or blocked items (a spent search
+      // allowance is terminal) never finish it as `completed`, but its saved answers still
+      // have citations to check. No saved answer, no check.
+      if(run.purpose==='outreach'){if(isOutreachRunTerminal(coverage))await ports.checkOutreachPages?.(run)}
       else if(coverage.status==='completed'&&coverage.succeeded>0&&run.purpose!=='retest')await ports.summarize(run)
       hasDue=await ports.due(run)||hasDue
     }catch{errors++;hasDue=true}
