@@ -3,6 +3,7 @@ import { authorizePromptBank } from '@/lib/prompts/guard'
 import { parsePromptContext } from '@/lib/prompts/context'
 import { activeCapFor } from '@/lib/outreach/caps'
 import { isFeatureEnabled } from '@/lib/flags'
+import { OUTREACH_SHAPES, type OutreachShape } from '@/lib/outreach/vocabulary'
 
 export const dynamic = 'force-dynamic'
 
@@ -46,16 +47,22 @@ export async function PATCH(
     return Response.json({ error: 'Invalid JSON' }, { status: 400 })
   }
 
-  // Content, active state and confirmed context are patchable. category, client_id and id are not — a prompt
-  // cannot be moved between brands or recategorised through this route.
+  // Content, active state, confirmed context and a buying question's shape are patchable. category, purpose,
+  // client_id and id are not — a prompt cannot be moved between brands, purposes or categories through this route.
   const question = typeof body.question === 'string' ? body.question.trim() : null
   const isActive = typeof body.is_active === 'boolean' ? body.is_active : null
+  const hasShape = Object.hasOwn(body, 'outreachShape')
+  // A buying question always has a shape (migration 121), so null is not "clear it".
+  if (hasShape && !OUTREACH_SHAPES.includes(body.outreachShape as OutreachShape)) {
+    return Response.json({ error: 'INVALID_OUTREACH_SHAPE' }, { status: 400 })
+  }
+  const outreachShape = hasShape ? body.outreachShape as OutreachShape : null
   const hasLanguage = Object.hasOwn(body, 'language'), hasMarket = Object.hasOwn(body, 'market')
   let context
   try { context = parsePromptContext({ language: hasLanguage ? body.language : 'en', market: hasMarket ? body.market : null }) }
   catch { return Response.json({ error: 'Invalid prompt context' }, { status: 400 }) }
 
-  if (question === null && isActive === null && !hasLanguage && !hasMarket) {
+  if (question === null && isActive === null && !hasLanguage && !hasMarket && !hasShape) {
     // Checked here rather than in SQL: `where $1 is not null` is exactly the
     // shape that produces "could not determine data type of parameter", and it
     // would turn a bad request into a 404.
@@ -83,12 +90,15 @@ export async function PATCH(
          set question  = coalesce(${question}::text, p.question),
              is_active = coalesce(${isActive}::boolean, p.is_active),
              language = case when ${hasLanguage}::boolean then ${context.language}::text else p.language end,
-             market = case when ${hasMarket}::boolean then ${context.market}::text else p.market end
+             market = case when ${hasMarket}::boolean then ${context.market}::text else p.market end,
+             outreach_shape = coalesce(${outreachShape}::text, p.outreach_shape)
         from clients c
        where p.id = ${promptId}
          and p.client_id = ${clientId}
          and c.id = p.client_id
          and c.account_id = ${access.accountId}
+         -- Only a buying question has a shape; a monitor row is never given one.
+         and (${outreachShape}::text is null or p.purpose = 'outreach')
          and (${isActive}::boolean is not true or p.is_active or p.purpose <> 'outreach' or ${outreachAllowed}::boolean)
          -- Q2 budget: switching a paused question on is refused at the limit; edits and pausing always pass.
          -- The budget is per purpose: a question counts only against its own purpose's active questions.
@@ -99,6 +109,11 @@ export async function PATCH(
                 p.language, p.market, p.purpose, p.outreach_shape, p.is_active, p.created_at
     `])
     if (!updated[0]) {
+      if (outreachShape !== null) {
+        const [exists] = await sql`select p.purpose from prompt_bank p join clients c on c.id = p.client_id
+          where p.id = ${promptId} and p.client_id = ${clientId} and c.account_id = ${access.accountId}`
+        if (exists && exists.purpose !== 'outreach') return Response.json({ error: 'SHAPE_NOT_ALLOWED' }, { status: 400 })
+      }
       if (isActive === true) {
         const [exists] = await sql`select p.id, p.purpose from prompt_bank p join clients c on c.id = p.client_id
           where p.id = ${promptId} and p.client_id = ${clientId} and c.account_id = ${access.accountId}`

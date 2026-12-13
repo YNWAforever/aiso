@@ -5,7 +5,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { saveBuyingQuestion } from '@/components/pulse/BuyingQuestionsSection'
+import { BuyingQuestionEditForm, buyingQuestionRefusalKey, editBuyingQuestion, saveBuyingQuestion } from '@/components/pulse/BuyingQuestionsSection'
 import { PromptBankEditor } from '@/components/pulse/PromptBankEditor'
 import { QuestionBankSection } from '@/components/pulse/QuestionBankSection'
 import type { PromptBankItem } from '@/lib/types'
@@ -89,5 +89,65 @@ describe('saveBuyingQuestion', () => {
   it('maps a network failure to failed', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('down')))
     expect(await saveBuyingQuestion('c1', draft, ctx)).toEqual({ ok: false, reason: 'failed' })
+  })
+})
+
+// I6: a buying question's text and shape can be edited in place.
+describe('editing a buying question', () => {
+  it('offers an edit control on every buying question, labelled with the question', () => {
+    expect(editor(true)).toContain('aria-label="Edit buying question: Best CRM for agencies?"')
+    expect(editor(true, 'zh-HK')).toContain('aria-label="編輯購買問題：Best CRM for agencies?"')
+  })
+
+  it('renders the edit form with the text, every shape and the current shape selected', () => {
+    const html = wrap(<BuyingQuestionEditForm prompt={buying} saving={false} onSave={async () => true} onCancel={() => {}} />)
+    expect(html).toContain('value="Best CRM for agencies?"')
+    expect(html).toMatch(/<option value="best_for" selected="">Best for<\/option>/)
+    expect(html).toContain('<option value="alternatives">Alternatives</option>')
+    expect(html).toContain('<option value="versus">Versus</option>')
+    expect(html).toContain('Buying question')
+    expect(html).toContain('Question type')
+    expect(html).toContain('>Save<')
+    expect(html).toContain('>Cancel<')
+  })
+
+  it('is translated in zh-HK', () => {
+    const html = wrap(<BuyingQuestionEditForm prompt={buying} saving={false} onSave={async () => true} onCancel={() => {}} />, 'zh-HK')
+    expect(html).toContain('問題類型')
+    expect(html).toContain('>最適合</option>')
+  })
+
+  it('PATCHes the text and the shape through the ordinary question route', async () => {
+    const updated = { ...buying, question: 'Rival Co alternatives?', outreach_shape: 'alternatives' as const }
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ prompt: updated }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await editBuyingQuestion('c1', 'b1', { question: 'Rival Co alternatives?', shape: 'alternatives' })).toEqual({ ok: true, prompt: updated })
+    expect(fetchMock).toHaveBeenCalledWith('/api/dashboard/clients/c1/prompts/b1', expect.objectContaining({ method: 'PATCH' }))
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ question: 'Rival Co alternatives?', outreachShape: 'alternatives' })
+  })
+
+  it.each([[400], [404], [500]])('reports %s as a failure', async status => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status })))
+    expect(await editBuyingQuestion('c1', 'b1', { question: 'Q?', shape: 'versus' })).toEqual({ ok: false })
+  })
+
+  it('reports a network failure as a failure', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('down')))
+    expect(await editBuyingQuestion('c1', 'b1', { question: 'Q?', shape: 'versus' })).toEqual({ ok: false })
+  })
+})
+
+// M3: a refused buying-question toggle is worded with the outreach copy, not the monitoring limit.
+describe('a refused buying-question toggle', () => {
+  it('maps 409 to the outreach limit and 403 to outreach unavailable', () => {
+    expect(buyingQuestionRefusalKey(409)).toBe('outreach.limit_reached')
+    expect(buyingQuestionRefusalKey(403)).toBe('outreach.unavailable')
+    expect(buyingQuestionRefusalKey(500)).toBe('outreach.save_failed')
+    expect(buyingQuestionRefusalKey(undefined)).toBe('outreach.save_failed')
+  })
+
+  it('the outreach limit copy names the buying-question cap in both languages', () => {
+    expect(messages('en').pulse.outreach.limit_reached).toMatch(/active buying questions/)
+    expect(messages('zh-HK').pulse.outreach.limit_reached).toMatch(/購買問題/)
   })
 })

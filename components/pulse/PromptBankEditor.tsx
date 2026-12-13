@@ -1,6 +1,8 @@
 'use client'
 import {PromptBulkPanel} from './PromptBulkPanel'
-import { BuyingQuestionsSection } from './BuyingQuestionsSection'
+import { BuyingQuestionsSection, buyingQuestionRefusalKey, editBuyingQuestion } from './BuyingQuestionsSection'
+import { OUTREACH_ACTIVE_QUESTIONS_PER_BRAND } from '@/lib/pulse/limits'
+import type { OutreachShape } from '@/lib/outreach/vocabulary'
 import { useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { PROMPT_CATEGORIES, promptCategoryLabelKey } from '@/lib/prompts/categories'
@@ -271,10 +273,28 @@ export function PromptBankEditor({ clientId, prompts, onPromptsChange, contextDe
     }).catch(() => null)
     const ok = await revertOn(res, () =>
       setPrompts(ps => ps.map(p => p.id === id ? { ...p, is_active: !is_active } : p)))
+    // A buying question is refused in its own words (M3), never with the monitoring limit.
+    if (!ok && current.current.find(p => p.id === id)?.purpose === 'outreach') {
+      setError(t(buyingQuestionRefusalKey(res?.status), { max: OUTREACH_ACTIVE_QUESTIONS_PER_BRAND }))
+      return
+    }
     if (!ok && res?.status === 409) {
       const body = await res.json().catch(() => ({}))
       setError(t('qb_active_limit', { max: body.max ?? 10 }))
     }
+  }
+
+  // A buying question's text and shape (I6). Optimistic, reverted when the server refuses.
+  const handleEditBuying = async (id: string, question: string, shape: OutreachShape) => {
+    setError(null)
+    setStatus('')
+    const previous = current.current.find(p => p.id === id)
+    setPrompts(ps => ps.map(p => p.id === id ? { ...p, question, outreach_shape: shape } : p))
+    const result = await editBuyingQuestion(clientId, id, { question, shape })
+    if (result.ok) { setStatus(t('qb_saved')); return true }
+    setPrompts(ps => ps.map(p => p.id === id && previous ? { ...p, question: previous.question, outreach_shape: previous.outreach_shape } : p))
+    setError(t('outreach.save_failed'))
+    return false
   }
 
   const handleEdit = async (id: string, question: string, context: PromptContextDefaults = {}) => {
@@ -351,7 +371,7 @@ export function PromptBankEditor({ clientId, prompts, onPromptsChange, contextDe
       </div>
       {citationOutreach && (
         <BuyingQuestionsSection clientId={clientId} prompts={buyingPrompts} contextDefaults={contextDefaults}
-          onToggle={handleToggle} onDelete={handleDelete} onAdd={handleAdd} onError={setError} />
+          onToggle={handleToggle} onEdit={handleEditBuying} onDelete={handleDelete} onAdd={handleAdd} onError={setError} />
       )}
     </div>
   )

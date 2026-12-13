@@ -280,7 +280,8 @@ describe('PATCH /prompts/[promptId]', () => {
   it('sends only question and is_active to the statement', async () => {
     await patch({ question: 'Updated?', is_active: false, category: 'pain_point', id: 'other' })
 
-    expect(calls[1].params).toEqual(['Updated?', false, false, 'en', false, null, 'prompt-1', 'client-1', 'acc-1', false, false, false, 10, 10])
+    // The two nulls after the market are the absent outreach shape (its set and its guard).
+    expect(calls[1].params).toEqual(['Updated?', false, false, 'en', false, null, null, 'prompt-1', 'client-1', 'acc-1', null, false, false, false, 10, 10])
   })
 
   it('scopes the update by prompt, client and account in one statement', async () => {
@@ -441,6 +442,45 @@ describe('buying questions (purpose = outreach)', () => {
     expect(await res.json()).toEqual({ error: 'ACTIVE_LIMIT_REACHED', max: 10 })
     const update = calls.find(c => /update prompt_bank/i.test(c.text))!
     expect(update.text).toMatch(/b\.purpose = p\.purpose/)
+  })
+
+  describe('PATCH edit of a buying question (I6)', () => {
+    it('updates the text and the shape in one write, guarded to outreach rows', async () => {
+      writeRows = [{ ...PROMPT, purpose: 'outreach', outreach_shape: 'versus', question: 'Acme vs Rival?' }]
+      const res = await patch({ question: 'Acme vs Rival?', outreachShape: 'versus' })
+      expect(res.status).toBe(200)
+      expect((await res.json()).prompt).toMatchObject({ outreach_shape: 'versus' })
+      const update = calls.find(c => /update prompt_bank/i.test(c.text))!
+      expect(update.text).toMatch(/outreach_shape = coalesce\(\?::text, p\.outreach_shape\)/)
+      expect(update.text).toMatch(/\?::text is null or p\.purpose = 'outreach'/)
+      expect(update.params).toContain('versus')
+    })
+
+    it('accepts a shape-only edit', async () => {
+      writeRows = [{ ...PROMPT, purpose: 'outreach', outreach_shape: 'alternatives' }]
+      expect((await patch({ outreachShape: 'alternatives' })).status).toBe(200)
+    })
+
+    it.each([['nonsense'], [null], [42]])('refuses an invalid shape %j with 400 before any write', async shape => {
+      const res = await patch({ outreachShape: shape })
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'INVALID_OUTREACH_SHAPE' })
+      expect(calls.find(c => /update prompt_bank/i.test(c.text))).toBeUndefined()
+    })
+
+    it('refuses a shape on a monitor question with 400, not 404', async () => {
+      writeRows = []
+      promptRows = [{ id: 'prompt-1', purpose: 'monitor' }]
+      const res = await patch({ outreachShape: 'best_for' })
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'SHAPE_NOT_ALLOWED' })
+    })
+
+    it('still 404s a shape edit of a prompt that is not ours', async () => {
+      writeRows = []
+      promptRows = []
+      expect((await patch({ outreachShape: 'best_for' })).status).toBe(404)
+    })
   })
 
   describe('PATCH activation of an outreach question', () => {

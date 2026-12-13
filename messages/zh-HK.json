@@ -1973,7 +1973,10 @@
       "save_failed": "無法儲存此購買問題，請再試一次。",
       "limit_reached": "此品牌已啟用 {max} 條購買問題。請先停用其中一條。",
       "added_paused": "已儲存為暫停：此品牌已啟用 {max} 條購買問題。",
-      "unavailable": "此方案不提供購買問題。"
+      "unavailable": "此方案不提供購買問題。",
+      "edit_label": "編輯購買問題：{question}",
+      "question_label": "購買問題",
+      "shape_label": "問題類型"
     },
     "qb_demand_title": "按搜尋需求擬定",
     "qb_demand_label_note": "這些問題套用後會保留「搜尋需求」標籤。",

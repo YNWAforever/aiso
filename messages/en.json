@@ -1971,7 +1971,10 @@
       "save_failed": "Could not save this buying question. Try again.",
       "limit_reached": "This brand already has {max} active buying questions. Switch one off first.",
       "added_paused": "Saved as paused: this brand already has {max} active buying questions.",
-      "unavailable": "Buying questions are not available on this plan."
+      "unavailable": "Buying questions are not available on this plan.",
+      "edit_label": "Edit buying question: {question}",
+      "question_label": "Buying question",
+      "shape_label": "Question type"
     },
     "qb_demand_title": "Draft from search demand",
     "qb_demand_label_note": "These rows keep the search-demand label when applied.",
