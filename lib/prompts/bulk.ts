@@ -20,7 +20,12 @@ export type PromptBatchPreview = {
   version: string
 }
 
-export function previewPromptRows(existing: PromptBatchRow[], rows: PromptBatchRow[]): Omit<PromptBatchPreview, 'version'> {
+/**
+ * `otherPurposeRows` is how many rows of another purpose (buying questions) the bank
+ * also holds. They are not editable here, but MAX_PROMPTS is a bank total, so they
+ * count towards it.
+ */
+export function previewPromptRows(existing: PromptBatchRow[], rows: PromptBatchRow[], otherPurposeRows = 0): Omit<PromptBatchPreview, 'version'> {
   const errors: PromptRowError[] = []
   const submittedIds = new Set<string>()
   // Buying questions are not editable here; their ids read as not owned.
@@ -65,7 +70,7 @@ export function previewPromptRows(existing: PromptBatchRow[], rows: PromptBatchR
   const validRows = candidates.filter(candidate => !duplicateIndices.has(candidate.index)).map(candidate => candidate.row)
   const replaced = new Set(validRows.map(row => row.id).filter(Boolean))
   const after = [...existing.filter(row => !replaced.has(row.id)), ...validRows]
-  if (after.length > MAX_PROMPTS) errors.push({ row: 0, field: 'rows', code: 'PROMPT_LIMIT_REACHED' })
+  if (after.length + otherPurposeRows > MAX_PROMPTS) errors.push({ row: 0, field: 'rows', code: 'PROMPT_LIMIT_REACHED' })
   // Q2 budget: a batch may not raise the active count past the limit. Lowering it is always allowed,
   // so a brand that was already over the budget can still deactivate its way back under it.
   // Per purpose: bulk edits are monitor questions, so buying questions never count against this budget.
