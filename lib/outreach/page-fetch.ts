@@ -1,7 +1,7 @@
 import { appOrigin } from '@/lib/app-origin'
 import { visibleText } from '@/lib/checks/visibleText'
-import { OUTREACH_PAGE_TEXT_LIMIT, OUTREACH_USER_AGENT_TOKEN } from '@/lib/pulse/limits'
-import { PublicUrlError, type PublicUrlFetch } from '@/lib/security/public-url'
+import { OUTREACH_MIN_PAGE_TEXT, OUTREACH_PAGE_TEXT_LIMIT, OUTREACH_USER_AGENT_TOKEN } from '@/lib/pulse/limits'
+import { PublicUrlError, PublicUrlRequestRefused, type BeforePublicRequest, type PublicUrlFetch } from '@/lib/security/public-url'
 import type { PageCheckOutcome } from '@/lib/outreach/vocabulary'
 import type { RobotsCacheEntry, robotsVerdict } from '@/lib/outreach/robots'
 
@@ -9,13 +9,20 @@ import type { RobotsCacheEntry, robotsVerdict } from '@/lib/outreach/robots'
 // outcome: a page we could not read must never look like "brand not named".
 
 export type ReadCitedPageDeps = {
-  fetcher: PublicUrlFetch
+  /**
+   * Builds the page fetcher around a per-hop gate (production: createPublicUrlFetcher
+   * with `beforeRequest`). The gate applies robots.txt to the cited URL and to every
+   * redirect hop before that hop is requested (ruling R6).
+   */
+  fetcherFor: (beforeRequest: BeforePublicRequest) => PublicUrlFetch
+  /** Fetches robots.txt files. Must not carry the gate, or the gate would recurse. */
+  robotsFetcher: PublicUrlFetch
   robots: typeof robotsVerdict
   robotsCache: Map<string, RobotsCacheEntry>
 }
 
 export type ReadCitedPageResult =
-  | { outcome: Exclude<PageCheckOutcome, 'read'>; deferred?: true }
+  | { outcome: Exclude<PageCheckOutcome, 'read' | 'skipped'>; deferred?: true }
   | { outcome: 'read'; title: string | null; text: string }
 
 const LOGIN_PHRASES =
@@ -63,34 +70,26 @@ function isTimeout(error: unknown): boolean {
 }
 
 export async function readCitedPage(url: string, deps: ReadCitedPageDeps): Promise<ReadCitedPageResult> {
-  const verdict = await deps.robots(url, deps.fetcher, deps.robotsCache)
-  if (verdict === 'disallowed') return { outcome: 'disallowed' }
-  // Unreadable robots.txt: no page fetch, and no saved row, so it is retried.
-  if (verdict === 'unreadable') return { outcome: 'error', deferred: true }
+  const gate: BeforePublicRequest = async hop => {
+    const verdict = await deps.robots(hop.href, deps.robotsFetcher, deps.robotsCache)
+    return verdict === 'allowed' ? 'allow' : verdict === 'disallowed' ? 'deny' : 'defer'
+  }
 
   let res: Response
   let body: string
   try {
-    res = await deps.fetcher(url, {
+    res = await deps.fetcherFor(gate)(url, {
       headers: { 'user-agent': userAgent(), accept: 'text/html,application/xhtml+xml' },
     })
-    // The fetcher follows redirects itself. When the page that answered is not the
-    // cited URL, its own robots.txt decides too (ruling R6): a cited link must not
-    // carry us onto a page its site disallows.
-    const finalUrl = res.url || url
-    if (finalUrl !== url) {
-      const finalVerdict = await deps.robots(finalUrl, deps.fetcher, deps.robotsCache)
-      if (finalVerdict !== 'allowed') {
-        await res.body?.cancel().catch(() => {})
-        return finalVerdict === 'disallowed' ? { outcome: 'disallowed' } : { outcome: 'error', deferred: true }
-      }
-    }
     if (res.status === 401 || res.status === 403) return { outcome: 'blocked' }
     if (res.status < 200 || res.status >= 300) return { outcome: 'error' }
     const type = (res.headers.get('content-type') ?? '').toLowerCase()
     if (!/^(text\/html|application\/xhtml\+xml)\b/.test(type)) return { outcome: 'not_html' }
     body = await res.text()
   } catch (error) {
+    // Disallowed: no request was made to that hop. Unreadable robots.txt: nothing is
+    // saved, so the page is retried on a later pass.
+    if (error instanceof PublicUrlRequestRefused) return error.verdict === 'deny' ? { outcome: 'disallowed' } : { outcome: 'error', deferred: true }
     if (error instanceof PublicUrlError && error.code === 'RESPONSE_TOO_LARGE') return { outcome: 'too_large' }
     if (isTimeout(error)) return { outcome: 'timeout' }
     return { outcome: 'error' }
@@ -100,7 +99,9 @@ export async function readCitedPage(url: string, deps: ReadCitedPageDeps): Promi
   if (looksLikeLogin(body, title)) return { outcome: 'login' }
 
   // visibleText keeps <title>'s words, so drop the element before prepending it once.
-  const rest = visibleText(body.replace(/<title\b[^>]*>[\s\S]*?<\/title\s*>/i, ' '))
+  const rest = visibleText(body.replace(/<title\b[^>]*>[\s\S]*?<\/title\s*>/i, ' ')).trim()
+  // An empty or script-rendered page (ruling R10): nothing to judge, so never a verdict.
+  if (rest.length < OUTREACH_MIN_PAGE_TEXT) return { outcome: 'error' }
   const text = (title ? `${title} ${rest}` : rest).slice(0, OUTREACH_PAGE_TEXT_LIMIT)
   return { outcome: 'read', title, text }
 }

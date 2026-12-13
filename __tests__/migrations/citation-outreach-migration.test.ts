@@ -22,8 +22,9 @@ describe('121 citation outreach', () => {
     expect(sql).toMatch(/add column if not exists purpose text not null default 'monitor'/i)
     expect(sql).toMatch(/add column if not exists outreach_shape text/i)
     expect(checkList('prompt_bank_purpose_check')).toEqual([...PROMPT_PURPOSES])
-    expect(checkList('prompt_bank_outreach_shape_check')).toEqual([...OUTREACH_SHAPES])
-    expect(sql).toMatch(/\(purpose = 'outreach'\) = \(outreach_shape is not null\)/)
+    expect(checkList('prompt_bank_outreach_shape_values_check')).toEqual([...OUTREACH_SHAPES])
+    expect(sql).toMatch(/add constraint prompt_bank_outreach_shape_check\s+check \(\(purpose = 'outreach'\) = \(outreach_shape is not null\)\)/)
+    expect(sql).not.toMatch(/shape_shape/)
   })
 
   it('widens the pulse run purpose and gives outreach one run per brand-week', () => {

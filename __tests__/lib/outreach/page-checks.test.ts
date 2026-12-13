@@ -6,6 +6,8 @@ vi.mock('@/lib/db', () => ({ db: () => { throw new Error('unit tests inject sql'
 import { checkOutreachPages, type PageCheckDeps } from '@/lib/outreach/page-checks'
 import type { PageCheckRow } from '@/lib/outreach/page-check-store'
 import type { ReadCitedPageResult } from '@/lib/outreach/page-fetch'
+import type { RobotsVerdict } from '@/lib/outreach/robots'
+import { OUTREACH_PAGE_CHECK_CONCURRENCY } from '@/lib/pulse/limits'
 
 const SCOPE = { accountId: '10000000-0000-4000-8000-000000000001', clientId: '20000000-0000-4000-8000-000000000001' }
 const RUN = '40000000-0000-4000-8000-000000000001'
@@ -17,7 +19,8 @@ function setup(opts: {
   cited?: { url: string; domain: string; answers: number }[]
   needing?: (urls: string[]) => string[]
   weekly?: number | null
-  page?: (url: string) => ReadCitedPageResult
+  page?: (url: string) => ReadCitedPageResult | Promise<ReadCitedPageResult>
+  robots?: (url: string) => RobotsVerdict
   judge?: PageCheckDeps['judge']
   entitled?: boolean
   deadlineAt?: number
@@ -49,8 +52,9 @@ function setup(opts: {
     }),
     upsertPageCheck: vi.fn(async (_sql, _scope, row: PageCheckRow) => { saved.push(row) }),
     readPage: vi.fn(async (url: string) => (opts.page ? opts.page(url) : read())),
-    fetcher: vi.fn(),
-    robots: vi.fn(),
+    fetcherFor: vi.fn(),
+    robotsFetcher: vi.fn(),
+    robots: vi.fn(async (url: string) => (opts.robots ? opts.robots(url) : 'allowed')),
     judge: opts.judge ?? vi.fn(async () => ({
       pageType: 'listicle' as const, competitorsNamed: ['Rival Co'], brandNamed: false,
       excerpt: 'Rival Co is great', model: 'openai/gpt-4o-mini', costUsd: 0.0001,
@@ -102,10 +106,12 @@ describe('checkOutreachPages', () => {
     expect(deps.judge).not.toHaveBeenCalled()
     expect(result).toEqual({ checked: 0, skipped: 3, deferred: 0, ceilingReached: false })
     expect(deps.claimPageCheckSlot).not.toHaveBeenCalled()
+    expect(deps.robots).not.toHaveBeenCalled()
+    // Never read, so never a verdict (M4): their own outcome, no page type, no brand answer.
     expect(saved.map(({ url, outcome, pageType, brandNamed, competitorsNamed }) => ({ url, outcome, pageType, brandNamed, competitorsNamed }))).toEqual([
-      { url: 'https://shop.acme.example/pricing', outcome: 'read', pageType: 'owned', brandNamed: true, competitorsNamed: [] },
-      { url: 'https://rival.example/features', outcome: 'read', pageType: 'competitor', brandNamed: false, competitorsNamed: ['Rival Co'] },
-      { url: 'https://news.example/', outcome: 'read', pageType: 'homepage', brandNamed: false, competitorsNamed: [] },
+      { url: 'https://shop.acme.example/pricing', outcome: 'skipped', pageType: null, brandNamed: null, competitorsNamed: [] },
+      { url: 'https://rival.example/features', outcome: 'skipped', pageType: null, brandNamed: null, competitorsNamed: [] },
+      { url: 'https://news.example/', outcome: 'skipped', pageType: null, brandNamed: null, competitorsNamed: [] },
     ])
   })
 
@@ -154,18 +160,60 @@ describe('checkOutreachPages', () => {
     expect(judge).toHaveBeenCalledTimes(2)
   })
 
-  it('claims a slot for a deferred read, so an unreadable robots.txt cannot loop for free', async () => {
+  it('asks robots.txt before claiming a slot: an unreadable robots.txt claims nothing and saves nothing (R7)', async () => {
+    const { deps, saved } = setup({ weekly: 59, robots: url => (url.includes('reviews') ? 'unreadable' : 'allowed') })
+    expect(await checkOutreachPages(SCOPE, RUN, deps)).toEqual({ checked: 1, skipped: 0, deferred: 1, ceilingReached: false })
+    expect(deps.claimPageCheckSlot).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(deps.readPage).mock.calls.map(([url]) => url)).toEqual(['https://blog.example/crm-guide'])
+    expect(saved.map(row => row.url)).toEqual(['https://blog.example/crm-guide'])
+    expect(deps.robots).toHaveBeenCalledWith('https://reviews.example/best-crm', deps.robotsFetcher, expect.any(Map))
+  })
+
+  it('records a robots-disallowed page with no slot, no read and no model call', async () => {
+    const { deps, saved } = setup({ robots: url => (url.includes('reviews') ? 'disallowed' : 'allowed') })
+    expect(await checkOutreachPages(SCOPE, RUN, deps)).toEqual({ checked: 2, skipped: 0, deferred: 0, ceilingReached: false })
+    expect(deps.claimPageCheckSlot).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(deps.readPage).mock.calls.map(([url]) => url)).toEqual(['https://blog.example/crm-guide'])
+    expect(saved.find(row => row.url.includes('reviews'))).toMatchObject({ outcome: 'disallowed', pageType: null, brandNamed: null })
+  })
+
+  it('a redirect hop that defers after the slot was claimed saves nothing; that slot stays spent', async () => {
     const { deps, saved } = setup({ weekly: 59, page: url => (url.includes('reviews') ? { outcome: 'error', deferred: true } : read()) })
     expect(await checkOutreachPages(SCOPE, RUN, deps)).toEqual({ checked: 0, skipped: 0, deferred: 1, ceilingReached: true })
-    expect(deps.readPage).toHaveBeenCalledTimes(1)
     expect(saved).toEqual([])
+  })
+
+  it(`reads at most ${OUTREACH_PAGE_CHECK_CONCURRENCY} pages at once, each behind its own slot claim`, async () => {
+    const cited = Array.from({ length: 12 }, (_, i) => ({ url: `https://site${i}.example/page`, domain: `site${i}.example`, answers: 12 - i }))
+    let inFlight = 0, peak = 0
+    const { deps, saved } = setup({ cited, weekly: 52, page: async () => {
+      inFlight++; peak = Math.max(peak, inFlight)
+      await new Promise(resolve => setTimeout(resolve, 5))
+      inFlight--
+      return read()
+    } })
+    const result = await checkOutreachPages(SCOPE, RUN, deps)
+    expect(peak).toBe(OUTREACH_PAGE_CHECK_CONCURRENCY)
+    expect(result).toEqual({ checked: 8, skipped: 0, deferred: 0, ceilingReached: true })
+    expect(saved).toHaveLength(8)
+    expect(deps.readPage).toHaveBeenCalledTimes(8)
+  })
+
+  it('finishes the other reads and then rethrows when one save fails', async () => {
+    const cited = Array.from({ length: 6 }, (_, i) => ({ url: `https://site${i}.example/page`, domain: `site${i}.example`, answers: 6 - i }))
+    const { deps } = setup({ cited })
+    vi.mocked(deps.upsertPageCheck).mockRejectedValueOnce(new Error('db down'))
+    await expect(checkOutreachPages(SCOPE, RUN, deps)).rejects.toThrow('db down')
+    // No new page is started once a save has failed.
+    expect(vi.mocked(deps.readPage).mock.calls.length).toBeLessThan(6)
   })
 
   it('claims each slot before any fetch: a refused claim means no read and no model call', async () => {
     const { deps } = setup()
     vi.mocked(deps.claimPageCheckSlot).mockResolvedValue(false)
     expect(await checkOutreachPages(SCOPE, RUN, deps)).toEqual({ checked: 0, skipped: 0, deferred: 0, ceilingReached: true })
-    expect(deps.claimPageCheckSlot).toHaveBeenCalledTimes(1)
+    // Both pages are in flight at once, so each asked for its own slot; neither was read.
+    expect(deps.claimPageCheckSlot).toHaveBeenCalledTimes(2)
     expect(deps.claimPageCheckSlot).toHaveBeenCalledWith(deps.sql, SCOPE, '2026-12-14')
     expect(deps.readPage).not.toHaveBeenCalled()
     expect(deps.judge).not.toHaveBeenCalled()
@@ -198,12 +246,17 @@ describe('checkOutreachPages', () => {
     expect(caches[0]).not.toBe(caches[2])
   })
 
-  it('stops reading before the deadline and leaves the rest unsaved for the next pass', async () => {
+  it('stops claiming before the deadline and leaves the rest unsaved for the next pass', async () => {
     let clock = Date.parse('2026-12-16T03:00:00Z')
-    const { deps, saved } = setup({ deadlineAt: clock + 25_000, now: () => new Date(clock), page: () => { clock += 10_000; return read() } })
+    const cited = Array.from({ length: 10 }, (_, i) => ({ url: `https://site${i}.example/page`, domain: `site${i}.example`, answers: 10 - i }))
+    // The first wave starts with 25 s left (enough headroom); each read then takes 10 s.
+    const { deps, saved } = setup({ cited, deadlineAt: clock + 25_000, now: () => new Date(clock), page: async () => {
+      await Promise.resolve(); clock += 10_000; return read()
+    } })
     const result = await checkOutreachPages(SCOPE, RUN, deps)
-    expect(saved).toHaveLength(1)
-    expect(result.checked).toBe(1)
+    expect(saved).toHaveLength(OUTREACH_PAGE_CHECK_CONCURRENCY)
+    expect(result.checked).toBe(OUTREACH_PAGE_CHECK_CONCURRENCY)
+    expect(deps.claimPageCheckSlot).toHaveBeenCalledTimes(OUTREACH_PAGE_CHECK_CONCURRENCY)
   })
 
   it('propagates a failed save rather than reporting success', async () => {

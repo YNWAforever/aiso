@@ -9,7 +9,8 @@ export type PromptPurpose = (typeof PROMPT_PURPOSES)[number]
 export const OUTREACH_SHAPES = ['best_for', 'alternatives', 'versus'] as const
 export type OutreachShape = (typeof OUTREACH_SHAPES)[number]
 
-export const PAGE_CHECK_OUTCOMES = ['read', 'disallowed', 'blocked', 'login', 'not_html', 'too_large', 'timeout', 'error'] as const
+/** `skipped`: decided from the URL alone (owned, competitor or bare homepage), never read, never in the tab. */
+export const PAGE_CHECK_OUTCOMES = ['read', 'skipped', 'disallowed', 'blocked', 'login', 'not_html', 'too_large', 'timeout', 'error'] as const
 export type PageCheckOutcome = (typeof PAGE_CHECK_OUTCOMES)[number]
 
 export const PAGE_TYPES = ['listicle', 'review', 'comparison', 'guide', 'news', 'homepage', 'directory', 'owned', 'competitor', 'other'] as const

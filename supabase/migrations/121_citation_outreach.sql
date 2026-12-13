@@ -8,6 +8,9 @@
 --                                         brand number reads canonical runs only.
 --   outreach_page_checks                  one row per brand and cited URL: what
 --                                         was read and what the judge concluded.
+--                                         Owned, competitor and bare-homepage
+--                                         citations are recorded as 'skipped'
+--                                         (never read, no verdict).
 --   outreach_page_check_slots             per-brand weekly counter; a slot is claimed
 --                                         atomically before any page read, so the
 --                                         60-a-week ceiling holds across concurrent passes.
@@ -20,9 +23,10 @@ alter table public.prompt_bank
 
 alter table public.prompt_bank
   add constraint prompt_bank_purpose_check check (purpose in ('monitor', 'outreach')),
-  add constraint prompt_bank_outreach_shape_check
+  add constraint prompt_bank_outreach_shape_values_check
     check (outreach_shape is null or outreach_shape in ('best_for', 'alternatives', 'versus')),
-  add constraint prompt_bank_outreach_shape_shape_check
+  -- A buying question always has a shape; a monitor question never does.
+  add constraint prompt_bank_outreach_shape_check
     check ((purpose = 'outreach') = (outreach_shape is not null));
 
 -- 065 declared the purpose CHECK inline, so find its generated name.
@@ -71,13 +75,13 @@ create table if not exists public.outreach_page_checks (
     on delete restrict,
   constraint outreach_page_checks_url_unique unique (client_id, url),
   constraint outreach_page_checks_outcome_check
-    check (outcome in ('read', 'disallowed', 'blocked', 'login', 'not_html', 'too_large', 'timeout', 'error')),
+    check (outcome in ('read', 'skipped', 'disallowed', 'blocked', 'login', 'not_html', 'too_large', 'timeout', 'error')),
   constraint outreach_page_checks_page_type_check
     check (page_type is null or page_type in
       ('listicle', 'review', 'comparison', 'guide', 'news', 'homepage', 'directory', 'owned', 'competitor', 'other')),
   constraint outreach_page_checks_excerpt_check
     check (excerpt is null or char_length(excerpt) <= 500),
-  -- A page that could not be read never carries a verdict.
+  -- A page that was not read (skipped from its URL alone, or unreadable) never carries a verdict.
   constraint outreach_page_checks_read_shape_check
     check (outcome = 'read' or (page_type is null and brand_named is null))
 );

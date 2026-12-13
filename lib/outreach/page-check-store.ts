@@ -177,22 +177,44 @@ export async function loadPageCheckContext(sql: Sql, scope: PulseScope): Promise
 /**
  * The repair sweep's selection: terminal outreach runs (completed, or nothing left to
  * collect or classify with one saved answer, as isOutreachRunTerminal) updated in the
- * last 7 days, across every account. Declared in ACCOUNT_BLIND_BY_DESIGN; each row
- * carries its own account, and every later read and write uses it.
+ * last 7 days, across every account, that still cite a URL with no check fresher than
+ * OUTREACH_PAGE_RECHECK_DAYS.
+ *
+ * That filter compares the raw cited URL with the stored (normalised) one, so it can only
+ * over-include: a run whose citations were all checked under their exact URL is left out,
+ * and any other run costs the sweep a few reads and no fetch. Brands least recently
+ * checked come first (never-checked first), then the newest run, so a brand the after()
+ * hook keeps up with cannot starve one it missed.
+ *
+ * Declared in ACCOUNT_BLIND_BY_DESIGN; each row carries its own account, and every later
+ * read and write uses it.
  */
 export async function listRecentOutreachRuns(sql: Sql, now: Date, limit: number): Promise<{ runId: string; accountId: string; clientId: string }[]> {
+  const nowIso = now.toISOString()
   const rows = await sql`
     select r.id, r.account_id, r.client_id
     from pulse_runs r
     join clients c on c.id = r.client_id and c.account_id = r.account_id
     where r.purpose = 'outreach' and c.status = 'active'
-      and r.updated_at >= ${now.toISOString()}::timestamptz - interval '7 days'
+      and r.updated_at >= ${nowIso}::timestamptz - interval '7 days'
       and (r.status = 'completed' or (
         not exists(select 1 from pulse_run_items i where i.run_id = r.id and i.account_id = r.account_id
           and (i.status in ('queued','running','retry_wait') or (i.status = 'succeeded' and i.classification_status <> 'classified'
             and not (i.classification_status = 'failed' and i.classification_attempt_count >= 3))))
         and exists(select 1 from pulse_run_items i where i.run_id = r.id and i.account_id = r.account_id and i.status = 'succeeded')))
-    order by r.updated_at desc, r.id
+      and exists(
+        select 1
+        from pulse_run_items i
+        join pulse_item_attempts a on a.id = i.accepted_attempt_id and a.item_id = i.id
+          and a.account_id = i.account_id and a.client_id = i.client_id
+        cross join lateral jsonb_array_elements(coalesce(a.provider_citations, '[]'::jsonb)) cited
+        where i.run_id = r.id and i.account_id = r.account_id and i.client_id = r.client_id and i.status = 'succeeded'
+          and not exists(select 1 from outreach_page_checks pc
+            where pc.account_id = r.account_id and pc.client_id = r.client_id and pc.url = cited->>'url'
+              and pc.checked_at > ${nowIso}::timestamptz - make_interval(days => ${OUTREACH_PAGE_RECHECK_DAYS})))
+    order by (select max(pc.checked_at) from outreach_page_checks pc
+                where pc.account_id = r.account_id and pc.client_id = r.client_id) asc nulls first,
+      r.updated_at desc, r.id
     limit ${limit}
   `
   return rows.map(row => ({ runId: String(row.id), accountId: String(row.account_id), clientId: String(row.client_id) }))

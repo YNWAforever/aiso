@@ -191,9 +191,10 @@ const ACCOUNT_BLIND_BY_DESIGN: Record<string, string> = {
     'only through recordDueSnapshots, whose insert carries account_id and client ownership.',
   'lib/outreach/page-check-store.ts::listRecentOutreachRuns':
     'The selection made by the daily Pulse cron repair-mode sweep (citation outreach, spec §3): terminal ' +
-    'outreach runs of every account updated in the last 7 days, catching page checks whose after() step did ' +
-    'not finish. The cron is authenticated by CRON_SECRET and has no session. Its only account predicates are ' +
-    'joins (c.account_id = r.account_id, i.account_id = r.account_id). Each row carries its own account_id, and ' +
+    'outreach runs of every account updated in the last 7 days that still cite an unchecked URL, least recently ' +
+    'checked brand first, catching page checks whose after() step did not finish. The cron is authenticated by ' +
+    'CRON_SECRET and has no session. Its only account predicates are joins (c.account_id = r.account_id, ' +
+    'i.account_id = r.account_id, pc.account_id = r.account_id). Each row carries its own account_id, and ' +
     'checkOutreachPages re-checks that account\'s entitlement and filters every read and write by it.',
   'lib/integrations/search-console/store.ts::loadDueBindings':
     'The selection made by the Search Console cron (spec §6): the due bindings of every account, by ' +

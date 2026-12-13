@@ -52,6 +52,14 @@ describe('rankTargets', () => {
     expect(rows.map(r => r.url)).toEqual(['https://a.example/keep'])
   })
 
+  it('removes skipped pages (decided from the URL, never read)', () => {
+    const rows = rankTargets([
+      target({ url: 'https://a.example/s', outcome: 'skipped', pageType: null, brandNamed: null }),
+      target({ url: 'https://a.example/keep' }),
+    ])
+    expect(rows.map(r => r.url)).toEqual(['https://a.example/keep'])
+  })
+
   it('breaks ties by questions, then platforms, then url', () => {
     const q = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `q${i}`, question: `Q${i}` }))
     const rows = rankTargets([
@@ -176,6 +184,23 @@ describe('loadOutreachTargets', () => {
     const result = await loadOutreachTargets(db(), SCOPE, NOW)
     expect(result.targets.map(t => t.url)).toEqual(['https://c.example/edge'])
     expect(result.weeks).toEqual(['2026-10-26'])
+  })
+
+  it('leaves out a skipped (owned, competitor or homepage) citation', async () => {
+    const run = await makeRun('2026-12-14')
+    await addAnswer(run, ['https://acme.example/pricing', 'https://reviews.example/list'], P1, 'q')
+    await addCheck('https://acme.example/pricing', { outcome: 'skipped' })
+    expect((await loadOutreachTargets(db(), SCOPE, NOW)).targets.map(t => t.url)).toEqual(['https://reviews.example/list'])
+  })
+
+  it('counts a terminal run as finished even when its status is not completed (M2)', async () => {
+    const partial = await makeRun('2026-12-14', 'outreach', 'partial')
+    await addAnswer(partial, [], P1, 'q')
+    const running = await makeRun('2026-12-07', 'outreach', 'running')
+    await state.pg!.query(`insert into pulse_run_items(run_id,account_id,client_id,prompt_snapshot_id,snapshot,platform,model_id,status)
+      values ($1,$2,$3,gen_random_uuid(),'{}'::jsonb,'gpt4o','m-q','queued')`, [running, ACCOUNT, CLIENT])
+    await makeRun('2026-11-30', 'outreach', 'partial') // nothing saved: not finished
+    expect((await loadOutreachTargets(db(), SCOPE, NOW)).runsCompleted).toBe(1)
   })
 
   it('counts only cited URLs, not links written in an answer', async () => {

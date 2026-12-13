@@ -65,6 +65,14 @@ export const OUTREACH_PAGE_CHECKS_PER_BRAND_PER_WEEK = 60
 export const OUTREACH_PAGE_RECHECK_DAYS = 30
 /** Characters of visible page text sent to the judge. */
 export const OUTREACH_PAGE_TEXT_LIMIT = 12_000
+/**
+ * Fewest characters of visible text (title excluded) a page needs before it is judged.
+ * Below this the page is empty or rendered by script, and is saved as `error`: a judge
+ * shown nothing must never conclude "brand not named".
+ */
+export const OUTREACH_MIN_PAGE_TEXT = 200
+/** Cited pages one page-check pass reads at once; each still claims its own weekly slot first. */
+export const OUTREACH_PAGE_CHECK_CONCURRENCY = 4
 /** Longest stored excerpt of a judged page. */
 export const OUTREACH_EXCERPT_LIMIT = 500
 /** How long a fetched robots.txt verdict is reused. */

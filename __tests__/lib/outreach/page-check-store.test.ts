@@ -103,6 +103,8 @@ async function insertCheck(url: string, checkedAt: Date, over: { clientId?: stri
     over.pageType === undefined ? 'listicle' : over.pageType, checkedAt.toISOString()])
 }
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000)
+// No unit test reaches the network: robots.txt always allows.
+const robots = async () => 'allowed' as const
 
 describe('citedUrlsForRun', () => {
   it('returns provider-cited URLs only, normalised and deduped, ordered by answers then url', async () => {
@@ -220,16 +222,50 @@ describe('loadPageCheckContext', () => {
 describe('the repair sweep', () => {
   it('lists terminal outreach runs from the last 7 days across accounts', async () => {
     const yesterday = await makeRun({ updatedAt: daysAgo(1).toISOString() })
-    await makeRun({ updatedAt: daysAgo(8).toISOString(), scanWeek: '2026-12-07' })
-    await makeRun({ purpose: 'canonical', scanWeek: '2026-12-07' })
+    await addAnswer(yesterday, { citations: [{ url: 'https://y.example/a' }] })
+    const old = await makeRun({ updatedAt: daysAgo(8).toISOString(), scanWeek: '2026-12-07' })
+    await addAnswer(old, { citations: [{ url: 'https://old.example/a' }] })
+    const canonical = await makeRun({ purpose: 'canonical', scanWeek: '2026-11-23' })
+    await addAnswer(canonical, { citations: [{ url: 'https://c.example/a' }] })
     const partial = await makeRun({ accountId: OTHER_ACCOUNT, clientId: OTHER_CLIENT, status: 'partial' })
-    await addAnswer(partial, { citations: [], accountId: OTHER_ACCOUNT, clientId: OTHER_CLIENT })
+    await addAnswer(partial, { citations: [{ url: 'https://p.example/a' }], accountId: OTHER_ACCOUNT, clientId: OTHER_CLIENT })
     const running = await makeRun({ status: 'running', scanWeek: '2026-11-30' })
     await state.pg!.query(`insert into pulse_run_items(run_id,account_id,client_id,prompt_snapshot_id,snapshot,platform,model_id,status)
       values ($1,$2,$3,gen_random_uuid(),'{}'::jsonb,'gpt-4o','m','queued')`, [running, ACCOUNT, CLIENT])
     const runs = await listRecentOutreachRuns(db(), NOW, 50)
     expect(runs.map(r => r.runId).sort()).toEqual([yesterday, partial].sort())
     expect(runs.find(r => r.runId === partial)).toEqual({ runId: partial, accountId: OTHER_ACCOUNT, clientId: OTHER_CLIENT })
+  })
+
+  it('leaves out a run whose every cited URL already has a fresh check, or that cited nothing', async () => {
+    const checked = await makeRun({ updatedAt: daysAgo(1).toISOString() })
+    await addAnswer(checked, { citations: [{ url: 'https://done.example/a' }, { url: 'https://done.example/b' }] })
+    await insertCheck('https://done.example/a', daysAgo(2))
+    await insertCheck('https://done.example/b', daysAgo(2))
+    const nothing = await makeRun({ updatedAt: daysAgo(1).toISOString(), scanWeek: '2026-12-07' })
+    await addAnswer(nothing, { citations: [] })
+    const stale = await makeRun({ updatedAt: daysAgo(1).toISOString(), scanWeek: '2026-11-30' })
+    await addAnswer(stale, { citations: [{ url: 'https://stale.example/a' }] })
+    await insertCheck('https://stale.example/a', daysAgo(31))
+    expect((await listRecentOutreachRuns(db(), NOW, 50)).map(r => r.runId)).toEqual([stale])
+  })
+
+  it('reaches an older run with unchecked pages ahead of a fully checked newer one', async () => {
+    const newer = await makeRun({ updatedAt: daysAgo(1).toISOString() })
+    await addAnswer(newer, { citations: [{ url: 'https://newer.example/a' }] })
+    await insertCheck('https://newer.example/a', daysAgo(1))
+    const older = await makeRun({ accountId: OTHER_ACCOUNT, clientId: OTHER_CLIENT, updatedAt: daysAgo(6).toISOString() })
+    await addAnswer(older, { citations: [{ url: 'https://older.example/a' }], accountId: OTHER_ACCOUNT, clientId: OTHER_CLIENT })
+    expect((await listRecentOutreachRuns(db(), NOW, 1)).map(r => r.runId)).toEqual([older])
+  })
+
+  it('orders least recently swept brands first, so a busy newer brand cannot starve an older one', async () => {
+    const busy = await makeRun({ updatedAt: daysAgo(1).toISOString() })
+    await addAnswer(busy, { citations: [{ url: 'https://busy.example/new' }] })
+    await insertCheck('https://busy.example/other', daysAgo(0.5))
+    const quiet = await makeRun({ accountId: OTHER_ACCOUNT, clientId: OTHER_CLIENT, updatedAt: daysAgo(6).toISOString() })
+    await addAnswer(quiet, { citations: [{ url: 'https://quiet.example/a' }], accountId: OTHER_ACCOUNT, clientId: OTHER_CLIENT })
+    expect((await listRecentOutreachRuns(db(), NOW, 50)).map(r => r.runId)).toEqual([quiet, busy])
   })
 
   it('picks up an outreach run completed yesterday with no checks and records its pages', async () => {
@@ -239,10 +275,14 @@ describe('the repair sweep', () => {
     const readPage = vi.fn(async () => ({ outcome: 'read' as const, title: 'Best CRM', text: 'Best CRM: Rival Co' }))
     const judge = vi.fn(async () => ({ pageType: 'listicle' as const, competitorsNamed: [], brandNamed: false, excerpt: '', model: 'm', costUsd: null }))
     const result = await sweepOutreachPageChecks({ deadlineAt: Date.now() + 45_000, now: () => NOW },
-      { check: (scope, runId, deadlineAt) => checkOutreachPages(scope, runId, { readPage, judge, deadlineAt }) })
+      { check: (scope, runId, deadlineAt) => checkOutreachPages(scope, runId, { readPage, judge, robots, deadlineAt }) })
     expect(result).toMatchObject({ runs: 1, checked: 1, skipped: 1 })
-    const { rows } = await state.pg!.query<{ url: string; page_type: string }>('select url,page_type from outreach_page_checks order by url')
-    expect(rows).toEqual([{ url: 'https://acme.example/pricing', page_type: 'owned' }, { url: 'https://reviews.example/best-crm', page_type: 'listicle' }])
+    const { rows } = await state.pg!.query<{ url: string; outcome: string; page_type: string | null; brand_named: boolean | null }>(
+      'select url,outcome,page_type,brand_named from outreach_page_checks order by url')
+    expect(rows).toEqual([
+      { url: 'https://acme.example/pricing', outcome: 'skipped', page_type: null, brand_named: null },
+      { url: 'https://reviews.example/best-crm', outcome: 'read', page_type: 'listicle', brand_named: false },
+    ])
   })
 
   it('does nothing with the flag off', async () => {
@@ -263,8 +303,8 @@ describe('spend across passes (real SQL)', () => {
     const run = await makeRun()
     await addAnswer(run, { citations: [{ url: 'https://reviews.example/best-crm' }] })
     const judge = vi.fn(async () => { throw new Error('page judge returned an unreadable verdict') })
-    await checkOutreachPages(SCOPE, run, { readPage, judge })
-    await checkOutreachPages(SCOPE, run, { readPage, judge })
+    await checkOutreachPages(SCOPE, run, { readPage, judge, robots })
+    await checkOutreachPages(SCOPE, run, { readPage, judge, robots })
     expect(judge).toHaveBeenCalledTimes(1)
     const { rows } = await state.pg!.query('select outcome,page_type,brand_named from outreach_page_checks')
     expect(rows).toEqual([{ outcome: 'error', page_type: null, brand_named: null }])
@@ -277,8 +317,8 @@ describe('spend across passes (real SQL)', () => {
     const reads = vi.fn(readPage)
     const judge = vi.fn(async () => judgement)
     const [one, two] = await Promise.all([
-      checkOutreachPages(SCOPE, run, { readPage: reads, judge }),
-      checkOutreachPages(SCOPE, run, { readPage: reads, judge }),
+      checkOutreachPages(SCOPE, run, { readPage: reads, judge, robots }),
+      checkOutreachPages(SCOPE, run, { readPage: reads, judge, robots }),
     ])
     expect(await pageChecksThisWeek(db(), SCOPE, (await import('@/lib/pulse/schedule')).currentScanWeek())).toBe(60)
     expect(reads.mock.calls.length).toBe(60)

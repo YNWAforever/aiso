@@ -41,12 +41,13 @@ export function groupFor(outcome: OutreachTarget['outcome'], brandNamed: boolean
 
 /**
  * Group order, then distinct questions, platforms, url. Homepage, owned and competitor
- * pages are not targets. The group is re-derived from the outcome, so a row carrying
+ * pages are not targets: they are saved as `skipped` (never read), and older shapes
+ * carried them as a page type. The group is re-derived from the outcome, so a row carrying
  * a stale or wrong group can never place an unread page above a read one.
  */
 export function rankTargets(rows: OutreachTarget[]): OutreachTarget[] {
   return rows
-    .filter(row => !DROPPED_TYPES.has(row.pageType))
+    .filter(row => row.outcome !== 'skipped' && !DROPPED_TYPES.has(row.pageType))
     .map(row => ({ ...row, group: groupFor(row.outcome, row.brandNamed, row.competitorsNamed) }))
     .sort((a, b) =>
       GROUP_ORDER[a.group] - GROUP_ORDER[b.group]
@@ -81,10 +82,19 @@ export async function loadOutreachTargets(sql: Sql, scope: PulseScope, now: Date
 }> {
   const since = addDays(currentScanWeek(now), -7 * (OUTREACH_TARGET_WEEKS - 1))
   const [runs, active, cited] = await Promise.all([
-    sql`select scan_week::text as scan_week, status from pulse_runs
-        where account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid
-          and purpose = 'outreach' and scan_week >= ${since}::date
-        order by scan_week desc`,
+    // finished: the same terminal rule as isOutreachRunTerminal (and the page-check sweep):
+    // completed, or nothing left to collect or classify with at least one saved answer.
+    sql`select r.scan_week::text as scan_week,
+          (r.status = 'completed' or (
+            not exists(select 1 from pulse_run_items i where i.run_id = r.id and i.account_id = r.account_id
+              and (i.status in ('queued','running','retry_wait') or (i.status = 'succeeded' and i.classification_status <> 'classified'
+                and not (i.classification_status = 'failed' and i.classification_attempt_count >= 3))))
+            and exists(select 1 from pulse_run_items i where i.run_id = r.id and i.account_id = r.account_id and i.status = 'succeeded')
+          )) as finished
+        from pulse_runs r
+        where r.account_id = ${scope.accountId} and r.client_id = ${scope.clientId}::uuid
+          and r.purpose = 'outreach' and r.scan_week >= ${since}::date
+        order by r.scan_week desc`,
     sql`select count(*)::int as n from prompt_bank p join clients c on c.id = p.client_id
         where c.account_id = ${scope.accountId} and p.client_id = ${scope.clientId}::uuid
           and p.purpose = 'outreach' and p.is_active`,
@@ -151,7 +161,7 @@ export async function loadOutreachTargets(sql: Sql, scope: PulseScope, now: Date
   return {
     weeks: (runs as { scan_week: string }[]).map(r => r.scan_week),
     activeQuestions,
-    runsCompleted: (runs as { status: string }[]).filter(r => r.status === 'completed').length,
+    runsCompleted: (runs as { finished: boolean }[]).filter(r => r.finished === true).length,
     targets: rankTargets(targets),
   }
 }

@@ -2,8 +2,8 @@ import { OUTREACH_USER_AGENT_TOKEN, ROBOTS_CACHE_HOURS } from '@/lib/pulse/limit
 import type { PublicUrlFetch } from '@/lib/security/public-url'
 
 // robots.txt handling for outreach page reads (RFC 9309). A disallowed path is
-// never fetched; a robots.txt we cannot read defers the check rather than
-// treating the site as open.
+// never fetched. Any 4xx robots.txt means no rules; a 5xx, timeout or network
+// error defers the check rather than treating the site as open.
 
 type Rule = { allow: boolean; pattern: string }
 export type RobotsRules = { allows(path: string): boolean }
@@ -74,8 +74,10 @@ async function loadRules(origin: string, fetcher: PublicUrlFetch): Promise<Robot
       headers: { 'user-agent': OUTREACH_USER_AGENT_TOKEN, accept: 'text/plain' },
       signal: AbortSignal.timeout(ROBOTS_TIMEOUT_MS),
     })
-    if (res.status === 401 || res.status === 403 || res.status === 429 || res.status >= 500) return 'unreadable'
-    if (res.status >= 400) return 'allow-all' // 404/410 and other 4xx: no robots file
+    // RFC 9309 2.3.1.3: any 4xx (401, 403 and 429 included) is "unavailable", so no rules apply.
+    if (res.status >= 400 && res.status < 500) return 'allow-all'
+    // 2.3.1.4: 5xx is "unreachable"; the page waits for a later pass rather than being read.
+    if (res.status >= 500) return 'unreadable'
     if (res.status < 200 || res.status >= 300) return 'unreadable'
     const text = (await res.text()).slice(0, ROBOTS_MAX_BYTES)
     return parseRobots(text, OUTREACH_USER_AGENT_TOKEN)

@@ -62,13 +62,16 @@ describe('robotsVerdict', () => {
     expect(String((f as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0])).toBe('https://a.com/robots.txt')
   })
 
-  it('404 and 410 mean allow-all', async () => {
-    expect(await robotsVerdict('https://a.com/x', fetcherReturning(404), new Map(), T)).toBe('allowed')
-    expect(await robotsVerdict('https://a.com/x', fetcherReturning(410), new Map(), T)).toBe('allowed')
+  // RFC 9309 section 2.3.1.3: any 4xx ("unavailable") means no restrictions.
+  it('every 4xx, including 401, 403 and 429, means allow-all', async () => {
+    for (const s of [400, 401, 403, 404, 410, 429, 451]) {
+      expect(await robotsVerdict('https://a.com/x', fetcherReturning(s), new Map(), T)).toBe('allowed')
+    }
   })
 
-  it('401, 403, 429 and 5xx are unreadable', async () => {
-    for (const s of [401, 403, 429, 500, 503]) {
+  // RFC 9309 section 2.3.1.4: 5xx ("unreachable") means do not crawl; we defer instead.
+  it('5xx is unreadable', async () => {
+    for (const s of [500, 502, 503, 504]) {
       expect(await robotsVerdict('https://a.com/x', fetcherReturning(s), new Map(), T)).toBe('unreadable')
     }
   })
