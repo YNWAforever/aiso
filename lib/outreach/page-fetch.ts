@@ -19,6 +19,11 @@ export type ReadCitedPageDeps = {
   robotsFetcher: PublicUrlFetch
   robots: typeof robotsVerdict
   robotsCache: Map<string, RobotsCacheEntry>
+  /**
+   * Bounds the whole read (every hop and the body). The fetcher keeps its own
+   * per-request cap too, so the effective limit is the smaller of the two.
+   */
+  timeoutMs?: number
 }
 
 export type ReadCitedPageResult =
@@ -80,6 +85,7 @@ export async function readCitedPage(url: string, deps: ReadCitedPageDeps): Promi
   try {
     res = await deps.fetcherFor(gate)(url, {
       headers: { 'user-agent': userAgent(), accept: 'text/html,application/xhtml+xml' },
+      ...(deps.timeoutMs !== undefined ? { signal: AbortSignal.timeout(Math.max(1, deps.timeoutMs)) } : {}),
     })
     if (res.status === 401 || res.status === 403) return { outcome: 'blocked' }
     if (res.status < 200 || res.status >= 300) return { outcome: 'error' }

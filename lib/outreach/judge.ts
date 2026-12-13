@@ -77,6 +77,8 @@ type JudgeInput = {
   title: string | null
   brand: NamedEntity
   competitors: NamedEntity[]
+  /** Bounds the model call. Unset, OpenRouter's own default timeout applies. */
+  timeoutMs?: number
 }
 
 type ModelVerdict = {
@@ -102,6 +104,7 @@ export async function judgePage(
     maxTokens: clampOutputTokens(700),
     temperature: 0,
     responseFormat: PAGE_JUDGE_FORMAT,
+    ...(input.timeoutMs !== undefined ? { signal: AbortSignal.timeout(Math.max(1, input.timeoutMs)) } : {}),
     messages: [
       {
         role: 'system',

@@ -3,7 +3,9 @@ import { db } from '@/lib/db'
 import { isFeatureEnabled } from '@/lib/flags'
 import { classifyDomain } from '@/lib/citations/classify'
 import { createPublicUrlFetcher, fetchPublicUrl, type BeforePublicRequest, type PublicUrlFetch } from '@/lib/security/public-url'
-import { OUTREACH_PAGE_CHECK_CONCURRENCY, OUTREACH_PAGE_CHECKS_PER_BRAND_PER_WEEK } from '@/lib/pulse/limits'
+import {
+  OUTREACH_PAGE_CHECK_CONCURRENCY, OUTREACH_PAGE_CHECKS_PER_BRAND_PER_WEEK, PAGE_CHECK_MIN_JUDGE_MS, PAGE_CHECK_SAVE_RESERVE_MS,
+} from '@/lib/pulse/limits'
 import { currentScanWeek } from '@/lib/pulse/schedule'
 import { readPulseTarget } from '@/lib/pulse/runs/queue'
 import type { PulseScope } from '@/lib/pulse/runs/schema'
@@ -23,6 +25,8 @@ export const OUTREACH_PAGE_CHECK_VERSION = '2026-12-13.v1'
 
 /** Room left before the deadline for one page read plus one model call. */
 const READ_HEADROOM_MS = 20_000
+/** OpenRouter's own default; the judge never gets more, and less near the deadline. */
+const JUDGE_TIMEOUT_MS = 30_000
 /**
  * The sweep's candidate list. Not a starvation bound: the list is ordered least recently
  * checked first and already excludes runs whose every cited URL has a fresh check, so
@@ -48,7 +52,7 @@ export type PageCheckDeps = {
   /** Fetches robots.txt itself (no gate). */
   robotsFetcher: PublicUrlFetch
   robots: typeof robotsVerdict
-  judge: (input: { text: string; title: string | null; brand: NamedEntity; competitors: NamedEntity[] }) => Promise<PageJudgement>
+  judge: (input: { text: string; title: string | null; brand: NamedEntity; competitors: NamedEntity[]; timeoutMs?: number }) => Promise<PageJudgement>
   /** Epoch ms. No page is read once less than one read's headroom is left. */
   deadlineAt?: number
 }
@@ -100,6 +104,11 @@ const NONE: PageCheckResult = { checked: 0, skipped: 0, deferred: 0, ceilingReac
  *   the slot was claimed, nothing is saved and that slot stays spent: rare, and bounded.
  * - A judge that throws is saved as `error` with no verdict: it used a slot, it is never
  *   "brand not named", and it waits out the recheck window like any other unread page.
+ * - With a deadline, the deadline is checked again after robots.txt and before the claim
+ *   (a slow robots.txt stops the pass with no slot claimed). The read and the judge are
+ *   each bounded by the time left minus PAGE_CHECK_SAVE_RESERVE_MS, so the row can still
+ *   be saved; with less than PAGE_CHECK_MIN_JUDGE_MS left after the read, the judge is
+ *   not started and the page is saved as `error`.
  * - A failed save throws: a page check never reports success over a lost write. No new
  *   page is started after a failure; reads already in progress finish first.
  */
@@ -125,6 +134,9 @@ export async function checkOutreachPages(scope: PulseScope, runId: string, deps:
   const save = (page: { url: string; domain: string }, row: Omit<PageCheckRow, 'url' | 'domain' | 'promptVersion'>) =>
     d.upsertPageCheck(d.sql, scope, { url: page.url, domain: page.domain, promptVersion: OUTREACH_PAGE_CHECK_VERSION, ...row })
 
+  /** Ms until the deadline, less the save reserve. Only called when a deadline is set. */
+  const timeLeft = () => d.deadlineAt! - d.now().getTime() - PAGE_CHECK_SAVE_RESERVE_MS
+
   const queue = cited.filter(page => needing.has(page.url))
   let next = 0
   let stopped = false
@@ -147,18 +159,33 @@ export async function checkOutreachPages(scope: PulseScope, runId: string, deps:
       return
     }
     if (result.ceilingReached) return
+    // robots.txt may have been slow: never claim a slot there is no time to use.
+    if (d.deadlineAt !== undefined && d.now().getTime() + READ_HEADROOM_MS >= d.deadlineAt) { stopped = true; return }
     if (!(await d.claimPageCheckSlot(d.sql, scope, week))) { result.ceilingReached = true; return }
 
-    const read = await d.readPage(page.url, { fetcherFor: d.fetcherFor, robotsFetcher: d.robotsFetcher, robots: d.robots, robotsCache })
+    const read = await d.readPage(page.url, { fetcherFor: d.fetcherFor, robotsFetcher: d.robotsFetcher, robots: d.robots, robotsCache,
+      ...(d.deadlineAt !== undefined ? { timeoutMs: Math.max(1, timeLeft()) } : {}) })
     if (read.outcome !== 'read') {
       if (read.deferred) { result.deferred++; return }
       await save(page, { outcome: read.outcome, ...unverified() })
       result.checked++
       return
     }
+    let judgeTimeoutMs: number | undefined
+    if (d.deadlineAt !== undefined) {
+      const left = timeLeft()
+      if (left < PAGE_CHECK_MIN_JUDGE_MS) {
+        // Too little time to judge and still save: unjudged, never "not named".
+        await save(page, { outcome: 'error', ...unverified(), title: read.title })
+        result.checked++
+        return
+      }
+      judgeTimeoutMs = Math.min(JUDGE_TIMEOUT_MS, left)
+    }
     let judgement: PageJudgement
     try {
-      judgement = await d.judge({ text: read.text, title: read.title, brand: context.brand, competitors })
+      judgement = await d.judge({ text: read.text, title: read.title, brand: context.brand, competitors,
+        ...(judgeTimeoutMs !== undefined ? { timeoutMs: judgeTimeoutMs } : {}) })
     } catch {
       // Unjudged is not "not named". Saved, so a page whose judging fails is not paid
       // for again on every pass; it is retried after the recheck window.

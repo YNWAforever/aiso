@@ -7,7 +7,7 @@ import { checkOutreachPages, type PageCheckDeps } from '@/lib/outreach/page-chec
 import type { PageCheckRow } from '@/lib/outreach/page-check-store'
 import type { ReadCitedPageResult } from '@/lib/outreach/page-fetch'
 import type { RobotsVerdict } from '@/lib/outreach/robots'
-import { OUTREACH_PAGE_CHECK_CONCURRENCY } from '@/lib/pulse/limits'
+import { OUTREACH_PAGE_CHECK_CONCURRENCY, PAGE_CHECK_SAVE_RESERVE_MS } from '@/lib/pulse/limits'
 
 const SCOPE = { accountId: '10000000-0000-4000-8000-000000000001', clientId: '20000000-0000-4000-8000-000000000001' }
 const RUN = '40000000-0000-4000-8000-000000000001'
@@ -257,6 +257,46 @@ describe('checkOutreachPages', () => {
     expect(saved).toHaveLength(OUTREACH_PAGE_CHECK_CONCURRENCY)
     expect(result.checked).toBe(OUTREACH_PAGE_CHECK_CONCURRENCY)
     expect(deps.claimPageCheckSlot).toHaveBeenCalledTimes(OUTREACH_PAGE_CHECK_CONCURRENCY)
+  })
+
+  it('bounds the read and the judge by the time left, keeping the save reserve', async () => {
+    let clock = Date.parse('2026-12-16T03:00:00Z')
+    const deadlineAt = clock + 40_000
+    const judge = vi.fn(async (_input: Parameters<PageCheckDeps['judge']>[0]) => ({
+      pageType: 'listicle' as const, competitorsNamed: [], brandNamed: false, excerpt: 'x', model: 'm', costUsd: null }))
+    const { deps, saved } = setup({ cited: [{ url: 'https://reviews.example/best-crm', domain: 'reviews.example', answers: 1 }],
+      deadlineAt, now: () => new Date(clock), judge, page: async () => { clock += 10_000; return read() } })
+    await checkOutreachPages(SCOPE, RUN, deps)
+    const readTimeout = vi.mocked(deps.readPage).mock.calls[0][1].timeoutMs!
+    expect(readTimeout).toBeGreaterThan(0)
+    expect(readTimeout).toBeLessThanOrEqual(40_000 - PAGE_CHECK_SAVE_RESERVE_MS)
+    const judgeTimeout = judge.mock.calls[0][0].timeoutMs!
+    expect(judgeTimeout).toBeGreaterThan(0)
+    expect(judgeTimeout).toBeLessThanOrEqual(30_000 - PAGE_CHECK_SAVE_RESERVE_MS)
+    expect(saved[0]).toMatchObject({ outcome: 'read' })
+  })
+
+  it('saves error and never starts the judge when too little time is left after the read', async () => {
+    let clock = Date.parse('2026-12-16T03:00:00Z')
+    const { deps, saved } = setup({ cited: [{ url: 'https://reviews.example/best-crm', domain: 'reviews.example', answers: 1 }],
+      deadlineAt: clock + 25_000, now: () => new Date(clock), page: async () => { clock += 18_000; return read('Slow page') } })
+    const result = await checkOutreachPages(SCOPE, RUN, deps)
+    expect(deps.judge).not.toHaveBeenCalled()
+    expect(saved).toEqual([expect.objectContaining({ url: 'https://reviews.example/best-crm', outcome: 'error', pageType: null,
+      brandNamed: null, competitorsNamed: [], title: 'Slow page', model: null })])
+    expect(result).toEqual({ checked: 1, skipped: 0, deferred: 0, ceilingReached: false })
+  })
+
+  it('claims no slot when a slow robots.txt eats the time left', async () => {
+    let clock = Date.parse('2026-12-16T03:00:00Z')
+    const { deps, saved } = setup({ cited: [{ url: 'https://reviews.example/best-crm', domain: 'reviews.example', answers: 1 }],
+      deadlineAt: clock + 25_000, now: () => new Date(clock) })
+    vi.mocked(deps.robots).mockImplementation(async () => { clock += 8_000; return 'allowed' })
+    await checkOutreachPages(SCOPE, RUN, deps)
+    expect(deps.robots).toHaveBeenCalledTimes(1)
+    expect(deps.claimPageCheckSlot).not.toHaveBeenCalled()
+    expect(deps.readPage).not.toHaveBeenCalled()
+    expect(saved).toEqual([])
   })
 
   it('propagates a failed save rather than reporting success', async () => {

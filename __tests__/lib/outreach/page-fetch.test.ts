@@ -126,6 +126,16 @@ describe('readCitedPage', () => {
     expect(await readCitedPage(URL_, setup({ err: new Error('Public URL request timed out') }).deps)).toEqual({ outcome: 'timeout' })
   })
 
+  it('bounds the page fetch by the caller timeout, reading a slow page as timeout', async () => {
+    const { deps, fetchImpl } = setup()
+    fetchImpl.mockImplementation((_input, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true })
+    }))
+    const started = Date.now()
+    expect(await readCitedPage(URL_, { ...deps, timeoutMs: 30 })).toEqual({ outcome: 'timeout' })
+    expect(Date.now() - started).toBeLessThan(5_000)
+  })
+
   it('maps anything else to error', async () => {
     expect(await readCitedPage(URL_, setup({ err: new Error('boom') }).deps)).toEqual({ outcome: 'error' })
     expect(await readCitedPage(URL_, setup({ res: () => new Response('x', { status: 500 }) }).deps)).toEqual({ outcome: 'error' })

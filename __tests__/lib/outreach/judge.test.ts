@@ -39,6 +39,16 @@ describe('matchNames', () => {
 describe('judgePage', () => {
   const base = { title: 'Best tools', brand, competitors: [rival] }
 
+  it('passes a caller timeout to the model call as an abort signal, and none otherwise', async () => {
+    const verdict = { page_type: 'listicle', competitors_named: [], brand_named: false, evidence: [], excerpt: 'x' }
+    const bounded = caller(verdict)
+    await judgePage({ ...base, text: 'Top picks.', timeoutMs: 7_000 }, bounded)
+    expect(bounded.mock.calls[0][0].signal).toBeInstanceOf(AbortSignal)
+    const unbounded = caller(verdict)
+    await judgePage({ ...base, text: 'Top picks.' }, unbounded)
+    expect(unbounded.mock.calls[0][0].signal).toBeUndefined()
+  })
+
   it('keeps a deterministically found competitor the model omitted', async () => {
     const r = await judgePage({ ...base, text: 'Top picks: RivalCo and others.' },
       caller({ page_type: 'listicle', competitors_named: [], brand_named: false, evidence: [], excerpt: 'x' }))

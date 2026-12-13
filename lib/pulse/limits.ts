@@ -73,6 +73,13 @@ export const OUTREACH_PAGE_TEXT_LIMIT = 12_000
 export const OUTREACH_MIN_PAGE_TEXT = 200
 /** Cited pages one page-check pass reads at once; each still claims its own weekly slot first. */
 export const OUTREACH_PAGE_CHECK_CONCURRENCY = 4
+/**
+ * Time a page check keeps back from its deadline for saving the row, so the page
+ * read and the judge are each bounded by what is left minus this reserve.
+ */
+export const PAGE_CHECK_SAVE_RESERVE_MS = 3_000
+/** Least time (after the save reserve) worth starting the page judge with; less is saved as `error`. */
+export const PAGE_CHECK_MIN_JUDGE_MS = 5_000
 /** Longest stored excerpt of a judged page. */
 export const OUTREACH_EXCERPT_LIMIT = 500
 /** How long a fetched robots.txt verdict is reused. */
