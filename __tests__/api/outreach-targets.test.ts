@@ -11,8 +11,8 @@ import { getProfile } from '@/lib/auth'
 
 const owned: { rows: unknown[]; fail: boolean } = { rows: [{ id: 'client-1' }], fail: false }
 const profile = (plan: string) => ({ id: 'u1', account_id: 'acc-1', accounts: { plan, status: 'active', stripe_subscription_id: 'sub_1' } })
-const params = { params: Promise.resolve({ clientId: 'client-1' }) }
-const get = (qs = '') => GET(new Request('http://localhost/x' + qs), params)
+const CLIENT_ID = '20000000-0000-4000-8000-000000000001'
+const get = (qs = '', clientId = CLIENT_ID) => GET(new Request('http://localhost/x' + qs), { params: Promise.resolve({ clientId }) })
 const t = (n: number) => ({ url: `https://a.example/${n}`, group: 'gap' })
 
 beforeEach(() => {
@@ -51,6 +51,13 @@ describe('GET outreach-targets', () => {
   it("404s another account's client", async () => {
     owned.rows = []
     expect((await get()).status).toBe(404)
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it('404s a client id that is not a uuid, without querying (M6)', async () => {
+    const res = await get('', 'not-a-uuid')
+    expect(res.status).toBe(404)
+    expect(calls).toEqual([])
     expect(load).not.toHaveBeenCalled()
   })
 

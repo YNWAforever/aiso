@@ -116,12 +116,28 @@ describe('OutreachTargets entitlement', () => {
 
 describe('CitationExplorer tabs', () => {
   const report = buildCitationReport({ context: { ownedDomains: [], competitors: [] }, answers: [] })
-  const show = (citationOutreach?: boolean) =>
-    renderWithIntl(<CitationExplorer report={report} clientId="c1" citationOutreach={citationOutreach} />)
+  const show = (citationOutreach?: boolean, outreachEntitled = true) =>
+    renderWithIntl(<CitationExplorer report={report} clientId="c1" citationOutreach={citationOutreach} outreachEntitled={outreachEntitled} />)
 
-  it('has no tabs unless the brand is entitled', () => {
+  it('has no tabs with the flag off', () => {
     expect(show()).not.toContain('role="tablist"')
     expect(show(false)).not.toContain('Outreach targets')
+    expect(show(false, false)).not.toContain('role="tablist"')
+  })
+
+  it('keeps the tab on a plan without the feature, whose panel is the upgrade note and fetches nothing (I1)', () => {
+    const spy = vi.spyOn(globalThis, 'fetch')
+    const html = show(true, false)
+    expect(html).toContain('role="tablist"')
+    expect(html).toMatch(/role="tab"[^>]*>Outreach targets/)
+    expect(html).toContain('Outreach targets are on the Pro plan')
+    expect(html).toContain('href="/en/pricing"')
+    expect(spy).not.toHaveBeenCalled()
+    spy.mockRestore()
+  })
+
+  it('does not render the upgrade note for an entitled brand', () => {
+    expect(show(true, true)).not.toContain('Outreach targets are on the Pro plan')
   })
 
   it('exposes a tablist with a tab and a tabpanel, the first tab selected and tabbable', () => {
@@ -162,8 +178,8 @@ afterAll(async () => {
   const markup = (locale: 'en' | 'zh-HK', mode: 'explorer' | 'basic') => renderToStaticMarkup(
     <NextIntlClientProvider locale={locale} messages={locale === 'zh-HK' ? zh : en} timeZone="UTC">
       {mode === 'basic'
-        ? <OutreachTargets clientId="client-1" lang={locale} entitled={false} />
-        : <CitationExplorer report={report} clientId="client-1" citationOutreach />}
+        ? <CitationExplorer report={report} clientId="client-1" citationOutreach outreachEntitled={false} />
+        : <CitationExplorer report={report} clientId="client-1" citationOutreach outreachEntitled />}
     </NextIntlClientProvider>,
   )
   for (const locale of ['en', 'zh-HK'] as const) {
@@ -174,7 +190,7 @@ afterAll(async () => {
     }
   }
   const entry = join(resolve(dir), 'outreach-entry.tsx')
-  writeFileSync(entry, `import React,{useEffect}from'react';import{hydrateRoot}from'react-dom/client';import{NextIntlClientProvider}from'next-intl';import{CitationExplorer}from'@/components/dashboard/CitationExplorer';import{OutreachTargets}from'@/components/dashboard/OutreachTargets';const d=JSON.parse(document.getElementById('fixture-props').textContent);function Fixture(){useEffect(()=>{window.outreachFixtureReady=true},[]);return React.createElement(NextIntlClientProvider,{locale:d.locale,messages:d.messages,timeZone:'UTC'},d.mode==='basic'?React.createElement(OutreachTargets,{clientId:'client-1',lang:d.locale,entitled:false}):React.createElement(CitationExplorer,{report:d.report,clientId:'client-1',citationOutreach:true}))};hydrateRoot(document.getElementById('root'),React.createElement(Fixture));`)
+  writeFileSync(entry, `import React,{useEffect}from'react';import{hydrateRoot}from'react-dom/client';import{NextIntlClientProvider}from'next-intl';import{CitationExplorer}from'@/components/dashboard/CitationExplorer';const d=JSON.parse(document.getElementById('fixture-props').textContent);function Fixture(){useEffect(()=>{window.outreachFixtureReady=true},[]);return React.createElement(NextIntlClientProvider,{locale:d.locale,messages:d.messages,timeZone:'UTC'},React.createElement(CitationExplorer,{report:d.report,clientId:'client-1',citationOutreach:true,outreachEntitled:d.mode!=='basic'}))};hydrateRoot(document.getElementById('root'),React.createElement(Fixture));`)
   await build({ configFile: false, envDir: false, oxc: { jsx: { development: false } }, resolve: { alias: { '@': resolve('.') } }, define: { 'process.env.NODE_ENV': '"production"' }, build: { outDir: resolve(dir), emptyOutDir: false, lib: { entry, name: 'OutreachFixture', formats: ['iife'], fileName: () => 'fixture.js' } } })
   unlinkSync(entry)
 })

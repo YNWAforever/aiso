@@ -25,6 +25,16 @@ export function isOutreachEntitled(target: { citationOutreach?: boolean } | null
 }
 
 /**
+ * The Citations page's Outreach targets tab (ruling R8). The flag decides whether the
+ * tab exists at all; the plan feature (the resolved
+ * `resolveCommercialEntitlement(...).features`) decides what it shows: the targets, or
+ * the upgrade note with nothing fetched. The route re-checks both.
+ */
+export function citationOutreachTab(features: { citation_outreach?: boolean }): { show: boolean; entitled: boolean } {
+  return { show: isFeatureEnabled('citation_outreach'), entitled: features.citation_outreach === true }
+}
+
+/**
  * Web-searched outreach attempts this brand has made this week, against
  * `OUTREACH_GROUNDED_ANSWERS_PER_BRAND_PER_WEEK`.
  *

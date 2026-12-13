@@ -219,11 +219,14 @@ export function nextTabIndex(key: string, index: number, count: number): number 
 }
 
 /**
- * The citations page. With the outreach feature (plan and flag, decided on the
- * server) it gains a second tab; without it the page is exactly the explorer.
+ * The citations page. With the outreach flag on (decided on the server) it gains a
+ * second tab; with it off the page is exactly the explorer. `outreachEntitled` is the
+ * plan feature: without it the tab shows the upgrade note and fetches nothing.
  * Both panels stay mounted so the explorer keeps its filter when switching.
  */
-export function CitationExplorer({ report, clientId, citationOutreach = false }: { report: CitationReport; clientId: string; citationOutreach?: boolean }) {
+export function CitationExplorer({ report, clientId, citationOutreach = false, outreachEntitled = false }: {
+  report: CitationReport; clientId: string; citationOutreach?: boolean; outreachEntitled?: boolean
+}) {
   const t = useTranslations('citations.outreach')
   const locale = useLocale()
   const base = useId()
@@ -255,7 +258,8 @@ export function CitationExplorer({ report, clientId, citationOutreach = false }:
         <AllCitations report={report} clientId={clientId} />
       </div>
       <div role="tabpanel" id={`${base}-panel-1`} aria-labelledby={`${base}-tab-1`} hidden={active !== 1}>
-        {active === 1 && <OutreachTargets clientId={clientId} lang={locale} entitled />}
+        {/* Entitled: mounted on first view, since mounting fetches. The upgrade note fetches nothing, so it is always there. */}
+        {(active === 1 || !outreachEntitled) && <OutreachTargets clientId={clientId} lang={locale} entitled={outreachEntitled} />}
       </div>
     </div>
   )

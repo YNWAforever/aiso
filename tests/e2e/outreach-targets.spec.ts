@@ -87,12 +87,15 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.getByRole('link', { name: copy.empty_no_questions_cta })).toHaveAttribute('href', `/${lang}/dashboard/client-1/prompts#buying-questions`)
   })
 
+  // The real page on a Basic plan with the flag on: the tab exists, its panel is the upgrade note.
   test(`upgrade note and no request on a Basic plan ${lang}`, async ({ page }) => {
     const copy = await fixture(page, lang, 'basic')
     let calls = 0
     await page.route('**/api/**', route => { calls++; return route.abort() })
     await open(page)
-    await expect(page.getByText(copy.upgrade_title, { exact: true })).toBeVisible()
+    await page.getByRole('tab', { name: copy.tab_outreach, exact: true }).click()
+    const panel = page.getByRole('tabpanel', { name: copy.tab_outreach, exact: true })
+    await expect(panel.getByText(copy.upgrade_title, { exact: true })).toBeVisible()
     await expect(page.getByRole('link', { name: copy.upgrade_cta })).toHaveAttribute('href', `/${lang}/pricing`)
     await page.setViewportSize({ width: 375, height: 812 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)

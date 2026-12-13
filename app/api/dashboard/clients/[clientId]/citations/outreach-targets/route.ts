@@ -6,6 +6,7 @@ import { resolveCommercialEntitlement } from '@/lib/tier'
 
 export const dynamic = 'force-dynamic'
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DEFAULT_PAGE_SIZE = 50
 const MAX_PAGE_SIZE = 100
 
@@ -29,6 +30,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ clientId
   if (!(isFeatureEnabled('citation_outreach') && features.citation_outreach)) {
     return Response.json({ error: 'CITATION_OUTREACH_UNAVAILABLE' }, { status: 403 })
   }
+
+  // A malformed id can name no client of ours: 404 before the ::uuid cast can throw (and read as 503).
+  if (!UUID_RE.test(clientId)) return Response.json({ error: 'Not found' }, { status: 404 })
 
   const search = new URL(req.url).searchParams
   const page = positiveInt(search.get('page'), 1)

@@ -1,6 +1,6 @@
 import { PGlite } from '@electric-sql/pglite'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { isOutreachEntitled, outreachSearchAllowance } from '@/lib/outreach/allowance'
+import { citationOutreachTab, isOutreachEntitled, outreachSearchAllowance } from '@/lib/outreach/allowance'
 import { OUTREACH_GROUNDED_ANSWERS_PER_BRAND_PER_WEEK } from '@/lib/pulse/limits'
 
 const ACCOUNT = '10000000-0000-4000-8000-000000000001'
@@ -97,5 +97,21 @@ describe('isOutreachEntitled', () => {
     expect(isOutreachEntitled({ citationOutreach: true })).toBe(true)
     expect(isOutreachEntitled({ citationOutreach: false })).toBe(false)
     expect(isOutreachEntitled(null)).toBe(false)
+  })
+})
+
+// Ruling R8: the flag decides whether the tab exists; the plan decides what it shows.
+describe('citationOutreachTab', () => {
+  it('shows no tab with the flag off, whatever the plan', () => {
+    vi.stubEnv('FEATURE_CITATION_OUTREACH', '')
+    expect(citationOutreachTab({ citation_outreach: true })).toEqual({ show: false, entitled: true })
+    expect(citationOutreachTab({ citation_outreach: false }).show).toBe(false)
+  })
+
+  it('shows the tab with the flag on, entitled only on a plan with the feature', () => {
+    vi.stubEnv('FEATURE_CITATION_OUTREACH', '1')
+    expect(citationOutreachTab({ citation_outreach: true })).toEqual({ show: true, entitled: true })
+    expect(citationOutreachTab({ citation_outreach: false })).toEqual({ show: true, entitled: false })
+    expect(citationOutreachTab({})).toEqual({ show: true, entitled: false })
   })
 })
