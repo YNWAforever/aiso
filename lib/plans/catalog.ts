@@ -30,6 +30,8 @@ export interface PlanFeatures {
   search_console: boolean
   /** Site-edit hand-off to the developer (S8, Q6): sending an approved edit. Runtime entitlement only. */
   site_edit: boolean
+  /** Citation outreach targets: buying questions, page checks and the targets tab. Runtime entitlement only. */
+  citation_outreach: boolean
   outcome_integrations: boolean
   closed_loop_visibility: boolean
   white_label_portals: boolean
@@ -104,6 +106,7 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
       local_trust_competitors: false, local_trust_export: false, client_reports_online: false,
       search_console: false,
       site_edit: false,
+      citation_outreach: false,
       outcome_integrations: false,
       closed_loop_visibility: false,
       white_label_portals: false,
@@ -128,6 +131,7 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
       local_trust_competitors: false, local_trust_export: false, client_reports_online: false,
       search_console: false,
       site_edit: false,
+      citation_outreach: false,
       outcome_integrations: false,
       closed_loop_visibility: false,
       white_label_portals: false,
@@ -163,6 +167,7 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
       local_trust_competitors: false, local_trust_export: false, client_reports_online: true,
       search_console: true,
       site_edit: true,
+      citation_outreach: true,
       outcome_integrations: true,
       closed_loop_visibility: true,
       white_label_portals: false,
@@ -194,6 +199,7 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
       local_trust_competitors: true, local_trust_export: true, client_reports_online: true,
       search_console: true,
       site_edit: true,
+      citation_outreach: true,
       outcome_integrations: true,
       closed_loop_visibility: true,
       white_label_portals: true,
@@ -231,6 +237,7 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
       local_trust_competitors: true, local_trust_export: true, client_reports_online: true,
       search_console: true,
       site_edit: true,
+      citation_outreach: true,
       outcome_integrations: true,
       closed_loop_visibility: true,
       white_label_portals: true,

@@ -174,6 +174,8 @@ function allRelations() {
     // 107: Phase 4 per-fix billing (account control, usage ledger, invoice
     // mirror); applied 2026-11-11 under a named approval.
     'account_billing', 'fix_billing_events', 'billing_invoices', 'billing_invoice_requests',
+    // 121: citation outreach page checks; authored only.
+    'outreach_page_checks',
     ...listMigrationFiles().flatMap(f => migrationCreatedIndexes(sqlFor(f))),
   ])
 }

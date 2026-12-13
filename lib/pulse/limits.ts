@@ -54,3 +54,20 @@ export function pulseAnswerMaxTokens(platform: string): number {
  * operator's back.
  */
 export const PULSE_ACTIVE_QUESTIONS_PER_BRAND = 10
+
+/** Citation outreach targets: at most 10 active buying questions per brand (monitor questions are counted separately). */
+export const OUTREACH_ACTIVE_QUESTIONS_PER_BRAND = 10
+/** Web-searched outreach answer attempts per brand per week; the ceiling retries can never pass. */
+export const OUTREACH_GROUNDED_ANSWERS_PER_BRAND_PER_WEEK = 30
+/** Cited pages read and judged per brand per week. */
+export const OUTREACH_PAGE_CHECKS_PER_BRAND_PER_WEEK = 60
+/** A checked page is not read again for this many days. */
+export const OUTREACH_PAGE_RECHECK_DAYS = 30
+/** Characters of visible page text sent to the judge. */
+export const OUTREACH_PAGE_TEXT_LIMIT = 12_000
+/** Longest stored excerpt of a judged page. */
+export const OUTREACH_EXCERPT_LIMIT = 500
+/** How long a fetched robots.txt verdict is reused. */
+export const ROBOTS_CACHE_HOURS = 24
+/** robots.txt user-agent token for outreach page reads. */
+export const OUTREACH_USER_AGENT_TOKEN = 'AISO-Outreach'
