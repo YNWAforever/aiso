@@ -3,6 +3,8 @@ import { currentPulseModel } from '../aio-keys'
 import { db } from '@/lib/db'
 import { currentScanWeek,selectPendingClientPage,type CandidateCursor } from '@/lib/pulse/schedule'
 import { pulseManifestFor } from '@/lib/pulse/manifest'
+import { outreachManifestFor } from '@/lib/outreach/manifest'
+import { isOutreachEntitled } from '@/lib/outreach/allowance'
 import { computeWeeklySummary } from '@/lib/pulse/summary'
 import { claimDueItems,commitAttempt,createOrResumeRun,readRunCoverage } from './store'
 import { processLeasedItem } from './service'
@@ -24,18 +26,29 @@ export type PulseWorkerPorts={
   coverage:(run:DueRun)=>Promise<RunCoverage>
   summarize:(run:DueRun)=>Promise<unknown>
   due:(run:DueRun)=>Promise<boolean>
+  /** Called once when an outreach run reaches `completed` (instead of summarize). Absent: nothing to do. */
+  checkOutreachPages?:(run:DueRun)=>Promise<unknown>
 }
 async function initializeWeekly(deadlineAt:number,enqueue?:WeeklyEnqueue){
   const scanWeek=enqueue?.scanWeek??currentScanWeek()
   let after:CandidateCursor|null=enqueue?.after??null,exhausted=false,failures=0
   const failedClientIds:string[]=[]
   const runs:DueRun[]=[]
-  const prepare=async(clientId:string)=>{
+  // A retried client did not say which run it needed, so it gets both; each is
+  // idempotent per brand-week and neither is created without questions.
+  const prepare=async(clientId:string,want:{monitor:boolean;outreach:boolean}={monitor:true,outreach:true})=>{
     try{
       const target=await readPulseTarget(clientId)
       if(!target?.allowedPlatforms.length)return
-      const run=await createOrResumeRun(target,{scanWeek,manifest:pulseManifestFor(target.allowedPlatforms)})
-      if(run)runs.push({...target,id:run.id,scanWeek:run.scanWeek})
+      if(want.monitor){
+        const run=await createOrResumeRun(target,{scanWeek,manifest:pulseManifestFor(target.allowedPlatforms)})
+        if(run)runs.push({...target,id:run.id,scanWeek:run.scanWeek,purpose:'canonical'})
+      }
+      const manifest=outreachManifestFor(target.allowedPlatforms)
+      if(want.outreach&&isOutreachEntitled(target)&&manifest.length){
+        const run=await createOrResumeRun(target,{scanWeek,manifest,purpose:'outreach'})
+        if(run)runs.push({...target,id:run.id,scanWeek:run.scanWeek,purpose:'outreach'})
+      }
     }catch{failures++;failedClientIds.push(clientId)}
   }
   for(const clientId of enqueue?.failedClientIds??[]){
@@ -47,7 +60,7 @@ async function initializeWeekly(deadlineAt:number,enqueue?:WeeklyEnqueue){
     let pageConsumed=true
     for(const candidate of page.items){
       if(Date.now()+15_000>=deadlineAt){pageConsumed=false;break}
-      await prepare(candidate.clientId)
+      await prepare(candidate.clientId,{monitor:candidate.monitorPending??true,outreach:candidate.outreachPending??false})
     }
     if(!pageConsumed)break
     after=page.nextCursor;exhausted=page.exhausted
@@ -55,7 +68,7 @@ async function initializeWeekly(deadlineAt:number,enqueue?:WeeklyEnqueue){
   }
   return {runs,exhausted,failures,enqueue:{scanWeek,after,failedClientIds:[...new Set(failedClientIds)],complete:exhausted&&!failedClientIds.length}}
 }
-const defaultPorts:PulseWorkerPorts={refresh:async run=>{const target=await readPulseTarget(run.clientId);return target?.accountId===run.accountId?target.allowedPlatforms:[]},now:()=>Date.now(),initialize:initializeWeekly,page:listPendingRunPage,unblock:unblockConfiguredItems,
+const defaultPorts:PulseWorkerPorts={refresh:async run=>{const target=await readPulseTarget(run.clientId);return target?.accountId===run.accountId&&(run.purpose!=='outreach'||isOutreachEntitled(target))?target.allowedPlatforms:[]},now:()=>Date.now(),initialize:initializeWeekly,page:listPendingRunPage,unblock:unblockConfiguredItems,
   claim:(run,owner,deadlineAt)=>claimDueItems(run,run.id,{owner,leaseUntil:new Date(deadlineAt),limit:5}),
   process:processLeasedItem,classify:(run,deadlineAt)=>classifySavedAnswers(run,run.id,deadlineAt),block:item=>commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'}),
   coverage:run=>readRunCoverage(run,run.id),summarize:run=>computeWeeklySummary(db(),{clientId:run.clientId,scanWeek:run.scanWeek}),due:hasDueItems}
@@ -82,7 +95,7 @@ export async function consumeDuePulseWork(options:{deadlineAt:number;owner:strin
         const items=await ports.claim(run,options.owner,options.deadlineAt)
         if(!items.length)break
         run.allowedPlatforms=await ports.refresh?.(run)??run.allowedPlatforms
-        const allowed=new Set(pulseManifestFor(run.allowedPlatforms).map(v=>v.model))
+        const allowed=new Set((run.purpose==='outreach'?outreachManifestFor:pulseManifestFor)(run.allowedPlatforms).map(v=>v.model))
         const outcomes=await Promise.allSettled(items.map(item=>allowed.has(currentPulseModel(item.model))?ports.process(item,options.deadlineAt):ports.block(item)))
         processed+=outcomes.filter(r=>r.status==='fulfilled' && r.value==='committed').length
         if(outcomes.some(r=>r.status==='rejected')){errors++;break}
@@ -92,7 +105,9 @@ export async function consumeDuePulseWork(options:{deadlineAt:number;owner:strin
       const coverage=await ports.coverage(run)
       coverages[run.id]=coverage;remaining+=coverage.pending;failed+=coverage.failed;blocked+=coverage.blocked
       unclassified+=coverage.succeeded-coverage.classified
-      if(coverage.status==='completed'&&coverage.succeeded>0&&run.purpose!=='retest')await ports.summarize(run)
+      // Outreach runs feed no brand number: no weekly summary, only their cited-page check.
+      if(coverage.status==='completed'&&run.purpose==='outreach')await ports.checkOutreachPages?.(run)
+      else if(coverage.status==='completed'&&coverage.succeeded>0&&run.purpose!=='retest')await ports.summarize(run)
       hasDue=await ports.due(run)||hasDue
     }catch{errors++;hasDue=true}
   }

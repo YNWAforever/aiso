@@ -14,6 +14,8 @@ import { aioErrorCodes, aioRetryable } from './collection-reason'
 import { aioContextFor, isSupportedAioContext } from '../aio-keys'
 import { currentPulseModel } from '../aio-keys'
 import { AIO_MODEL, aiOverviewCollectorConfig, collectAiOverview } from '@/lib/pulse/aio'
+import { isOutreachEntitled, outreachSearchAllowance, SearchAllowanceExhausted } from '@/lib/outreach/allowance'
+import { isFeatureEnabled } from '@/lib/flags'
 
 export type CollectAnswer = (item: LeasedItem, signal: AbortSignal) => Promise<ProviderEvidence>
 // The real collectors, so a missing API key blocks rather than fails them. A
@@ -31,6 +33,27 @@ function collectWith(webSearchAllowed: boolean): CollectAnswer {
   return collector
 }
 const collect = collectWith(false)
+
+/**
+ * Buying questions are always answered with search: natively on Perplexity and
+ * Google AI Overviews, and with a requested web search everywhere else. Never
+ * unsearched. Each requested search first takes a slot of the brand's weekly
+ * outreach allowance; with none left it throws SearchAllowanceExhausted before
+ * any provider call, so retries can never pass the ceiling.
+ */
+const collectOutreach: CollectAnswer = async (item, signal) => {
+  const grounding = groundingFor(item.platform, true)
+  if (grounding === 'web') {
+    const allowance = await outreachSearchAllowance(db(), item.accountId, item.clientId, item.scanWeek, item.attemptId)
+    if (!allowance.allowed) throw new SearchAllowanceExhausted()
+  }
+  const evidence = await callOpenRouterWithEvidence({ label:'pulse.platform',model:item.model,
+    messages:promptCollectionMessages(item.snapshot),maxTokens:pulseAnswerMaxTokens(item.platform),signal,webSearch:grounding === 'web' })
+  return { ...evidence, grounding }
+}
+defaultCollectors.add(collectOutreach)
+/** A failed requested web search may still have cost money, so it is recorded as one. */
+const webSearchReceipt = { actualModel:null,requestId:null,promptTokens:null,completionTokens:null,costUsd:null,httpStatus:null,grounding:'web' as const }
 
 /**
  * One Google AI Overview item: three outcomes, only one of which is an answer.
@@ -55,9 +78,15 @@ async function processAiOverviewItem(item: LeasedItem, deadlineAt: number) {
 }
 
 export async function processLeasedItem(item: LeasedItem, deadlineAt: number, collector: CollectAnswer = collect) {
+  const outreach = item.runPurpose === 'outreach'
+  // The flag gates every outreach spend; blocked this way, the item is re-queued if it returns.
+  if (outreach && !isFeatureEnabled('citation_outreach')) return commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})
   // Google AI Overviews have no OpenRouter model: they are their own collector with
   // their own three outcomes, so they never reach the provider path below.
   if (currentPulseModel(item.model) === AIO_MODEL) return processAiOverviewItem(item, deadlineAt)
+  // An outreach item always uses the searched-only collector, whatever the caller passed.
+  if (outreach) collector = collectOutreach
+  const requestedWebSearch = outreach && groundingFor(item.platform, true) === 'web'
   if(!isPromptLanguage(item.snapshot.language)||!isPromptMarket(item.snapshot.market))return commitAttempt(item,{kind:'blocked',errorCode:'PULSE_CONTEXT_UNCONFIRMED'})
   let evidence: ProviderEvidence
   if (!process.env.OPENROUTER_API_KEY && defaultCollectors.has(collector)) {
@@ -72,9 +101,11 @@ export async function processLeasedItem(item: LeasedItem, deadlineAt: number, co
     const cancelled=new Promise<never>((_,reject)=>{abort=()=>reject(controller.signal.reason);controller.signal.addEventListener('abort',abort,{once:true})})
     evidence = await Promise.race([collector(item,controller.signal),cancelled])
   } catch (error) {
+    if (error instanceof SearchAllowanceExhausted) return commitAttempt(item,{kind:'blocked',errorCode:'SEARCH_ALLOWANCE_EXHAUSTED'})
     if (error instanceof OpenRouterRateLimit) return commitAttempt(item, { kind: 'failed', errorCode: 'PROVIDER_RATE_LIMITED', httpStatus: 429, retryAt: error.retryAt })
     const timeout = error instanceof Error && /timeout|abort/i.test(error.name)
-    return await commitAttempt(item,{kind:'failed',errorCode:timeout ? 'PROVIDER_TIMEOUT_OUTCOME_UNKNOWN' : 'PROVIDER_FAILED_OUTCOME_UNKNOWN'})
+    return await commitAttempt(item,{kind:'failed',errorCode:timeout ? 'PROVIDER_TIMEOUT_OUTCOME_UNKNOWN' : 'PROVIDER_FAILED_OUTCOME_UNKNOWN',
+      ...(requestedWebSearch?{receipt:webSearchReceipt}:{})})
   } finally {
     clearTimeout(timer);controller.signal.removeEventListener('abort',abort)
   }
@@ -97,7 +128,7 @@ export async function runPulseChunk(scope: PulseScope, options: { scanWeek:strin
   const chunkCollector = collector ?? collectWith((await webSearchAllowance(db(),scope.accountId,run.scanWeek)).allowed)
   const items = await claimDueItems(scope,run.id,{owner:`http:${crypto.randomUUID()}`,leaseUntil:new Date(options.deadlineAt),limit:Math.min(5,Math.max(1,options.limit))})
   // Resumed manifests are immutable and can still include a previous plan's models.
-  const results = await Promise.allSettled(items.map(async item => {const live=await readPulseTarget(scope.clientId);const allowed=live?.accountId===scope.accountId&&allowedModels.has(currentPulseModel(item.model))&&pulseManifestFor(live.allowedPlatforms).some(v=>v.model===currentPulseModel(item.model));return allowed?processLeasedItem(item,options.deadlineAt,chunkCollector):commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})}))
+  const results = await Promise.allSettled(items.map(async item => {const live=await readPulseTarget(scope.clientId);const allowed=live?.accountId===scope.accountId&&(item.runPurpose!=='outreach'||isOutreachEntitled(live))&&allowedModels.has(currentPulseModel(item.model))&&pulseManifestFor(live.allowedPlatforms).some(v=>v.model===currentPulseModel(item.model));return allowed?processLeasedItem(item,options.deadlineAt,chunkCollector):commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})}))
   const live=await readPulseTarget(scope.clientId)
   if(live?.accountId===scope.accountId&&live.allowedPlatforms.length)await classifySavedAnswers(scope,run.id,options.deadlineAt)
   const coverage = await readRunCoverage(scope,run.id)

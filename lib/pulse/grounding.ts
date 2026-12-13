@@ -16,7 +16,9 @@ type Sql = ReturnType<typeof db>
  */
 export type Grounding = 'native' | 'web' | 'none'
 
-const NATIVE_SEARCH = new Set(['perplexity-sonar', 'perplexity-sonar-pro', 'google-aio'])
+/** Runtime platforms that search by themselves, so never need (or spend) a requested web search. */
+export const NATIVE_SEARCH_PLATFORMS: readonly string[] = ['perplexity-sonar', 'perplexity-sonar-pro', 'google-aio']
+const NATIVE_SEARCH: ReadonlySet<string> = new Set(NATIVE_SEARCH_PLATFORMS)
 /** Platforms that would search if asked: everything that does not search by itself. */
 const SEARCHABLE_PLATFORMS = 3
 
@@ -47,7 +49,9 @@ export function groundedAnswersCap(env: Record<string, string | undefined> = pro
  *
  * Counts provider attempts (a failed web search still cost money) plus legacy
  * writer rows; ledger projections into pulse_metrics carry a run_item_id and
- * are excluded so they are not counted twice.
+ * are excluded so they are not counted twice. Outreach-run attempts are
+ * excluded too: they spend their own per-brand allowance
+ * (lib/outreach/allowance.ts), so buying questions never starve monitoring.
  */
 export async function webSearchAllowance(sql: Sql, accountId: string, scanWeek: string): Promise<{ allowed: boolean; used: number|null; cap: number }> {
   const cap = groundedAnswersCap()
@@ -63,6 +67,7 @@ export async function webSearchAllowance(sql: Sql, accountId: string, scanWeek: 
         join pulse_run_items i on i.id = a.item_id and i.account_id = a.account_id
         join pulse_runs r on r.id = i.run_id and r.account_id = a.account_id
         where a.account_id = ${accountId} and r.scan_week = ${scanWeek}::date and a.grounding = 'web'
+          and r.purpose <> 'outreach'
       ) as used
     `
     const raw=(row as {used?:unknown}|undefined)?.used;const used=raw===null||raw===undefined?null:Number(raw)

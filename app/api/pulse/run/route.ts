@@ -188,7 +188,7 @@ export async function POST(req: NextRequest) {
     // Ordered by id so a cursor is stable across invocations.
     const rows = await sql`
       select id, question, category,language,market from prompt_bank
-      where client_id = ${clientId} and is_active = true
+      where client_id = ${clientId} and is_active = true and purpose = 'monitor'
       order by id
       limit ${MAX_PROMPTS}
     `

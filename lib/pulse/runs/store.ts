@@ -6,18 +6,40 @@ import { db } from '@/lib/db'
 import { AIO_PLATFORM, AIO_MODEL, AIO_LOCATIONS, AIO_LANGUAGES } from '../aio-keys'
 import { isoDate } from '@/lib/iso-date'
 import { MAX_PROMPTS, PULSE_ANSWER_MAX_TOKENS, pulseAnswerMaxTokens } from '@/lib/pulse/limits'
-import { coverageFromCounts, type AttemptOutput, type LeasedItem, type ModelVariant, type PulseRun, type PulseScope, type PulseIntent } from './schema'
+import { isOutreachManifest } from '@/lib/outreach/manifest'
+import { coverageFromCounts, type AttemptOutput, type LeasedItem, type ModelVariant, type PulseRun, type PulseRunPurpose, type PulseScope, type PulseIntent } from './schema'
 
-/** Noninteractive HTTP batch: lock first, then read a fresh snapshot. */
-export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: string; manifest: ModelVariant[];intent?:PulseIntent;dispatch?:{requestHash:string;reservationCap:number;balanceReady?:boolean;checkBalance?:boolean} }): Promise<PulseRun | null> {
+/**
+ * Noninteractive HTTP batch: lock first, then read a fresh snapshot.
+ *
+ * `purpose: 'outreach'` builds the brand's weekly buying-question run: one per
+ * brand-week (matched by scan_week, like canonical), from `purpose='outreach'`
+ * questions only, and only while the flag and the plan's citation_outreach
+ * feature both hold. Every other run reads `purpose='monitor'` questions only,
+ * so a buying question never reaches a brand number. A run is never created
+ * without items.
+ */
+export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: string; manifest: ModelVariant[];purpose?:'canonical'|'outreach';intent?:PulseIntent;dispatch?:{requestHash:string;reservationCap:number;balanceReady?:boolean;checkBalance?:boolean} }): Promise<PulseRun | null> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.scanWeek) || !input.manifest.length || input.manifest.length > 5
     || new Set(input.manifest.map(v => v.model)).size !== input.manifest.length) throw new Error('Invalid manifest')
+  const outreach=input.purpose==='outreach'
+  // Outreach is weekly and noninteractive only, and its manifest is searched-only.
+  if(outreach&&(input.intent||input.dispatch||!isOutreachManifest(input.manifest)))throw new Error('Invalid manifest')
   const sql = db()
-  const purpose=input.intent?.kind==='retest'?'retest':'canonical'
+  const purpose:PulseRunPurpose=outreach?'outreach':input.intent?.kind==='retest'?'retest':'canonical'
+  const questionPurpose=outreach?'outreach':'monitor'
   if(input.intent&&!/^[a-zA-Z0-9:_-]{8,128}$/.test(input.intent.intentKey))throw new Error('Invalid intent')
-  if(input.intent?.kind==='repair'&&!input.dispatch){const [row]=await sql`select id,scan_week,manifest,purpose from pulse_runs where id=${input.intent.sourceRunId??null}::uuid and account_id=${scope.accountId} and client_id=${scope.clientId}::uuid`;return row?{id:String(row.id),scanWeek:isoDate(row.scan_week as string|Date,''),manifest:row.manifest as Record<string,unknown>,purpose:row.purpose as 'canonical'|'retest'}:null}
+  if(input.intent?.kind==='repair'&&!input.dispatch){const [row]=await sql`select id,scan_week,manifest,purpose from pulse_runs where id=${input.intent.sourceRunId??null}::uuid and account_id=${scope.accountId} and client_id=${scope.clientId}::uuid`;return row?{id:String(row.id),scanWeek:isoDate(row.scan_week as string|Date,''),manifest:row.manifest as Record<string,unknown>,purpose:row.purpose as PulseRunPurpose}:null}
+  if(outreach&&!isFeatureEnabled('citation_outreach'))return null
   let includeMonitoring=false
-  if(isFeatureEnabled('closed_loop_visibility')){const [account]=await sql`select a.plan,a.status,a.stripe_subscription_id,a.trial_ends_at,a.override_plan,a.override_expires_at from accounts a join clients c on c.account_id=a.id where a.id=${scope.accountId} and c.id=${scope.clientId}::uuid`;includeMonitoring=resolveCommercialEntitlement(account as CommercialAccount).features.closed_loop_visibility}
+  if(outreach||isFeatureEnabled('closed_loop_visibility')){
+    const [account]=await sql`select a.plan,a.status,a.stripe_subscription_id,a.trial_ends_at,a.override_plan,a.override_expires_at from accounts a join clients c on c.account_id=a.id where a.id=${scope.accountId} and c.id=${scope.clientId}::uuid`
+    if(!account)return null
+    const features=resolveCommercialEntitlement(account as CommercialAccount).features
+    // The same commercial resolution as platform access: a downgrade creates nothing.
+    if(outreach&&!features.citation_outreach)return null
+    includeMonitoring=isFeatureEnabled('closed_loop_visibility')&&features.closed_loop_visibility
+  }
   const results = await sql.transaction([
     ...(input.dispatch?[sql`select id from accounts where id=${scope.accountId} for update`]:[]),
     sql`select id from clients where account_id = ${scope.accountId} and id = ${scope.clientId}::uuid for no key update`,
@@ -27,7 +49,7 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
     ), prompts as (
       select pb.id, pb.question, pb.category, pb.language, to_jsonb(pb)->>'market' as market,to_jsonb(pb)->'monitoring' as monitoring
       from prompt_bank pb join clients c on c.id = pb.client_id
-      where c.account_id = ${scope.accountId} and c.id = ${scope.clientId}::uuid and pb.is_active
+      where c.account_id = ${scope.accountId} and c.id = ${scope.clientId}::uuid and pb.is_active and pb.purpose = ${questionPurpose}
       order by pb.id limit ${MAX_PROMPTS}
     ), snapshot as (
       select case when ${purpose}='retest' then (select source.manifest from pulse_runs source where source.id=${input.intent?.sourceRunId??null}::uuid and source.account_id=${scope.accountId} and source.client_id=${scope.clientId}::uuid) else jsonb_build_object('version',${includeMonitoring?'2026-10-26.v1':'2026-10-03.v2'}::text,'brand',jsonb_build_object(
@@ -43,7 +65,7 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
     ), candidate as (
       select r.* from pulse_runs r where r.account_id=${scope.accountId} and r.client_id=${scope.clientId}::uuid and (
         (${input.intent?.kind??'initial'}='repair' and r.id=${input.intent?.sourceRunId??null}::uuid)
-        or (${input.intent?.kind??'initial'}<>'repair' and r.purpose=${purpose} and ((${purpose}='canonical' and r.scan_week=${input.scanWeek}::date) or (${purpose}='retest' and r.intent_key=${input.intent?.intentKey??null}))))
+        or (${input.intent?.kind??'initial'}<>'repair' and r.purpose=${purpose} and ((${purpose} in ('canonical','outreach') and r.scan_week=${input.scanWeek}::date) or (${purpose}='retest' and r.intent_key=${input.intent?.intentKey??null}))))
     ), commercial as (
       select case when a.override_plan in ('free','basic','pro','enterprise','partner') and (a.override_expires_at is null or a.override_expires_at>now()) then a.override_plan
         when a.status in ('past_due','cancelled') then 'free'
@@ -72,7 +94,7 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
     ), created as (
       insert into pulse_runs(account_id,client_id,scan_week,manifest,purpose,intent_key,source_run_id)
       select ${scope.accountId},${scope.clientId}::uuid,${input.scanWeek}::date,manifest,${purpose},${input.intent?.intentKey??null},${input.intent?.sourceRunId??null}::uuid from snapshot
-      where (select reason from gate) is null and not exists(select 1 from jsonb_array_elements(manifest->'items') item where item->>'language' not in ('en','zh-HK') or item->>'language' is null or item->>'market' is null or item->>'market' not in ('HK','TW','SG','JP','KR','US','UK','EU','AU','CA','global')) and (${purpose}='retest' or not (select observed or dispatched from legacy_activity)) and not exists(select 1 from prior_intent) and ${input.intent?.kind??'initial'}<>'repair' and (${input.intent?.sourceRunId??null}::uuid is null or exists(select 1 from pulse_runs source where source.id=${input.intent?.sourceRunId??null}::uuid and source.account_id=${scope.accountId} and source.client_id=${scope.clientId}::uuid))
+      where (select reason from gate) is null and not exists(select 1 from jsonb_array_elements(manifest->'items') item where item->>'language' not in ('en','zh-HK') or item->>'language' is null or item->>'market' is null or item->>'market' not in ('HK','TW','SG','JP','KR','US','UK','EU','AU','CA','global')) and (${purpose}<>'canonical' or not (select observed or dispatched from legacy_activity)) and (${purpose}='retest' or jsonb_array_length(manifest->'items')>0) and not exists(select 1 from prior_intent) and ${input.intent?.kind??'initial'}<>'repair' and (${input.intent?.sourceRunId??null}::uuid is null or exists(select 1 from pulse_runs source where source.id=${input.intent?.sourceRunId??null}::uuid and source.account_id=${scope.accountId} and source.client_id=${scope.clientId}::uuid))
       on conflict do nothing returning *
     ), chosen as (
       select id,account_id,client_id,scan_week,manifest,purpose from created
@@ -105,7 +127,7 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
   ])
   const row = results.at(-1)?.[0]
   if(row?.reason)throw new Error(String(row.reason))
-  return row ? { id: String(row.id), scanWeek: isoDate(row.scan_week as string | Date, input.scanWeek), manifest: row.manifest as Record<string, unknown>,purpose:row.purpose as 'canonical'|'retest' } : null
+  return row ? { id: String(row.id), scanWeek: isoDate(row.scan_week as string | Date, input.scanWeek), manifest: row.manifest as Record<string, unknown>,purpose:row.purpose as PulseRunPurpose } : null
 }
 
 export async function claimDueItems(scope: PulseScope, runId: string, options: { owner: string; leaseUntil: Date; limit: number }): Promise<LeasedItem[]> {
@@ -136,12 +158,13 @@ export async function claimDueItems(scope: PulseScope, runId: string, options: {
     ), attempts as (
       insert into pulse_item_attempts(item_id,account_id,client_id,attempt_number,lease_token,fence,requested_model,collector)
       select id,account_id,client_id,attempt_count,lease_token,fence,model_id,case when platform=${AIO_PLATFORM} then 'serpapi' else 'openrouter_api' end from claimed returning id,item_id
-    ) select i.*,a.id as attempt_id,r.scan_week,r.manifest->'brand' as brand
+    ) select i.*,a.id as attempt_id,r.scan_week,r.manifest->'brand' as brand,r.purpose as run_purpose
       from claimed i join attempts a on a.item_id = i.id join pulse_runs r on r.id = i.run_id`,
   ])
   return rows.map(row => ({ ...scope, id: String(row.id), runId, scanWeek: isoDate(row.scan_week as string | Date,''),
     token: String(row.lease_token), fence: Number(row.fence), attempt: Number(row.attempt_count), attemptId: String(row.attempt_id),
-    platform: String(row.platform), model: String(row.model_id), snapshot: row.snapshot as LeasedItem['snapshot'], brand: row.brand as LeasedItem['brand'] }))
+    platform: String(row.platform), model: String(row.model_id), snapshot: row.snapshot as LeasedItem['snapshot'], brand: row.brand as LeasedItem['brand'],
+    runPurpose: row.run_purpose as PulseRunPurpose }))
 }
 
 /** Raw provider outcome and projection commit together, before classification. */

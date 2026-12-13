@@ -14,7 +14,7 @@ export async function claimLegacyAio(slot:LegacyAioSlot):Promise<string|null> {
     sql`select id from clients where account_id=${accountId} and id=${clientId}::uuid for update`,
     sql`insert into pulse_legacy_aio_dispatch as d(account_id,client_id,prompt_id,scan_week,token,attempts,state)
       select c.account_id,c.id,p.id,${scanWeek}::date,${token}::uuid,1,'started' from clients c join prompt_bank p on p.client_id=c.id
-      where c.account_id=${accountId} and c.id=${clientId}::uuid and c.status='active' and p.id=${promptId}::uuid and p.is_active
+      where c.account_id=${accountId} and c.id=${clientId}::uuid and c.status='active' and p.id=${promptId}::uuid and p.is_active and p.purpose='monitor'
       and not exists(select 1 from pulse_runs r join pulse_run_items i on i.run_id=r.id and i.account_id=r.account_id and i.client_id=r.client_id
         where r.account_id=c.account_id and r.client_id=c.id and r.purpose='canonical' and r.scan_week=${scanWeek}::date
           and i.platform=${AIO_PLATFORM} and i.prompt_snapshot_id=p.id)

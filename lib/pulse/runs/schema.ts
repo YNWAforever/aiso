@@ -1,11 +1,13 @@
 export type PulseScope = { accountId: string; clientId: string }
 export type ModelVariant = { platform: string; model: string }
 export type PulseIntent={intentKey:string;kind:'initial'|'repair'|'retest';sourceRunId?:string}
-export type PulseRun = {id:string;scanWeek:string;manifest:Record<string,unknown>;purpose?:'canonical'|'retest'}
+/** canonical: the weekly brand-number run. retest: an exact-manifest re-run. outreach: buying questions, read by no brand number. */
+export type PulseRunPurpose = 'canonical' | 'retest' | 'outreach'
+export type PulseRun = {id:string;scanWeek:string;manifest:Record<string,unknown>;purpose?:PulseRunPurpose}
 export type RunCoverage = { expected: number; succeeded: number; failed: number; pending: number; blocked: number;
   /** Items the platform answered no question for (no Google AI Overview). Optional so older callers stay valid; coverageFromCounts always returns a number. */
   absent?: number; classified: number; mentioned: number; status: 'queued' | 'running' | 'partial' | 'completed' | 'failed' | 'blocked'; coverage: number | null; mentionRate: number | null }
-export type LeasedItem = PulseScope & { id: string; runId: string; scanWeek: string; token: string; fence: number; attempt: number; attemptId: string; platform: string; model: string; snapshot: { question: string; language: string | null; market: string | null; category: string | null; contextVersion?: string; aioContext?: import('../aio-keys').AioContext | null; monitoring?: Record<string,unknown> }; brand: { name: string; competitors: string[]; industry: string | null } }
+export type LeasedItem = PulseScope & { id: string; runId: string; scanWeek: string; token: string; fence: number; attempt: number; attemptId: string; platform: string; model: string; runPurpose?: PulseRunPurpose; snapshot: { question: string; language: string | null; market: string | null; category: string | null; contextVersion?: string; aioContext?: import('../aio-keys').AioContext | null; monitoring?: Record<string,unknown> }; brand: { name: string; competitors: string[]; industry: string | null } }
 export type ProviderEvidence = { answer: string; actualModel: string | null; requestId: string | null; promptTokens: number | null; completionTokens: number | null; costUsd: number | null; httpStatus: number | null;
   providerCitations?: import('@/lib/pulse/provider-citations').ProviderCitation[] | null; providerFinishReason?: string | null
   /** 062: how the answer was produced. Absent for collectors that do not say. */

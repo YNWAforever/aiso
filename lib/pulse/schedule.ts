@@ -8,7 +8,12 @@ type Sql = ReturnType<typeof db>
 export type PendingClient = {
   readonly clientId: string
   readonly cursor: number
+  /** Active monitor questions: the canonical run's size. Buying questions are never counted here. */
   readonly promptCount: number
+  /** Ledger only: this week's canonical run is still to be created or finished. */
+  readonly monitorPending?: boolean
+  /** Ledger only: an entitled brand's outreach run is still to be created or finished. */
+  readonly outreachPending?: boolean
 }
 
 /**
@@ -20,6 +25,9 @@ type CandidateRow = Record<string, unknown> & {
   created_at: string | Date
   prompt_count: number | string
   scanned_prompts: number | string
+  outreach_count?: number | string
+  canonical_done?: boolean
+  outreach_done?: boolean
 }
 
 /**
@@ -35,6 +43,11 @@ type CandidateRow = Record<string, unknown> & {
  * to comped accounts; copying it here would silently skip a paying customer.
  * The over-inclusive prefilter below can only admit clients TypeScript then
  * rejects, never exclude one it would have accepted.
+ *
+ * Questions are counted by purpose: `promptCount` and the canonical run are
+ * monitor questions only. On the ledger path a brand with active buying
+ * questions is also pending while its outreach run is unfinished, but only
+ * TypeScript decides it is entitled to one (flag + citation_outreach).
  */
 export type CandidateCursor = { createdAt: string; clientId: string }
 export type PendingClientPage = { items: PendingClient[]; nextCursor: CandidateCursor | null; exhausted: boolean; scanned: number }
@@ -54,15 +67,25 @@ export async function selectPendingClientPage(sql: Sql, options: {
   let cursor = options.after ?? null
   const items: PendingClient[] = []
   let scanned = 0
+  const ledger = isFeatureEnabled('pulse_attempts'), outreachOn = ledger && isFeatureEnabled('citation_outreach')
   while (Date.now() < options.deadlineMs) {
-    const rows = isFeatureEnabled('pulse_attempts') ? await sql`
+    const rows = ledger ? await sql`
       select c.id as client_id,to_char(c.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at,0 as scanned_prompts,
-        (select count(*) from prompt_bank pb where pb.client_id=c.id and pb.is_active) as prompt_count,
+        (select count(*) from prompt_bank pb where pb.client_id=c.id and pb.is_active and pb.purpose='monitor') as prompt_count,
+        (select count(*) from prompt_bank pb where pb.client_id=c.id and pb.is_active and pb.purpose='outreach') as outreach_count,
+        exists(select 1 from pulse_runs r where r.client_id=c.id and r.account_id=c.account_id
+          and r.purpose='canonical' and r.scan_week=${options.scanWeek}::date and r.status='completed') as canonical_done,
+        exists(select 1 from pulse_runs r where r.client_id=c.id and r.account_id=c.account_id
+          and r.purpose='outreach' and r.scan_week=${options.scanWeek}::date and r.status='completed') as outreach_done,
         a.plan,a.status,a.stripe_subscription_id,a.trial_ends_at,a.override_plan,a.override_expires_at
       from clients c join accounts a on a.id=c.account_id
-      where c.status='active' and exists(select 1 from prompt_bank pb where pb.client_id=c.id and pb.is_active)
-        and not exists(select 1 from pulse_runs r where r.client_id=c.id and r.account_id=c.account_id
-          and r.purpose='canonical' and r.scan_week=${options.scanWeek}::date and r.status='completed')
+      where c.status='active' and (
+        (exists(select 1 from prompt_bank pb where pb.client_id=c.id and pb.is_active and pb.purpose='monitor')
+          and not exists(select 1 from pulse_runs r where r.client_id=c.id and r.account_id=c.account_id
+            and r.purpose='canonical' and r.scan_week=${options.scanWeek}::date and r.status='completed'))
+        or (${outreachOn} and exists(select 1 from prompt_bank pb where pb.client_id=c.id and pb.is_active and pb.purpose='outreach')
+          and not exists(select 1 from pulse_runs r where r.client_id=c.id and r.account_id=c.account_id
+            and r.purpose='outreach' and r.scan_week=${options.scanWeek}::date and r.status='completed')))
         and (a.override_plan is not null or a.plan in ('basic','pro','enterprise'))
         and (a.override_plan is not null or a.status not in ('past_due','cancelled'))
         and (${cursor?.createdAt??null}::timestamptz is null or (c.created_at,c.id)>(${cursor?.createdAt??null}::timestamptz,${cursor?.clientId??null}::uuid))
@@ -70,7 +93,7 @@ export async function selectPendingClientPage(sql: Sql, options: {
     ` : await sql`
     select c.id as client_id,to_char(c.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at,
            (select count(*) from prompt_bank pb
-             where pb.client_id = c.id and pb.is_active) as prompt_count,
+             where pb.client_id = c.id and pb.is_active and pb.purpose = 'monitor') as prompt_count,
            (select count(distinct m.prompt_id) from pulse_metrics m
              where m.client_id = c.id
                and m.scan_week = ${options.scanWeek}::date) as scanned_prompts,
@@ -80,7 +103,7 @@ export async function selectPendingClientPage(sql: Sql, options: {
     join accounts a on a.id = c.account_id
     where c.status = 'active' and exists (
             select 1 from prompt_bank pb
-            where pb.client_id = c.id and pb.is_active
+            where pb.client_id = c.id and pb.is_active and pb.purpose = 'monitor'
           )
       and not exists (
             select 1 from pulse_weekly_summary s
@@ -103,7 +126,14 @@ export async function selectPendingClientPage(sql: Sql, options: {
       cursor = { createdAt: typeof row.created_at==='string'?row.created_at:row.created_at.toISOString(), clientId: row.client_id }
       scanned++
       const entitlement = resolveCommercialEntitlement(row as CommercialAccount)
-      if (pulsePlatformsFor(entitlement.features.platform_access).length && Number(row.prompt_count) > 0) {
+      if (ledger) {
+        const monitorPending = Number(row.prompt_count) > 0 && row.canonical_done !== true
+        const outreachPending = outreachOn && entitlement.features.citation_outreach === true
+          && Number(row.outreach_count) > 0 && row.outreach_done !== true
+        if (pulsePlatformsFor(entitlement.features.platform_access).length && (monitorPending || outreachPending)) {
+          items.push({ clientId: row.client_id, promptCount: Number(row.prompt_count), cursor: 0, monitorPending, outreachPending })
+        }
+      } else if (pulsePlatformsFor(entitlement.features.platform_access).length && Number(row.prompt_count) > 0) {
         items.push({ clientId: row.client_id, promptCount: Number(row.prompt_count), cursor: Number(row.scanned_prompts) })
       }
       if (items.length >= options.limit) return { items, nextCursor: cursor,
@@ -124,8 +154,8 @@ export async function selectPendingClients(sql: Sql, limit: number): Promise<Pen
 }
 
 /**
- * Clients with at least one active prompt, regardless of whether this week is
- * already rolled up.
+ * Clients with at least one active monitor question, regardless of whether this
+ * week is already rolled up. Buying questions alone do not make a brand configured.
  *
  * selectPendingClients deliberately excludes clients already finished for the
  * week, so an empty pending list means either "everyone is done" or "nobody was
@@ -137,7 +167,7 @@ export async function countConfiguredClients(sql: Sql): Promise<number> {
     from clients c
     where exists (
       select 1 from prompt_bank pb
-      where pb.client_id = c.id and pb.is_active
+      where pb.client_id = c.id and pb.is_active and pb.purpose = 'monitor'
     )
   `
   return Number((rows as unknown as Array<{ n: number }>)[0]?.n ?? 0)
