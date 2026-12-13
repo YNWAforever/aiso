@@ -28,12 +28,24 @@ type PublicUrlFetcherOptions = {
   /** Opt in to same-origin document redirects using the shared redirect budget. */
   readHtmlRedirect?: (html: string, page: URL) => URL | null
   /**
-   * Opt in to reporting the URL that finally answered, after every redirect hop, as
-   * `response.url`. Off by default: scan checks deliberately see an empty `url`
-   * (scan-evidence-capture.test.ts). The outreach page reader needs it to apply the
-   * final host's robots.txt.
+   * Opt in to a per-hop gate, asked before every request (the first and each redirect
+   * hop) once that hop has passed SSRF/DNS validation. Anything but 'allow' throws
+   * PublicUrlRequestRefused and no request is made to that hop. Undefined by default:
+   * every existing caller is unaffected. The outreach page reader uses it to apply
+   * each hop's robots.txt before the hop is fetched.
    */
-  exposeFinalUrl?: boolean
+  beforeRequest?: BeforePublicRequest
+}
+
+export type BeforePublicRequestVerdict = 'allow' | 'deny' | 'defer'
+export type BeforePublicRequest = (url: URL) => Promise<BeforePublicRequestVerdict>
+
+/** A beforeRequest hook refused a hop; nothing was requested from `url`. */
+export class PublicUrlRequestRefused extends Error {
+  constructor(readonly verdict: Exclude<BeforePublicRequestVerdict, 'allow'>, readonly url: string) {
+    super(`Request refused before sending (${verdict})`)
+    this.name = 'PublicUrlRequestRefused'
+  }
 }
 
 export class PublicUrlError extends Error {
@@ -269,6 +281,10 @@ export function createPublicUrlFetcher(options: PublicUrlFetcherOptions = {}): P
     try {
       for (let redirects = 0; ; redirects += 1) {
         const target = await resolvePublicUrl(currentUrl, lookup, allowedProtocols, requestSignal)
+        if (options.beforeRequest) {
+          const verdict = await awaitWithAbort(options.beforeRequest(new URL(currentUrl.href)), requestSignal)
+          if (verdict !== 'allow') throw new PublicUrlRequestRefused(verdict, currentUrl.href)
+        }
         const response = await requestImpl(
           currentUrl,
           {
@@ -289,7 +305,6 @@ export function createPublicUrlFetcher(options: PublicUrlFetcherOptions = {}): P
         }
         if (!location) {
           emitFetchEvidence({ observedAt: new Date().toISOString(), provenance: 'validated-fetch', target: describeEvidenceUrl(currentUrl.href), collection: response.ok || response.status === 404 || response.status === 410 ? 'complete' : 'failed', httpStatus: response.status, signals: parsedHeaderSignals(response.headers) })
-          if (options.exposeFinalUrl) Object.defineProperty(response, 'url', { value: currentUrl.href, configurable: true })
           return response
         }
         if (redirects >= maxRedirects) {

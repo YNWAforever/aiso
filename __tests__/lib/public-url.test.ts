@@ -273,3 +273,58 @@ describe('public URL network boundary', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('public URL per-hop beforeRequest hook', () => {
+  const redirecting = (hops: Record<string, string>) => vi.fn(async (input: string | URL | Request) => {
+    const url = String(input)
+    return hops[url]
+      ? new Response(null, { status: 301, headers: { location: hops[url] } })
+      : new Response('ok', { status: 200 })
+  })
+
+  it('asks the hook before the first request and before every redirect hop, after DNS validation', async () => {
+    const order: string[] = []
+    const fetchImpl = redirecting({ 'https://a.example/start': 'https://b.example/mid', 'https://b.example/mid': 'https://c.example/end' })
+    const lookup = vi.fn(async (host: string) => { order.push(`dns:${host}`); return publicDns() })
+    const beforeRequest = vi.fn(async (url: URL) => { order.push(`hook:${url.href}`); return 'allow' as const })
+    const fetcher = createPublicUrlFetcher({ fetchImpl, lookup, beforeRequest })
+    expect((await fetcher('https://a.example/start')).status).toBe(200)
+    expect(order).toEqual([
+      'dns:a.example', 'hook:https://a.example/start',
+      'dns:b.example', 'hook:https://b.example/mid',
+      'dns:c.example', 'hook:https://c.example/end',
+    ])
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+  })
+
+  it('makes no request to a hop the hook denies, and says which verdict refused it', async () => {
+    const fetchImpl = redirecting({ 'https://a.example/start': 'https://denied.example/page' })
+    const beforeRequest = vi.fn(async (url: URL) => (url.hostname === 'denied.example' ? 'deny' as const : 'allow' as const))
+    const fetcher = createPublicUrlFetcher({ fetchImpl, lookup: publicDns, beforeRequest })
+    await expect(fetcher('https://a.example/start')).rejects.toMatchObject({ name: 'PublicUrlRequestRefused', verdict: 'deny' })
+    expect(fetchImpl.mock.calls.map(([u]) => String(u))).toEqual(['https://a.example/start'])
+  })
+
+  it('makes no request at all when the hook defers the first URL', async () => {
+    const fetchImpl = redirecting({})
+    const fetcher = createPublicUrlFetcher({ fetchImpl, lookup: publicDns, beforeRequest: async () => 'defer' })
+    await expect(fetcher('https://a.example/start')).rejects.toMatchObject({ name: 'PublicUrlRequestRefused', verdict: 'defer' })
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('never asks the hook about a hop that fails SSRF validation', async () => {
+    const fetchImpl = redirecting({ 'https://a.example/start': 'http://169.254.169.254/latest' })
+    const beforeRequest = vi.fn(async (_url: URL) => 'allow' as const)
+    const fetcher = createPublicUrlFetcher({ fetchImpl, lookup: publicDns, beforeRequest })
+    await expect(fetcher('https://a.example/start')).rejects.toMatchObject({ code: 'UNSAFE_URL' })
+    expect(beforeRequest.mock.calls.map(([u]) => u.href)).toEqual(['https://a.example/start'])
+  })
+
+  it('leaves the default fetcher unchanged: no hook, every hop followed, empty response url', async () => {
+    const fetchImpl = redirecting({ 'https://a.example/start': 'https://b.example/end' })
+    const response = await createPublicUrlFetcher({ fetchImpl, lookup: publicDns })('https://a.example/start')
+    expect(response.status).toBe(200)
+    expect(response.url).toBe('')
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+  })
+})
