@@ -41,8 +41,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ clientId
     if (!owned[0]) return Response.json({ error: 'Not found' }, { status: 404 })
 
     const result = await loadOutreachTargets(sql, { accountId: profile.account_id, clientId })
-    const state = result.activeQuestions === 0 ? 'no_questions'
-      : result.targets.length > 0 ? 'ready'
+    // Earned targets show even when every buying question is paused.
+    const state = result.targets.length > 0 ? 'ready'
+      : result.activeQuestions === 0 ? 'no_questions'
       : result.runsCompleted === 0 ? 'no_runs'
       : 'nothing_cited'
     const start = (page - 1) * pageSize

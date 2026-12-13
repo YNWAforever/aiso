@@ -75,6 +75,11 @@ describe('GET outreach-targets', () => {
     expect((await (await get()).json()).state).toBe('ready')
   })
 
+  it('stays ready when all questions are paused but earned targets remain', async () => {
+    load.mockResolvedValue({ weeks: ['2026-12-14'], activeQuestions: 0, runsCompleted: 1, targets: [t(1)] })
+    expect((await (await get()).json()).state).toBe('ready')
+  })
+
   it('pages the ranked targets', async () => {
     const body = await (await get('?page=2&pageSize=2')).json()
     expect(body.targets.map((x: { url: string }) => x.url)).toEqual(['https://a.example/3'])
