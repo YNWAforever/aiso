@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { createTranslator } from 'next-intl'
-import { composeBriefDraft } from '@/lib/conversation-studio/brief'
+import { BRANCH_QUOTE_LIMIT, branchQuote, composeBriefDraft } from '@/lib/conversation-studio/brief'
 import { STUDIO_PROMPT_LIMIT } from '@/lib/conversation-studio/live-types'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
@@ -27,4 +27,18 @@ it.each(['en', 'zh-HK'])('keeps goal, selected question and honest saved-result 
       expect(draft).toContain('…')
     }
   }
+})
+
+it('quotes a short question whole and cuts a long one to one line', () => {
+  expect(branchQuote('Based on saved Pulse observations, what changed this week?')).toBe('Based on saved Pulse observations, what changed this week?')
+  expect(branchQuote('  Two\n\nlines   here ')).toBe('Two lines here')
+  const long = 'Page to improve: https://example.com/. Using the latest saved scan for this brand, which checks on this page need attention?'
+  const quote = branchQuote(long)
+  expect(quote.length).toBeLessThanOrEqual(BRANCH_QUOTE_LIMIT)
+  expect(quote.endsWith('…')).toBe(true)
+  expect(long.startsWith(quote.slice(0, -1))).toBe(true)
+  const emoji = branchQuote('😀'.repeat(100))
+  expect(emoji.isWellFormed()).toBe(true)
+  expect(emoji.length).toBeLessThanOrEqual(BRANCH_QUOTE_LIMIT)
+  expect(branchQuote('問題'.repeat(100))).toBe(`${'問題'.repeat(29)}問…`)
 })
