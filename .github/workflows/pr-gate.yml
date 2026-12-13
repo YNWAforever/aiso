@@ -279,6 +279,7 @@ jobs:
           AISO_REPORT_HTML_DIR: .next/component-fixtures/AISO_REPORT
           AISO_REPORT_CSS_PATH: .next/component-fixtures/build.css
           PROMPT_BANK_HTML_DIR: .next/component-fixtures/PROMPT_BANK
+          OUTREACH_HTML_DIR: .next/component-fixtures/OUTREACH
           AUTH_RETURN_HTML_DIR: .next/component-fixtures/AUTH_RETURN
           AUTH_RETURN_APP_URL: http://127.0.0.1:3000
           PLAYWRIGHT_JSON_OUTPUT_NAME: artifacts/e2e-accessibility/playwright-results.json

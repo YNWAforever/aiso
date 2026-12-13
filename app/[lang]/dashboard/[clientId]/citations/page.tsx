@@ -7,6 +7,8 @@ import { WhatAiSaysPage } from '@/components/dashboard/sme/WhatAiSaysPage'
 import { requireAuth } from '@/lib/auth'
 import { readCitationReport } from '@/lib/citations/report'
 import { db } from '@/lib/db'
+import { isFeatureEnabled } from '@/lib/flags'
+import { resolveCommercialEntitlement } from '@/lib/tier'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,9 +37,12 @@ export default async function CitationsPage({
   let report;try{report=await readCitationReport(sql, profile.account_id, clientId,query)}catch{return <WhatAiSaysPage title={t('title')} description={t('intro')}><p role="alert" className="rounded-xl border border-tone-danger/40 bg-tone-danger-soft p-4 text-sm text-tone-danger-fg">{t('read_unavailable')}</p></WhatAiSaysPage>}
   if (!report) notFound()
 
+  // Plan feature and flag, both decided here; the route re-checks them.
+  const citationOutreach = Boolean(resolveCommercialEntitlement(profile.accounts).features.citation_outreach) && isFeatureEnabled('citation_outreach')
+
   return (
     <WhatAiSaysPage title={t('title')} description={t('intro')}>
-      <CitationExplorer report={report} clientId={clientId} />
+      <CitationExplorer report={report} clientId={clientId} citationOutreach={citationOutreach} />
     </WhatAiSaysPage>
   )
 }

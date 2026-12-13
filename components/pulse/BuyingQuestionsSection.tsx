@@ -95,7 +95,7 @@ export function BuyingQuestionsSection({ clientId, prompts, contextDefaults, onT
   }
 
   return (
-    <section aria-labelledby={headingId} className="mt-8 space-y-3">
+    <section id="buying-questions" aria-labelledby={headingId} className="mt-8 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 id={headingId} className="text-sm font-bold text-foreground">
           {t('outreach.section_count', { active, max: OUTREACH_ACTIVE_QUESTIONS_PER_BRAND })}
