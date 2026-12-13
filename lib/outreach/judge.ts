@@ -34,8 +34,9 @@ export const PAGE_JUDGE_FORMAT: JsonSchemaFormat = {
   },
 }
 
-const fold = (s: string) => s.normalize('NFKC').toLowerCase()
 const squash = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim()
+// NFKC + lowercase + collapsed whitespace: applied to the page, quotes, names and aliases alike.
+const fold = (s: string) => squash(s).toLowerCase()
 const HAS_CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 // Only Latin letters and digits block a Latin name: "Brand" glued to CJK text is still the brand.
 const LATIN_WORD_CHAR = /[\p{Script=Latin}\p{N}]/u
@@ -58,7 +59,7 @@ function termFound(haystack: string, term: string): boolean {
 export function matchNames(text: string, names: NamedEntity[]): string[] {
   const haystack = fold(text)
   return names
-    .filter(n => [n.name, ...n.aliases].some(t => termFound(haystack, fold(t).trim())))
+    .filter(n => [n.name, ...n.aliases].some(t => termFound(haystack, fold(t))))
     .map(n => n.name)
 }
 
@@ -90,7 +91,9 @@ export async function judgePage(
   input: JudgeInput,
   call: typeof callOpenRouterWithEvidence = callOpenRouterWithEvidence,
 ): Promise<PageJudgement> {
-  const text = input.text.slice(0, OUTREACH_PAGE_TEXT_LIMIT)
+  // The model sees a capped page; the deterministic match reads all of it, so a brand
+  // named after the cap is still found.
+  const modelText = input.text.slice(0, OUTREACH_PAGE_TEXT_LIMIT)
   const entities = [input.brand, ...input.competitors]
 
   const evidence = await call({
@@ -115,7 +118,7 @@ export async function judgePage(
           `Brand: ${input.brand.name}${input.brand.aliases.length ? ` (also: ${input.brand.aliases.join(', ')})` : ''}\n` +
           `Competitors: ${input.competitors.map(c => c.name).join('; ') || '(none)'}\n` +
           `Title: ${input.title ?? '(none)'}\n` +
-          `<page_text>\n${text}\n</page_text>`,
+          `<page_text>\n${modelText}\n</page_text>`,
       },
     ],
   })
@@ -130,7 +133,7 @@ export async function judgePage(
     throw new Error('page judge returned an unreadable verdict')
   }
 
-  const haystack = squash([input.title ?? '', text].join('\n'))
+  const haystack = squash([input.title ?? '', input.text].join('\n'))
   const quoted = new Set<string>()
   if (Array.isArray(verdict.evidence)) {
     for (const item of verdict.evidence) {
@@ -139,8 +142,14 @@ export async function judgePage(
       if (typeof name !== 'string' || typeof quote !== 'string') continue
       const q = squash(quote)
       if (!q || !haystack.includes(q)) continue
-      const canonical = entities.find(e => fold(e.name).trim() === fold(name).trim())
-      if (canonical) quoted.add(canonical.name)
+      const canonical = entities.find(e => fold(e.name) === fold(name))
+      if (!canonical) continue
+      // A real sentence is not evidence of a name: the quote must itself carry the
+      // name or an alias (loose substring, so "Brand's" or "BrandHK" still count).
+      const foldedQuote = fold(q)
+      if ([canonical.name, ...canonical.aliases].some(t => { const f = fold(t); return f !== '' && foldedQuote.includes(f) })) {
+        quoted.add(canonical.name)
+      }
     }
   }
 
@@ -150,7 +159,7 @@ export async function judgePage(
     .map(c => c.name)
     .filter(name =>
       found.has(name) ||
-      (quoted.has(name) && claimed.some(c => typeof c === 'string' && fold(c).trim() === fold(name).trim())),
+      (quoted.has(name) && claimed.some(c => typeof c === 'string' && fold(c) === fold(name))),
     )
   const brandNamed = found.has(input.brand.name) || (verdict.brand_named === true && quoted.has(input.brand.name))
 

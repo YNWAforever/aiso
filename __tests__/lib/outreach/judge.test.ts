@@ -9,7 +9,7 @@ const evidence = (payload: unknown) => ({
 })
 const caller = (payload: unknown) => vi.fn(async () => evidence(payload)) as unknown as NonNullable<Call> & ReturnType<typeof vi.fn>
 
-const brand = { name: 'Brand', aliases: ['ＢＲＡＮＤ 品牌'] }
+const brand = { name: 'Brand', aliases: ['Brand HK'] }
 const rival = { name: 'Rival', aliases: ['RivalCo'] }
 
 describe('matchNames', () => {
@@ -27,6 +27,9 @@ describe('matchNames', () => {
   })
   it('matches a Latin name adjacent to CJK characters', () => {
     expect(matchNames('我喜歡Brand這個', [{ name: 'Brand', aliases: [] }])).toEqual(['Brand'])
+  })
+  it('collapses whitespace in aliases and text', () => {
+    expect(matchNames('see Brand   HK today', [{ name: 'Brand', aliases: ['Brand  HK'] }])).toEqual(['Brand'])
   })
   it('ignores empty aliases', () => {
     expect(matchNames('anything', [{ name: 'X', aliases: ['', '  '] }])).toEqual([])
@@ -48,10 +51,30 @@ describe('judgePage', () => {
     expect(r.competitorsNamed).toEqual([])
   })
   it('accepts a brand claim backed by a verbatim quote', async () => {
-    const r = await judgePage({ ...base, text: 'We rate the 品牌 platform highly in this guide.' },
-      caller({ page_type: 'guide', competitors_named: [], brand_named: true, evidence: [{ name: 'Brand', quote: 'rate the 品牌 platform' }], excerpt: 'x' }))
+    const r = await judgePage({ ...base, text: 'We rate the SuperBrand platform highly in this guide.' },
+      caller({ page_type: 'guide', competitors_named: [], brand_named: true, evidence: [{ name: 'Brand', quote: 'rate the SuperBrand platform' }], excerpt: 'x' }))
     expect(r.brandNamed).toBe(true)
     expect(r.pageType).toBe('guide')
+  })
+  it('rejects a verbatim quote that does not mention the brand', async () => {
+    const r = await judgePage({ ...base, text: 'Weather was lovely. We rate many platforms highly.' },
+      caller({ page_type: 'guide', competitors_named: [], brand_named: true, evidence: [{ name: 'Brand', quote: 'We rate many platforms highly.' }], excerpt: '' }))
+    expect(r.brandNamed).toBe(false)
+  })
+  it('rejects a verbatim competitor quote that does not mention the competitor', async () => {
+    const r = await judgePage({ ...base, text: 'Weather was lovely.' },
+      caller({ page_type: 'guide', competitors_named: ['Rival'], brand_named: false, evidence: [{ name: 'Rival', quote: 'Weather was lovely.' }], excerpt: '' }))
+    expect(r.competitorsNamed).toEqual([])
+  })
+  it('finds a brand named after the model cap, and sends the model at most 12000 chars', async () => {
+    const text = 'x '.repeat(7000) + 'finally Brand appears'
+    const call = caller({ page_type: 'other', competitors_named: [], brand_named: false, evidence: [], excerpt: '' })
+    const r = await judgePage({ ...base, text }, call)
+    expect(r.brandNamed).toBe(true)
+    const user = (call as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0].messages[1].content as string
+    const sent = user.split('<page_text>\n')[1].split('\n</page_text>')[0]
+    expect(sent.length).toBeLessThanOrEqual(12_000)
+    expect(user).not.toContain('finally Brand')
   })
   it('rejects a brand claim with no verbatim quote', async () => {
     const r = await judgePage({ ...base, text: 'Unrelated text.' },
