@@ -1,7 +1,7 @@
 import {isPromptLanguage,isPromptMarket} from './context'
 import {isPromptCategory} from './categories'
 import {MAX_PROMPTS,PULSE_ACTIVE_QUESTIONS_PER_BRAND} from '@/lib/pulse/limits'
-export type PromptBatchRow={id?:string;question:string;category:string;language:string;market:string|null;is_active:boolean}
+export type PromptBatchRow={id?:string;purpose?:string;question:string;category:string;language:string;market:string|null;is_active:boolean}
 export type PromptRowError={row:number;field:string;code:string}
 export function parsePromptCsv(text:string):PromptBatchRow[]{
  if(text.length>65536)throw new Error('CSV_TOO_LARGE')
@@ -23,7 +23,8 @@ export type PromptBatchPreview = {
 export function previewPromptRows(existing: PromptBatchRow[], rows: PromptBatchRow[]): Omit<PromptBatchPreview, 'version'> {
   const errors: PromptRowError[] = []
   const submittedIds = new Set<string>()
-  const known = new Map(existing.map(row => [row.id, row]))
+  // Buying questions are not editable here; their ids read as not owned.
+  const known = new Map(existing.filter(row => row.purpose !== 'outreach').map(row => [row.id, row]))
   const candidates: { row: PromptBatchRow; index: number }[] = []
   const key = (row: PromptBatchRow) => JSON.stringify([row.question.trim().replace(/\s+/g, ' ').toLowerCase(), row.language, row.market])
 
@@ -67,11 +68,13 @@ export function previewPromptRows(existing: PromptBatchRow[], rows: PromptBatchR
   if (after.length > MAX_PROMPTS) errors.push({ row: 0, field: 'rows', code: 'PROMPT_LIMIT_REACHED' })
   // Q2 budget: a batch may not raise the active count past the limit. Lowering it is always allowed,
   // so a brand that was already over the budget can still deactivate its way back under it.
-  const activeBefore = existing.filter(row => row.is_active).length, activeAfterCount = after.filter(row => row.is_active).length
+  // Per purpose: bulk edits are monitor questions, so buying questions never count against this budget.
+  const isMonitorActive = (row: PromptBatchRow) => row.is_active && row.purpose !== 'outreach'
+  const activeBefore = existing.filter(isMonitorActive).length, activeAfterCount = after.filter(isMonitorActive).length
   if (activeAfterCount > PULSE_ACTIVE_QUESTIONS_PER_BRAND && activeAfterCount > activeBefore) errors.push({ row: 0, field: 'is_active', code: 'ACTIVE_LIMIT_REACHED' })
   errors.sort((a, b) => a.row - b.row)
   return {
-    validRows, errors, duplicates, activeAfter: after.filter(row => row.is_active).length,
+    validRows, errors, duplicates, activeAfter: after.filter(isMonitorActive).length,
     summary: { totalRows: rows.length, applicableRows: validRows.length, duplicateRows: duplicates.length, invalidRows },
   }
 }

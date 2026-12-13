@@ -50,3 +50,8 @@ it('has no window when nothing has synced yet', async () => {
   m.rows = []
   expect(await readDemandInputs('acc-1', 'c-1')).toMatchObject({ state: 'ok', queries: [], window: null })
 })
+
+it('counts only monitor questions against the active budget', async () => {
+  await readDemandInputs('acc-1', 'c-1')
+  expect(m.calls[0].text).toMatch(/p\.is_active and p\.purpose = 'monitor'\) as active_count/)
+})

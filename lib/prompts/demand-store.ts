@@ -30,7 +30,7 @@ export async function readDemandInputs(accountId: string, clientId: string): Pro
   const sql = db()
   const [client] = await sql`
     select c.brand_name, c.domain,
-           (select count(*)::int from prompt_bank p where p.client_id = c.id and p.is_active) as active_count,
+           (select count(*)::int from prompt_bank p where p.client_id = c.id and p.is_active and p.purpose = 'monitor') as active_count,
            coalesce((select array_agg(p.question order by p.id) from prompt_bank p where p.client_id = c.id), '{}') as questions
     from clients c where c.id = ${clientId}::uuid and c.account_id = ${accountId}::uuid`
   if (!client) return { state: 'not_found' }
