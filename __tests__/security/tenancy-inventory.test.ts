@@ -93,6 +93,9 @@ const TENANT_TABLES: Record<string, string> = {
   studio_section_rewrite_requests: 'account_id + client_id + improvement_id, immutable request receipts (116)',
   studio_thread_turns: 'account_id + client_id + profile_id (081)',
   studio_mcp_calls: 'account_id + client_id (106), profile id frozen without FK',
+  outreach_page_checks: 'account_id + client_id (121)',
+  outreach_page_check_slots: 'account_id + client_id + week_start, the atomic weekly page-check ceiling (121)',
+  outreach_search_slots: 'account_id + client_id + week_start, the atomic weekly outreach web-search ceiling (121)',
   local_trust_profiles: 'account_id (021)',
   local_trust_snapshots: 'account_id (021)',
   local_trust_actions: 'account_id (021)',
@@ -187,6 +190,13 @@ const ACCOUNT_BLIND_BY_DESIGN: Record<string, string> = {
     'every account missing a due snapshot. The cron is authenticated by CRON_SECRET and has no session. Its only ' +
     'account predicate is the join (a.id = c.account_id); the route checks entitlement per account and writes ' +
     'only through recordDueSnapshots, whose insert carries account_id and client ownership.',
+  'lib/outreach/page-check-store.ts::listRecentOutreachRuns':
+    'The selection made by the daily Pulse cron repair-mode sweep (citation outreach, spec §3): terminal ' +
+    'outreach runs of every account updated in the last 7 days that still cite an unchecked URL, least recently ' +
+    'checked brand first, catching page checks whose after() step did not finish. The cron is authenticated by ' +
+    'CRON_SECRET and has no session. Its only account predicates are joins (c.account_id = r.account_id, ' +
+    'i.account_id = r.account_id, pc.account_id = r.account_id). Each row carries its own account_id, and ' +
+    'checkOutreachPages re-checks that account\'s entitlement and filters every read and write by it.',
   'lib/integrations/search-console/store.ts::loadDueBindings':
     'The selection made by the Search Console cron (spec §6): the due bindings of every account, by ' +
     'design, like alert evaluation. The cron is authenticated by CRON_SECRET and has no session to ' +

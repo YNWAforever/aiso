@@ -1,6 +1,6 @@
 export type ProviderCitation = { url: string; title: string | null }
 
-/** Links are displayed, never fetched. Credentials and local/IP targets are excluded. */
+/** Cited links are displayed. For outreach targets only, a page is fetched through fetchPublicUrl after robots.txt allows it. Credentials and local/IP targets are excluded. */
 export function safeEvidenceUrl(value: unknown): string | null {
   if (typeof value !== 'string' || value.length > 4096 || /[\\\u0000-\u0020]/.test(value)) return null
   try {

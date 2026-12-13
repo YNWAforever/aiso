@@ -7,15 +7,19 @@ import { AIO_MODEL, AIO_PLATFORM, LEGACY_AIO_MODEL } from '../aio-keys'
 import { remainingSearches } from '@/lib/integrations/serpapi/ai-overview'
 import { pulseManifestFor } from '@/lib/pulse/manifest'
 import { isoDate } from '@/lib/iso-date'
-import type { PulseScope } from './schema'
-export type DueRun=PulseScope & {id:string;scanWeek:string;allowedPlatforms:string[];purpose?:'canonical'|'retest'}
+import { isOutreachEntitled } from '@/lib/outreach/allowance'
+import type { PulseRunPurpose, PulseScope } from './schema'
+export type DueRun=PulseScope & {id:string;scanWeek:string;allowedPlatforms:string[];purpose?:PulseRunPurpose}
 
 /** Machine-only discovery; reachable from authenticated cron, never a session API. */
 export async function readPulseTarget(clientId:string){
   const rows=await db()`select c.account_id,c.id as client_id,a.plan,a.status,a.stripe_subscription_id,a.trial_ends_at,a.override_plan,a.override_expires_at
     from clients c join accounts a on a.id=c.account_id where c.id=${clientId}::uuid and c.status='active'`
   const row=rows[0]
-  return row?{accountId:String(row.account_id),clientId:String(row.client_id),allowedPlatforms:pulsePlatformsFor(resolveCommercialEntitlement(row as CommercialAccount).features.platform_access)}:null
+  if(!row)return null
+  const features=resolveCommercialEntitlement(row as CommercialAccount).features
+  // citationOutreach is the plan feature only; isOutreachEntitled adds the flag.
+  return {accountId:String(row.account_id),clientId:String(row.client_id),allowedPlatforms:pulsePlatformsFor(features.platform_access),citationOutreach:features.citation_outreach===true}
 }
 
 /** Machine-only inventory; saved answers and their derived rollup can need independent repair. */
@@ -36,8 +40,12 @@ export async function listPendingRunPage(after:string|null){
             and s.created_at >= (select max(latest.updated_at) from pulse_run_items latest
               where latest.run_id=r.id and latest.account_id=r.account_id and latest.client_id=r.client_id)
         ))) order by r.id limit 50`
-  return {runs:rows.map(row=>({id:String(row.id),accountId:String(row.account_id),clientId:String(row.client_id),scanWeek:isoDate(row.scan_week as string|Date,''),
-    allowedPlatforms:pulsePlatformsFor(resolveCommercialEntitlement(row as CommercialAccount).features.platform_access),purpose:row.purpose as 'canonical'|'retest'})),
+  return {runs:rows.map(row=>{
+    const features=resolveCommercialEntitlement(row as CommercialAccount).features,purpose=row.purpose as PulseRunPurpose
+    // An outreach run whose brand lost the flag or the plan feature gets no platforms: every due item is blocked, nothing is spent.
+    const allowedPlatforms=purpose==='outreach'&&!isOutreachEntitled({citationOutreach:features.citation_outreach})?[]:pulsePlatformsFor(features.platform_access)
+    return {id:String(row.id),accountId:String(row.account_id),clientId:String(row.client_id),scanWeek:isoDate(row.scan_week as string|Date,''),allowedPlatforms,purpose}
+  }),
     cursor:rows.length?String(rows.at(-1)!.id):null,exhausted:rows.length<50}
 }
 

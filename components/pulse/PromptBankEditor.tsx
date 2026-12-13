@@ -1,5 +1,8 @@
 'use client'
 import {PromptBulkPanel} from './PromptBulkPanel'
+import { BuyingQuestionsSection, buyingQuestionRefusalKey, editBuyingQuestion } from './BuyingQuestionsSection'
+import { OUTREACH_ACTIVE_QUESTIONS_PER_BRAND } from '@/lib/pulse/limits'
+import type { OutreachShape } from '@/lib/outreach/vocabulary'
 import { useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { PROMPT_CATEGORIES, promptCategoryLabelKey } from '@/lib/prompts/categories'
@@ -18,6 +21,11 @@ interface Props {
    */
   prompts: PromptBankItem[]
   onPromptsChange: (next: PromptBankItem[]) => void
+  /**
+   * Whether this account may keep buying questions (plan feature and flag, resolved
+   * on the server). False hides the section entirely; saved questions are kept.
+   */
+  citationOutreach?: boolean
 }
 
 // Sections are keyed on the value actually stored in prompt_bank.category. This
@@ -212,7 +220,7 @@ function AddPromptRow({ category, clientId, onAdd, onError, onStart, contextDefa
   )
 }
 
-export function PromptBankEditor({ clientId, prompts, onPromptsChange, contextDefaults }: Props) {
+export function PromptBankEditor({ clientId, prompts, onPromptsChange, contextDefaults, citationOutreach = false }: Props) {
   const t = useTranslations('pulse')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [error, setError]         = useState<string | null>(null)
@@ -227,7 +235,11 @@ export function PromptBankEditor({ clientId, prompts, onPromptsChange, contextDe
     onPromptsChange(current.current)
   }
 
-  const grouped = groupByCategory(prompts)
+  // `prompts` carries both purposes so edits and the parent's list stay one array,
+  // but the monitoring sections below must never list or count a buying question.
+  const monitorPrompts = prompts.filter(p => p.purpose !== 'outreach')
+  const buyingPrompts = prompts.filter(p => p.purpose === 'outreach')
+  const grouped = groupByCategory(monitorPrompts)
   // The canonical four always render, in order, even when empty — they are what
   // a user adds into. Anything else present (a legacy value, or NULL) gets a
   // trailing section so those rows stay visible and editable.
@@ -261,10 +273,28 @@ export function PromptBankEditor({ clientId, prompts, onPromptsChange, contextDe
     }).catch(() => null)
     const ok = await revertOn(res, () =>
       setPrompts(ps => ps.map(p => p.id === id ? { ...p, is_active: !is_active } : p)))
+    // A buying question is refused in its own words (M3), never with the monitoring limit.
+    if (!ok && current.current.find(p => p.id === id)?.purpose === 'outreach') {
+      setError(t(buyingQuestionRefusalKey(res?.status), { max: OUTREACH_ACTIVE_QUESTIONS_PER_BRAND }))
+      return
+    }
     if (!ok && res?.status === 409) {
       const body = await res.json().catch(() => ({}))
       setError(t('qb_active_limit', { max: body.max ?? 10 }))
     }
+  }
+
+  // A buying question's text and shape (I6). Optimistic, reverted when the server refuses.
+  const handleEditBuying = async (id: string, question: string, shape: OutreachShape) => {
+    setError(null)
+    setStatus('')
+    const previous = current.current.find(p => p.id === id)
+    setPrompts(ps => ps.map(p => p.id === id ? { ...p, question, outreach_shape: shape } : p))
+    const result = await editBuyingQuestion(clientId, id, { question, shape })
+    if (result.ok) { setStatus(t('qb_saved')); return true }
+    setPrompts(ps => ps.map(p => p.id === id && previous ? { ...p, question: previous.question, outreach_shape: previous.outreach_shape } : p))
+    setError(t('outreach.save_failed'))
+    return false
   }
 
   const handleEdit = async (id: string, question: string, context: PromptContextDefaults = {}) => {
@@ -302,7 +332,7 @@ export function PromptBankEditor({ clientId, prompts, onPromptsChange, contextDe
 
   return (
     <div>
-      <PromptBulkPanel clientId={clientId} prompts={prompts} onPromptsChange={onPromptsChange}/>
+      <PromptBulkPanel clientId={clientId} prompts={monitorPrompts} onPromptsChange={next => onPromptsChange([...next, ...buyingPrompts])}/>
       <p role="status" className="text-sm text-muted-foreground" aria-live="polite">{status}</p>
       {error && (
         <p role="alert" className="text-xs text-red-600 mb-4">{error}</p>
@@ -339,6 +369,10 @@ export function PromptBankEditor({ clientId, prompts, onPromptsChange, contextDe
           )
         })}
       </div>
+      {citationOutreach && (
+        <BuyingQuestionsSection clientId={clientId} prompts={buyingPrompts} contextDefaults={contextDefaults}
+          onToggle={handleToggle} onEdit={handleEditBuying} onDelete={handleDelete} onAdd={handleAdd} onError={setError} />
+      )}
     </div>
   )
 }

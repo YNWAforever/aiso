@@ -40,7 +40,7 @@ export async function readMonthQueue(accountId: string, now: Date = new Date()):
           and e2.created_at >= (date_trunc('month', ${now.toISOString()}::timestamptz at time zone ${SITE_EDIT_CAP_TIME_ZONE}::text) at time zone ${SITE_EDIT_CAP_TIME_ZONE}::text)
           and (e2.kind in ('sent', 'unknown') or (e2.kind = 'claim'
             and e2.seq = (select max(e3.seq) from site_edit_job_events e3 where e3.job_id = j2.id and e3.account_id = j2.account_id))))::int as month_sends,
-      (select count(*) from prompt_bank p where p.client_id = c.id and p.is_active)::int as active_questions,
+      (select count(*) from prompt_bank p where p.client_id = c.id and p.is_active and p.purpose = 'monitor')::int as active_questions,
       (select max(s.scan_week) from pulse_weekly_summary s where s.client_id = c.id and s.platform is not null)::text as last_pulse_week,
       b.bound_at is not null as bound,
       (select max(q.synced_at) from search_console_daily q where q.account_id = c.account_id and q.client_id = c.id

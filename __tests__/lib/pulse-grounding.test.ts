@@ -86,3 +86,32 @@ it('does not infer search execution from a requested mode or citations',()=>{
  expect(searchEvidenceFor('web',{server_tool_use:{web_search_requests:1}})).toMatchObject({execution:'confirmed',basis:'provider-search-event'});
  expect(searchEvidenceFor('web',{server_tool_use:{web_search_requests:0}}).execution).toBe('unknown');
 });
+
+import { PGlite } from '@electric-sql/pglite'
+describe('webSearchAllowance and outreach runs', () => {
+  it('ignores web-searched attempts made for an outreach run', async () => {
+    vi.stubEnv('FEATURE_PULSE_GROUNDING', '1')
+    vi.stubEnv('PULSE_GROUNDED_ANSWERS_PER_WEEK', '10')
+    const pg = await PGlite.create()
+    try {
+      await pg.exec(`
+        create table pulse_metrics(id uuid, client_id uuid, scan_week date, grounding text, run_item_id uuid);
+        create table clients(id uuid primary key, account_id uuid);
+        create table pulse_runs(id uuid, account_id uuid, scan_week date, purpose text);
+        create table pulse_run_items(id uuid, account_id uuid, run_id uuid);
+        create table pulse_item_attempts(id uuid, account_id uuid, item_id uuid, grounding text);
+        insert into pulse_runs values
+          ('30000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','2026-10-05','canonical'),
+          ('30000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001','2026-10-05','outreach');
+        insert into pulse_run_items values
+          ('40000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001'),
+          ('40000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000002');
+        insert into pulse_item_attempts select gen_random_uuid(),'10000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001','web' from generate_series(1,3);
+        insert into pulse_item_attempts select gen_random_uuid(),'10000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000002','web' from generate_series(1,20);
+      `)
+      const sql = ((strings: TemplateStringsArray, ...values: unknown[]) =>
+        pg.query(strings.reduce((out, part, index) => out + (index ? `$${index}` : '') + part, ''), values).then(r => r.rows)) as never
+      expect(await webSearchAllowance(sql, '10000000-0000-4000-8000-000000000001', '2026-10-05')).toEqual({ allowed: true, used: 3, cap: 10 })
+    } finally { await pg.close() }
+  })
+})

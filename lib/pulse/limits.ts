@@ -54,3 +54,35 @@ export function pulseAnswerMaxTokens(platform: string): number {
  * operator's back.
  */
 export const PULSE_ACTIVE_QUESTIONS_PER_BRAND = 10
+
+/** Citation outreach targets: at most 10 active buying questions per brand (monitor questions are counted separately). */
+export const OUTREACH_ACTIVE_QUESTIONS_PER_BRAND = 10
+/** Web-searched outreach answer attempts per brand per week; the ceiling retries can never pass. */
+export const OUTREACH_GROUNDED_ANSWERS_PER_BRAND_PER_WEEK = 30
+/** Cited pages read and judged per brand per week. */
+export const OUTREACH_PAGE_CHECKS_PER_BRAND_PER_WEEK = 60
+/** A checked page is not read again for this many days. */
+export const OUTREACH_PAGE_RECHECK_DAYS = 30
+/** Characters of visible page text sent to the judge. */
+export const OUTREACH_PAGE_TEXT_LIMIT = 12_000
+/**
+ * Fewest characters of visible text (title excluded) a page needs before it is judged.
+ * Below this the page is empty or rendered by script, and is saved as `error`: a judge
+ * shown nothing must never conclude "brand not named".
+ */
+export const OUTREACH_MIN_PAGE_TEXT = 200
+/** Cited pages one page-check pass reads at once; each still claims its own weekly slot first. */
+export const OUTREACH_PAGE_CHECK_CONCURRENCY = 4
+/**
+ * Time a page check keeps back from its deadline for saving the row, so the page
+ * read and the judge are each bounded by what is left minus this reserve.
+ */
+export const PAGE_CHECK_SAVE_RESERVE_MS = 3_000
+/** Least time (after the save reserve) worth starting the page judge with; less is saved as `error`. */
+export const PAGE_CHECK_MIN_JUDGE_MS = 5_000
+/** Longest stored excerpt of a judged page. */
+export const OUTREACH_EXCERPT_LIMIT = 500
+/** How long a fetched robots.txt verdict is reused. */
+export const ROBOTS_CACHE_HOURS = 24
+/** robots.txt user-agent token for outreach page reads. */
+export const OUTREACH_USER_AGENT_TOKEN = 'AISO-Outreach'

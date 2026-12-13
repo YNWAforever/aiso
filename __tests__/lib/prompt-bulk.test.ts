@@ -50,3 +50,12 @@ it('caps active questions at the weekly budget but always lets an over-budget br
   expect(previewPromptRows(over,[{...over[0],is_active:false}]).errors).toEqual([])
   expect(previewPromptRows(over,[{...row,question:'new'}]).errors.map(e=>e.code)).toEqual(['ACTIVE_LIMIT_REACHED'])
 })
+
+it('counts the active budget for monitor questions only and does not let a batch edit a buying question',()=>{
+  const row={question:'q',category:'category_query',language:'en',market:'HK',is_active:true}
+  const buying=Array.from({length:10},(_,i)=>({...row,id:'o'+i,question:'buy'+i,purpose:'outreach'}))
+  expect(previewPromptRows(buying,[{...row,question:'new'}]).errors).toEqual([])
+  const monitor=Array.from({length:10},(_,i)=>({...row,id:'m'+i,question:'mon'+i,purpose:'monitor'}))
+  expect(previewPromptRows([...buying,...monitor],[{...row,question:'new'}]).errors.map(e=>e.code)).toEqual(['ACTIVE_LIMIT_REACHED'])
+  expect(previewPromptRows(buying,[{...buying[0],is_active:false}]).errors.map(e=>e.code)).toEqual(['INVALID_OWNED_ID'])
+})

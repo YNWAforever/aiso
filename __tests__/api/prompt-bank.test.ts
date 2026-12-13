@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 type Call = { text: string; params: unknown[] }
 
@@ -21,10 +21,15 @@ const mockSql = Object.assign(vi.fn((strings: TemplateStringsArray, ...params: u
 
 vi.mock('@/lib/db', () => ({ db: () => mockSql }))
 vi.mock('@/lib/auth', () => ({ getProfile: vi.fn() }))
+vi.mock('@/lib/tier', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/lib/tier')>()
+  return { ...actual, resolveCommercialEntitlement: vi.fn(actual.resolveCommercialEntitlement) }
+})
 
 import { GET, POST } from '@/app/api/dashboard/clients/[clientId]/prompts/route'
 import { PATCH, DELETE } from '@/app/api/dashboard/clients/[clientId]/prompts/[promptId]/route'
 import { getProfile } from '@/lib/auth'
+import { resolveCommercialEntitlement } from '@/lib/tier'
 import { MAX_PROMPTS } from '@/lib/pulse/limits'
 
 function account(plan: string, overrides: Record<string, unknown> = {}) {
@@ -240,7 +245,7 @@ describe('POST /prompts', () => {
     expect(res.status).toBe(201)
     expect(await res.json()).toEqual({ prompt: { ...PROMPT, is_active: false }, activeLimitReached: true, activeLimit: 10 })
     const insert = calls.find(c => /insert into prompt_bank/i.test(c.text))!
-    expect(insert.text).toMatch(/p\.is_active\) < \?/)
+    expect(insert.text).toMatch(/p\.is_active and p\.purpose = \?\) < \?/)
     expect(insert.params).toContain(10)
   })
 
@@ -275,7 +280,8 @@ describe('PATCH /prompts/[promptId]', () => {
   it('sends only question and is_active to the statement', async () => {
     await patch({ question: 'Updated?', is_active: false, category: 'pain_point', id: 'other' })
 
-    expect(calls[1].params).toEqual(['Updated?', false, false, 'en', false, null, 'prompt-1', 'client-1', 'acc-1', false, 10])
+    // The two nulls after the market are the absent outreach shape (its set and its guard).
+    expect(calls[1].params).toEqual(['Updated?', false, false, 'en', false, null, null, 'prompt-1', 'client-1', 'acc-1', null, false, false, false, 10, 10])
   })
 
   it('scopes the update by prompt, client and account in one statement', async () => {
@@ -316,7 +322,7 @@ describe('PATCH /prompts/[promptId]', () => {
     const res = await patch({ is_active: true })
     expect(res.status).toBe(409)
     expect(await res.json()).toEqual({ error: 'ACTIVE_LIMIT_REACHED', max: 10 })
-    expect(calls[1].text).toMatch(/b\.is_active\) < \?/)
+    expect(calls[1].text).toMatch(/b\.purpose = p\.purpose\)\s+< case/)
     expect(calls[2].text).toMatch(/c\.account_id = \?/)
     expect(calls[2].params).toContain('acc-1')
   })
@@ -359,5 +365,167 @@ describe('DELETE /prompts/[promptId]', () => {
   it('returns 500 when the delete throws', async () => {
     failOn = /delete from prompt_bank/i
     expect((await del()).status).toBe(500)
+  })
+})
+
+describe('buying questions (purpose = outreach)', () => {
+  const outreachBody = { category: 'category_query', question: 'Best CRM for HK SMEs?', language: 'en', purpose: 'outreach', outreachShape: 'best_for' }
+  const insertOf = () => calls.find(c => /insert into prompt_bank/i.test(c.text))!
+
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it('counts the active budget per purpose, so ten monitor questions never pause an outreach add', async () => {
+    vi.stubEnv('FEATURE_CITATION_OUTREACH', '1')
+    const res = await post(outreachBody)
+    expect(res.status).toBe(201)
+    const insert = insertOf()
+    expect(insert.text).toMatch(/p\.is_active and p\.purpose = \?\) < \?/)
+    expect(insert.params).toContain('outreach')
+    expect(insert.params).toContain('best_for')
+    // the total (50) count stays purpose-blind
+    expect(insert.text).toMatch(/where p\.client_id=c\.id\)<\?/)
+  })
+
+  it('saves the eleventh outreach question paused and says so', async () => {
+    vi.stubEnv('FEATURE_CITATION_OUTREACH', '1')
+    writeRows = [{ ...PROMPT, is_active: false }]
+    const res = await post(outreachBody)
+    expect(res.status).toBe(201)
+    expect(await res.json()).toMatchObject({ activeLimitReached: true, activeLimit: 10 })
+  })
+
+  it('answers 403 CITATION_OUTREACH_UNAVAILABLE with the flag off, before any query', async () => {
+    const res = await post(outreachBody)
+    expect(res.status).toBe(403)
+    expect(await res.json()).toMatchObject({ error: 'CITATION_OUTREACH_UNAVAILABLE' })
+    expect(calls).toHaveLength(0)
+  })
+
+  it('answers 403 CITATION_OUTREACH_UNAVAILABLE on a plan without citation_outreach', async () => {
+    vi.stubEnv('FEATURE_CITATION_OUTREACH', '1')
+    const real = vi.mocked(resolveCommercialEntitlement).getMockImplementation()!
+    vi.mocked(resolveCommercialEntitlement).mockImplementationOnce(a => {
+      const e = real(a)
+      return { ...e, features: { ...e.features, citation_outreach: false } }
+    })
+    const res = await post(outreachBody)
+    expect(await res.json()).toMatchObject({ error: 'CITATION_OUTREACH_UNAVAILABLE' })
+    expect(res.status).toBe(403)
+    expect(calls.some(c => /insert into prompt_bank/i.test(c.text))).toBe(false)
+  })
+
+  it.each([
+    [{ ...outreachBody, outreachShape: undefined }, 'SHAPE_REQUIRED'],
+    [{ ...outreachBody, purpose: 'monitor' }, 'SHAPE_NOT_ALLOWED'],
+    [{ ...outreachBody, purpose: 'x' }, 'INVALID_PURPOSE'],
+  ])('rejects %j with 400 %s', async (body, code) => {
+    vi.stubEnv('FEATURE_CITATION_OUTREACH', '1')
+    const res = await post(body)
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({ error: code })
+    expect(calls).toHaveLength(0)
+  })
+
+  it('a monitor add keeps writing purpose monitor and no shape, flag off', async () => {
+    const res = await post()
+    expect(res.status).toBe(201)
+    expect(insertOf().params).toContain('monitor')
+    expect(insertOf().params).not.toContain('outreach')
+  })
+
+  it('toggling an outreach question on is refused with 409 at its own cap', async () => {
+    vi.stubEnv('FEATURE_CITATION_OUTREACH', '1')
+    writeRows = []
+    promptRows = [{ id: 'prompt-1', purpose: 'outreach' }]
+    const res = await patch({ is_active: true })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'ACTIVE_LIMIT_REACHED', max: 10 })
+    const update = calls.find(c => /update prompt_bank/i.test(c.text))!
+    expect(update.text).toMatch(/b\.purpose = p\.purpose/)
+  })
+
+  describe('PATCH edit of a buying question (I6)', () => {
+    it('updates the text and the shape in one write, guarded to outreach rows', async () => {
+      writeRows = [{ ...PROMPT, purpose: 'outreach', outreach_shape: 'versus', question: 'Acme vs Rival?' }]
+      const res = await patch({ question: 'Acme vs Rival?', outreachShape: 'versus' })
+      expect(res.status).toBe(200)
+      expect((await res.json()).prompt).toMatchObject({ outreach_shape: 'versus' })
+      const update = calls.find(c => /update prompt_bank/i.test(c.text))!
+      expect(update.text).toMatch(/outreach_shape = coalesce\(\?::text, p\.outreach_shape\)/)
+      expect(update.text).toMatch(/\?::text is null or p\.purpose = 'outreach'/)
+      expect(update.params).toContain('versus')
+    })
+
+    it('accepts a shape-only edit', async () => {
+      writeRows = [{ ...PROMPT, purpose: 'outreach', outreach_shape: 'alternatives' }]
+      expect((await patch({ outreachShape: 'alternatives' })).status).toBe(200)
+    })
+
+    it.each([['nonsense'], [null], [42]])('refuses an invalid shape %j with 400 before any write', async shape => {
+      const res = await patch({ outreachShape: shape })
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'INVALID_OUTREACH_SHAPE' })
+      expect(calls.find(c => /update prompt_bank/i.test(c.text))).toBeUndefined()
+    })
+
+    it('refuses a shape on a monitor question with 400, not 404', async () => {
+      writeRows = []
+      promptRows = [{ id: 'prompt-1', purpose: 'monitor' }]
+      const res = await patch({ outreachShape: 'best_for' })
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'SHAPE_NOT_ALLOWED' })
+    })
+
+    it('still 404s a shape edit of a prompt that is not ours', async () => {
+      writeRows = []
+      promptRows = []
+      expect((await patch({ outreachShape: 'best_for' })).status).toBe(404)
+    })
+  })
+
+  describe('PATCH activation of an outreach question', () => {
+    const withoutOutreach = () => {
+      const real = vi.mocked(resolveCommercialEntitlement).getMockImplementation()!
+      vi.mocked(resolveCommercialEntitlement).mockImplementation(a => {
+        const e = real(a)
+        return { ...e, features: { ...e.features, citation_outreach: false } }
+      })
+      return real
+    }
+    afterEach(() => {
+      vi.mocked(resolveCommercialEntitlement).mockReset()
+    })
+
+    it('refuses to activate on a plan without citation_outreach, 403, before the cap', async () => {
+      vi.stubEnv('FEATURE_CITATION_OUTREACH', '1')
+      const real = withoutOutreach()
+      writeRows = []
+      promptRows = [{ id: 'prompt-1', purpose: 'outreach' }]
+      const res = await patch({ is_active: true })
+      expect(res.status).toBe(403)
+      expect(await res.json()).toEqual({ error: 'CITATION_OUTREACH_UNAVAILABLE' })
+      vi.mocked(resolveCommercialEntitlement).mockImplementation(real)
+    })
+
+    it('refuses to activate with the flag off, 403', async () => {
+      writeRows = []
+      promptRows = [{ id: 'prompt-1', purpose: 'outreach' }]
+      const res = await patch({ is_active: true })
+      expect(res.status).toBe(403)
+      expect(await res.json()).toEqual({ error: 'CITATION_OUTREACH_UNAVAILABLE' })
+    })
+
+    it('guards the write itself, so a refused activation writes nothing', async () => {
+      await patch({ is_active: true })
+      const update = calls.find(c => /update prompt_bank/i.test(c.text))!
+      expect(update.text).toMatch(/p\.purpose <> 'outreach' or \?::boolean/)
+    })
+
+    it('still pauses an outreach question on a plan without citation_outreach', async () => {
+      withoutOutreach()
+      writeRows = [{ ...PROMPT, is_active: false, purpose: 'outreach' }]
+      const res = await patch({ is_active: false })
+      expect(res.status).toBe(200)
+    })
   })
 })

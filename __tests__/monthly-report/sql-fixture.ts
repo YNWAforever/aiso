@@ -39,7 +39,7 @@ export async function reportDatabase(cap: 65536 | 262144 = 262144): Promise<PGli
     create table pulse_item_attempts(id uuid primary key, item_id uuid, client_id uuid, account_id uuid, actual_model text,
       finished_at timestamptz, search_evidence jsonb, raw_answer text, requested_model text, collector text, collector_version text,
       provider_request_id text, provider_citations jsonb, provider_finish_reason text, grounding text);
-    create table prompt_bank(id uuid primary key, client_id uuid, question text, category text, language text, is_active boolean);
+    create table prompt_bank(id uuid primary key, client_id uuid, question text, category text, language text, is_active boolean, purpose text not null default 'monitor');
     create table pulse_metrics(id uuid primary key default gen_random_uuid(), client_id uuid references clients(id), run_item_id uuid,
       prompt_id uuid, platform text default 'google-aio', question text default 'Stored question', scan_week date default '2026-10-05',
       collection_outcome text default 'answered', raw_answer text, created_at timestamptz default now(), brand_mentioned boolean,

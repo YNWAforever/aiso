@@ -41,7 +41,7 @@ beforeAll(async () => {
     create table profiles(id uuid primary key, account_id uuid references accounts, unique(id,account_id));
     create table scans(id uuid primary key, account_id uuid references accounts, client_id uuid references clients);
     create table prompt_bank(id uuid primary key default gen_random_uuid(), client_id uuid references clients,
-      category text, question text, language text, market text, is_active boolean, source text);`)
+      category text, question text, language text, market text, is_active boolean, source text, purpose text not null default 'monitor');`)
   for (const name of ['040_client_entities', '056_onboarding_progress', '061_competitors', '064_onboarding_intent_hash',
     '070_onboarding_recovery_intent_aliases', '114_onboarding_profile_limits']) {
     await local.pg.exec(readFileSync(`supabase/migrations/${name}.sql`, 'utf8'))
@@ -192,6 +192,20 @@ describe('onboarding persistence in local PostgreSQL', () => {
     const counts = await rows(`select category, count(*)::int as total, count(*) filter (where is_active)::int as active
       from prompt_bank p join clients c on c.id=p.client_id where c.account_id=$1 group by category order by category`)
     expect(counts).toEqual(categories.map((category, i) => ({ category, total:6, active:i < 2 ? 3 : 2 })))
+  })
+
+  it('seeds monitor questions active even when ten buying questions already are', async () => {
+    const saved = input({ language:'en', market:'HK' })
+    const { clientId } = (await completeOnboarding(account, saved, null))!
+    for (let i = 0; i < 10; i++) {
+      await local.pg!.query("insert into prompt_bank(client_id, category, question, language, market, is_active, purpose) values ($1,'category_query',$2,'en','HK',true,'outreach')", [clientId, `buy ${i}`])
+    }
+    const context = { language:'en' as const, market:'HK' }
+    const generate = vi.fn(async () => JSON.stringify([1, 2, 3].map(n => ({ category:'brand_query', question:`Q${n}?`, language:'en' }))))
+    expect(await resumeOnboardingQuestions(account, clientId, saved.intentKey, context, generate)).toBe('ready')
+    expect(await rows(`select purpose, count(*)::int as total, count(*) filter (where is_active)::int as active
+      from prompt_bank p join clients c on c.id=p.client_id where c.account_id=$1 group by purpose order by purpose`)).toEqual([
+      { purpose:'monitor', total:3, active:3 }, { purpose:'outreach', total:10, active:10 }])
   })
 
   it('rejects a generator response for the wrong market and retries the saved choices after a new visit', async () => {

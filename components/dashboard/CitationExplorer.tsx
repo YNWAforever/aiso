@@ -1,8 +1,9 @@
 'use client'
 
-import { useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import {citationQueryParams} from '@/lib/citations/query'
 import { useLocale, useTranslations } from 'next-intl'
+import { OutreachTargets } from '@/components/dashboard/OutreachTargets'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Sparkline } from '@/components/visuals/Sparkline'
 
@@ -26,7 +27,7 @@ export function domainsOfKind(domains: CitationDomain[], kind: CitationKind | 'a
  * brand's questions, what kind of source each is, and where a competitor is
  * cited instead of the brand. Reads the Step 4 report; no writes.
  */
-export function CitationExplorer({ report, clientId }: { report: CitationReport; clientId: string }) {
+function AllCitations({ report, clientId }: { report: CitationReport; clientId: string }) {
   const [exportError,setExportError]=useState(false)
   const t = useTranslations('citations');const locale=useLocale()
   const [kind, setKind] = useState<CitationKind | 'all'>(report.query?.kind??'all')
@@ -207,3 +208,59 @@ export function CitationExplorer({ report, clientId }: { report: CitationReport;
   )
 }
 
+
+/** Arrow keys wrap, Home and End jump; any other key is not a tab key. */
+export function nextTabIndex(key: string, index: number, count: number): number | null {
+  if (key === 'ArrowRight') return (index + 1) % count
+  if (key === 'ArrowLeft') return (index - 1 + count) % count
+  if (key === 'Home') return 0
+  if (key === 'End') return count - 1
+  return null
+}
+
+/**
+ * The citations page. With the outreach flag on (decided on the server) it gains a
+ * second tab; with it off the page is exactly the explorer. `outreachEntitled` is the
+ * plan feature: without it the tab shows the upgrade note and fetches nothing.
+ * Both panels stay mounted so the explorer keeps its filter when switching.
+ */
+export function CitationExplorer({ report, clientId, citationOutreach = false, outreachEntitled = false }: {
+  report: CitationReport; clientId: string; citationOutreach?: boolean; outreachEntitled?: boolean
+}) {
+  const t = useTranslations('citations.outreach')
+  const locale = useLocale()
+  const base = useId()
+  const [active, setActive] = useState(0)
+  const tabs = useRef<(HTMLButtonElement | null)[]>([])
+  if (!citationOutreach) return <AllCitations report={report} clientId={clientId} />
+
+  const items = [t('tab_all'), t('tab_outreach')]
+  const onKeyDown = (event: React.KeyboardEvent, index: number) => {
+    const next = nextTabIndex(event.key, index, items.length)
+    if (next === null) return
+    event.preventDefault()
+    setActive(next)
+    tabs.current[next]?.focus()
+  }
+  return (
+    <div className="space-y-6">
+      <div role="tablist" aria-label={t('tabs_label')} className="flex gap-2 border-b border-border">
+        {items.map((label, index) => (
+          <button key={label} ref={node => { tabs.current[index] = node }} type="button" role="tab" id={`${base}-tab-${index}`}
+            aria-selected={active === index} aria-controls={`${base}-panel-${index}`} tabIndex={active === index ? 0 : -1}
+            onClick={() => setActive(index)} onKeyDown={event => onKeyDown(event, index)}
+            className={`min-h-11 border-b-2 px-4 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${active === index ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" id={`${base}-panel-0`} aria-labelledby={`${base}-tab-0`} hidden={active !== 0}>
+        <AllCitations report={report} clientId={clientId} />
+      </div>
+      <div role="tabpanel" id={`${base}-panel-1`} aria-labelledby={`${base}-tab-1`} hidden={active !== 1}>
+        {/* Entitled: mounted on first view, since mounting fetches. The upgrade note fetches nothing, so it is always there. */}
+        {(active === 1 || !outreachEntitled) && <OutreachTargets clientId={clientId} lang={locale} entitled={outreachEntitled} />}
+      </div>
+    </div>
+  )
+}

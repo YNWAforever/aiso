@@ -17,6 +17,7 @@ import { isConversationStudioEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
 import { STUDIO_DEFAULT_HOME } from '@/lib/dashboard-nav'
 import { BrandToday } from '@/components/dashboard/today/BrandToday'
 import { db } from '@/lib/db'
+import { readMissedAnswers } from '@/lib/pulse/missed-answers'
 import { redactSecrets } from '@/lib/security/redact-secrets'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import type { PlanFeatures } from '@/lib/types'
@@ -220,10 +221,7 @@ export default async function DashboardPage({
           specificScanPromise,
           sql`select * from pulse_weekly_summary
               where client_id = ${clientId} order by scan_week limit 40`,
-          sql`select platform, question, competitors_mentioned, scan_week
-              from pulse_metrics
-              where client_id = ${clientId} and brand_mentioned = false
-              order by scan_week desc limit 50`,
+          readMissedAnswers(sql, profile.account_id, clientId),
           localTrustScansPromise,
         ])
 

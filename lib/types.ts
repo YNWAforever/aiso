@@ -143,6 +143,10 @@ export interface PromptBankItem {
   is_active: boolean
   /** Where the question came from (migration 100). Null means it was not recorded, never "manual". */
   source?: PromptSource | null
+  /** Absent on rows read before migration 121; absent means a monitor question. */
+  purpose?: 'monitor' | 'outreach'
+  /** Set only on buying questions (`purpose = 'outreach'`). */
+  outreach_shape?: 'best_for' | 'alternatives' | 'versus' | null
   created_at: string
 }
 

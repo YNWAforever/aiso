@@ -101,5 +101,6 @@ describe('Plan Catalog', () => {
     expect(PLAN_CATALOG.enterprise.features.search_console).toBe(true)
     // S8 (Q6): sending a site edit is Pro/Enterprise.
     expect([PLAN_CATALOG.free, PLAN_CATALOG.basic, PLAN_CATALOG.pro, PLAN_CATALOG.enterprise].map(p => p.features.site_edit)).toEqual([false, false, true, true])
+    expect([PLAN_CATALOG.free, PLAN_CATALOG.basic, PLAN_CATALOG.pro, PLAN_CATALOG.enterprise, PLAN_CATALOG.partner].map(p => p.features.citation_outreach)).toEqual([false, false, true, true, true])
   })
 })

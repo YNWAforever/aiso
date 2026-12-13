@@ -1,8 +1,9 @@
 import { getProfile } from '@/lib/auth'
 import { resolveCommercialEntitlement } from '@/lib/tier'
+import type { PlanFeatures } from '@/lib/plans/catalog'
 
 export type PromptBankAccess =
-  | { ok: true; accountId: string }
+  | { ok: true; accountId: string; features?: PlanFeatures }
   | { ok: false; response: Response }
 
 /**
@@ -46,6 +47,9 @@ export async function authorizePromptBank(intent: 'read' | 'write'): Promise<Pro
         ),
       }
     }
+    // Handed back so a route that needs a second feature (buying questions)
+    // reads the same resolution this gate used, not a second one.
+    return { ok: true, accountId: profile.account_id, features }
   }
 
   return { ok: true, accountId: profile.account_id }

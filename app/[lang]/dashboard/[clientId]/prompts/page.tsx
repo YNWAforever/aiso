@@ -10,7 +10,7 @@ import { QuestionBankSection } from '@/components/pulse/QuestionBankSection'
 import { StarterQuestionForm } from '@/components/onboarding/StarterQuestionForm'
 import { finishStarterQuestions } from './actions'
 import { requireAuth } from '@/lib/auth'
-import { isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
 import { db } from '@/lib/db'
 import { MAX_PROMPTS } from '@/lib/pulse/limits'
 import { resolveCommercialEntitlement } from '@/lib/tier'
@@ -110,7 +110,7 @@ export default async function PromptsPage({
   // onboarding writes shares one value, and the id tiebreak is what keeps
   // intra-category order stable between renders.
   const promptRows = await sql`
-    select p.id, p.client_id, p.category, p.question, p.language, p.market, p.is_active, p.source, p.created_at
+    select p.id, p.client_id, p.category, p.question, p.language, p.market, p.is_active, p.source, p.purpose, p.outreach_shape, p.created_at
     from prompt_bank p join clients c on c.id = p.client_id
     where p.client_id = ${clientId} and c.account_id = ${profile.account_id}
     order by p.category, p.created_at, p.id
@@ -127,7 +127,8 @@ export default async function PromptsPage({
       ) : undefined}
     >
       {starterSetup}
-      <QuestionBankSection clientId={clientId} initialPrompts={prompts} isFirstTime={false} contextDefaults={defaults} />
+      <QuestionBankSection clientId={clientId} initialPrompts={prompts} isFirstTime={false} contextDefaults={defaults}
+        citationOutreach={Boolean(entitlement.features.citation_outreach) && isFeatureEnabled('citation_outreach')} />
     </WhatAiSaysPage>
   )
 }

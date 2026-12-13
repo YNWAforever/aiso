@@ -50,7 +50,7 @@ beforeAll(async () => {
     alter table pulse_metrics add classifier_method text,add brand_snapshot jsonb,
       add prompt_id uuid, add collection_outcome text, add provider_request_id text, add provider_citations jsonb,
       add provider_finish_reason text, add classifier_version text, add sentiment text, add matched_text jsonb;
-    create table prompt_bank(id uuid,client_id uuid,question text,category text,language text,is_active boolean);
+    create table prompt_bank(id uuid,client_id uuid,question text,category text,language text,is_active boolean, purpose text not null default 'monitor');
     alter table pulse_runs add manifest jsonb;
     alter table pulse_run_items add prompt_snapshot_id uuid;
     alter table pulse_item_attempts add classification jsonb,add classifier_method text,

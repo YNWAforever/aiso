@@ -1,7 +1,9 @@
 import { db } from '@/lib/db'
 import { isPromptCategory } from '@/lib/prompts/categories'
 import { authorizePromptBank } from '@/lib/prompts/guard'
-import { MAX_PROMPTS, PULSE_ACTIVE_QUESTIONS_PER_BRAND } from '@/lib/pulse/limits'
+import { MAX_PROMPTS } from '@/lib/pulse/limits'
+import { isFeatureEnabled } from '@/lib/flags'
+import { activeCapFor, parseOutreachFields } from '@/lib/outreach/caps'
 import { parsePromptContext } from '@/lib/prompts/context'
 
 export const dynamic = 'force-dynamic'
@@ -35,7 +37,7 @@ export async function GET(
     // 24 rows an onboarding writes share one value and intra-category order
     // would otherwise vary between requests.
     const prompts = await sql`
-      select p.id, p.client_id, p.category, p.question, p.language, p.market, p.is_active, p.source, p.created_at
+      select p.id, p.client_id, p.category, p.question, p.language, p.market, p.is_active, p.source, p.purpose, p.outreach_shape, p.created_at
       from prompt_bank p join clients c on c.id = p.client_id
       where p.client_id = ${clientId} and c.account_id = ${access.accountId}
       order by p.category, p.created_at, p.id
@@ -64,6 +66,16 @@ export async function POST(
   } catch {
     return Response.json({ error: 'Invalid JSON' }, { status: 400 })
   }
+
+  const fields = parseOutreachFields(body)
+  if ('error' in fields) return Response.json({ error: fields.error }, { status: 400 })
+  const { purpose, outreachShape } = fields
+  // Buying questions are a paid, flagged capability. Refused before any query,
+  // so an unentitled caller cannot probe which client ids exist.
+  if (purpose === 'outreach' && !(isFeatureEnabled('citation_outreach') && access.features?.citation_outreach)) {
+    return Response.json({ error: 'CITATION_OUTREACH_UNAVAILABLE' }, { status: 403 })
+  }
+  const activeCap = activeCapFor(purpose)
 
   // Validated against the vocabulary rather than accepted as free text. The
   // column has no CHECK, and the editor's own add-row used to send a display
@@ -114,19 +126,21 @@ export async function POST(
     const [locked,inserted] = await sql.transaction([
       sql`select c.id from clients c where c.id=${clientId} and c.account_id=${access.accountId} for no key update`,
       sql`
-      insert into prompt_bank (client_id, category, question, language, market, is_active)
+      insert into prompt_bank (client_id, category, question, language, market, purpose, outreach_shape, is_active)
       -- Q2 budget: a new question is active only while the brand runs fewer than the limit; otherwise it is
       -- saved paused (the response says so), never refused for budget alone and never silently dropped.
       select c.id, ${body.category}::text, ${question}::text, ${context.language}::text, ${context.market}::text,
-        (select count(*) from prompt_bank p where p.client_id=c.id and p.is_active) < ${PULSE_ACTIVE_QUESTIONS_PER_BRAND}
+        ${purpose}::text, ${outreachShape}::text,
+        -- The active budget is per purpose; the total (MAX_PROMPTS) below stays purpose-blind.
+        (select count(*) from prompt_bank p where p.client_id=c.id and p.is_active and p.purpose = ${purpose}) < ${activeCap}
       from clients c
       where c.id = ${clientId} and c.account_id = ${access.accountId}
         and (select count(*) from prompt_bank p where p.client_id=c.id)<${MAX_PROMPTS}
-      returning id, client_id, category, question, language, market, is_active, created_at
+      returning id, client_id, category, question, language, market, purpose, outreach_shape, is_active, created_at
     `])
     if (!locked[0]) return Response.json({ error: 'Not found' }, { status: 404 })
     if (!inserted[0]) return Response.json({error:'PROMPT_LIMIT_REACHED',max:MAX_PROMPTS},{status:409})
-    return Response.json({ prompt: inserted[0], ...(inserted[0].is_active ? {} : { activeLimitReached: true, activeLimit: PULSE_ACTIVE_QUESTIONS_PER_BRAND }) }, { status: 201 })
+    return Response.json({ prompt: inserted[0], ...(inserted[0].is_active ? {} : { activeLimitReached: true, activeLimit: activeCap }) }, { status: 201 })
   } catch {
     // A 2xx must mean the write happened.
     return Response.json({ error: 'Prompt create failed' }, { status: 500 })

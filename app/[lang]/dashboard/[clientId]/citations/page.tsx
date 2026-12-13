@@ -7,6 +7,8 @@ import { WhatAiSaysPage } from '@/components/dashboard/sme/WhatAiSaysPage'
 import { requireAuth } from '@/lib/auth'
 import { readCitationReport } from '@/lib/citations/report'
 import { db } from '@/lib/db'
+import { citationOutreachTab } from '@/lib/outreach/allowance'
+import { resolveCommercialEntitlement } from '@/lib/tier'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,9 +37,12 @@ export default async function CitationsPage({
   let report;try{report=await readCitationReport(sql, profile.account_id, clientId,query)}catch{return <WhatAiSaysPage title={t('title')} description={t('intro')}><p role="alert" className="rounded-xl border border-tone-danger/40 bg-tone-danger-soft p-4 text-sm text-tone-danger-fg">{t('read_unavailable')}</p></WhatAiSaysPage>}
   if (!report) notFound()
 
+  // The flag shows the tab; the plan feature decides targets or the upgrade note (R8). The route re-checks both.
+  const outreach = citationOutreachTab(resolveCommercialEntitlement(profile.accounts).features)
+
   return (
     <WhatAiSaysPage title={t('title')} description={t('intro')}>
-      <CitationExplorer report={report} clientId={clientId} />
+      <CitationExplorer report={report} clientId={clientId} citationOutreach={outreach.show} outreachEntitled={outreach.entitled} />
     </WhatAiSaysPage>
   )
 }

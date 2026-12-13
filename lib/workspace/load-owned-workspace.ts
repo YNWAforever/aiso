@@ -131,7 +131,7 @@ export async function loadOwnedWorkspace({ clientId, profile, scanId, withTaskCo
     ` as ClientOverview['missedOpportunities'], []),
     read('setup', async () => {
       const rows = await sql`select p.id, p.language, p.market, op.prompt_status from clients c
-        left join prompt_bank p on p.client_id = c.id and p.is_active
+        left join prompt_bank p on p.client_id = c.id and p.is_active and p.purpose = 'monitor'
         left join onboarding_progress op on op.client_id = c.id and op.account_id = c.account_id
         where c.id = ${clientId} and c.account_id = ${accountId}`
       const active = rows.filter(row => row.id != null)

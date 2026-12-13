@@ -93,7 +93,7 @@ export default async function StudioImprovementsPage({
       ),
       listImprovements(scope, pageNumber * HISTORY_PAGE_SIZE, HISTORY_PAGE_SIZE + 1).catch(() => null),
       loadPublishingCohort(scope.accountId).catch(() => null),
-      db()`select distinct p.question from prompt_bank p join clients c on c.id=p.client_id where c.account_id=${scope.accountId} and c.id=${clientId} and p.is_active order by p.question limit 10`.catch(
+      db()`select distinct p.question from prompt_bank p join clients c on c.id=p.client_id where c.account_id=${scope.accountId} and c.id=${clientId} and p.is_active and p.purpose='monitor' order by p.question limit 10`.catch(
         () => [],
       ),
     ])
