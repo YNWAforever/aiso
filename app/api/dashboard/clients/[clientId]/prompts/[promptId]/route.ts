@@ -2,6 +2,7 @@ import { db } from '@/lib/db'
 import { authorizePromptBank } from '@/lib/prompts/guard'
 import { parsePromptContext } from '@/lib/prompts/context'
 import { activeCapFor } from '@/lib/outreach/caps'
+import { isFeatureEnabled } from '@/lib/flags'
 
 export const dynamic = 'force-dynamic'
 
@@ -67,6 +68,10 @@ export async function PATCH(
     return Response.json({ error: 'question too long' }, { status: 400 })
   }
 
+  // Activating a buying question needs the plan feature and the flag; pausing never does. Enforced inside the
+  // write below (so a refusal is never a partial write) and re-read after a miss to pick the 403.
+  const outreachAllowed = isFeatureEnabled('citation_outreach') && access.features?.citation_outreach === true
+
   const sql = db()
   try {
     // The casts are not strictly required — coalesce infers each parameter's
@@ -84,6 +89,7 @@ export async function PATCH(
          and p.client_id = ${clientId}
          and c.id = p.client_id
          and c.account_id = ${access.accountId}
+         and (${isActive}::boolean is not true or p.is_active or p.purpose <> 'outreach' or ${outreachAllowed}::boolean)
          -- Q2 budget: switching a paused question on is refused at the limit; edits and pausing always pass.
          -- The budget is per purpose: a question counts only against its own purpose's active questions.
          and (${isActive}::boolean is not true or p.is_active
@@ -96,6 +102,7 @@ export async function PATCH(
       if (isActive === true) {
         const [exists] = await sql`select p.id, p.purpose from prompt_bank p join clients c on c.id = p.client_id
           where p.id = ${promptId} and p.client_id = ${clientId} and c.account_id = ${access.accountId}`
+        if (exists?.purpose === 'outreach' && !outreachAllowed) return Response.json({ error: 'CITATION_OUTREACH_UNAVAILABLE' }, { status: 403 })
         if (exists) return Response.json({ error: 'ACTIVE_LIMIT_REACHED', max: activeCapFor(exists.purpose === 'outreach' ? 'outreach' : 'monitor') }, { status: 409 })
       }
       return Response.json({ error: 'Not found' }, { status: 404 })

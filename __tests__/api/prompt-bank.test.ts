@@ -280,7 +280,7 @@ describe('PATCH /prompts/[promptId]', () => {
   it('sends only question and is_active to the statement', async () => {
     await patch({ question: 'Updated?', is_active: false, category: 'pain_point', id: 'other' })
 
-    expect(calls[1].params).toEqual(['Updated?', false, false, 'en', false, null, 'prompt-1', 'client-1', 'acc-1', false, 10, 10])
+    expect(calls[1].params).toEqual(['Updated?', false, false, 'en', false, null, 'prompt-1', 'client-1', 'acc-1', false, false, false, 10, 10])
   })
 
   it('scopes the update by prompt, client and account in one statement', async () => {
@@ -433,6 +433,7 @@ describe('buying questions (purpose = outreach)', () => {
   })
 
   it('toggling an outreach question on is refused with 409 at its own cap', async () => {
+    vi.stubEnv('FEATURE_CITATION_OUTREACH', '1')
     writeRows = []
     promptRows = [{ id: 'prompt-1', purpose: 'outreach' }]
     const res = await patch({ is_active: true })
@@ -440,5 +441,51 @@ describe('buying questions (purpose = outreach)', () => {
     expect(await res.json()).toEqual({ error: 'ACTIVE_LIMIT_REACHED', max: 10 })
     const update = calls.find(c => /update prompt_bank/i.test(c.text))!
     expect(update.text).toMatch(/b\.purpose = p\.purpose/)
+  })
+
+  describe('PATCH activation of an outreach question', () => {
+    const withoutOutreach = () => {
+      const real = vi.mocked(resolveCommercialEntitlement).getMockImplementation()!
+      vi.mocked(resolveCommercialEntitlement).mockImplementation(a => {
+        const e = real(a)
+        return { ...e, features: { ...e.features, citation_outreach: false } }
+      })
+      return real
+    }
+    afterEach(() => {
+      vi.mocked(resolveCommercialEntitlement).mockReset()
+    })
+
+    it('refuses to activate on a plan without citation_outreach, 403, before the cap', async () => {
+      vi.stubEnv('FEATURE_CITATION_OUTREACH', '1')
+      const real = withoutOutreach()
+      writeRows = []
+      promptRows = [{ id: 'prompt-1', purpose: 'outreach' }]
+      const res = await patch({ is_active: true })
+      expect(res.status).toBe(403)
+      expect(await res.json()).toEqual({ error: 'CITATION_OUTREACH_UNAVAILABLE' })
+      vi.mocked(resolveCommercialEntitlement).mockImplementation(real)
+    })
+
+    it('refuses to activate with the flag off, 403', async () => {
+      writeRows = []
+      promptRows = [{ id: 'prompt-1', purpose: 'outreach' }]
+      const res = await patch({ is_active: true })
+      expect(res.status).toBe(403)
+      expect(await res.json()).toEqual({ error: 'CITATION_OUTREACH_UNAVAILABLE' })
+    })
+
+    it('guards the write itself, so a refused activation writes nothing', async () => {
+      await patch({ is_active: true })
+      const update = calls.find(c => /update prompt_bank/i.test(c.text))!
+      expect(update.text).toMatch(/p\.purpose <> 'outreach' or \?::boolean/)
+    })
+
+    it('still pauses an outreach question on a plan without citation_outreach', async () => {
+      withoutOutreach()
+      writeRows = [{ ...PROMPT, is_active: false, purpose: 'outreach' }]
+      const res = await patch({ is_active: false })
+      expect(res.status).toBe(200)
+    })
   })
 })
