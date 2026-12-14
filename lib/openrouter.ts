@@ -39,6 +39,7 @@ export type CallLabel =
   | 'monthly_report.narrative_draft'
   | 'outreach.draft_questions'
   | 'outreach.page_judge'
+  | 'outreach.pitch_writer'
 
 interface CallOptions {
   onEvidence?:(evidence:import('@/lib/pulse/runs/schema').ProviderEvidence)=>void
