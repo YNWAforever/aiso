@@ -148,6 +148,8 @@ for (const lang of ['en', 'zh-HK']) {
     let briefVersion: number | null = null
     const drafts = new Map<string, Record<string, unknown>>()
     const posts: string[] = []
+    const gate = () => { let open!: () => void; const promise = new Promise<void>(resolve => { open = resolve }); return { promise, open } }
+    const gates: Record<number, ReturnType<typeof gate>> = { 2: gate(), 3: gate() }
     const mkDraft = (url: string) => ({
       url, contactEmail: 'editor@best.example', contactSource: 'page', contactFoundOn: url, subject: 'Could Acme be considered?',
       body: 'Hello,\n\nPlease consider us.', language: 'en', usedClaims: ['brief point 1'], briefVersion: 1, pageRead: true,
@@ -173,8 +175,8 @@ for (const lang of ['en', 'zh-HK']) {
         return route.fulfill({ json: { draft: next } })
       }
       const nth = posts.push(body.url)
-      // Staggered, so the refusal arrives while the other request is still in flight and nothing new starts after it.
-      if (nth !== 4) await new Promise(resolve => setTimeout(resolve, nth === 3 ? 400 : 100))
+      // Requests 2 and 3 (the top-5 run's first two) answer only when the test opens their gate.
+      if (gates[nth]) await gates[nth].promise
       // The third request of the top-5 run (the fourth overall) hits the weekly cap.
       if (nth === 4) return route.fulfill({ status: 429, json: { error: 'DRAFT_LIMIT_REACHED', resetsAt: '2026-12-21T00:00:00.000Z' } })
       drafts.set(body.url, mkDraft(body.url))
@@ -215,9 +217,15 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(panel.getByText(copy.pitch.pitched_note, { exact: true })).toBeVisible()
     await expect(panel.getByLabel(copy.pitch.subject_label, { exact: true })).toHaveValue('A sharper subject')
 
-    // The top 5: the third request is refused, so two more drafts exist and nothing else starts.
+    // The top 5: two requests start together and wait on their gates. Opening the first lets the third start;
+    // that one is refused while the second is still in flight, so nothing else starts.
     await panel.getByRole('button', { name: copy.pitch.top_n.replace('{count}', '5') }).click()
+    await expect.poll(() => posts.length).toBe(3)
+    gates[2].open()
     await expect(panel.getByText(copy.pitch.limit_reached.split('{date}')[0].trim(), { exact: false })).toBeVisible()
+    expect(posts).toHaveLength(4)
+    expect(drafts.size).toBe(2)
+    gates[3].open()
     await expect(panel.getByRole('button', { name: copy.pitch.redraft_for.replace('{name}', 'Fintech news roundup') })).toBeVisible()
     await expect(panel.getByRole('button', { name: copy.pitch.redraft_for.replace('{name}', 'A very slow guide') })).toBeVisible()
     expect(posts).toHaveLength(4)
