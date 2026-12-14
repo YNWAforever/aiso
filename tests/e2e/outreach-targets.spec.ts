@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import AxeBuilder from '@axe-core/playwright'
 
-type Copy = Record<string, string>
+type Copy = Record<string, string> & { pitch: Record<string, string> }
 const target = (over: Record<string, unknown>) => ({
   url: 'https://best.example/top-banks', domain: 'best.example', title: 'Top banks in Hong Kong', pageType: 'listicle',
   questions: [{ id: 'q1', question: 'Best bank for startups?' }, { id: 'q2', question: 'Cheapest business account?' }], activeQuestions: 5,
@@ -52,9 +52,10 @@ for (const lang of ['en', 'zh-HK']) {
     const panel = page.getByRole('tabpanel', { name: copy.tab_outreach, exact: true })
     await expect(panel).toBeVisible()
 
-    // Groups in order gap, neither, unread, listed.
+    // The pitch brief first (open: this payload has no brief), then groups in order gap, neither, unread, listed.
     const headings = await panel.getByRole('heading', { level: 3 }).allTextContents()
-    expect(headings.map(h => h.replace(/\s*\(\d+\)$/, ''))).toEqual([copy.group_gap, copy.group_neither, copy.group_unread, copy.group_listed])
+    expect(headings.map(h => h.replace(/\s*\(\d+\)$/, ''))).toEqual([copy.pitch.brief_title, copy.group_gap, copy.group_neither, copy.group_unread, copy.group_listed])
+    await expect(panel.getByText(copy.pitch.needs_brief, { exact: true })).toHaveCount(targets.length)
 
     const first = panel.getByRole('link', { name: /Top banks in Hong Kong/ })
     await expect(first).toHaveAttribute('href', 'https://best.example/top-banks')
@@ -76,6 +77,52 @@ for (const lang of ['en', 'zh-HK']) {
     await page.setViewportSize({ width: 375, height: 812 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
+  })
+
+  test(`pitch area: draft, edit, save and the top-N run ${lang}`, async ({ page }) => {
+    const copy = await fixture(page, lang, 'explorer')
+    const draft = {
+      url: targets[0].url, contactEmail: 'editor@best.example', contactSource: 'page', contactFoundOn: targets[0].url,
+      subject: 'Could Acme be considered?', body: 'Hello,\n\nPlease consider us.', language: 'en', usedClaims: ['brief point 1'],
+      briefVersion: 1, pageRead: false, status: 'drafted', pitchedAt: null, dismissedAt: null, draftedAt: '2026-12-14T01:00:00.000Z', editedAt: null,
+    }
+    const list = targets.map((row, i) => ({ ...row, draft: i === 0 ? draft : null }))
+    const pitch = { briefVersion: 2, attemptsLeft: 17, topN: 5 }
+    const patches: unknown[] = []
+    const posts: string[] = []
+    await page.route('**/api/dashboard/clients/*/citations/outreach-targets?*', route => route.fulfill({ json: { ...payload(list), pitch } }))
+    await page.route('**/api/dashboard/clients/*/citations/outreach-targets/draft', async route => {
+      const body = route.request().postDataJSON() as { url: string; subject?: string }
+      if (route.request().method() === 'PATCH') {
+        patches.push(body)
+        return route.fulfill({ json: { draft: { ...draft, ...body, editedAt: '2026-12-14T03:00:00.000Z' } } })
+      }
+      posts.push(body.url)
+      // The first request hits the weekly cap at once, while the second is still in flight: nothing new starts.
+      if (posts.length === 1) return route.fulfill({ status: 429, json: { error: 'DRAFT_LIMIT_REACHED', resetsAt: '2026-12-21T00:00:00.000Z' } })
+      await new Promise(resolve => setTimeout(resolve, 300))
+      return route.fulfill({ json: { draft: { ...draft, url: body.url, briefVersion: 2, pageRead: true }, attemptsLeft: 16 } })
+    })
+    await open(page)
+    await page.getByRole('tab', { name: copy.tab_outreach, exact: true }).click()
+    const panel = page.getByRole('tabpanel', { name: copy.tab_outreach, exact: true })
+
+    await expect(panel.getByText(copy.pitch.older_brief, { exact: true })).toBeVisible()
+    await expect(panel.getByText(copy.pitch.not_reread, { exact: true })).toBeVisible()
+    await expect(panel.getByText(copy.pitch.source_page, { exact: true })).toBeVisible()
+    await expect(panel.getByText(copy.pitch.attempts_left.replace('{left}', '17').replace('{total}', '20'))).toBeVisible()
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
+
+    await panel.getByLabel(copy.pitch.subject_label, { exact: true }).fill('A new subject')
+    await panel.getByRole('button', { name: copy.pitch.save_changes_for.replace('{name}', 'Top banks in Hong Kong') }).click()
+    await expect.poll(() => patches).toEqual([{ url: targets[0].url, subject: 'A new subject' }])
+    await expect(panel.getByText(copy.pitch.saved, { exact: true })).toBeVisible()
+
+    await panel.getByRole('button', { name: copy.pitch.top_n.replace('{count}', '5') }).click()
+    await expect(panel.getByText(copy.pitch.limit_reached.split('{date}')[0].trim(), { exact: false })).toBeVisible()
+    // Two at a time, and none started after the 429; the one in flight finished and drafted.
+    await expect(panel.getByRole('button', { name: copy.pitch.redraft_for.replace('{name}', 'A very slow guide') })).toBeVisible()
+    expect(posts).toEqual([targets[1].url, targets[2].url])
   })
 
   test(`empty state for a brand with no buying questions ${lang}`, async ({ page }) => {
