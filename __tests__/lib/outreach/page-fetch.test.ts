@@ -229,4 +229,13 @@ describe('readCitedPage link and email extraction', () => {
     const r = await readCitedPage(SITE, deps)
     expect(Object.keys(r)).toEqual(['outcome', 'title', 'text'])
   })
+
+  it('returns a short page with its address when extracting links, but errors without extract', async () => {
+    const short = () => htmlResponse('<p>Contact us <a href="mailto:editor@x.com">editor@x.com</a></p>', 'Contact')
+    const { deps } = setup({ res: short })
+    const r = await readCitedPage(URL_, { ...deps, extract: 'links' })
+    expect(r).toMatchObject({ outcome: 'read', title: 'Contact', emails: ['editor@x.com'] })
+    const { deps: d2 } = setup({ res: short })
+    expect(await readCitedPage(URL_, d2)).toEqual({ outcome: 'error' })
+  })
 })

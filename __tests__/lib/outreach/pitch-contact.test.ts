@@ -91,4 +91,18 @@ describe('discoverContact', () => {
     expect(out).toBeNull()
     expect(requested).toEqual(['https://x.com/contact'])
   })
+  it('finds the address on a short contact page through the real reader', async () => {
+    const fetchImpl = vi.fn(async () => new Response(
+      '<html><head><title>Contact</title></head><body>Contact us editor@x.com</body></html>',
+      { headers: { 'content-type': 'text/html' } }))
+    const readDeps: ReadCitedPageDeps = {
+      fetcherFor: (beforeRequest: BeforePublicRequest) =>
+        createPublicUrlFetcher({ beforeRequest, fetchImpl, lookup: async () => [{ address: '93.184.216.34', family: 4 as const }] }),
+      robotsFetcher: vi.fn() as never,
+      robots: vi.fn(async () => 'allowed') as never,
+      robotsCache: new Map(),
+    }
+    const out = await discoverContact({ url: PAGE, read: readOf() }, { readPage: readCitedPage, readDeps, deadlineAt: 200_000, now: () => 0 })
+    expect(out).toEqual({ email: 'editor@x.com', source: 'contact_page', foundOn: 'https://x.com/contact' })
+  })
 })

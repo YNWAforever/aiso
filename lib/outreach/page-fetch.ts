@@ -168,7 +168,8 @@ export async function readCitedPage(url: string, deps: ReadCitedPageDeps): Promi
   // visibleText keeps <title>'s words, so drop the element before prepending it once.
   const rest = visibleText(body.replace(/<title\b[^>]*>[\s\S]*?<\/title\s*>/i, ' ')).trim()
   // An empty or script-rendered page (ruling R10): nothing to judge, so never a verdict.
-  if (rest.length < OUTREACH_MIN_PAGE_TEXT) return { outcome: 'error' }
+  // Contact discovery (extract) still wants a short page: its address is the point.
+  if (rest.length < OUTREACH_MIN_PAGE_TEXT && deps.extract !== 'links') return { outcome: 'error' }
   const text = (title ? `${title} ${rest}` : rest).slice(0, OUTREACH_PAGE_TEXT_LIMIT)
   if (deps.extract !== 'links') return { outcome: 'read', title, text }
   const finalUrl = res.url || url
