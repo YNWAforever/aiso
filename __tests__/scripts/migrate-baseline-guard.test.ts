@@ -176,6 +176,8 @@ function allRelations() {
     'account_billing', 'fix_billing_events', 'billing_invoices', 'billing_invoice_requests',
     // 121: citation outreach page checks; authored only.
     'outreach_page_checks', 'outreach_page_check_slots', 'outreach_search_slots',
+    // 122: citation outreach pitch drafts; authored only.
+    'outreach_pitch_briefs', 'outreach_pitch_drafts', 'outreach_pitch_draft_slots',
     ...listMigrationFiles().flatMap(f => migrationCreatedIndexes(sqlFor(f))),
   ])
 }
