@@ -13,11 +13,11 @@ import {
  */
 
 const sql = neon(process.env.TEST_DATABASE_URL!)
-const ACCOUNT = 'c4000000-0000-4000-8000-000000000001'
-const OTHER = 'c4000000-0000-4000-8000-000000000002'
-const CLIENT = 'c4000000-0000-4000-8000-000000000003'
+const ACCOUNT = 'd1220000-0000-4000-8000-000000000001'
+const OTHER = 'd1220000-0000-4000-8000-000000000002'
+const CLIENT = 'd1220000-0000-4000-8000-000000000003'
 const SCOPE = { accountId: ACCOUNT, clientId: CLIENT }
-const ACTOR = 'c4000000-0000-4000-8000-0000000000aa'
+const ACTOR = 'd1220000-0000-4000-8000-0000000000aa'
 const WEEK = '2026-12-14' // a Monday
 const URL_ = 'https://reviews.example/best-crm'
 const draft = (over: Partial<Parameters<typeof savePitchDraft>[2]> = {}) => ({
