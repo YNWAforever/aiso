@@ -15,3 +15,11 @@ export type PageCheckOutcome = (typeof PAGE_CHECK_OUTCOMES)[number]
 
 export const PAGE_TYPES = ['listicle', 'review', 'comparison', 'guide', 'news', 'homepage', 'directory', 'owned', 'competitor', 'other'] as const
 export type PageType = (typeof PAGE_TYPES)[number]
+
+/** Where a pitch's contact address came from. Mirrored by a CHECK in migration 122. */
+export const PITCH_CONTACT_SOURCES = ['page', 'contact_page', 'member'] as const
+export type PitchContactSource = (typeof PITCH_CONTACT_SOURCES)[number]
+
+/** Dismissal is not a status: it belongs to the target (`outreach_target_dismissals`). Mirrored by a CHECK in migration 122. */
+export const PITCH_DRAFT_STATUSES = ['drafted', 'pitched'] as const
+export type PitchDraftStatus = (typeof PITCH_DRAFT_STATUSES)[number]

@@ -34,7 +34,7 @@ const JUDGE_TIMEOUT_MS = 30_000
  */
 const SWEEP_RUN_LIMIT = 500
 /** fetchPublicUrl's guards, plus a robots.txt gate on every hop (ruling R6). */
-const outreachFetcherFor = (beforeRequest: BeforePublicRequest): PublicUrlFetch => createPublicUrlFetcher({ beforeRequest })
+const outreachFetcherFor = (beforeRequest: BeforePublicRequest): PublicUrlFetch => createPublicUrlFetcher({ beforeRequest, reportFinalUrl: true })
 
 export type PageCheckDeps = {
   sql: Sql

@@ -24,11 +24,24 @@ export type ReadCitedPageDeps = {
    * per-request cap too, so the effective limit is the smaller of the two.
    */
   timeoutMs?: number
+  /** Opt in to links, emails, final URL and page language on the 'read' result. */
+  extract?: 'links'
 }
+
+export type ExtractedPageLink = { href: string; text: string }
 
 export type ReadCitedPageResult =
   | { outcome: Exclude<PageCheckOutcome, 'read' | 'skipped'>; deferred?: true }
-  | { outcome: 'read'; title: string | null; text: string }
+  | {
+      outcome: 'read'
+      title: string | null
+      text: string
+      // Present only when the caller asked for `extract: 'links'`.
+      links?: ExtractedPageLink[]
+      emails?: string[]
+      finalUrl?: string
+      lang?: string | null
+    }
 
 const LOGIN_PHRASES =
   /\b(sign[\s-]?in|log[\s-]?in|log[\s-]?on|sign[\s-]?up to (?:continue|view|read)|create (?:an )?account|subscribe to (?:continue|read))\b|登入|登錄|登录|會員登入/i
@@ -74,6 +87,54 @@ function isTimeout(error: unknown): boolean {
   return error.name === 'AbortError' || error.name === 'TimeoutError' || /timed out/i.test(error.message)
 }
 
+const MAX_LINKS = 300
+const LINK_TEXT_MAX = 200
+const EMAIL_RE = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/gi
+
+function extractLang(html: string): string | null {
+  const tag = /<html\b[^>]*>/i.exec(html)
+  if (!tag) return null
+  const m = /\blang\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag[0])
+  const v = (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim()
+  return v || null
+}
+
+function extractLinks(html: string, base: string): ExtractedPageLink[] {
+  const out: ExtractedPageLink[] = []
+  const re = /<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi
+  let m: RegExpExecArray | null
+  while ((m = re.exec(html)) && out.length < MAX_LINKS) {
+    const h = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(m[1])
+    const raw = decodeEntities((h?.[1] ?? h?.[2] ?? h?.[3] ?? '').trim())
+    if (!raw) continue
+    let href: string
+    try {
+      const u = new URL(raw, base)
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') continue
+      href = u.href
+    } catch {
+      continue
+    }
+    const text = decodeEntities(m[2].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, LINK_TEXT_MAX)
+    out.push({ href, text })
+  }
+  return out
+}
+
+function extractEmails(html: string): string[] {
+  const found = new Set<string>()
+  const mailto = /href\s*=\s*["']?mailto:([^"'>\s?]+)/gi
+  let m: RegExpExecArray | null
+  while ((m = mailto.exec(html))) {
+    let addr = m[1]
+    try { addr = decodeURIComponent(addr) } catch { /* keep raw */ }
+    for (const e of decodeEntities(addr).match(EMAIL_RE) ?? []) found.add(e.toLowerCase())
+  }
+  const plain = decodeEntities(visibleText(html))
+  for (const e of plain.match(EMAIL_RE) ?? []) found.add(e.toLowerCase())
+  return [...found]
+}
+
 export async function readCitedPage(url: string, deps: ReadCitedPageDeps): Promise<ReadCitedPageResult> {
   const gate: BeforePublicRequest = async hop => {
     const verdict = await deps.robots(hop.href, deps.robotsFetcher, deps.robotsCache)
@@ -107,7 +168,18 @@ export async function readCitedPage(url: string, deps: ReadCitedPageDeps): Promi
   // visibleText keeps <title>'s words, so drop the element before prepending it once.
   const rest = visibleText(body.replace(/<title\b[^>]*>[\s\S]*?<\/title\s*>/i, ' ')).trim()
   // An empty or script-rendered page (ruling R10): nothing to judge, so never a verdict.
-  if (rest.length < OUTREACH_MIN_PAGE_TEXT) return { outcome: 'error' }
+  // Contact discovery (extract) still wants a short page: its address is the point.
+  if (rest.length < OUTREACH_MIN_PAGE_TEXT && deps.extract !== 'links') return { outcome: 'error' }
   const text = (title ? `${title} ${rest}` : rest).slice(0, OUTREACH_PAGE_TEXT_LIMIT)
-  return { outcome: 'read', title, text }
+  if (deps.extract !== 'links') return { outcome: 'read', title, text }
+  const finalUrl = res.url || url
+  return {
+    outcome: 'read',
+    title,
+    text,
+    links: extractLinks(body, finalUrl),
+    emails: extractEmails(body),
+    finalUrl,
+    lang: extractLang(body),
+  }
 }

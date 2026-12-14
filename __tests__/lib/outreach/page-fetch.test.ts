@@ -201,3 +201,41 @@ describe('readCitedPage across redirects', () => {
     expect(requested).toEqual([URL_])
   })
 })
+
+describe('readCitedPage link and email extraction', () => {
+  const SITE = 'https://site.com/best'
+  const page = () =>
+    new Response(
+      '<html lang="zh-HK"><head><title>Best</title></head><body><p>' +
+        'word '.repeat(2600) +
+        '</p><a href="/contact">聯絡我們</a><a href="mailto:Editor@Site.com?subject=x">Mail</a>' +
+        '<footer>Tips: tips@site.com</footer></body></html>',
+      { headers: { 'content-type': 'text/html' } },
+    )
+
+  it("returns links, emails, finalUrl and lang when extract is 'links'", async () => {
+    const { deps } = setup({ res: page })
+    const r = await readCitedPage(SITE, { ...deps, extract: 'links' })
+    expect(r.outcome).toBe('read')
+    if (r.outcome !== 'read' || !('links' in r)) throw new Error('expected links')
+    expect(r.links).toContainEqual({ href: 'https://site.com/contact', text: '聯絡我們' })
+    expect(r.emails).toEqual(['editor@site.com', 'tips@site.com'])
+    expect(r.lang).toBe('zh-HK')
+    expect(r.finalUrl).toBe(SITE)
+  })
+
+  it('leaves the default result unchanged', async () => {
+    const { deps } = setup({ res: page })
+    const r = await readCitedPage(SITE, deps)
+    expect(Object.keys(r)).toEqual(['outcome', 'title', 'text'])
+  })
+
+  it('returns a short page with its address when extracting links, but errors without extract', async () => {
+    const short = () => htmlResponse('<p>Contact us <a href="mailto:editor@x.com">editor@x.com</a></p>', 'Contact')
+    const { deps } = setup({ res: short })
+    const r = await readCitedPage(URL_, { ...deps, extract: 'links' })
+    expect(r).toMatchObject({ outcome: 'read', title: 'Contact', emails: ['editor@x.com'] })
+    const { deps: d2 } = setup({ res: short })
+    expect(await readCitedPage(URL_, d2)).toEqual({ outcome: 'error' })
+  })
+})

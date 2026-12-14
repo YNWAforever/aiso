@@ -59,6 +59,8 @@ const LLM_ROUTES = [
   // Not an LLM caller: a paced loop of Google API calls under a 45s budget.
   'app/api/cron/search-console/route.ts',
   'app/api/cron/outcomes/route.ts',
+  // One page read, one contact page and one OpenRouter call under a 45s budget.
+  'app/api/dashboard/clients/[clientId]/citations/outreach-targets/draft/route.ts',
 ]
 
 describe('Vercel function durations', () => {
