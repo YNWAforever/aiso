@@ -63,7 +63,7 @@ async function loadApprovedFacts(scope: SourceScope): Promise<PitchFact[]> {
 /** The page reader with piece 1's guards: public-URL fetcher, robots.txt on every hop, a fresh cache per request. */
 function productionReadDeps(): ReadCitedPageDeps {
   return {
-    fetcherFor: beforeRequest => createPublicUrlFetcher({ beforeRequest }),
+    fetcherFor: beforeRequest => createPublicUrlFetcher({ beforeRequest, reportFinalUrl: true }),
     robotsFetcher: fetchPublicUrl,
     robots: robotsVerdict,
     robotsCache: new Map(),

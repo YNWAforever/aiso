@@ -35,10 +35,15 @@ describe('trimFacts', () => {
 })
 
 describe('pitchLanguage', () => {
-  it('picks zh-HK from html lang, from CJK text, and from the question language; en otherwise', () => {
+  it('uses the page language first (declared, then detected from text), the question language only when the page gives none, else en', () => {
     expect(pitchLanguage({ pageLang: 'zh-Hant', pageText: 'abc', questionLanguage: 'en' })).toBe('zh-HK')
     expect(pitchLanguage({ pageLang: null, pageText: '我們提供最好的服務 ab', questionLanguage: 'en' })).toBe('zh-HK')
-    expect(pitchLanguage({ pageLang: 'en', pageText: 'plain english 12345 中', questionLanguage: 'zh-HK' })).toBe('zh-HK')
+    expect(pitchLanguage({ pageLang: 'en', pageText: 'plain english 12345 中', questionLanguage: 'zh-HK' })).toBe('en')
+    expect(pitchLanguage({ pageLang: 'en-GB', pageText: null, questionLanguage: 'zh-HK' })).toBe('en')
+    expect(pitchLanguage({ pageLang: 'en', pageText: '我們提供香港中小企最好的項目管理服務', questionLanguage: 'en' })).toBe('zh-HK')
+    expect(pitchLanguage({ pageLang: null, pageText: 'This guide compares project management tools for growing teams in Asia.', questionLanguage: 'zh-HK' })).toBe('en')
+    expect(pitchLanguage({ pageLang: null, pageText: 'short', questionLanguage: 'zh-HK' })).toBe('zh-HK')
+    expect(pitchLanguage({ pageLang: '', pageText: null, questionLanguage: 'zh-HK' })).toBe('zh-HK')
     expect(pitchLanguage({ pageLang: 'en', pageText: 'plain english', questionLanguage: 'en' })).toBe('en')
     expect(pitchLanguage({ pageLang: null, pageText: null, questionLanguage: null })).toBe('en')
   })

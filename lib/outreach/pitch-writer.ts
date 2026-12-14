@@ -83,13 +83,28 @@ function cjkShare(text: string): number {
   return letters === 0 ? 0 : cjk / letters
 }
 
+/** Below this many letters a page's text is too short to call its language. */
+const MIN_LETTERS_TO_DETECT = 40
+
+function letterCount(text: string): number {
+  let n = 0
+  for (const ch of text) if (LETTER.test(ch)) n++
+  return n
+}
+
 export function pitchLanguage(input: {
   pageLang: string | null
   pageText: string | null
   questionLanguage: string | null
 }): 'en' | 'zh-HK' {
-  if (input.pageLang && input.pageLang.trim().toLowerCase().startsWith('zh')) return 'zh-HK'
+  // The page's language comes first; the citing question's language only when the page
+  // gives none. Mostly-Chinese text beats a declared non-Chinese lang, because many
+  // templates ship lang="en" whatever the content.
+  const declared = input.pageLang?.trim().toLowerCase() ?? ''
+  if (declared.startsWith('zh')) return 'zh-HK'
   if (input.pageText && cjkShare(input.pageText) > 0.3) return 'zh-HK'
+  if (declared) return 'en'
+  if (input.pageText && letterCount(input.pageText) >= MIN_LETTERS_TO_DETECT) return 'en'
   return input.questionLanguage === 'zh-HK' ? 'zh-HK' : 'en'
 }
 

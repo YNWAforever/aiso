@@ -35,6 +35,13 @@ type PublicUrlFetcherOptions = {
    * each hop's robots.txt before the hop is fetched.
    */
   beforeRequest?: BeforePublicRequest
+  /**
+   * Opt in to reporting the URL that finally answered, after every redirect hop, as
+   * `response.url`. Off by default: scan checks deliberately see an empty `url`
+   * (scan-evidence-capture.test.ts). The outreach readers need it to resolve a redirected
+   * page's relative links against where the page actually lives.
+   */
+  reportFinalUrl?: boolean
 }
 
 export type BeforePublicRequestVerdict = 'allow' | 'deny' | 'defer'
@@ -305,6 +312,7 @@ export function createPublicUrlFetcher(options: PublicUrlFetcherOptions = {}): P
         }
         if (!location) {
           emitFetchEvidence({ observedAt: new Date().toISOString(), provenance: 'validated-fetch', target: describeEvidenceUrl(currentUrl.href), collection: response.ok || response.status === 404 || response.status === 410 ? 'complete' : 'failed', httpStatus: response.status, signals: parsedHeaderSignals(response.headers) })
+          if (options.reportFinalUrl) Object.defineProperty(response, 'url', { value: currentUrl.href, configurable: true })
           return response
         }
         if (redirects >= maxRedirects) {

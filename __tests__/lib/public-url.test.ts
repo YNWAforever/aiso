@@ -171,6 +171,26 @@ describe('public URL network boundary', () => {
     expect(headers.has('content-type')).toBe(false)
   })
 
+  it('with reportFinalUrl, reports the final validated destination as the response url after a redirect', async () => {
+    const requestImpl = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 301, headers: { location: '/new/article' } }))
+      .mockResolvedValueOnce(new Response('ok'))
+    const safeFetch = createPublicUrlFetcher({ lookup: publicDns, requestImpl, reportFinalUrl: true })
+
+    const res = await safeFetch('https://public.example/old')
+
+    expect(res.url).toBe('https://public.example/new/article')
+  })
+
+  it('with reportFinalUrl, reports the requested url when there is no redirect', async () => {
+    const requestImpl = vi.fn().mockResolvedValueOnce(new Response('ok'))
+    const safeFetch = createPublicUrlFetcher({ lookup: publicDns, requestImpl, reportFinalUrl: true })
+
+    const res = await safeFetch('https://public.example/page')
+
+    expect(res.url).toBe('https://public.example/page')
+  })
+
   it('preserves POST method and body for a 307 redirect', async () => {
     const requestImpl = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 307, headers: { location: '/next' } }))
