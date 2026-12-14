@@ -99,8 +99,8 @@ const toDraft = (r: DraftRow): PitchDraft => ({
 /**
  * Claims one of the brand's weekly draft-attempt slots before any fetch or model call.
  * One conditional upsert, so concurrent requests can never claim more than the cap
- * between them. False when the week is spent or the claim could not be made (fail
- * closed). A claimed slot is never refunded.
+ * between them. False only when the week is spent; a database failure throws (the
+ * route answers 503). A claimed slot is never refunded.
  */
 export async function claimPitchDraftSlot(sql: Sql, scope: PulseScope, weekStart: string): Promise<boolean> {
   try {
@@ -114,9 +114,10 @@ export async function claimPitchDraftSlot(sql: Sql, scope: PulseScope, weekStart
       returning claimed
     `
     return rows.length === 1
-  } catch {
+  } catch (err) {
+    // A database failure is not "limit reached": let the route answer 503.
     console.error('[outreach] pitch draft slot could not be claimed; no draft is made')
-    return false
+    throw err
   }
 }
 

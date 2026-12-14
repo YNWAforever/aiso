@@ -117,6 +117,20 @@ describe('draftPitch', () => {
     expect(s.writePitch).not.toHaveBeenCalled()
   })
 
+  it('a slot-claim database error propagates (the route answers 503), not DRAFT_LIMIT_REACHED', async () => {
+    const s = setup()
+    s.claimSlot.mockRejectedValueOnce(new Error('db down'))
+    await expect(draftPitch(SCOPE, URL_A, s.deps)).rejects.toThrow('db down')
+    expect(s.writePitch).not.toHaveBeenCalled()
+  })
+
+  it('does not call the writer when no time is left to write and save', async () => {
+    const s = setup({ deadlineAt: NOW.getTime() + 3_000 })
+    expect(await draftPitch(SCOPE, URL_A, s.deps)).toEqual({ ok: false, error: 'DRAFT_FAILED' })
+    expect(s.writePitch).not.toHaveBeenCalled()
+    expect(s.saveDraft).not.toHaveBeenCalled()
+  })
+
   it('does not fetch a robots-disallowed target but still tries the contact page', async () => {
     const s = setup({ targets: [target({ outcome: 'disallowed', excerpt: null })] })
     const r = await draftPitch(SCOPE, URL_A, s.deps)

@@ -38,11 +38,11 @@ describe('claimPitchDraftSlot', () => {
     expect(calls[0].values).toContain(SCOPE.accountId)
   })
 
-  it('is false when the week is spent, and when the claim throws', async () => {
+  it('is false only when the week is spent; a database failure throws', async () => {
     expect(await claimPitchDraftSlot(mockSql([]).sql, SCOPE, '2026-12-14')).toBe(false)
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const broken = (() => Promise.reject(new Error('down'))) as unknown as Sql
-    expect(await claimPitchDraftSlot(broken, SCOPE, '2026-12-14')).toBe(false)
+    await expect(claimPitchDraftSlot(broken, SCOPE, '2026-12-14')).rejects.toThrow('down')
   })
 })
 

@@ -26,7 +26,7 @@ describe('citation outreach operator docs', () => {
     const line = read('CLAUDE.md').split(/\r?\n/).find(l => l.includes('**`122` (citation outreach pitch drafts)')) ?? ''
     for (const table of ['outreach_pitch_briefs', 'outreach_pitch_drafts', 'outreach_pitch_draft_slots', 'outreach_target_dismissals']) expect(line).toContain(table)
     expect(line).toContain('not yet recorded')
-    expect(line).toMatch(/20 draft attempts per brand per Hong Kong week/)
+    expect(line).toMatch(/20 draft attempts per brand per UTC-Monday week/)
     expect(line).toContain('never send')
   })
 

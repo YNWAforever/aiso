@@ -138,8 +138,8 @@ order, stopping at the first failure:
 3. Brief check: no brief → 409 `PITCH_BRIEF_REQUIRED`.
 4. **Claim a weekly draft slot** atomically (one conditional upsert, same pattern as
    `claimPageCheckSlot` / `claimOutreachSearchSlot`): table keyed
-   `(account_id, client_id, week_start)` with week = the Hong Kong scan week used by
-   piece 1. Cap **20 per brand per week** (`OUTREACH_PITCH_DRAFTS_PER_BRAND_PER_WEEK`,
+   `(account_id, client_id, week_start)` with week = the UTC-Monday scan week used by
+   piece 1 (`currentScanWeek`, so the cap resets at 08:00 Hong Kong time on Monday). Cap **20 per brand per week** (`OUTREACH_PITCH_DRAFTS_PER_BRAND_PER_WEEK`,
    code constant, no env override). Cap reached → 429 with the reset time. A slot is
    **not refunded** if a later step fails (same rule as page checks: it bounds spend
    attempts, and refunding reopens the double-spend window).
@@ -223,12 +223,13 @@ Best project tools for B2B teams — techblog.example   [names Asana, ClickUp]
 - `outreach_pitch_drafts` — one row per `(client_id, url)`: `account_id`, `client_id`,
   `url`, `contact_email`, `contact_source` (`page` | `contact_page` | `member` | null),
   `contact_found_on` (URL), `subject`, `body`, `language`, `used_claims jsonb`,
-  `brief_version`, `page_read boolean`, `status` (`drafted` | `pitched` |
-  `dismissed`), `pitched_at`, `pitched_by`, `edited_at`, `model`, `cost_usd`,
+  `brief_version`, `page_read boolean`, `status` (`drafted` | `pitched`), `pitched_at`, `pitched_by`, `edited_at`, `model`, `cost_usd`,
   `prompt_version`, `drafted_at`. Length CHECKs on subject/body; status CHECK;
   `pitched_at` present iff status = `pitched`. Composite tenant FK.
-  (Dismiss/restore needs to return to the previous state — the builder may keep a
-  `dismissed_at` column instead of folding it into `status`.)
+  Dismissal is not a column here: see `outreach_target_dismissals` below.
+- `outreach_target_dismissals` — `(account_id, client_id, url, dismissed_at null,
+  dismissed_by null, updated_at)`, primary key `(client_id, url)`. Any cited target can be
+  dismissed whether or not it has a draft; restoring sets `dismissed_at` null.
 - `outreach_pitch_draft_slots` — `(account_id, client_id, week_start)` → `used`,
   claimed by one conditional upsert.
 - Grants like `121`: no RLS, `aeo_app` select/insert/update, no delete. Frozen-identity
@@ -288,8 +289,10 @@ These answer questions a builder raised; each is a call, not an owner decision.
 8. **Edits and states.** Editing a pitched draft is allowed. A redraft keeps the
    address only when its source is `member`. Marking as pitched needs neither an
    address nor an edited body, because the member may have sent it some other way.
-   Dismissal is a separate `dismissed_at` column, not a status. Restoring clears it,
-   and the draft content and drafted/pitched state are kept.
+   Dismissal is a separate table, `outreach_target_dismissals` (pk `(client_id, url)`,
+   nullable `dismissed_at`/`dismissed_by`), not a draft column or a status, so a target
+   with no draft can be dismissed too. Restoring sets `dismissed_at` null, and any
+   draft content and drafted/pitched state are kept.
 
 ## Review focus (inputs most likely to bite)
 

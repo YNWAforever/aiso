@@ -54,6 +54,11 @@ describe('writePitch', () => {
     expect(user.content).toContain('<page_text>')
     expect(user.content).toContain('<brand_facts>')
     expect(user.content).toContain('<brief>')
+    expect(sys.content).toContain('<page_meta>')
+    const meta = String(user.content).split('<page_meta>')[1].split('</page_meta>')[0]
+    expect(meta).toContain(`Title: ${input().target.title ?? '(none)'}`)
+    expect(meta).toContain('Competitors named on the page:')
+    expect(String(user.content).split('<page_meta>')[0]).not.toContain('Competitors named')
   })
   it('listicle and review targets get different angles', async () => {
     const a = caller(good); await writePitch(input(), a)

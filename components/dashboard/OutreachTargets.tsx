@@ -268,6 +268,10 @@ export function OutreachTargets({ clientId, lang, entitled }: { clientId: string
   const [runResult, setRunResult] = useState<TopNResult | null>(null)
   const [limitResetsAt, setLimitResetsAt] = useState<string | null>(null)
   const base = `/api/dashboard/clients/${encodeURIComponent(clientId)}/citations/outreach-targets`
+  /** A refresh that shows attempts left means the "limit reached" banner is stale (reset, or a new week). */
+  const clearLimitIfSlotsLeft = (pitch: PitchSummary | undefined) => {
+    if (pitch && pitch.attemptsLeft !== null && pitch.attemptsLeft > 0) setLimitResetsAt(null)
+  }
 
   const fetchPage = useCallback(async (page: number, signal?: AbortSignal): Promise<OutreachTargetsPayload | 'unavailable'> => {
     const res = await fetch(`${base}?page=${page}`, { cache: 'no-store', signal })
@@ -280,7 +284,10 @@ export function OutreachTargets({ clientId, lang, entitled }: { clientId: string
     if (!entitled) return
     const controller = new AbortController()
     fetchPage(1, controller.signal)
-      .then(result => setLoad(result === 'unavailable' ? { status: 'unavailable' } : { status: 'ready', data: result }))
+      .then(result => {
+        if (result !== 'unavailable') clearLimitIfSlotsLeft(result.pitch)
+        setLoad(result === 'unavailable' ? { status: 'unavailable' } : { status: 'ready', data: result })
+      })
       .catch(() => { if (!controller.signal.aborted) setLoad({ status: 'error' }) })
     return () => controller.abort()
   }, [entitled, fetchPage, attempt])
@@ -311,7 +318,7 @@ export function OutreachTargets({ clientId, lang, entitled }: { clientId: string
   const refreshPitch = async () => {
     try {
       const fresh = await fetchPage(1)
-      if (fresh !== 'unavailable' && fresh.pitch) setPitch(fresh.pitch)
+      if (fresh !== 'unavailable' && fresh.pitch) { clearLimitIfSlotsLeft(fresh.pitch); setPitch(fresh.pitch) }
     } catch { /* the figure is a hint; keep the last one */ }
   }
 

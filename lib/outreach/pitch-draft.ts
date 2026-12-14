@@ -220,7 +220,8 @@ export async function draftPitch(
     questionLanguage: firstQuestion ? await questionLanguage(d.sql, brandScope, firstQuestion) : null,
   })
 
-  // 8. One model call. A failure saves nothing.
+  // 8. One model call. A failure saves nothing; with no time to write and save, none is made.
+  if (left() <= SAVE_RESERVE_MS) return { ok: false, error: 'DRAFT_FAILED' }
   let written: Awaited<ReturnType<typeof writePitch>>
   try {
     written = await d.writePitch({
