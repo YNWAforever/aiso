@@ -1,6 +1,6 @@
 # Citation outreach, piece 2: pitch drafts — design
 
-Status: implemented on branch `feat/citation-outreach-pitch-drafts`, 2026-12-14; migration `122` not yet recorded.
+Status: implemented on branch `feat/citation-outreach-pitch-drafts`, 2026-12-14; migration `122` recorded 2026-12-14 (`--verify`: `all present recorded`).
 Builds on piece 1: `docs/superpowers/specs/2026-12-13-citation-outreach-targets-design.md`
 (merged as PR #350, migration `121`).
 

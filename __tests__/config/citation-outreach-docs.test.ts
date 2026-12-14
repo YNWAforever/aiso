@@ -25,7 +25,8 @@ describe('citation outreach operator docs', () => {
   it("CLAUDE.md's migration 122 line names its four tables, the weekly cap and that nothing is sent", () => {
     const line = read('CLAUDE.md').split(/\r?\n/).find(l => l.includes('**`122` (citation outreach pitch drafts)')) ?? ''
     for (const table of ['outreach_pitch_briefs', 'outreach_pitch_drafts', 'outreach_pitch_draft_slots', 'outreach_target_dismissals']) expect(line).toContain(table)
-    expect(line).toContain('not yet recorded')
+    expect(line).toMatch(/recorded 2026-12-14\*\* \(`--verify`: `all present recorded`\)/)
+    expect(line).not.toContain('not yet recorded')
     expect(line).toMatch(/20 draft attempts per brand per UTC-Monday week/)
     expect(line).toContain('never send')
   })
