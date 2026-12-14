@@ -141,6 +141,90 @@ for (const lang of ['en', 'zh-HK']) {
     expect(posts).toEqual([targets[1].url, targets[2].url])
   })
 
+  test(`pitch journey: brief, draft, edit, copy, pitched, reload, then the top 5 hits the cap ${lang}`, async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    const copy = await fixture(page, lang, 'explorer')
+    const first = targets[0]
+    let briefVersion: number | null = null
+    const drafts = new Map<string, Record<string, unknown>>()
+    const posts: string[] = []
+    const mkDraft = (url: string) => ({
+      url, contactEmail: 'editor@best.example', contactSource: 'page', contactFoundOn: url, subject: 'Could Acme be considered?',
+      body: 'Hello,\n\nPlease consider us.', language: 'en', usedClaims: ['brief point 1'], briefVersion: 1, pageRead: true,
+      status: 'drafted', pitchedAt: null, draftedAt: '2026-12-14T01:00:00.000Z', editedAt: null,
+    })
+    await page.route('**/api/dashboard/clients/*/citations/outreach-targets?*', route => route.fulfill({
+      json: { ...payload(targets.map(row => ({ ...row, draft: drafts.get(row.url) ?? null }))), pitch: { briefVersion, attemptsLeft: 20 - drafts.size, topN: 5 } },
+    }))
+    await page.route('**/api/dashboard/clients/*/citations/outreach-targets/pitch-brief', route => {
+      if (route.request().method() === 'PUT') {
+        briefVersion = 1
+        return route.fulfill({ json: { brief: { ...(route.request().postDataJSON() as object), version: 1 } } })
+      }
+      return route.fulfill({ json: { brief: null } })
+    })
+    await page.route('**/api/dashboard/clients/*/citations/outreach-targets/draft', async route => {
+      const body = route.request().postDataJSON() as { url: string; subject?: string; action?: string }
+      const current = drafts.get(body.url)
+      if (route.request().method() === 'PATCH') {
+        if (!current) return route.fulfill({ status: 404, json: { error: 'NOT_FOUND' } })
+        const next = body.action ? { ...current, status: body.action === 'pitch' ? 'pitched' : 'drafted', pitchedAt: body.action === 'pitch' ? '2026-12-14T04:00:00.000Z' : null } : { ...current, subject: body.subject }
+        drafts.set(body.url, next)
+        return route.fulfill({ json: { draft: next } })
+      }
+      const nth = posts.push(body.url)
+      // Staggered, so the refusal arrives while the other request is still in flight and nothing new starts after it.
+      if (nth !== 4) await new Promise(resolve => setTimeout(resolve, nth === 3 ? 400 : 100))
+      // The third request of the top-5 run (the fourth overall) hits the weekly cap.
+      if (nth === 4) return route.fulfill({ status: 429, json: { error: 'DRAFT_LIMIT_REACHED', resetsAt: '2026-12-21T00:00:00.000Z' } })
+      drafts.set(body.url, mkDraft(body.url))
+      return route.fulfill({ json: { draft: drafts.get(body.url), attemptsLeft: 20 - drafts.size } })
+    })
+    await open(page)
+    const tab = page.getByRole('tab', { name: copy.tab_outreach, exact: true })
+    await tab.click()
+    const panel = page.getByRole('tabpanel', { name: copy.tab_outreach, exact: true })
+    const nameOf = 'Top banks in Hong Kong'
+
+    // The brief, then one draft.
+    await panel.getByLabel(copy.pitch.brief_offer_label, { exact: true }).fill('An expert quote on startup banking')
+    await panel.getByLabel(copy.pitch.brief_point_n.replace('{n}', '1'), { exact: true }).fill('Twelve years serving HK startups')
+    await panel.getByLabel(copy.pitch.brief_signer_name_label, { exact: true }).fill('Alex Chan')
+    await panel.getByLabel(copy.pitch.brief_signer_role_label, { exact: true }).fill('Founder')
+    await panel.getByRole('button', { name: copy.pitch.brief_save, exact: true }).click()
+    await expect(panel.getByText(copy.pitch.brief_saved, { exact: true })).toBeVisible()
+    await panel.getByRole('button', { name: copy.pitch.draft_for.replace('{name}', nameOf) }).click()
+    await expect(panel.getByLabel(copy.pitch.subject_label, { exact: true })).toHaveValue('Could Acme be considered?')
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
+
+    // Edit, save, copy, mark as pitched.
+    await panel.getByLabel(copy.pitch.subject_label, { exact: true }).fill('A sharper subject')
+    await panel.getByRole('button', { name: copy.pitch.save_changes_for.replace('{name}', nameOf) }).click()
+    await expect(panel.getByText(copy.pitch.saved, { exact: true })).toBeVisible()
+    await panel.getByRole('button', { name: copy.pitch.copy_for.replace('{name}', nameOf) }).click()
+    await expect(panel.getByText(copy.pitch.copied, { exact: true })).toBeVisible()
+    // The OS clipboard may turn LF into CRLF (Windows), so compare line-normalised.
+    expect((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n')).toBe('Subject: A sharper subject\n\nHello,\n\nPlease consider us.')
+    await panel.getByRole('button', { name: copy.pitch.mark_pitched_for.replace('{name}', nameOf) }).click()
+    await expect(panel.getByText(copy.pitch.pitched_note, { exact: true })).toBeVisible()
+
+    // Still pitched after a reload.
+    await page.reload()
+    await page.waitForFunction(() => Boolean((window as Window & { outreachFixtureReady?: boolean }).outreachFixtureReady))
+    await tab.click()
+    await expect(panel.getByText(copy.pitch.pitched_note, { exact: true })).toBeVisible()
+    await expect(panel.getByLabel(copy.pitch.subject_label, { exact: true })).toHaveValue('A sharper subject')
+
+    // The top 5: the third request is refused, so two more drafts exist and nothing else starts.
+    await panel.getByRole('button', { name: copy.pitch.top_n.replace('{count}', '5') }).click()
+    await expect(panel.getByText(copy.pitch.limit_reached.split('{date}')[0].trim(), { exact: false })).toBeVisible()
+    await expect(panel.getByRole('button', { name: copy.pitch.redraft_for.replace('{name}', 'Fintech news roundup') })).toBeVisible()
+    await expect(panel.getByRole('button', { name: copy.pitch.redraft_for.replace('{name}', 'A very slow guide') })).toBeVisible()
+    expect(posts).toHaveLength(4)
+    expect(drafts.size).toBe(3)
+    expect(first.url).toBe(posts[0])
+  })
+
   test(`empty state for a brand with no buying questions ${lang}`, async ({ page }) => {
     const copy = await fixture(page, lang, 'explorer')
     await page.route('**/api/dashboard/clients/*/citations/outreach-targets*', route => route.fulfill({ json: payload([], 'no_questions') }))
