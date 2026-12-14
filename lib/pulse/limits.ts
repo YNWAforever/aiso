@@ -86,3 +86,15 @@ export const OUTREACH_EXCERPT_LIMIT = 500
 export const ROBOTS_CACHE_HOURS = 24
 /** robots.txt user-agent token for outreach page reads. */
 export const OUTREACH_USER_AGENT_TOKEN = 'AISO-Outreach'
+
+/** Draft attempts per brand per week (a slot is never refunded); mirrored by migration 122's slot CHECK. */
+export const OUTREACH_PITCH_DRAFTS_PER_BRAND_PER_WEEK = 20
+/** "Draft the top N" targets. */
+export const OUTREACH_PITCH_TOP_N = 5
+/** Concurrent draft requests from the browser. */
+export const OUTREACH_PITCH_CONCURRENCY = 2
+export const OUTREACH_PITCH_SUBJECT_MAX = 200
+export const OUTREACH_PITCH_BODY_MAX = 4000
+export const OUTREACH_PITCH_FACTS_MAX_ENTRIES = 40
+export const OUTREACH_PITCH_FACTS_MAX_CHARS = 6000
+export const OUTREACH_PITCH_PROMPT_VERSION = '2026-12-14.v1'
