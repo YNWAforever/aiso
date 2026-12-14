@@ -4,6 +4,9 @@ const calls: string[] = []
 const load = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/db', () => ({ db: () => (strings: TemplateStringsArray) => { calls.push(strings.join('?')); return Promise.resolve(owned.rows) } }))
 vi.mock('@/lib/auth', () => ({ getProfile: vi.fn() }))
+const store = vi.hoisted(() => ({ drafts: vi.fn(), used: vi.fn(), brief: vi.fn() }))
+vi.mock('@/lib/outreach/pitch-store', () => ({ loadPitchDrafts: store.drafts, pitchDraftAttemptsUsed: store.used }))
+vi.mock('@/lib/outreach/pitch-brief', () => ({ loadPitchBrief: store.brief }))
 vi.mock('@/lib/outreach/targets', async importOriginal => ({ ...(await importOriginal<typeof import('@/lib/outreach/targets')>()), loadOutreachTargets: load }))
 
 import { GET } from '@/app/api/dashboard/clients/[clientId]/citations/outreach-targets/route'
@@ -22,6 +25,10 @@ beforeEach(() => {
   vi.mocked(getProfile).mockResolvedValue(profile('pro') as never)
   load.mockReset()
   load.mockResolvedValue({ weeks: ['2026-12-14'], activeQuestions: 2, runsCompleted: 1, targets: [t(1), t(2), t(3)] })
+  store.drafts.mockReset(); store.used.mockReset(); store.brief.mockReset()
+  store.drafts.mockResolvedValue(new Map())
+  store.used.mockResolvedValue(0)
+  store.brief.mockResolvedValue(null)
 })
 afterEach(() => vi.unstubAllEnvs())
 
@@ -92,5 +99,46 @@ describe('GET outreach-targets', () => {
     expect(body.targets.map((x: { url: string }) => x.url)).toEqual(['https://a.example/3'])
     expect(body).toMatchObject({ total: 3, page: 2, pageSize: 2 })
     expect((await (await get('?pageSize=500')).json()).pageSize).toBe(100)
+  })
+
+  it("includes each target's draft", async () => {
+    store.drafts.mockResolvedValue(new Map([['https://a.example/3', { url: 'https://a.example/3', subject: 's' }]]))
+    const body = await (await get('?page=2&pageSize=2')).json()
+    expect(body.targets[0].draft).toMatchObject({ subject: 's' })
+    expect(store.drafts.mock.calls[0][2]).toEqual(['https://a.example/3'])
+    const all = await (await get()).json()
+    expect(all.targets[0].draft).toBeNull()
+  })
+
+  it('briefVersion null when no brief, version when present', async () => {
+    expect((await (await get()).json()).pitch).toEqual({ briefVersion: null, attemptsLeft: 20, topN: 5 })
+    store.brief.mockResolvedValue({ version: 3 })
+    expect((await (await get()).json()).pitch.briefVersion).toBe(3)
+  })
+
+  it('attemptsLeft is 20 - used, floored at 0', async () => {
+    store.used.mockResolvedValue(7)
+    expect((await (await get()).json()).pitch.attemptsLeft).toBe(13)
+    store.used.mockResolvedValue(25)
+    expect((await (await get()).json()).pitch.attemptsLeft).toBe(0)
+  })
+
+  it('attemptsLeft null when the count read fails, while the targets still return 200', async () => {
+    store.used.mockResolvedValue(null)
+    let res = await get()
+    expect(res.status).toBe(200)
+    expect((await res.json()).pitch.attemptsLeft).toBeNull()
+    store.used.mockRejectedValue(new Error('boom'))
+    res = await get()
+    expect(res.status).toBe(200)
+    expect((await res.json()).pitch.attemptsLeft).toBeNull()
+  })
+
+  it('503s when the draft or brief load throws', async () => {
+    store.drafts.mockRejectedValue(new Error('boom'))
+    expect((await get()).status).toBe(503)
+    store.drafts.mockResolvedValue(new Map())
+    store.brief.mockRejectedValue(new Error('boom'))
+    expect((await get()).status).toBe(503)
   })
 })
