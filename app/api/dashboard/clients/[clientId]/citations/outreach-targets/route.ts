@@ -2,7 +2,7 @@ import { getProfile } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { isFeatureEnabled } from '@/lib/flags'
 import { loadPitchBrief } from '@/lib/outreach/pitch-brief'
-import { loadPitchDrafts, pitchDraftAttemptsUsed } from '@/lib/outreach/pitch-store'
+import { loadDismissedUrls, loadPitchDrafts, pitchDraftAttemptsUsed } from '@/lib/outreach/pitch-store'
 import { loadOutreachTargets } from '@/lib/outreach/targets'
 import { currentScanWeek } from '@/lib/pulse/schedule'
 import { OUTREACH_PITCH_DRAFTS_PER_BRAND_PER_WEEK, OUTREACH_PITCH_TOP_N } from '@/lib/pulse/limits'
@@ -57,8 +57,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ clientId
     const start = (page - 1) * pageSize
     const pageTargets = result.targets.slice(start, start + pageSize)
     const scope = { accountId: profile.account_id, clientId }
-    const [drafts, brief, used] = await Promise.all([
-      loadPitchDrafts(sql, scope, pageTargets.map(x => x.url)),
+    const pageUrls = pageTargets.map(x => x.url)
+    const [drafts, dismissed, brief, used] = await Promise.all([
+      loadPitchDrafts(sql, scope, pageUrls),
+      loadDismissedUrls(sql, scope, pageUrls),
       loadPitchBrief(sql, scope),
       // Only the count degrades: it is a hint, not core data.
       pitchDraftAttemptsUsed(sql, scope, currentScanWeek(new Date())).catch(() => null),
@@ -70,7 +72,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ clientId
       total: result.targets.length,
       page,
       pageSize,
-      targets: pageTargets.map(x => ({ ...x, draft: drafts.get(x.url) ?? null })),
+      targets: pageTargets.map(x => ({ ...x, draft: drafts.get(x.url) ?? null, dismissed: dismissed.has(x.url) })),
       pitch: {
         briefVersion: brief?.version ?? null,
         attemptsLeft: used === null ? null : Math.max(0, OUTREACH_PITCH_DRAFTS_PER_BRAND_PER_WEEK - used),

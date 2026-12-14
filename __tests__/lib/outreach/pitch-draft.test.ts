@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/db', () => ({ db: () => { throw new Error('unit tests inject sql') } }))
 
-import { draftPitch, type DraftPitchDeps } from '@/lib/outreach/pitch-draft'
+import { draftPitch, setPitchTargetDismissed, type DraftPitchDeps } from '@/lib/outreach/pitch-draft'
 import type { ReadCitedPageResult } from '@/lib/outreach/page-fetch'
 import type { OutreachTarget } from '@/lib/outreach/targets'
 import type { PitchBrief } from '@/lib/outreach/pitch-brief'
@@ -50,7 +50,7 @@ function setup(opts: {
     subject: 'Hello', body: 'Body', language: input.language, usedClaims: ['Fast setup'], model: 'm', costUsd: 0.001,
   }))
   const saveDraft = vi.fn(async (_sql: unknown, _scope: unknown, draft: PitchDraftInput): Promise<PitchDraft> => ({
-    ...draft, status: 'drafted', pitchedAt: null, dismissedAt: null, draftedAt: NOW.toISOString(), editedAt: null,
+    ...draft, status: 'drafted', pitchedAt: null, draftedAt: NOW.toISOString(), editedAt: null,
   }))
   const discoverContact = vi.fn(async () => ({ email: 'editor@example.com', source: 'page' as const, foundOn: URL_A }))
   const claimSlot = vi.fn(async () => opts.claim ?? true)
@@ -205,5 +205,38 @@ describe('draftPitch', () => {
     const s = setup()
     s.saveDraft.mockRejectedValueOnce(new Error('db down'))
     await expect(draftPitch(SCOPE, URL_A, s.deps)).rejects.toThrow('db down')
+  })
+})
+
+describe('setPitchTargetDismissed', () => {
+  const dismissDeps = (opts: Parameters<typeof setup>[0] = {}) => {
+    const s = setup(opts)
+    const setDismissed = vi.fn(async () => {})
+    return { deps: { sql: s.deps.sql, now: s.deps.now, loadTargets: s.deps.loadTargets, loadContext: s.deps.loadContext, setDismissed }, setDismissed, s }
+  }
+
+  it.each([true, false])('records dismissed=%s for a current target with no draft, using no slot or model', async dismissed => {
+    const { deps, setDismissed, s } = dismissDeps()
+    expect(await setPitchTargetDismissed(SCOPE, 'https://www.blog.example.com/best-tools/', dismissed, deps))
+      .toEqual({ ok: true, url: URL_A, dismissed })
+    expect(setDismissed).toHaveBeenCalledWith(deps.sql, { accountId: SCOPE.accountId, clientId: SCOPE.clientId }, SCOPE.actorId, URL_A, dismissed)
+    expect(s.claimSlot).not.toHaveBeenCalled()
+    expect(s.writePitch).not.toHaveBeenCalled()
+  })
+
+  it('refuses a url that is not a current target, or sits on a competitor domain', async () => {
+    const a = dismissDeps()
+    expect(await setPitchTargetDismissed(SCOPE, 'https://other.example.org/page', true, a.deps)).toEqual({ ok: false, error: 'NOT_A_TARGET' })
+    expect(await setPitchTargetDismissed(SCOPE, 'not a url', true, a.deps)).toEqual({ ok: false, error: 'NOT_A_TARGET' })
+    expect(a.setDismissed).not.toHaveBeenCalled()
+    const b = dismissDeps({ competitorDomains: ['www.example.com'] })
+    expect(await setPitchTargetDismissed(SCOPE, URL_A, true, b.deps)).toEqual({ ok: false, error: 'NOT_A_TARGET' })
+    expect(b.setDismissed).not.toHaveBeenCalled()
+  })
+
+  it('lets a write failure throw', async () => {
+    const { deps } = dismissDeps()
+    deps.setDismissed.mockRejectedValue(new Error('down'))
+    await expect(setPitchTargetDismissed(SCOPE, URL_A, true, deps)).rejects.toThrow('down')
   })
 })

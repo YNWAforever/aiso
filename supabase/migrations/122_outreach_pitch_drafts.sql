@@ -3,11 +3,14 @@
 --
 --   outreach_pitch_briefs      one pitch brief per brand (offer, up to 3 points, signer, link).
 --   outreach_pitch_drafts      one current draft per brand and cited URL: subject, body, the
---                              contact address found and where, pitched / dismissed state.
+--                              contact address found and where, pitched state.
 --   outreach_pitch_draft_slots per-brand weekly counter of draft attempts; a slot is claimed
 --                              atomically before any work and never refunded.
+--   outreach_target_dismissals per-brand dismissal of a cited URL. Dismissal belongs to the
+--                              target, not the draft: a page can be hidden whether or not it
+--                              was ever drafted, and restoring it clears dismissed_at.
 --
--- No profile FK on updated_by / pitched_by: frozen identities survive profile removal.
+-- No profile FK on updated_by / pitched_by / dismissed_by: frozen identities survive profile removal.
 -- No policy is created (036). aeo_app may select/insert/update the new tables, never delete.
 
 create table if not exists public.outreach_pitch_briefs (
@@ -72,7 +75,6 @@ create table if not exists public.outreach_pitch_drafts (
   status text not null default 'drafted',
   pitched_at timestamptz,
   pitched_by uuid,
-  dismissed_at timestamptz,
   edited_at timestamptz,
   model text,
   cost_usd numeric,
@@ -150,6 +152,40 @@ begin
   if to_regrole('aeo_app') is not null then
     execute 'revoke all on public.outreach_pitch_draft_slots from aeo_app';
     execute 'grant select, insert, update on public.outreach_pitch_draft_slots to aeo_app';
+  end if;
+end
+$acl$;
+
+create table if not exists public.outreach_target_dismissals (
+  account_id uuid not null,
+  client_id uuid not null,
+  url text not null,
+  dismissed_at timestamptz,
+  dismissed_by uuid,
+  updated_at timestamptz not null default now(),
+  constraint outreach_target_dismissals_pkey primary key (client_id, url),
+  constraint outreach_target_dismissals_client_tenant_fkey
+    foreign key (client_id, account_id)
+    references public.clients (id, account_id)
+    on delete restrict
+);
+
+revoke all on public.outreach_target_dismissals from public;
+
+do $acl$
+begin
+  if to_regrole('anon') is not null then
+    execute 'revoke all on public.outreach_target_dismissals from anon';
+  end if;
+  if to_regrole('authenticated') is not null then
+    execute 'revoke all on public.outreach_target_dismissals from authenticated';
+  end if;
+  if to_regrole('service_role') is not null then
+    execute 'revoke all on public.outreach_target_dismissals from service_role';
+  end if;
+  if to_regrole('aeo_app') is not null then
+    execute 'revoke all on public.outreach_target_dismissals from aeo_app';
+    execute 'grant select, insert, update on public.outreach_target_dismissals to aeo_app';
   end if;
 end
 $acl$;

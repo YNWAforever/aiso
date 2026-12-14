@@ -13,7 +13,7 @@ import { runTopN, type DraftReply, type TopNResult } from '@/lib/outreach/top-n-
 import { OUTREACH_PITCH_CONCURRENCY, OUTREACH_PITCH_DRAFTS_PER_BRAND_PER_WEEK, OUTREACH_PITCH_TOP_N } from '@/lib/pulse/limits'
 import { platformLabel } from '@/lib/view-models/monitor-signals'
 
-export type OutreachTargetRow = OutreachTarget & { draft?: PitchDraft | null }
+export type OutreachTargetRow = OutreachTarget & { draft?: PitchDraft | null; dismissed?: boolean }
 export type PitchSummary = { briefVersion: number | null; attemptsLeft: number | null; topN: number }
 
 export type OutreachTargetsPayload = {
@@ -36,6 +36,8 @@ export type PitchView = {
   rowErrors: Readonly<Record<string, RowError>>
   onDraft: (url: string) => void
   onPatch: (url: string, change: PitchEdit | { action: PitchAction }) => Promise<PatchResult>
+  /** Dismissal belongs to the target: it works with or without a draft. True when the write happened. */
+  onSetDismissed: (url: string, dismissed: boolean) => Promise<boolean>
   onTopN: () => void
   run: { done: number; total: number } | null
   runResult: TopNResult | null
@@ -44,11 +46,11 @@ export type PitchView = {
 
 const NO_PITCH: PitchSummary = { briefVersion: null, attemptsLeft: null, topN: OUTREACH_PITCH_TOP_N }
 
-/** "Draft the top N": the first N targets in response (rank) order with no draft, not pitched, not dismissed. */
+/** "Draft the top N": the first N targets in response (rank) order with no draft and not dismissed. */
 export function pickTopN(targets: readonly OutreachTargetRow[], n: number): string[] {
-  // Pitched and dismissed are states of a draft, so "no draft" excludes all three.
+  // Pitched is a state of a draft, so "no draft" also excludes pitched rows.
   return targets
-    .filter(row => !row.draft)
+    .filter(row => !row.draft && !row.dismissed)
     .slice(0, n)
     .map(row => row.url)
 }
@@ -115,7 +117,7 @@ function TargetRow({ row, t, withPitch }: { row: OutreachTarget; t: Translate; w
 function PitchToolbar({ data, pitch, summary }: { data: OutreachTargetsPayload; pitch: PitchView; summary: PitchSummary }) {
   const t = useTranslations('citations.outreach.pitch')
   const format = useFormatter()
-  const dismissed = data.targets.filter(row => row.draft?.dismissedAt).length
+  const dismissed = data.targets.filter(row => row.dismissed).length
   const candidates = pickTopN(data.targets, summary.topN).filter(url => !pitch.inFlight.has(url))
   const hasBrief = summary.briefVersion !== null
   const { run, runResult, limitResetsAt } = pitch
@@ -177,7 +179,7 @@ export function OutreachTargetsView({ data, clientId, lang, onMore, loadingMore 
   }
 
   const summary = data.pitch ?? NO_PITCH
-  const visible = pitch && !pitch.showDismissed ? data.targets.filter(row => !row.draft?.dismissedAt) : data.targets
+  const visible = pitch && !pitch.showDismissed ? data.targets.filter(row => !row.dismissed) : data.targets
   const shown = data.targets.length
   return (
     <div className="space-y-6">
@@ -213,12 +215,14 @@ export function OutreachTargetsView({ data, clientId, lang, onMore, loadingMore 
                             <PitchDraftPanel
                               name={row.title ?? row.domain}
                               draft={row.draft ?? null}
+                              dismissed={row.dismissed ?? false}
                               hasBrief={summary.briefVersion !== null}
                               currentBriefVersion={summary.briefVersion}
                               busy={pitch.inFlight.has(row.url)}
                               error={pitch.rowErrors[row.url] ?? null}
                               onDraft={() => pitch.onDraft(row.url)}
                               onPatch={change => pitch.onPatch(row.url, change)}
+                              onSetDismissed={next => pitch.onSetDismissed(row.url, next)}
                             />
                           </td>
                         </tr>
@@ -357,6 +361,17 @@ export function OutreachTargets({ clientId, lang, entitled }: { clientId: string
     } catch { return { ok: false } }
   }
 
+  const setDismissed = async (url: string, dismissed: boolean): Promise<boolean> => {
+    try {
+      const res = await fetch(`${base}/draft`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, action: dismissed ? 'dismiss' : 'restore' }) })
+      const body = await res.json().catch(() => ({})) as { dismissed?: unknown }
+      if (!res.ok || typeof body.dismissed !== 'boolean') return false
+      const next = body.dismissed
+      updateData(data => ({ ...data, targets: data.targets.map(row => (row.url === url ? { ...row, dismissed: next } : row)) }))
+      return true
+    } catch { return false }
+  }
+
   if (!entitled) {
     // Basic: the brief form shows what the feature asks for, inert, and nothing is fetched.
     return (
@@ -374,7 +389,7 @@ export function OutreachTargets({ clientId, lang, entitled }: { clientId: string
 
   const pitchView: PitchView = {
     showDismissed, onToggleDismissed: () => setShowDismissed(v => !v), inFlight, rowErrors,
-    onDraft: url => void draftOne(url), onPatch: patch, onTopN: () => void topN(), run, runResult, limitResetsAt,
+    onDraft: url => void draftOne(url), onPatch: patch, onSetDismissed: setDismissed, onTopN: () => void topN(), run, runResult, limitResetsAt,
   }
   return (
     <div className="space-y-4">

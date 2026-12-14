@@ -4,8 +4,8 @@ const calls: string[] = []
 const load = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/db', () => ({ db: () => (strings: TemplateStringsArray) => { calls.push(strings.join('?')); return Promise.resolve(owned.rows) } }))
 vi.mock('@/lib/auth', () => ({ getProfile: vi.fn() }))
-const store = vi.hoisted(() => ({ drafts: vi.fn(), used: vi.fn(), brief: vi.fn() }))
-vi.mock('@/lib/outreach/pitch-store', () => ({ loadPitchDrafts: store.drafts, pitchDraftAttemptsUsed: store.used }))
+const store = vi.hoisted(() => ({ drafts: vi.fn(), used: vi.fn(), brief: vi.fn(), dismissed: vi.fn() }))
+vi.mock('@/lib/outreach/pitch-store', () => ({ loadPitchDrafts: store.drafts, pitchDraftAttemptsUsed: store.used, loadDismissedUrls: store.dismissed }))
 vi.mock('@/lib/outreach/pitch-brief', () => ({ loadPitchBrief: store.brief }))
 vi.mock('@/lib/outreach/targets', async importOriginal => ({ ...(await importOriginal<typeof import('@/lib/outreach/targets')>()), loadOutreachTargets: load }))
 
@@ -25,7 +25,8 @@ beforeEach(() => {
   vi.mocked(getProfile).mockResolvedValue(profile('pro') as never)
   load.mockReset()
   load.mockResolvedValue({ weeks: ['2026-12-14'], activeQuestions: 2, runsCompleted: 1, targets: [t(1), t(2), t(3)] })
-  store.drafts.mockReset(); store.used.mockReset(); store.brief.mockReset()
+  store.drafts.mockReset(); store.used.mockReset(); store.brief.mockReset(); store.dismissed.mockReset()
+  store.dismissed.mockResolvedValue(new Set())
   store.drafts.mockResolvedValue(new Map())
   store.used.mockResolvedValue(0)
   store.brief.mockResolvedValue(null)
@@ -110,6 +111,16 @@ describe('GET outreach-targets', () => {
     expect(all.targets[0].draft).toBeNull()
   })
 
+  it('marks each target dismissed or not, reading only the page\'s urls', async () => {
+    store.dismissed.mockResolvedValue(new Set(['https://a.example/3']))
+    const body = await (await get('?page=2&pageSize=2')).json()
+    expect(body.targets[0].dismissed).toBe(true)
+    expect(store.dismissed.mock.calls[0][2]).toEqual(['https://a.example/3'])
+    store.dismissed.mockResolvedValue(new Set())
+    const all = await (await get()).json()
+    expect(all.targets.every((t: { dismissed: boolean }) => t.dismissed === false)).toBe(true)
+  })
+
   it('briefVersion null when no brief, version when present', async () => {
     expect((await (await get()).json()).pitch).toEqual({ briefVersion: null, attemptsLeft: 20, topN: 5 })
     store.brief.mockResolvedValue({ version: 3 })
@@ -139,6 +150,11 @@ describe('GET outreach-targets', () => {
     expect((await get()).status).toBe(503)
     store.drafts.mockResolvedValue(new Map())
     store.brief.mockRejectedValue(new Error('boom'))
+    expect((await get()).status).toBe(503)
+  })
+
+  it('503s when the dismissal load throws (core data, like drafts)', async () => {
+    store.dismissed.mockRejectedValue(new Error('boom'))
     expect((await get()).status).toBe(503)
   })
 })

@@ -52,7 +52,7 @@ describe('122 outreach pitch drafts', () => {
       'contact_found_on text', 'subject text not null', 'body text not null', 'language text not null',
       "used_claims jsonb not null default '[]'", 'brief_version integer not null', 'page_read boolean not null',
       "status text not null default 'drafted'", 'pitched_at timestamptz', 'pitched_by uuid',
-      'dismissed_at timestamptz', 'edited_at timestamptz', 'model text', 'cost_usd numeric',
+      'edited_at timestamptz', 'model text', 'cost_usd numeric',
       'prompt_version text', 'drafted_at timestamptz not null default now()']) {
       expect(t).toContain(col)
     }
@@ -66,6 +66,20 @@ describe('122 outreach pitch drafts', () => {
     expect(t).toMatch(/\(status = 'pitched'\) = \(pitched_at is not null\)/)
     expect(t).toMatch(/contact_email is null or char_length\(contact_email\) <= 254/)
     expect(t).not.toMatch(/references public\.profiles/)
+    // Dismissal belongs to the target (outreach_target_dismissals), not the draft.
+    expect(t).not.toMatch(/dismissed/)
+  })
+
+  it('creates the per-target dismissal table, independent of drafts', () => {
+    const t = tableBody('outreach_target_dismissals')
+    for (const col of ['account_id uuid not null', 'client_id uuid not null', 'url text not null',
+      'dismissed_at timestamptz,', 'dismissed_by uuid,', 'updated_at timestamptz not null default now()']) {
+      expect(t).toContain(col)
+    }
+    expect(t).toMatch(/constraint outreach_target_dismissals_pkey primary key \(client_id, url\)/)
+    expect(t).toMatch(/constraint outreach_target_dismissals_client_tenant_fkey\s+foreign key \(client_id, account_id\)\s+references public\.clients \(id, account_id\)\s+on delete restrict/)
+    expect(t).not.toMatch(/references public\.profiles/)
+    expect(t).not.toMatch(/outreach_pitch_drafts/)
   })
 
   it('creates the weekly attempt counter', () => {
@@ -80,7 +94,7 @@ describe('122 outreach pitch drafts', () => {
   })
 
   it('grants the app select/insert/update only and creates no policy or RLS', () => {
-    for (const t of ['outreach_pitch_briefs', 'outreach_pitch_drafts', 'outreach_pitch_draft_slots']) {
+    for (const t of ['outreach_pitch_briefs', 'outreach_pitch_drafts', 'outreach_pitch_draft_slots', 'outreach_target_dismissals']) {
       expect(sql).toMatch(new RegExp(`revoke all on public\\.${t} from public`))
       expect(sql).toMatch(new RegExp(`grant select, insert, update on public\\.${t} to aeo_app`))
     }

@@ -8,19 +8,19 @@ import type { OutreachTarget } from '@/lib/outreach/targets'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-type Row = OutreachTarget & { draft?: PitchDraft | null }
+type Row = OutreachTarget & { draft?: PitchDraft | null; dismissed?: boolean }
 
 const target = (over: Partial<Row> = {}): Row => ({
   url: 'https://best.example/top-banks', domain: 'best.example', title: 'Top banks in Hong Kong', pageType: 'listicle',
   questions: [{ id: 'q1', question: 'Best bank?' }], activeQuestions: 5,
   platforms: ['perplexity-s'], competitorsNamed: ['HSBC'], brandNamed: false, excerpt: null,
-  outcome: 'read', checkedAt: '2026-12-01T00:00:00.000Z', group: 'gap', draft: null, ...over,
+  outcome: 'read', checkedAt: '2026-12-01T00:00:00.000Z', group: 'gap', draft: null, dismissed: false, ...over,
 })
 const draft = (over: Partial<PitchDraft> = {}): PitchDraft => ({
   url: 'https://best.example/top-banks', contactEmail: 'editor@best.example', contactSource: 'page', contactFoundOn: 'https://best.example/top-banks',
   subject: 'Could Acme be considered for your list?', body: 'Hello,\n\nWe would love to be considered.', language: 'en',
   usedClaims: ['brief point 1', 'Cantonese support'], briefVersion: 2, pageRead: true, status: 'drafted',
-  pitchedAt: null, dismissedAt: null, draftedAt: '2026-12-14T01:00:00.000Z', editedAt: null, ...over,
+  pitchedAt: null, draftedAt: '2026-12-14T01:00:00.000Z', editedAt: null, ...over,
 })
 const payload = (targets: Row[], briefVersion: number | null = 2): OutreachTargetsPayload => ({
   targets, state: 'ready', weeks: ['2026-12-07'], activeQuestions: 5, total: targets.length, page: 1, pageSize: 50,
@@ -28,7 +28,7 @@ const payload = (targets: Row[], briefVersion: number | null = 2): OutreachTarge
 })
 const pitchView = (over: Partial<PitchView> = {}): PitchView => ({
   showDismissed: false, onToggleDismissed: () => {}, inFlight: new Set(), rowErrors: {},
-  onDraft: () => {}, onPatch: async () => ({ ok: true }), onTopN: () => {}, run: null, runResult: null, limitResetsAt: null, ...over,
+  onDraft: () => {}, onPatch: async () => ({ ok: true }), onSetDismissed: async () => true, onTopN: () => {}, run: null, runResult: null, limitResetsAt: null, ...over,
 })
 const view = (data: OutreachTargetsPayload, pitch: PitchView = pitchView(), locale = 'en') =>
   renderWithIntl(<OutreachTargetsView data={data} clientId="c1" lang={locale} onMore={() => {}} pitch={pitch} />, locale)
@@ -74,8 +74,19 @@ describe('pitch area on the outreach targets tab', () => {
 
   it('shows Undo for a pitched draft and Restore for a dismissed one', () => {
     expect(view(payload([target({ draft: draft({ status: 'pitched', pitchedAt: '2026-12-14T02:00:00.000Z' }) })]))).toContain('Undo for Top banks in Hong Kong')
-    const html = view(payload([target({ draft: draft({ dismissedAt: '2026-12-14T02:00:00.000Z' }) })]), pitchView({ showDismissed: true }))
+    const html = view(payload([target({ draft: draft(), dismissed: true })]), pitchView({ showDismissed: true }))
     expect(html).toContain('Restore for Top banks in Hong Kong')
+    expect(html).not.toContain('Dismiss for Top banks in Hong Kong')
+  })
+
+  it('offers Dismiss on a row with no draft, with or without a brief, and Restore once dismissed', () => {
+    expect(view(payload([target()]))).toContain('Dismiss for Top banks in Hong Kong')
+    const noBrief = view(payload([target()], null))
+    expect(noBrief).toContain('Write your pitch brief to start drafting')
+    expect(noBrief).toContain('Dismiss for Top banks in Hong Kong')
+    const restored = view(payload([target({ dismissed: true })], null), pitchView({ showDismissed: true }))
+    expect(restored).toContain('Restore for Top banks in Hong Kong')
+    expect(restored).toMatch(/<button[^>]*aria-pressed="true"[^>]*>Show dismissed \(1\)/)
   })
 
   it('Copy pitch writes Subject + blank line + body', async () => {
@@ -98,7 +109,7 @@ describe('pitch area on the outreach targets tab', () => {
   })
 
   it('dismissed rows hide until Show dismissed', () => {
-    const rows = [target({ url: 'https://kept.example/', title: 'Kept page' }), target({ url: 'https://gone.example/', title: 'Gone page', draft: draft({ url: 'https://gone.example/', dismissedAt: '2026-12-14T02:00:00.000Z' }) })]
+    const rows = [target({ url: 'https://kept.example/', title: 'Kept page' }), target({ url: 'https://gone.example/', title: 'Gone page', dismissed: true })]
     const hidden = view(payload(rows))
     expect(hidden).toContain('Kept page')
     expect(hidden).not.toContain('Gone page')
@@ -119,6 +130,7 @@ describe('pitch area on the outreach targets tab', () => {
 
   it('picks the first targets in response order with no draft, not pitched and not dismissed', () => {
     const rows = [
+      target({ url: 'https://0.example/', dismissed: true }),
       target({ url: 'https://1.example/' }),
       target({ url: 'https://2.example/', draft: draft({ url: 'https://2.example/' }) }),
       target({ url: 'https://3.example/' }),

@@ -13,7 +13,7 @@ import { robotsVerdict } from '@/lib/outreach/robots'
 import { discoverContact } from '@/lib/outreach/pitch-contact'
 import { loadPitchBrief } from '@/lib/outreach/pitch-brief'
 import { pitchLanguage, trimFacts, writePitch, type PitchFact } from '@/lib/outreach/pitch-writer'
-import { claimPitchDraftSlot, pitchDraftAttemptsUsed, savePitchDraft, type PitchDraft } from '@/lib/outreach/pitch-store'
+import { claimPitchDraftSlot, pitchDraftAttemptsUsed, savePitchDraft, setTargetDismissed, type PitchDraft } from '@/lib/outreach/pitch-store'
 
 type Sql = ReturnType<typeof db>
 
@@ -85,6 +85,58 @@ const hostOf = (domain: string): string => {
   try { return domain.includes('://') ? new URL(domain).hostname : domain } catch { return domain }
 }
 
+type PageContext = NonNullable<Awaited<ReturnType<typeof loadPageCheckContext>>>
+
+/** True when the URL sits on the brand's or a current competitor's registrable domain. */
+function isExcludedDomain(url: string, context: PageContext): boolean {
+  const domain = registrableDomain(new URL(url).hostname)
+  return [...context.ownedDomains, ...context.competitors.flatMap(c => c.domains)]
+    .filter(Boolean)
+    .some(dom => registrableDomain(hostOf(dom)) === domain)
+}
+
+type TargetCheckDeps = Pick<DraftPitchDeps, 'sql' | 'now' | 'loadTargets' | 'loadContext'>
+
+/**
+ * The normalized URL when it is a current outreach target of this brand: inside piece 1's
+ * window, returned by loadOutreachTargets, and not on the brand's or a current competitor's
+ * registrable domain (re-validated now, not trusted from the stored check). Null otherwise.
+ */
+export async function currentTargetUrl(scope: PulseScope, url: unknown, d: TargetCheckDeps): Promise<string | null> {
+  const normalized = normalizeCitationUrl(url)
+  if (!normalized) return null
+  const [{ targets }, context] = await Promise.all([d.loadTargets(d.sql, scope, d.now()), d.loadContext(d.sql, scope)])
+  if (!context || !targets.some(t => t.url === normalized)) return null
+  return isExcludedDomain(normalized, context) ? null : normalized
+}
+
+export type DismissTargetResult = { ok: true; url: string; dismissed: boolean } | { ok: false; error: 'NOT_A_TARGET' }
+
+/**
+ * Dismisses or restores one current target, whether or not it has a draft. No slot is
+ * used. Database failures throw.
+ */
+export async function setPitchTargetDismissed(
+  scope: PulseScope & { actorId: string },
+  url: unknown,
+  dismissed: boolean,
+  deps: Partial<TargetCheckDeps & { setDismissed: typeof setTargetDismissed }> = {},
+): Promise<DismissTargetResult> {
+  const brandScope: PulseScope = { accountId: scope.accountId, clientId: scope.clientId }
+  const d = {
+    now: () => new Date(),
+    loadTargets: loadOutreachTargets,
+    loadContext: loadPageCheckContext,
+    setDismissed: setTargetDismissed,
+    ...deps,
+    sql: deps.sql ?? db(),
+  }
+  const target = await currentTargetUrl(brandScope, url, d)
+  if (!target) return { ok: false, error: 'NOT_A_TARGET' }
+  await d.setDismissed(d.sql, brandScope, scope.actorId, target, dismissed)
+  return { ok: true, url: target, dismissed }
+}
+
 /**
  * Drafts one pitch, stopping at the first failure:
  * target check → brief → weekly slot (never refunded) → target read (unless robots
@@ -123,12 +175,7 @@ export async function draftPitch(
   if (!normalized) return { ok: false, error: 'NOT_A_TARGET' }
   const [{ targets }, context] = await Promise.all([d.loadTargets(d.sql, brandScope, d.now()), d.loadContext(d.sql, brandScope)])
   const target = targets.find(t => t.url === normalized)
-  if (!target || !context) return { ok: false, error: 'NOT_A_TARGET' }
-  const domain = registrableDomain(new URL(normalized).hostname)
-  const excluded = [...context.ownedDomains, ...context.competitors.flatMap(c => c.domains)]
-    .filter(Boolean)
-    .map(dom => registrableDomain(hostOf(dom)))
-  if (excluded.includes(domain)) return { ok: false, error: 'NOT_A_TARGET' }
+  if (!target || !context || isExcludedDomain(normalized, context)) return { ok: false, error: 'NOT_A_TARGET' }
 
   // 3. Brief.
   const brief = await d.loadBrief(d.sql, brandScope)

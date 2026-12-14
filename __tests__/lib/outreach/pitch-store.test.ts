@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { db } from '@/lib/db'
 import {
-  PitchDraftEditError, claimPitchDraftSlot, loadPitchDrafts, pitchDraftAttemptsUsed, savePitchDraft, updatePitchDraft,
+  PitchDraftEditError, claimPitchDraftSlot, loadDismissedUrls, loadPitchDrafts, pitchDraftAttemptsUsed, savePitchDraft, setTargetDismissed, updatePitchDraft,
 } from '@/lib/outreach/pitch-store'
 
 type Sql = ReturnType<typeof db>
@@ -19,7 +19,7 @@ function mockSql(rows: unknown[] = []) {
 
 const draftRow = {
   url: URL_, contact_email: null, contact_source: null, contact_found_on: null, subject: 'S', body: 'B', language: 'en',
-  used_claims: ['a'], brief_version: 2, page_read: true, status: 'drafted', pitched_at: null, dismissed_at: null,
+  used_claims: ['a'], brief_version: 2, page_read: true, status: 'drafted', pitched_at: null,
   drafted_at: '2026-12-14T00:00:00Z', edited_at: null,
 }
 const input = {
@@ -64,7 +64,7 @@ describe('savePitchDraft', () => {
     expect(text).toMatch(/contact_source = 'member'/)
     expect(text).toMatch(/edited_at = null/)
     const update = text.slice(text.indexOf('do update set'), text.indexOf('where outreach_pitch_drafts.account_id'))
-    for (const kept of ['status', 'pitched_at', 'pitched_by', 'dismissed_at']) expect(update).not.toMatch(new RegExp(`\\b${kept} =`))
+    for (const kept of ['status', 'pitched_at', 'pitched_by']) expect(update).not.toMatch(new RegExp(`\\b${kept} =`))
     expect(text).toMatch(/outreach_pitch_drafts\.account_id = \$\d+/)
     expect(calls[0].values).toContain(SCOPE.accountId)
   })
@@ -111,23 +111,56 @@ describe('updatePitchDraft', () => {
     expect(calls[0].values).toContain('ed@site.example')
   })
 
-  it('actions write the pitched and dismissed columns, scoped to the account', async () => {
+  it('actions write the pitched columns, scoped to the account, and never touch dismissal', async () => {
     for (const [action, fragment] of [
       ['pitch', /status = 'pitched', pitched_at = now\(\), pitched_by = \$\d+::uuid/],
       ['unpitch', /status = 'drafted', pitched_at = null, pitched_by = null/],
-      ['dismiss', /dismissed_at = now\(\)/],
-      ['restore', /dismissed_at = null/],
     ] as const) {
       const { sql, calls } = mockSql([draftRow])
       await updatePitchDraft(sql, SCOPE, 'actor-1', URL_, { action })
       expect(calls[0].text).toMatch(fragment)
       expect(calls[0].text).toMatch(/account_id = \$\d+/)
       expect(calls[0].values).toContain(SCOPE.accountId)
+      expect(calls[0].text).not.toMatch(/dismiss/)
     }
   })
 
   it('returns null when no row matches', async () => {
-    expect(await updatePitchDraft(mockSql([]).sql, SCOPE, 'a', URL_, { action: 'dismiss' })).toBeNull()
+    expect(await updatePitchDraft(mockSql([]).sql, SCOPE, 'a', URL_, { action: 'pitch' })).toBeNull()
     expect(await updatePitchDraft(mockSql([]).sql, SCOPE, 'a', URL_, { subject: 'ok' })).toBeNull()
+  })
+})
+
+describe('target dismissal', () => {
+  it('setTargetDismissed is one upsert with the account inside the conflict WHERE', async () => {
+    for (const dismissed of [true, false]) {
+      const { sql, calls } = mockSql([])
+      await setTargetDismissed(sql, SCOPE, 'actor-1', URL_, dismissed)
+      expect(calls).toHaveLength(1)
+      expect(calls[0].text).toMatch(/insert into outreach_target_dismissals/)
+      expect(calls[0].text).toMatch(/on conflict \(client_id, url\) do update set/)
+      expect(calls[0].text).toMatch(/where outreach_target_dismissals\.account_id = \$\d+/)
+      expect(calls[0].text).not.toMatch(/outreach_pitch_drafts/)
+      expect(calls[0].values).toEqual(expect.arrayContaining([SCOPE.accountId, SCOPE.clientId, URL_, dismissed, 'actor-1']))
+    }
+  })
+
+  it('setTargetDismissed lets a database failure throw', async () => {
+    const sql = (() => Promise.reject(new Error('down'))) as unknown as Sql
+    await expect(setTargetDismissed(sql, SCOPE, 'a', URL_, true)).rejects.toThrow('down')
+  })
+
+  it('loadDismissedUrls reads dismissed rows for this account and brand only', async () => {
+    const { sql, calls } = mockSql([{ url: URL_ }])
+    expect(await loadDismissedUrls(sql, SCOPE, [URL_, 'https://other.example/'])).toEqual(new Set([URL_]))
+    expect(calls[0].text).toMatch(/account_id = \$\d+ and client_id = \$\d+::uuid/)
+    expect(calls[0].text).toMatch(/dismissed_at is not null/)
+    expect(calls[0].values).toContain(SCOPE.accountId)
+  })
+
+  it('loadDismissedUrls makes no query for no urls', async () => {
+    const { sql, calls } = mockSql([])
+    expect(await loadDismissedUrls(sql, SCOPE, [])).toEqual(new Set())
+    expect(calls).toHaveLength(0)
   })
 })

@@ -26,7 +26,6 @@ export type PitchDraft = {
   pageRead: boolean
   status: PitchDraftStatus
   pitchedAt: string | null
-  dismissedAt: string | null
   draftedAt: string
   editedAt: string | null
 }
@@ -48,7 +47,7 @@ export type PitchDraftInput = {
 
 export type PitchDraftChange =
   | { subject?: string; body?: string; contactEmail?: string | null }
-  | { action: 'pitch' | 'unpitch' | 'dismiss' | 'restore' }
+  | { action: 'pitch' | 'unpitch' }
 
 /** A member's text edit failed validation; the route maps this to 400. Thrown before any SQL. */
 export class PitchDraftEditError extends Error {
@@ -74,7 +73,6 @@ type DraftRow = {
   page_read: boolean
   status: PitchDraftStatus
   pitched_at: Date | string | null
-  dismissed_at: Date | string | null
   drafted_at: Date | string
   edited_at: Date | string | null
 }
@@ -94,7 +92,6 @@ const toDraft = (r: DraftRow): PitchDraft => ({
   pageRead: r.page_read,
   status: r.status,
   pitchedAt: iso(r.pitched_at),
-  dismissedAt: iso(r.dismissed_at),
   draftedAt: new Date(r.drafted_at).toISOString(),
   editedAt: iso(r.edited_at),
 })
@@ -140,7 +137,7 @@ export async function pitchDraftAttemptsUsed(sql: Sql, scope: PulseScope, weekSt
 
 /**
  * Inserts the draft, or replaces the brand's earlier draft of the same URL. A redraft keeps
- * status, pitched_at, pitched_by and dismissed_at, and keeps a member-typed address (with its
+ * status, pitched_at and pitched_by, and keeps a member-typed address (with its
  * source). The text is new, so edited_at resets.
  */
 export async function savePitchDraft(sql: Sql, scope: PulseScope, draft: PitchDraftInput): Promise<PitchDraft> {
@@ -157,10 +154,10 @@ export async function savePitchDraft(sql: Sql, scope: PulseScope, draft: PitchDr
       subject = excluded.subject, body = excluded.body, language = excluded.language, used_claims = excluded.used_claims,
       brief_version = excluded.brief_version, page_read = excluded.page_read, model = excluded.model, cost_usd = excluded.cost_usd,
       prompt_version = excluded.prompt_version, drafted_at = excluded.drafted_at, edited_at = null
-      -- status, pitched_at, pitched_by and dismissed_at are deliberately not touched
+      -- status, pitched_at and pitched_by are deliberately not touched
     where outreach_pitch_drafts.account_id = ${scope.accountId}
     returning url, contact_email, contact_source, contact_found_on, subject, body, language, used_claims,
-      brief_version, page_read, status, pitched_at, dismissed_at, drafted_at, edited_at
+      brief_version, page_read, status, pitched_at, drafted_at, edited_at
   `) as DraftRow[]
   if (!rows[0]) throw new Error('pitch draft save returned no row')
   return toDraft(rows[0])
@@ -170,7 +167,7 @@ export async function loadPitchDrafts(sql: Sql, scope: PulseScope, urls: string[
   if (!urls.length) return new Map()
   const rows = (await sql`
     select url, contact_email, contact_source, contact_found_on, subject, body, language, used_claims,
-      brief_version, page_read, status, pitched_at, dismissed_at, drafted_at, edited_at
+      brief_version, page_read, status, pitched_at, drafted_at, edited_at
     from outreach_pitch_drafts
     where account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and url = any(${urls}::text[])
   `) as DraftRow[]
@@ -178,7 +175,7 @@ export async function loadPitchDrafts(sql: Sql, scope: PulseScope, urls: string[
 }
 
 /**
- * A member's change to one draft: a text edit, or pitch / unpitch / dismiss / restore.
+ * A member's change to one draft: a text edit, or pitch / unpitch. Dismissal is the target's (setTargetDismissed).
  * Text is validated before any SQL (PitchDraftEditError). Null when no row matches
  * this account and brand.
  */
@@ -192,28 +189,14 @@ export async function updatePitchDraft(
         update outreach_pitch_drafts set status = 'pitched', pitched_at = now(), pitched_by = ${actorId}::uuid
         where account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and url = ${url}
         returning url, contact_email, contact_source, contact_found_on, subject, body, language, used_claims,
-          brief_version, page_read, status, pitched_at, dismissed_at, drafted_at, edited_at
+          brief_version, page_read, status, pitched_at, drafted_at, edited_at
       `) as DraftRow[]
-    } else if (change.action === 'unpitch') {
+    } else {
       rows = (await sql`
         update outreach_pitch_drafts set status = 'drafted', pitched_at = null, pitched_by = null
         where account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and url = ${url}
         returning url, contact_email, contact_source, contact_found_on, subject, body, language, used_claims,
-          brief_version, page_read, status, pitched_at, dismissed_at, drafted_at, edited_at
-      `) as DraftRow[]
-    } else if (change.action === 'dismiss') {
-      rows = (await sql`
-        update outreach_pitch_drafts set dismissed_at = now()
-        where account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and url = ${url}
-        returning url, contact_email, contact_source, contact_found_on, subject, body, language, used_claims,
-          brief_version, page_read, status, pitched_at, dismissed_at, drafted_at, edited_at
-      `) as DraftRow[]
-    } else {
-      rows = (await sql`
-        update outreach_pitch_drafts set dismissed_at = null
-        where account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and url = ${url}
-        returning url, contact_email, contact_source, contact_found_on, subject, body, language, used_claims,
-          brief_version, page_read, status, pitched_at, dismissed_at, drafted_at, edited_at
+          brief_version, page_read, status, pitched_at, drafted_at, edited_at
       `) as DraftRow[]
     }
     return rows[0] ? toDraft(rows[0]) : null
@@ -246,7 +229,35 @@ export async function updatePitchDraft(
       edited_at = now()
     where account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and url = ${url}
     returning url, contact_email, contact_source, contact_found_on, subject, body, language, used_claims,
-      brief_version, page_read, status, pitched_at, dismissed_at, drafted_at, edited_at
+      brief_version, page_read, status, pitched_at, drafted_at, edited_at
   `) as DraftRow[]
   return rows[0] ? toDraft(rows[0]) : null
+}
+
+/**
+ * Dismisses or restores one target for this brand, drafted or not. One upsert; the
+ * account filter sits in the conflict's WHERE, so a row of another account is never
+ * touched (and the composite FK refuses a brand that is not this account's).
+ */
+export async function setTargetDismissed(sql: Sql, scope: PulseScope, actorId: string, url: string, dismissed: boolean): Promise<void> {
+  await sql`
+    insert into outreach_target_dismissals (account_id, client_id, url, dismissed_at, dismissed_by, updated_at)
+    values (${scope.accountId}, ${scope.clientId}::uuid, ${url},
+      case when ${dismissed}::boolean then now() else null end,
+      case when ${dismissed}::boolean then ${actorId}::uuid else null end, now())
+    on conflict (client_id, url) do update set
+      dismissed_at = excluded.dismissed_at, dismissed_by = excluded.dismissed_by, updated_at = now()
+    where outreach_target_dismissals.account_id = ${scope.accountId}
+  `
+}
+
+/** The URLs among `urls` this brand has dismissed. */
+export async function loadDismissedUrls(sql: Sql, scope: PulseScope, urls: string[]): Promise<Set<string>> {
+  if (!urls.length) return new Set()
+  const rows = (await sql`
+    select url from outreach_target_dismissals
+    where account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid
+      and url = any(${urls}::text[]) and dismissed_at is not null
+  `) as Array<{ url: string }>
+  return new Set(rows.map(r => r.url))
 }

@@ -20,7 +20,7 @@ export async function copyPitch(subject: string, body: string): Promise<boolean>
 }
 
 export type PitchEdit = { subject?: string; body?: string; contactEmail?: string | null }
-export type PitchAction = 'pitch' | 'unpitch' | 'dismiss' | 'restore'
+export type PitchAction = 'pitch' | 'unpitch'
 export type PatchResult = { ok: true } | { ok: false; field?: 'subject' | 'body' | 'contactEmail' }
 /** A row-level drafting failure, by the route's answer. */
 export type RowError = 'failed' | 'unavailable' | 'not_target' | 'brief_required' | 'limit'
@@ -58,21 +58,23 @@ function DraftEditor({ name, draft, currentBriefVersion, busy, onDraft, onPatch,
     setSaving(false)
     setMessage(result.ok ? t('saved') : result.field ? t(`edit_invalid_${result.field}`) : t('save_error'))
   }
+  const [acting, setActing] = useState(false)
   const act = async (action: PitchAction) => {
+    // One action at a time: the button stays disabled while its own PATCH is in flight.
+    setActing(true)
     setMessage(null)
     const result = await onPatch({ action })
+    setActing(false)
     if (!result.ok) setMessage(t('action_error'))
   }
   const copy = async () => setMessage(await copyPitch(subject, body) ? t('copied') : t('copy_failed'))
 
   const source = draft.contactEmail && draft.contactSource ? t(`source_${draft.contactSource}`) : null
   const pitched = draft.status === 'pitched'
-  const dismissed = draft.dismissedAt !== null
   return (
     <div className="space-y-3 rounded-xl border border-border bg-neutral-2 p-4">
       <div className="flex flex-wrap gap-2">
         {pitched && <span className="inline-block rounded-full border border-tone-success/40 bg-tone-success-soft px-3 py-1 text-xs font-semibold text-tone-success-fg">{t('pitched_note')}</span>}
-        {dismissed && <span className="inline-block rounded-full border border-border bg-neutral-3 px-3 py-1 text-xs font-semibold text-foreground">{t('dismissed_note')}</span>}
         {currentBriefVersion !== null && draft.briefVersion < currentBriefVersion && <span className={NOTE}>{t('older_brief')}</span>}
         {!draft.pageRead && <span className={NOTE}>{t('not_reread')}</span>}
       </div>
@@ -95,11 +97,8 @@ function DraftEditor({ name, draft, currentBriefVersion, busy, onDraft, onPatch,
         <button type="button" onClick={copy} aria-label={t('copy_for', { name })} className={BUTTON}>{t('copy')}</button>
         <button type="button" onClick={onDraft} disabled={busy} aria-label={t('redraft_for', { name })} className={BUTTON}>{t('redraft')}</button>
         {pitched
-          ? <button type="button" onClick={() => act('unpitch')} aria-label={t('undo_pitched_for', { name })} className={BUTTON}>{t('undo_pitched')}</button>
-          : <button type="button" onClick={() => act('pitch')} aria-label={t('mark_pitched_for', { name })} className={BUTTON}>{t('mark_pitched')}</button>}
-        {dismissed
-          ? <button type="button" onClick={() => act('restore')} aria-label={t('restore_for', { name })} className={BUTTON}>{t('restore')}</button>
-          : <button type="button" onClick={() => act('dismiss')} aria-label={t('dismiss_for', { name })} className={BUTTON}>{t('dismiss')}</button>}
+          ? <button type="button" onClick={() => act('unpitch')} disabled={acting} aria-label={t('undo_pitched_for', { name })} className={BUTTON}>{t('undo_pitched')}</button>
+          : <button type="button" onClick={() => act('pitch')} disabled={acting} aria-label={t('mark_pitched_for', { name })} className={BUTTON}>{t('mark_pitched')}</button>}
       </div>
       <p role="status" className="text-xs text-muted-foreground">{message}</p>
     </div>
@@ -107,28 +106,47 @@ function DraftEditor({ name, draft, currentBriefVersion, busy, onDraft, onPatch,
 }
 
 /**
- * One target's pitch: the brief prompt, a Draft button, or the editable draft.
- * Requests are the parent's; this owns only unsaved edits.
+ * One target's pitch: the brief prompt, a Draft button, or the editable draft, plus
+ * Dismiss / Restore, which belong to the target and work with or without a draft.
+ * Requests are the parent's; this owns only unsaved edits and in-flight flags.
  */
-export function PitchDraftPanel({ name, draft, hasBrief, currentBriefVersion, busy, error, onDraft, onPatch }: {
+export function PitchDraftPanel({ name, draft, dismissed, hasBrief, currentBriefVersion, busy, error, onDraft, onPatch, onSetDismissed }: {
   name: string
   draft: PitchDraft | null
+  dismissed: boolean
   hasBrief: boolean
   currentBriefVersion: number | null
   busy: boolean
   error: RowError | null
   onDraft: () => void
   onPatch: (change: PitchEdit | { action: PitchAction }) => Promise<PatchResult>
+  onSetDismissed: (dismissed: boolean) => Promise<boolean>
 }) {
   const t = useTranslations('citations.outreach.pitch')
-  if (!hasBrief && !draft) return <p className="text-sm text-muted-foreground">{t('needs_brief')}</p>
+  const [dismissing, setDismissing] = useState(false)
+  const [dismissFailed, setDismissFailed] = useState(false)
+  const toggleDismissed = async () => {
+    setDismissing(true)
+    setDismissFailed(false)
+    const ok = await onSetDismissed(!dismissed)
+    setDismissing(false)
+    setDismissFailed(!ok)
+  }
   return (
     <div className="space-y-2">
+      {dismissed && <span className="inline-block rounded-full border border-border bg-neutral-3 px-3 py-1 text-xs font-semibold text-foreground">{t('dismissed_note')}</span>}
       {draft
         // Remount on a new draft (redraft) so the fields show its text; a saved edit already matches them.
         ? <DraftEditor key={draft.draftedAt} name={name} draft={draft} currentBriefVersion={currentBriefVersion} busy={busy || !hasBrief} onDraft={onDraft} onPatch={onPatch} t={t} />
-        : <button type="button" onClick={onDraft} disabled={busy} aria-label={t('draft_for', { name })} className={PRIMARY}>{t('draft')}</button>}
+        : !hasBrief && <p className="text-sm text-muted-foreground">{t('needs_brief')}</p>}
+      <div className="flex flex-wrap gap-2">
+        {!draft && hasBrief && <button type="button" onClick={onDraft} disabled={busy} aria-label={t('draft_for', { name })} className={PRIMARY}>{t('draft')}</button>}
+        {dismissed
+          ? <button type="button" onClick={toggleDismissed} disabled={dismissing} aria-label={t('restore_for', { name })} className={BUTTON}>{t('restore')}</button>
+          : <button type="button" onClick={toggleDismissed} disabled={dismissing} aria-label={t('dismiss_for', { name })} className={BUTTON}>{t('dismiss')}</button>}
+      </div>
       {busy && <p role="status" className="text-sm text-muted-foreground">{t('drafting')}</p>}
+      {dismissFailed && <p role="alert" className="rounded-lg border border-tone-danger/40 bg-tone-danger-soft px-3 py-2 text-sm text-tone-danger-fg">{t('action_error')}</p>}
       {error && <p role="alert" className="rounded-lg border border-tone-danger/40 bg-tone-danger-soft px-3 py-2 text-sm text-tone-danger-fg">{t(`error_${error}`)}</p>}
     </div>
   )

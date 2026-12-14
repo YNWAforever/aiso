@@ -84,7 +84,7 @@ for (const lang of ['en', 'zh-HK']) {
     const draft = {
       url: targets[0].url, contactEmail: 'editor@best.example', contactSource: 'page', contactFoundOn: targets[0].url,
       subject: 'Could Acme be considered?', body: 'Hello,\n\nPlease consider us.', language: 'en', usedClaims: ['brief point 1'],
-      briefVersion: 1, pageRead: false, status: 'drafted', pitchedAt: null, dismissedAt: null, draftedAt: '2026-12-14T01:00:00.000Z', editedAt: null,
+      briefVersion: 1, pageRead: false, status: 'drafted', pitchedAt: null, draftedAt: '2026-12-14T01:00:00.000Z', editedAt: null,
     }
     const list = targets.map((row, i) => ({ ...row, draft: i === 0 ? draft : null }))
     const pitch = { briefVersion: 2, attemptsLeft: 17, topN: 5 }
@@ -92,7 +92,11 @@ for (const lang of ['en', 'zh-HK']) {
     const posts: string[] = []
     await page.route('**/api/dashboard/clients/*/citations/outreach-targets?*', route => route.fulfill({ json: { ...payload(list), pitch } }))
     await page.route('**/api/dashboard/clients/*/citations/outreach-targets/draft', async route => {
-      const body = route.request().postDataJSON() as { url: string; subject?: string }
+      const body = route.request().postDataJSON() as { url: string; subject?: string; action?: string }
+      if (route.request().method() === 'PATCH' && (body.action === 'dismiss' || body.action === 'restore')) {
+        patches.push(body)
+        return route.fulfill({ json: { url: body.url, dismissed: body.action === 'dismiss' } })
+      }
       if (route.request().method() === 'PATCH') {
         patches.push(body)
         return route.fulfill({ json: { draft: { ...draft, ...body, editedAt: '2026-12-14T03:00:00.000Z' } } })
@@ -115,8 +119,20 @@ for (const lang of ['en', 'zh-HK']) {
 
     await panel.getByLabel(copy.pitch.subject_label, { exact: true }).fill('A new subject')
     await panel.getByRole('button', { name: copy.pitch.save_changes_for.replace('{name}', 'Top banks in Hong Kong') }).click()
-    await expect.poll(() => patches).toEqual([{ url: targets[0].url, subject: 'A new subject' }])
+    await expect.poll(() => patches.slice(0, 1)).toEqual([{ url: targets[0].url, subject: 'A new subject' }])
     await expect(panel.getByText(copy.pitch.saved, { exact: true })).toBeVisible()
+
+    // Dismissal belongs to the target: a row with no draft can be hidden, shown again and restored.
+    const lastName = 'Our review roundup'
+    await panel.getByRole('button', { name: copy.pitch.dismiss_for.replace('{name}', lastName) }).click()
+    await expect(panel.getByRole('link', { name: new RegExp(lastName) })).toHaveCount(0)
+    const toggle = panel.getByRole('button', { name: copy.pitch.show_dismissed.replace('{count}', '1') })
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    await panel.getByRole('button', { name: copy.pitch.restore_for.replace('{name}', lastName) }).click()
+    await expect(panel.getByRole('button', { name: copy.pitch.dismiss_for.replace('{name}', lastName) })).toBeVisible()
+    expect(patches.slice(1)).toEqual([{ url: targets[4].url, action: 'dismiss' }, { url: targets[4].url, action: 'restore' }])
 
     await panel.getByRole('button', { name: copy.pitch.top_n.replace('{count}', '5') }).click()
     await expect(panel.getByText(copy.pitch.limit_reached.split('{date}')[0].trim(), { exact: false })).toBeVisible()

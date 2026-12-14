@@ -2,7 +2,7 @@ import { getProfile } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { isFeatureEnabled } from '@/lib/flags'
 import { normalizeCitationUrl } from '@/lib/citations/normalize'
-import { draftPitch, PITCH_DRAFT_BUDGET_MS } from '@/lib/outreach/pitch-draft'
+import { draftPitch, PITCH_DRAFT_BUDGET_MS, setPitchTargetDismissed } from '@/lib/outreach/pitch-draft'
 import { PitchDraftEditError, updatePitchDraft, type PitchDraftChange } from '@/lib/outreach/pitch-store'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 
@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NO_STORE = { 'Cache-Control': 'no-store' }
-const ACTIONS = new Set(['pitch', 'unpitch', 'dismiss', 'restore'])
+const ACTIONS = new Set(['pitch', 'unpitch'])
 const TEXT_FIELDS = ['subject', 'body', 'contactEmail'] as const
 
 type Params = { params: Promise<{ clientId: string }> }
@@ -71,7 +71,11 @@ export async function POST(req: Request, { params }: Params): Promise<Response> 
   }
 }
 
-/** Edits one draft (subject, body, address) or applies pitch / unpitch / dismiss / restore. No slot is used. */
+/**
+ * Edits one draft (subject, body, address) or applies pitch / unpitch, answering `{ draft }`.
+ * dismiss / restore belong to the target, not the draft: they work with or without a draft,
+ * for a current target only (else 404 NOT_A_TARGET), and answer `{ url, dismissed }`. No slot is used.
+ */
 export async function PATCH(req: Request, { params }: Params): Promise<Response> {
   const g = await gate(params)
   if (!g.ok) return g.error
@@ -80,10 +84,21 @@ export async function PATCH(req: Request, { params }: Params): Promise<Response>
   const url = normalizeCitationUrl(body.url)
   if (!url) return invalid('url')
 
+  if (body.action === 'dismiss' || body.action === 'restore') {
+    try {
+      const result = await setPitchTargetDismissed({ ...g.scope, actorId: g.profile.id }, url, body.action === 'dismiss', { sql: g.sql })
+      if (!result.ok) return Response.json({ error: result.error }, { status: 404 })
+      return Response.json({ url: result.url, dismissed: result.dismissed }, { headers: NO_STORE })
+    } catch {
+      // A 2xx must mean the write happened.
+      return Response.json({ error: 'Pitch target update failed' }, { status: 503 })
+    }
+  }
+
   let change: PitchDraftChange
   if ('action' in body) {
     if (typeof body.action !== 'string' || !ACTIONS.has(body.action)) return invalid('action')
-    change = { action: body.action as 'pitch' | 'unpitch' | 'dismiss' | 'restore' }
+    change = { action: body.action as 'pitch' | 'unpitch' }
   } else {
     const edit: Record<string, unknown> = {}
     for (const field of TEXT_FIELDS) if (field in body) edit[field] = body[field]

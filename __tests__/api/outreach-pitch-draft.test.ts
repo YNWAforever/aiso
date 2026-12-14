@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const calls: string[] = []
 const owned: { rows: unknown[] } = { rows: [{ id: 'client-1' }] }
-const svc = vi.hoisted(() => ({ draft: vi.fn(), update: vi.fn() }))
+const svc = vi.hoisted(() => ({ draft: vi.fn(), update: vi.fn(), dismiss: vi.fn() }))
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/db', () => ({ db: () => (strings: TemplateStringsArray) => { calls.push(strings.join('?')); return Promise.resolve(owned.rows) } }))
 vi.mock('@/lib/auth', () => ({ getProfile: vi.fn() }))
-vi.mock('@/lib/outreach/pitch-draft', () => ({ draftPitch: svc.draft, PITCH_DRAFT_BUDGET_MS: 45_000 }))
+vi.mock('@/lib/outreach/pitch-draft', () => ({ draftPitch: svc.draft, setPitchTargetDismissed: svc.dismiss, PITCH_DRAFT_BUDGET_MS: 45_000 }))
 vi.mock('@/lib/outreach/pitch-store', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/outreach/pitch-store')>()), updatePitchDraft: svc.update,
 }))
@@ -31,6 +31,7 @@ beforeEach(() => {
   vi.mocked(getProfile).mockResolvedValue(profile('pro') as never)
   svc.draft.mockReset().mockResolvedValue({ ok: true, draft: DRAFT, attemptsLeft: 19 })
   svc.update.mockReset().mockResolvedValue(DRAFT)
+  svc.dismiss.mockReset().mockImplementation(async (_scope: unknown, url: string, dismissed: boolean) => ({ ok: true, url, dismissed }))
 })
 afterEach(() => vi.unstubAllEnvs())
 
@@ -121,8 +122,30 @@ describe('PATCH draft', () => {
     expect(await res.json()).toEqual({ draft: DRAFT })
     expect(svc.update).toHaveBeenCalledWith(expect.anything(), { accountId: 'acc-1', clientId: CLIENT_ID }, 'u1', URL_A, { action: 'pitch' })
   })
-  it.each(['unpitch', 'dismiss', 'restore'])('accepts %s', async action => {
-    expect((await patch({ url: URL_A, action })).status).toBe(200)
+  it('accepts unpitch', async () => {
+    expect((await patch({ url: URL_A, action: 'unpitch' })).status).toBe(200)
+  })
+  it.each([['dismiss', true], ['restore', false]] as const)('%s goes to the target, not the draft, and answers { url, dismissed }', async (action, dismissed) => {
+    const res = await patch({ url: 'https://www.blog.example.com/best-tools/', action })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ url: URL_A, dismissed })
+    expect(svc.dismiss).toHaveBeenCalledWith({ accountId: 'acc-1', clientId: CLIENT_ID, actorId: 'u1' }, URL_A, dismissed, expect.objectContaining({ sql: expect.anything() }))
+    expect(svc.update).not.toHaveBeenCalled()
+  })
+  it('404 NOT_A_TARGET when dismissing a url that is not a current target', async () => {
+    svc.dismiss.mockResolvedValue({ ok: false, error: 'NOT_A_TARGET' })
+    const res = await patch({ url: URL_A, action: 'dismiss' })
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual({ error: 'NOT_A_TARGET' })
+  })
+  it('503 when the dismissal write throws', async () => {
+    svc.dismiss.mockRejectedValue(new Error('db down'))
+    expect((await patch({ url: URL_A, action: 'restore' })).status).toBe(503)
+  })
+  it("never dismisses another account's brand", async () => {
+    owned.rows = []
+    expect((await patch({ url: URL_A, action: 'dismiss' })).status).toBe(404)
+    expect(svc.dismiss).not.toHaveBeenCalled()
   })
   it('200 for a text edit, passing only the fields given', async () => {
     expect((await patch({ url: URL_A, subject: 'New', contactEmail: null, extra: 1 })).status).toBe(200)
@@ -152,10 +175,10 @@ describe('PATCH draft', () => {
   })
   it('404 when no draft row matches', async () => {
     svc.update.mockResolvedValue(null)
-    expect((await patch({ url: URL_A, action: 'dismiss' })).status).toBe(404)
+    expect((await patch({ url: URL_A, action: 'pitch' })).status).toBe(404)
   })
   it('503 when the update throws', async () => {
     svc.update.mockRejectedValue(new Error('db down'))
-    expect((await patch({ url: URL_A, action: 'dismiss' })).status).toBe(503)
+    expect((await patch({ url: URL_A, action: 'pitch' })).status).toBe(503)
   })
 })

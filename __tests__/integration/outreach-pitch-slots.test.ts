@@ -1,12 +1,15 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { neon } from '@neondatabase/serverless'
 import { savePitchBrief } from '@/lib/outreach/pitch-brief'
-import { claimPitchDraftSlot, loadPitchDrafts, pitchDraftAttemptsUsed, savePitchDraft, updatePitchDraft } from '@/lib/outreach/pitch-store'
+import {
+  claimPitchDraftSlot, loadDismissedUrls, loadPitchDrafts, pitchDraftAttemptsUsed, savePitchDraft, setTargetDismissed, updatePitchDraft,
+} from '@/lib/outreach/pitch-store'
 
 /**
  * Pitch drafts and the weekly draft slot (122) against real Postgres. Unit tests prove the SQL text;
  * only the database proves that concurrent claims stop at the cap, that a redraft keeps a member
- * address and the pitched state, and that the brief upsert bumps its version and stores text[].
+ * address and the pitched state, that dismissal belongs to the target (drafted or not) and stays
+ * inside its account, and that the brief upsert bumps its version and stores text[].
  */
 
 const sql = neon(process.env.TEST_DATABASE_URL!)
@@ -30,6 +33,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await sql`delete from outreach_pitch_draft_slots where account_id in (${ACCOUNT}::uuid, ${OTHER}::uuid)`
   await sql`delete from outreach_pitch_drafts where account_id in (${ACCOUNT}::uuid, ${OTHER}::uuid)`
+  await sql`delete from outreach_target_dismissals where account_id in (${ACCOUNT}::uuid, ${OTHER}::uuid)`
   await sql`delete from outreach_pitch_briefs where account_id in (${ACCOUNT}::uuid, ${OTHER}::uuid)`
   await sql`delete from clients where account_id in (${ACCOUNT}::uuid, ${OTHER}::uuid)`
   for (const account of [ACCOUNT, OTHER]) {
@@ -56,20 +60,18 @@ describe('savePitchDraft', () => {
     await savePitchDraft(sql as never, SCOPE, draft())
     await updatePitchDraft(sql as never, SCOPE, ACTOR, URL_, { contactEmail: 'me@typed.example' })
     await updatePitchDraft(sql as never, SCOPE, ACTOR, URL_, { action: 'pitch' })
-    await updatePitchDraft(sql as never, SCOPE, ACTOR, URL_, { action: 'dismiss' })
     const redraft = await savePitchDraft(sql as never, SCOPE, draft({ subject: 'New subject', contactEmail: 'other@found.example', briefVersion: 2 }))
     expect(redraft).toMatchObject({
       subject: 'New subject', briefVersion: 2, contactEmail: 'me@typed.example', contactSource: 'member', contactFoundOn: null,
       status: 'pitched', editedAt: null,
     })
     expect(redraft.pitchedAt).not.toBeNull()
-    expect(redraft.dismissedAt).not.toBeNull()
     const [row] = await sql`select pitched_by from outreach_pitch_drafts where client_id = ${CLIENT}::uuid`
     expect(row.pitched_by).toBe(ACTOR)
     expect((await loadPitchDrafts(sql as never, SCOPE, [URL_])).size).toBe(1)
   })
 
-  it('a redraft replaces a found address, and unpitch/restore reverse the state', async () => {
+  it('a redraft replaces a found address, and unpitch reverses the pitched state', async () => {
     await savePitchDraft(sql as never, SCOPE, draft())
     const next = await savePitchDraft(sql as never, SCOPE, draft({ contactEmail: 'new@found.example', contactSource: 'contact_page' }))
     expect(next).toMatchObject({ contactEmail: 'new@found.example', contactSource: 'contact_page' })
@@ -85,6 +87,37 @@ describe('savePitchDraft', () => {
     await savePitchDraft(sql as never, SCOPE, draft())
     expect(await updatePitchDraft(sql as never, { accountId: OTHER, clientId: CLIENT }, ACTOR, URL_, { action: 'pitch' })).toBeNull()
     expect(await updatePitchDraft(sql as never, SCOPE, ACTOR, 'https://nope.example/x', { action: 'pitch' })).toBeNull()
+  })
+})
+
+describe('target dismissal', () => {
+  const UNDRAFTED = 'https://never-drafted.example/list'
+
+  it('dismissing a url with no draft records it, and restore clears it', async () => {
+    await setTargetDismissed(sql as never, SCOPE, ACTOR, UNDRAFTED, true)
+    expect(await loadDismissedUrls(sql as never, SCOPE, [UNDRAFTED, URL_])).toEqual(new Set([UNDRAFTED]))
+    const [row] = await sql`select dismissed_at, dismissed_by from outreach_target_dismissals where client_id = ${CLIENT}::uuid and url = ${UNDRAFTED}`
+    expect(row.dismissed_at).not.toBeNull()
+    expect(row.dismissed_by).toBe(ACTOR)
+    expect((await loadPitchDrafts(sql as never, SCOPE, [UNDRAFTED])).size).toBe(0)
+
+    await setTargetDismissed(sql as never, SCOPE, ACTOR, UNDRAFTED, false)
+    expect(await loadDismissedUrls(sql as never, SCOPE, [UNDRAFTED])).toEqual(new Set())
+    const [restored] = await sql`select dismissed_at, dismissed_by from outreach_target_dismissals where client_id = ${CLIENT}::uuid and url = ${UNDRAFTED}`
+    expect(restored).toMatchObject({ dismissed_at: null, dismissed_by: null })
+  })
+
+  it('another account cannot dismiss, restore or read it', async () => {
+    const other = { accountId: OTHER, clientId: CLIENT }
+    await setTargetDismissed(sql as never, SCOPE, ACTOR, UNDRAFTED, true)
+    // The row exists: the conflict WHERE leaves it untouched.
+    await setTargetDismissed(sql as never, other, ACTOR, UNDRAFTED, false)
+    expect(await loadDismissedUrls(sql as never, SCOPE, [UNDRAFTED])).toEqual(new Set([UNDRAFTED]))
+    expect(await loadDismissedUrls(sql as never, other, [UNDRAFTED])).toEqual(new Set())
+    // No row yet: the composite FK refuses a brand that is not the account's.
+    await expect(setTargetDismissed(sql as never, other, ACTOR, 'https://fresh.example/x', true)).rejects.toThrow()
+    const rows = await sql`select 1 from outreach_target_dismissals where account_id = ${OTHER}::uuid`
+    expect(rows).toHaveLength(0)
   })
 })
 
