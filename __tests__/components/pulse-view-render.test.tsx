@@ -17,3 +17,12 @@ it.each(['en','zh-HK'])('shows partial coverage and keeps sample charts in %s',l
  const v=fixture('ready');v.observations.state='partial';v.observations.coverage={expected:null,recorded:40,collected:40,classified:31,mentioned:3,collectionRate:null,classificationRate:31/40,mentionRate:3/31,provenance:'legacy'};v.observations.latestKpi={sovScore:300/31,brandMentions:3,totalQueries:31,platformCount:1,scanWeek:'2026-10-05'};
  const html=renderToStaticMarkup(<ObservedPulseView view={v} lang={lang}/>);const c=(lang==='en'?en:zh).pulseView;expect(html).toContain(c.partial);expect(html).toContain(c.legacyCoverage);expect(html).toContain('result=incomplete');expect(html).toContain('9.7%');
 });
+
+it('shows the saved visibility summary before the secondary platform details in the SME view',()=>{
+ const html=renderToStaticMarkup(<ObservedPulseView view={fixture('ready')} lang="en" smeCopilot/>)
+ const history=html.indexOf(en.runProgress.sme.history)
+ expect(html.indexOf(en.pulseView.aggregate)).toBeGreaterThan(-1)
+ expect(html.indexOf(en.pulseView.aggregate)).toBeLessThan(history)
+ expect(html.slice(0,history)).toContain(en.pulseView.aggregate)
+ expect(html.slice(history)).toContain('openai')
+})

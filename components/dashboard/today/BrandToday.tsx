@@ -63,7 +63,6 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
       <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary-accessible">{accountHome ? t('oneBrandEyebrow') : t('eyebrow')}</p>
       <h1 className="mt-2 text-3xl font-black tracking-tight text-foreground">{view.brandName}</h1>
       {view.domain && <p className="mt-1 text-sm font-medium text-muted-foreground">{view.domain}</p>}
-      <p className="mt-3 max-w-3xl text-sm leading-relaxed text-muted-foreground">{t('summary')}</p>
     </header>
 
     <section aria-labelledby="today-action-heading" className="rounded-2xl border border-primary/30 bg-primary/5 p-5 shadow-e2 sm:p-6">
@@ -104,15 +103,17 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
           className="group min-w-0 rounded-2xl border border-border bg-card p-4 shadow-e1 transition-colors hover:border-primary/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <span className="block text-xs font-medium text-muted-foreground">{label}</span>
-          <span className="mt-1 block truncate text-2xl font-black tabular-nums text-foreground">
-            {metric.value ?? stateCopy ?? t('metrics.empty')}
-          </span>
+          {metric.value
+            ? <span className="mt-1 block truncate text-2xl font-black tabular-nums text-foreground">
+                {metric.value}{metric.key === 'score' && <span className="text-base font-bold text-muted-foreground"> / 100</span>}
+              </span>
+            : <span className="mt-1 block text-sm font-medium leading-7 text-muted-foreground">{stateCopy ?? t('metrics.empty')}</span>}
           {metric.key === 'report' && metric.value && statusLabel && <span className="mt-0.5 block text-xs text-muted-foreground">{statusLabel}</span>}
         </Link>
       })}
     </section>
 
-    {chatEnabled && <nav aria-label={t('askLabel')} className="flex flex-wrap gap-2">
+    {chatEnabled && <nav aria-label={t('quickLinks')} className="flex flex-wrap gap-2">
       {([
         { key: 'visibility', href: view.links.monitor, Icon: Radio },
         { key: 'improve', href: view.links.improve, Icon: Sparkles },
@@ -145,10 +146,10 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
       </summary>
       <ul className="mt-3 space-y-1">
         {([
-          { key: 'brand', href: base },
+          { key: 'brand', href: `${base}/entities` },
           { key: 'scan', href: `${base}?step=scan` },
-          { key: 'fixes', href: `${base}?step=improve` },
-          { key: 'questions', href: `${base}?step=monitor` },
+          { key: 'fixes', href: `${base}/opportunities` },
+          { key: 'questions', href: `${base}/prompts` },
         ] as const).map(step => <li key={step.key}>
           <Link className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline decoration-primary/30 underline-offset-4" href={step.href}>
             {w(`gettingStarted.steps.${step.key}.title`)}

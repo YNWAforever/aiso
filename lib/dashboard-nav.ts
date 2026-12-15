@@ -154,7 +154,10 @@ function smeNav({ lang, clientId, features, scanId, includeHidden, conversationS
     return [
       { key: 'today', labelKey: 'nav_today', descKey: 'nav_today_desc', href: root, needsBrand: false, items: [] },
       { key: 'reports', labelKey: 'nav_reports', descKey: 'select_brand_first', href: root + BRAND_LIST, needsBrand: true, items: [] },
-      { key: 'account', labelKey: 'nav_account', descKey: 'nav_account_desc', href: `${root}/settings`, needsBrand: false, items: [] },
+      { key: 'account', labelKey: 'nav_account', descKey: 'nav_account_desc', href: `${root}/settings`, needsBrand: false, items: [
+        { key: 'account', labelKey: 'nav_account', href: `${root}/settings` },
+        { key: 'billing', labelKey: 'nav_billing', href: `${root}/billing` },
+      ] },
     ]
   }
   const brand = `${root}/${clientId}`

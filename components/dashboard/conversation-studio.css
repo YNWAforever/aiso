@@ -103,6 +103,7 @@
 #aiso-studio .as-home { max-width: 880px; margin-inline: auto; }
 #aiso-studio .as-section-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
 #aiso-studio .as-template-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+#aiso-studio .as-action-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 10px; }
 #aiso-studio .as-template { min-width: 0; overflow-wrap: anywhere; }
 #aiso-studio .as-filters { display: flex; flex-wrap: wrap; gap: 4px; }
 #aiso-studio .as-filter { min-height: 44px; min-width: 44px; padding: 8px 12px; border-radius: 6px; color: var(--as-muted); }

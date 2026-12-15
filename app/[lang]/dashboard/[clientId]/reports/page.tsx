@@ -76,6 +76,7 @@ export default async function ClientReportsPage({
   const requestedKind = typeof query?.kind === 'string' ? query.kind : ''
   const kind: ListKind = requestedKind === 'monthly' ? 'monthly' : 'scan'
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
+  const smeCopilot = isSmeCopilotUiEnabled()
   const t = await getTranslations('reports')
   const m = await getTranslations('month')
   const profile = await requireAuth(locale)
@@ -126,18 +127,18 @@ export default async function ClientReportsPage({
     <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-sm font-medium text-primary">{client.name}</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight">{t(kind === 'monthly' ? 'monthly_list_title' : 'list_title')}</h1>
+          {!smeCopilot && <p className="text-sm font-medium text-primary">{client.name}</p>}
+          <h1 className={`${smeCopilot ? '' : 'mt-1 '}text-2xl font-bold tracking-tight`}>{t(kind === 'monthly' ? 'monthly_list_title' : 'list_title')}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{t(kind === 'monthly' ? 'monthly_list_body' : 'list_body')}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-        <Button asChild variant="outline" className="min-h-11">
+        {(!smeCopilot || kind === 'monthly') && <Button asChild variant="outline" className="min-h-11">
           <Link href={`/${locale}/dashboard/${clientId}/month`}>
             <CalendarDays aria-hidden="true" />
             {m('open')}
           </Link>
-        </Button>
-        {kind === 'scan' && !isSmeCopilotUiEnabled() ? <Button asChild className="min-h-11">
+        </Button>}
+        {kind === 'scan' ? <Button asChild className="min-h-11">
           <Link href={`/${locale}/dashboard/${clientId}/reports/new${scanQuery}`}>
             <Plus aria-hidden="true" />
             {t('create_share_report')}
@@ -146,22 +147,7 @@ export default async function ClientReportsPage({
         </div>
       </div>
 
-      {isSmeCopilotUiEnabled() && <section aria-labelledby="report-chooser-title" className="mb-6 rounded-xl border border-border bg-muted/40 p-5">
-        <h2 id="report-chooser-title" className="text-base font-semibold">{t('chooser_title')}</h2>
-        <p className="mt-1 text-sm leading-6 text-muted-foreground">{t('chooser_body')}</p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <Link href={`/${locale}/dashboard/${clientId}/reports/new${scanQuery}`} className="flex flex-col gap-1 rounded-lg border border-border bg-background p-4 no-underline hover:border-primary">
-            <span className="font-semibold">{t('chooser_scan')}</span>
-            <span className="text-sm leading-6 text-muted-foreground">{t('chooser_scan_body')}</span>
-          </Link>
-          <Link href={`/${locale}/dashboard/${clientId}/month/report`} className="flex flex-col gap-1 rounded-lg border border-border bg-background p-4 no-underline hover:border-primary">
-            <span className="font-semibold">{t('chooser_monthly')}</span>
-            <span className="text-sm leading-6 text-muted-foreground">{t('chooser_monthly_body')}</span>
-          </Link>
-        </div>
-      </section>}
-
-      <nav aria-label={t('tabs_label')} className="mb-6 flex gap-1 border-b border-border">
+      {!smeCopilot && <nav aria-label={t('tabs_label')} className="mb-6 flex gap-1 border-b border-border">
         {TABS.map(tab => (
           <Link key={tab} href={tabHref(tab)} aria-current={kind === tab ? 'page' : undefined}
             className={`-mb-px inline-flex min-h-11 items-center border-b-2 px-3 text-sm font-medium ${kind === tab
@@ -169,7 +155,7 @@ export default async function ClientReportsPage({
             {t(tab === 'monthly' ? 'tab_monthly' : 'tab_scan')}
           </Link>
         ))}
-      </nav>
+      </nav>}
 
       {unavailable ? (
         <Card>

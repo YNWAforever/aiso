@@ -79,7 +79,7 @@ describe('dashboard sidebar on the brand portfolio', () => {
       expect(byLabel[label]?.href).toBe('/en/dashboard#portfolio-brands')
     }
     const html = renderToStaticMarkup(<DashboardSidebar profile={{}} entitlement={entitlement} />)
-    expect(html).toContain('select_brand_first')
+    expect(html).not.toContain('select_brand_first')
     expect(html).not.toContain('plan_required')
     expect(byLabel.nav_overview?.href).toBe('/en/dashboard')
     expect(byLabel.nav_settings?.href).toBe('/en/dashboard/settings')

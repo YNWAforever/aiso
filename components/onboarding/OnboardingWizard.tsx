@@ -638,9 +638,6 @@ function WizardForm({
               </button>
             </div>
             {(partial || recoveredReady) && clientId && <button type="button" onClick={() => navigateToWorkspace(clientId)} className={`${btnBack} mt-3 w-full`}>{t('openWorkspace')}</button>}
-            <button onClick={complete} disabled={loading || recoveredReady} className="w-full text-xs text-muted-foreground hover:text-foreground mt-3 transition">
-              {t('s4Skip')}
-            </button>
           </div>
         )}
 

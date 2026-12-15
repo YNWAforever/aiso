@@ -22,6 +22,12 @@ describe('MonitorSignals', () => {
     expect(html).toContain(en.pulseView.signals.status.fresh.replace('{week}', '2026-10-19'))
     expect(html.toLowerCase()).not.toContain('running')
   })
+  it('can omit its duplicate status banner while keeping the data panels', () => {
+    const html = renderWithIntl(<MonitorSignals view={monitorView('2026-09-28')} lang="en" now={now} showStatus={false} />)
+    expect(html).not.toContain('data-testid="monitor-status"')
+    expect(html).toContain('data-testid="platform-dots"')
+    expect(html).toContain('data-testid="competitor-bars"')
+  })
   it('says there are no results yet, and shows no chart, when nothing was ever collected', () => {
     const html = renderWithIntl(<MonitorSignals view={monitorView(null)} lang="en" now={now} />)
     expect(html).toContain(en.pulseView.signals.status.never)

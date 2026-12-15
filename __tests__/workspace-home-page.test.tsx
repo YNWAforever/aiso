@@ -80,13 +80,17 @@ it('provides a home navigation entry without removing explicit legacy links', ()
   expect(navSource).toContain("conversationStudio ? `${brand}?step=overview` : `${brand}?step=home`")
   expect(source).toContain("?? 'home'")
   expect(source).toContain('md:w-60')
-  expect(source).toContain('aria-expanded')
+  expect(source).toContain('id="dashboard-sidebar"')
 })
 
-it('keeps expanded mobile navigation scrollable inside the fixed viewport', () => {
+it('keeps mobile navigation in a scrollable drawer controlled from the top bar', () => {
   const source = readFileSync('components/dashboard/DashboardSidebar.tsx', 'utf8')
-  expect(source).toContain('max-h-[60dvh]')
-  expect(source).toContain('overflow-y-auto md:max-h-none')
+  const topbar = readFileSync('components/dashboard/shell/TopBar.tsx', 'utf8')
+  expect(source).toContain('fixed inset-y-0 left-0')
+  expect(source).toContain('overflow-y-auto')
+  expect(source).toContain('md:hidden')
+  expect(topbar).toContain('aria-expanded={mobileNavOpen}')
+  expect(topbar).toContain('aria-controls="dashboard-sidebar"')
 })
 
 function findImprove(node: unknown): ReactElement<{ recommendations: {platform:string}[]; progress: unknown[]; competitors: unknown[] }> | undefined {

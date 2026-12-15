@@ -104,7 +104,7 @@ export function ReportsList({
         illustration="reports"
         title={t('empty_title')}
         description={t('empty_body')}
-        action={<Link href={`/${lang}/dashboard/${clientId}?step=results`} className="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary-accessible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{t('empty_action')}</Link>}
+        action={<Link href={`/${lang}/dashboard/${clientId}?step=results`} className="inline-flex min-h-11 items-center rounded-lg border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{t('empty_action')}</Link>}
       />
     )
   }

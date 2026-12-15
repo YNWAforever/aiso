@@ -292,14 +292,13 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
       <span className="flex items-start gap-2 font-semibold"><Icon className="as-blue mt-0.5 size-4 shrink-0" aria-hidden="true" /><span id={`studio-template-${key}`}>{t(`templates.${key}.label`)}</span></span>
       <span id={`studio-template-${key}-description`} className="block space-y-2 as-muted">
         <span className="block">{t(`templates.${key}.description`)}</span>
-        <span className="as-small block">{t('oneTapHint')}</span>
       </span>
     </button>
   }
 
   const composerForm = <form onSubmit={submit} className="as-composer space-y-3">
     <label htmlFor="studio-composer" className="as-muted as-small block font-semibold">{t(home ? 'composerLabel' : 'followUpLabel')}</label>
-    <textarea ref={composer} id="studio-composer" value={draft} maxLength={STUDIO_PROMPT_LIMIT} onChange={event => updateDraft(event.target.value)} rows={4} placeholder={t(home ? 'composerPlaceholder' : 'followUpPlaceholder')} aria-describedby="studio-composer-help" className="block w-full min-w-0 resize-y" />
+    <textarea ref={composer} id="studio-composer" value={draft} maxLength={STUDIO_PROMPT_LIMIT} onChange={event => updateDraft(event.target.value)} rows={3} placeholder={t(home ? 'composerPlaceholder' : 'followUpPlaceholder')} aria-describedby="studio-composer-help" className="block w-full min-w-0 resize-y" />
     <div className="as-composer-footer">
       <div className="as-composer-tools">
         {(current ? current.template : newTemplate) && <>
@@ -362,7 +361,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
 
   return (
     <main id={embedded ? undefined : "aiso-studio"} className={embedded ? "as-page space-y-6" : "mx-auto w-full min-w-0 max-w-6xl space-y-6"}>
-      {!embedded && <div className="as-topbar">
+      {!embedded && !smeCopilot && <div className="as-topbar">
         <p className="as-breadcrumb"><span>{brandName}</span><span aria-hidden="true">/</span><span>{t(home ? 'title' : 'discussionTitle')}</span></p>
         <span className="as-locale"><Globe2 className="size-3.5 shrink-0" aria-hidden="true" />{t('localeLabel')}</span>
       </div>}
@@ -382,7 +381,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
         <section aria-labelledby="studio-templates-title" className="space-y-3">
           <div className="as-section-heading">
             <h2 id="studio-templates-title">{t('templatesTitle')}</h2>
-            <p className="as-muted as-small">{t('templatesDescription')}</p>
+            <p className="as-muted as-small">{t('oneTapHint')}</p>
           </div>
           {smeCopilot ? <div className="space-y-3">
             <div className="as-template-grid">{COPILOT_PRIMARY.map(skillButton)}</div>
@@ -409,7 +408,6 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
             </div>
           </>}
         </section>
-        {actionPanel}
         <section aria-labelledby="studio-continue-title" className="space-y-3">
           <div className="as-section-heading"><h2 id="studio-continue-title">{t('continueTitle')}</h2>{embedded && basePath && <Link href={`${basePath}/studio/threads`} className="underline">{t('allThreads')}</Link>}</div>
           {readFailed ? <p className="as-note">{t('readUnavailable')}</p> : !hydrated ? <p className="as-muted" aria-busy="true">{t('loadingThreads')}</p> : threads.length === 0 ? <div className="space-y-3">
@@ -429,6 +427,7 @@ function StudioConversation({ brandName, evidence, clientId, opportunities, live
             </li>)}
           </ul>}
         </section>
+        {actionPanel}
         {smeCopilot && basePath && !staffView && <details className="as-note as-disclosure">
           <summary>{t('chatMoreTitle')}</summary>
           <ul className="as-record-list mt-3">

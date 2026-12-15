@@ -89,4 +89,34 @@ describe('TopBar', () => {
     const html = renderWithIntl(<TopBar lang="en" brands={null} unreadCount={null} features={features} />)
     expect(html).toContain(en.dashboard.shell.brands_unavailable)
   })
+
+  it('does not repeat the brand in SME breadcrumbs and keeps the page trail', () => {
+    nav.params = { lang: 'en', clientId: 'c1' }
+    nav.pathname = '/en/dashboard/c1'
+    const home = renderWithIntl(<TopBar lang="en" brands={brands} unreadCount={0} features={features} smeCopilot />)
+    expect(crumbs(home)).toEqual([])
+    expect(home).not.toContain(`aria-label="${en.ui.breadcrumbs}"`)
+
+    nav.pathname = '/en/dashboard/c1/work-items/w1/versions'
+    const task = renderWithIntl(<TopBar lang="en" brands={brands} unreadCount={0} features={features} smeCopilot />)
+    expect(crumbs(task)).toEqual([en.dashboard.nav_improve, en.dashboard.nav_tasks])
+  })
+
+  it('keeps billing and account navigation available on account pages in the SME shell', () => {
+    nav.params = { lang: 'en' }
+    nav.pathname = '/en/dashboard/billing'
+    const html = renderWithIntl(<TopBar lang="en" brands={brands} unreadCount={0} features={features} smeCopilot profile={{ displayName: 'Owner', email: 'owner@example.com', isAdmin: false, plan: 'pro' }} />)
+    expect(crumbs(html)).toEqual([en.dashboard.shell.brands, en.dashboard.nav_account, en.dashboard.nav_billing])
+    expect(html).toContain('href="/en/dashboard/settings"')
+    expect(html).toContain('href="/en/dashboard/billing"')
+  })
+
+  it('renders one mobile navigation trigger with expanded state and controls', () => {
+    nav.params = { lang: 'en', clientId: 'c1' }
+    nav.pathname = '/en/dashboard/c1'
+    const html = renderWithIntl(<TopBar lang="en" brands={brands} unreadCount={0} features={features} smeCopilot />)
+    expect(html).toContain(`aria-label="${en.dashboard.toggle_navigation}"`)
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('aria-controls="dashboard-sidebar"')
+  })
 })

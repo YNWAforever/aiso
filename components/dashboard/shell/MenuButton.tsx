@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
  * link. The same pattern as NotificationBell, kept small on purpose: no
  * dropdown library for a list of links.
  */
-export function MenuButton({ label, button, children, align = 'start', className }: {
+export function MenuButton({ label, button, children, align = 'start', className, triggerClassName }: {
   /** Accessible name for the button. */
   label: string
   /** The button's visible content. */
@@ -17,6 +17,7 @@ export function MenuButton({ label, button, children, align = 'start', className
   children: (close: () => void) => ReactNode
   align?: 'start' | 'end'
   className?: string
+  triggerClassName?: string
 }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
@@ -43,7 +44,7 @@ export function MenuButton({ label, button, children, align = 'start', className
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen(value => !value)}
-        className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        className={cn("inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary", triggerClassName)}
       >
         {button}
       </button>

@@ -26,7 +26,7 @@ export function SmeSectionTabs() {
   const state = smeTabState({ base: prefix, segment, step: searchParams.get('step'), accountBase: `/${lang}/dashboard/this-month` })
   if (!state) return null
   return <nav aria-label={t(smeSectionLabelKey(state.section))} className="border-b border-border bg-background">
-    <ul className="mx-auto flex w-full max-w-6xl gap-1 overflow-x-auto px-4 py-2 text-sm sm:px-6">
+    <ul tabIndex={0} aria-label={t(smeSectionLabelKey(state.section))} className="relative mx-auto flex w-full max-w-6xl gap-1 overflow-x-auto px-4 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:px-6">
       {state.tabs.map(tab => {
         const active = tab.id === state.active
         return <li key={tab.id}>
@@ -34,8 +34,8 @@ export function SmeSectionTabs() {
             href={tab.href}
             aria-current={active ? 'page' : undefined}
             className={active
-              ? 'inline-block whitespace-nowrap rounded-full bg-primary px-3 py-1.5 font-semibold text-primary-foreground no-underline'
-              : 'inline-block whitespace-nowrap rounded-full px-3 py-1.5 text-muted-foreground no-underline hover:bg-muted hover:text-foreground'}
+              ? 'inline-flex min-h-11 items-center whitespace-nowrap rounded-full bg-primary px-4 py-2 font-semibold text-primary-foreground no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
+              : 'inline-flex min-h-11 items-center whitespace-nowrap rounded-full px-4 py-2 text-muted-foreground no-underline hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'}
           >{t(tab.labelKey)}</Link>
         </li>
       })}

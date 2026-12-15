@@ -77,7 +77,7 @@ export function BillingView({ lang }: { lang: string }) {
         <dl className="grid gap-4 sm:grid-cols-2">
           <div>
             <dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('plan_label')}</dt>
-            <dd className="mt-1 text-lg font-bold text-foreground">{data.plan}</dd>
+            <dd className="mt-1 text-lg font-bold text-foreground">{data.plan.charAt(0).toUpperCase() + data.plan.slice(1)}</dd>
           </div>
           <div>
             <dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('mode_label')}</dt>
@@ -140,6 +140,7 @@ export function BillingView({ lang }: { lang: string }) {
                         <a
                           href={invoice.hostedInvoiceUrl}
                           className="inline-flex min-h-11 items-center underline text-primary-accessible"
+                          target="_blank"
                           rel="noreferrer"
                         >
                           {t('invoice_view')}

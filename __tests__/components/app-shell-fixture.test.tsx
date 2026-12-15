@@ -19,6 +19,7 @@ vi.mock('@/lib/db', () => ({ db: () => vi.fn() }))
 
 import { DashboardSidebar } from '@/components/dashboard/DashboardSidebar'
 import { TopBar } from '@/components/dashboard/shell/TopBar'
+import { DashboardChrome } from '@/components/dashboard/shell/DashboardChrome'
 import { TaskList } from '@/components/tasks/TaskList'
 import { PageHeader } from '@/components/ui/page-header'
 import { MonitorSignals } from '@/components/pulse/MonitorSignals'
@@ -55,15 +56,11 @@ function shell(lang: string, pathname: string, clientId: string | undefined, con
   nav.pathname = pathname
   nav.step = null
   return renderWithIntl(
-    <div className="flex h-screen flex-col overflow-hidden bg-background">
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
-        <DashboardSidebar profile={{ display_name: 'Fixture Owner' }} entitlement={entitlement} />
-        <div className="flex w-full min-w-0 flex-1 flex-col overflow-auto">
-          <TopBar lang={lang} brands={brands} unreadCount={2} features={entitlement.features} />
-          {content}
-        </div>
-      </div>
-    </div>,
+    <DashboardChrome
+      conversationStudio={false}
+      sidebar={<DashboardSidebar profile={{ display_name: 'Fixture Owner' }} entitlement={entitlement} />}
+      topbar={<TopBar lang={lang} brands={brands} unreadCount={2} features={entitlement.features} />}
+    >{content}</DashboardChrome>,
     lang,
   )
 }

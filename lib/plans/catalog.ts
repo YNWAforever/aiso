@@ -146,7 +146,7 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
     exportFormats: [], supportLevel: 'standard',
     release: {
       ...unavailableRelease,
-      monitoring: 'planned', competitorSummary: 'planned', clientReports: 'available',
+      monitoring: 'available', competitorSummary: 'available', clientReports: 'available',
       // promptBank shipped: the four routes are live and the editor is reachable
       // at /{lang}/dashboard/{clientId}/prompts. sovAlerts shipped once
       // evaluate-alerts got a GET handler and a weekly cron in vercel.json — a
@@ -180,7 +180,7 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
     monitoringCadence: 'weekly', competitorMode: 'full', reportBranding: 'fimmick',
     exportFormats: ['csv'], supportLevel: 'priority',
     release: {
-      monitoring: 'planned', competitorSummary: 'available', clientReports: 'available',
+      monitoring: 'available', competitorSummary: 'available', clientReports: 'available',
       promptBank: 'available', sovAlerts: 'available',
       whiteLabelPdf: 'planned', publicApi: 'custom', customPlatforms: 'custom',
       dedicatedSuccess: 'custom',
@@ -217,7 +217,7 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
     monitoringCadence: 'weekly', competitorMode: 'full', reportBranding: 'fimmick',
     exportFormats: ['csv'], supportLevel: 'priority',
     release: {
-      monitoring: 'planned', competitorSummary: 'available', clientReports: 'available',
+      monitoring: 'available', competitorSummary: 'available', clientReports: 'available',
       promptBank: 'available', sovAlerts: 'available',
       whiteLabelPdf: 'planned', publicApi: 'custom', customPlatforms: 'custom',
       dedicatedSuccess: 'custom',

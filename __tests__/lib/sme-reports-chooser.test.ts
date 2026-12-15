@@ -2,13 +2,14 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 describe('reports destination', () => {
-  it('offers one report chooser instead of two separate create buttons for the copilot', () => {
+  it('uses the section tabs for report types instead of adding a chooser and nested tabs', () => {
     const page = readFileSync('app/[lang]/dashboard/[clientId]/reports/page.tsx', 'utf8')
-    expect(page).toContain('report-chooser-title')
-    expect(page).toContain("t('chooser_scan')")
-    expect(page).toContain("t('chooser_monthly')")
-    expect(page).toContain('/month/report')
-    // The scan-only CTA stays for the legacy UI and is hidden under the flag.
-    expect(page).toContain("kind === 'scan' && !isSmeCopilotUiEnabled()")
+    expect(page).not.toContain('report-chooser-title')
+    expect(page).not.toContain("t('chooser_scan')")
+    expect(page).not.toContain("t('chooser_monthly')")
+    // The copilot keeps one direct create action; section tabs already switch report types.
+    expect(page).toContain("t('create_share_report')")
+    expect(page).toContain("reports/new${scanQuery}")
+    expect(page).toContain("{!smeCopilot && <nav aria-label={t('tabs_label')}")
   })
 })

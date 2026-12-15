@@ -99,7 +99,7 @@ export function useStudioActions({ clientId, brandName, brandDomain, features, e
   if (!enabled || !clientId) return null
   return <section aria-labelledby="studio-actions-title" className="space-y-3">
     <div className="as-section-heading"><h2 id="studio-actions-title">{t('actions.title')}</h2><p className="as-muted as-small">{t('actions.note')}</p></div>
-    <div className="as-template-grid">{STUDIO_ACTION_SKILLS.map(skill => {
+    <div className="as-action-grid">{STUDIO_ACTION_SKILLS.map(skill => {
       const id = skill.id as StudioActionId, state = records[id], open = selected === id
       const Icon = id === 'scan_brand' ? ScanSearch : id === 'monthly_report' ? FileText : FilePenLine
       const label = t(id === 'scan_brand' ? 'skills.scan_brand.label' : `skills.${id}.actionLabel`)

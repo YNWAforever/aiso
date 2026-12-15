@@ -56,6 +56,25 @@ describe('BrandToday', () => {
     expect(html).toContain('oneBrandEyebrow')
   })
 
+  it('sends every setup checklist step to its real destination', async () => {
+    const workspace = home({
+      gettingStarted: {
+        done: 1,
+        steps: [
+          { key: 'brand', state: 'done' },
+          { key: 'scan', state: 'current' },
+          { key: 'fixes', state: 'todo' },
+          { key: 'questions', state: 'todo' },
+        ],
+      },
+    } as Partial<WorkspaceHome>)
+    const html = await render({ workspace, lang: 'en', chatEnabled: true, clientReportsOnline: true })
+    expect(html).toContain('href="/en/dashboard/c1/entities"')
+    expect(html).toContain('href="/en/dashboard/c1?step=scan"')
+    expect(html).toContain('href="/en/dashboard/c1/opportunities"')
+    expect(html).toContain('href="/en/dashboard/c1/prompts"')
+  })
+
   it('is wired into the brand page only behind the SME flag, before WorkspaceHome', () => {
     const page = readFileSync(join(process.cwd(), 'app/[lang]/dashboard/[clientId]/page.tsx'), 'utf8')
     expect(page).toContain('isSmeCopilotUiEnabled()')
