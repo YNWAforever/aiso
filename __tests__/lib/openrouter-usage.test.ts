@@ -247,6 +247,41 @@ describe('callOpenRouter failure logging', () => {
     expect(error).toHaveBeenLastCalledWith(failure({ reason: 'network' }))
   })
 
+  // Production, 2026-12-15: OpenRouter answers a non-streaming request with 200
+  // headers at once and keeps the connection alive with whitespace while the
+  // model works, so fetch() resolves long before the body is complete. Gemini
+  // 3.8 Flash (1,500-2,500 completion tokens with thinking) can still be writing
+  // when Pulse's provider deadline aborts. The abort then surfaces from
+  // res.json(), and every such deadline was logged as `invalid_json`, at a
+  // constant ~40 s after each /api/cron/pulse request started.
+  it('logs a deadline that lands while the 200 body is still arriving as a timeout, not invalid_json', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+      const signal = init.signal!
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('\n         \n'))
+          // undici errors the body stream with the signal's reason on abort.
+          signal.addEventListener('abort', () => controller.error(signal.reason), { once: true })
+        },
+      })
+      return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } })
+    }))
+    const deadline = new AbortController()
+    const pending = callOpenRouterWithEvidence({
+      label: 'pulse.platform', model: 'google/gemini-3.8-flash',
+      messages: [{ role: 'user', content: PROMPT }], signal: deadline.signal,
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    deadline.abort(new DOMException('Provider deadline', 'TimeoutError'))
+
+    await expect(pending).rejects.toThrow('OpenRouter request timed out')
+    expect(error).toHaveBeenCalledWith({
+      event: 'openrouter_failed', label: 'pulse.platform', model: 'google/gemini-3.8-flash',
+      reason: 'timeout', phase: 'body',
+    })
+    expect(error).not.toHaveBeenCalledWith(expect.objectContaining({ reason: 'invalid_json' }))
+  })
+
   it('logs invalid_json when a 200 body does not parse', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>gateway</html>', { status: 200 })))
 

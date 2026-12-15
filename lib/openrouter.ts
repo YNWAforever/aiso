@@ -130,6 +130,7 @@ export async function callOpenRouterWithEvidence({ label, model, messages, maxTo
     throw new Error('OPENROUTER_API_KEY is not set')
   }
 
+  const requestSignal = signal ?? AbortSignal.timeout(DEFAULT_TIMEOUT_MS)
   let res: Response
   try {
     res = await fetch(BASE, {
@@ -138,7 +139,7 @@ export async function callOpenRouterWithEvidence({ label, model, messages, maxTo
       // Clamped, never raised. The ceiling is deployer-configured and applies here
       // rather than at each call site, so a caller cannot opt out by forgetting.
       body: JSON.stringify(completionBody({ label, model, messages, maxTokens, signal, responseFormat, webSearch, temperature })),
-      signal: signal ?? AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+      signal: requestSignal,
     })
   } catch (error) {
     const timeout = error instanceof DOMException && error.name === 'TimeoutError'
@@ -159,6 +160,14 @@ export async function callOpenRouterWithEvidence({ label, model, messages, maxTo
   try {
     data = await res.json()
   } catch {
+    // OpenRouter sends 200 headers at once and keeps a non-streaming request
+    // alive with whitespace while the model works, so a deadline usually lands
+    // here, mid-body, rather than in fetch(). Logged as invalid_json, every slow
+    // Gemini answer looked like a malformed response (production, 2026-12-15).
+    if (requestSignal.aborted) {
+      fail({ reason: 'timeout', phase: 'body' })
+      throw new Error('OpenRouter request timed out')
+    }
     fail({ reason: 'invalid_json' })
     throw new Error('OpenRouter returned invalid JSON')
   }
