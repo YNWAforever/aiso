@@ -138,19 +138,29 @@ describe('combined report Pulse section', () => {
     expect(JSON.stringify(view)).not.toMatch(/AISO/i)
   })
 
-  it('carries canonical competitor counts, shares and encountered ambiguity', () => {
+  it('carries canonical competitor counts, shares and ambiguity for the displayed week', () => {
     const canonical = sovView()
     canonical.subjects[1] = {
       kind: 'competitor', label: 'Morgan Stanley', change: null,
       cells: { '2026-11-10': { '*': { mentions: 4, answers: 6, share: 66.7 } } },
     }
-    expect(buildCombinedPulseView({ ...canonical, ambiguous: true })).toMatchObject({
+    expect(buildCombinedPulseView({ ...canonical, ambiguous: true, ambiguousWeeks: ['2026-11-10'] })).toMatchObject({
       state: 'recorded',
       answers: 6,
       competitors: [{ label: 'Morgan Stanley', mentions: 4, share: 66.7 }],
       ambiguous: true,
     })
     expect(buildCombinedPulseView({ ...canonical, ambiguous: false })).not.toHaveProperty('ambiguous')
+  })
+
+  it('omits ambiguity when it only occurred in a previous week', () => {
+    const view = buildCombinedPulseView(sovView({ ambiguous: true, ambiguousWeeks: ['2026-11-03'] }))
+    expect(view).toMatchObject({ state: 'recorded', week: '2026-11-10' })
+    expect(view).not.toHaveProperty('ambiguous')
+  })
+
+  it('omits ambiguity when only the benchmark-wide flag is available', () => {
+    expect(buildCombinedPulseView(sovView({ ambiguous: true }))).not.toHaveProperty('ambiguous')
   })
 
   it('keeps no data distinct from zero mentions and from an unreadable read', () => {

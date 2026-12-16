@@ -93,6 +93,7 @@ describe('buildShareOfVoice', () => {
     expect(empty.subjects.every(s => Object.keys(s.cells).length === 0 && s.change === null)).toBe(true)
     expect(empty.prompts).toEqual([])
     expect(empty).not.toHaveProperty('ambiguous')
+    expect(empty).not.toHaveProperty('ambiguousWeeks')
   })
 
   it('caps the history at eight weeks', () => {
@@ -136,6 +137,22 @@ describe('buildCanonicalShareOfVoice', () => {
     }])
   })
 
+  it('lists distinct in-window weeks with ambiguous answers, newest first', () => {
+    const ambiguousAnswer = evidence.answers[2]
+    const view = buildCanonicalShareOfVoice({
+      ...evidence,
+      weeks: ['2026-09-28', '2026-09-21', '2026-10-05'],
+      answers: [
+        { ...ambiguousAnswer, observationId: 'o4', week: '2026-09-28' },
+        { ...evidence.answers[0], observationId: 'o5', week: '2026-09-21' },
+        ...evidence.answers,
+        { ...ambiguousAnswer, observationId: 'o6' },
+        { ...ambiguousAnswer, observationId: 'o7', week: '2026-09-14' },
+      ],
+    })
+    expect(view.ambiguousWeeks).toEqual(['2026-10-05', '2026-09-28'])
+  })
+
   it('keeps the five highest-ranked other identities in the benchmark', () => {
     const otherMentions = ['A', 'B', 'C', 'D', 'E'].map(label => ({
       key: `other:${label.toLowerCase()}`, label, kind: 'other' as const,
@@ -153,7 +170,7 @@ describe('buildCanonicalShareOfVoice', () => {
 
   it('omits percentages and CSV rows when there are no answers', () => {
     const view = buildCanonicalShareOfVoice({ ...evidence, answers: [], weeks: [], ambiguous: false })
-    expect(view).toMatchObject({ weeks: [], platforms: [], prompts: [], ambiguous: false })
+    expect(view).toMatchObject({ weeks: [], platforms: [], prompts: [], ambiguous: false, ambiguousWeeks: [] })
     expect(view.subjects.map(({ label, cells, change }) => ({ label, cells, change }))).toEqual([
       { label: 'Fixture Bank', cells: {}, change: null },
       { label: 'Morgan Stanley', cells: {}, change: null },

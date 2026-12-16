@@ -49,6 +49,8 @@ describe('GET share-of-voice', () => {
     expect(res.headers.get('cache-control')).toBe('no-store')
     const body = await res.json()
     expect(body.view.subjects.map((s: { label: string }) => s.label)).toEqual(['Fimmick', 'HSBC Holdings'])
+    expect(body.view).not.toHaveProperty('ambiguous')
+    expect(body.view).not.toHaveProperty('ambiguousWeeks')
     for (const statement of calls) {
       expect(statement.text).toMatch(/account_id/)
       expect(statement.params).toContain('acc-1')
@@ -112,10 +114,14 @@ describe('GET share-of-voice with canonical competitor trust', () => {
     expect(json.status).toBe(200)
     expect(json.headers.get('cache-control')).toBe('no-store')
     expect(await json.json()).toMatchObject({
-      view: { ambiguous: true, subjects: expect.arrayContaining([expect.objectContaining({
-        kind: 'competitor', label: 'Morgan Stanley',
-        cells: { '2026-10-05': { '*': { mentions: 1, answers: 2, share: 50 }, 'gpt-4o': { mentions: 1, answers: 2, share: 50 } } },
-      })]) },
+      view: {
+        ambiguous: true,
+        ambiguousWeeks: ['2026-10-05'],
+        subjects: expect.arrayContaining([expect.objectContaining({
+          kind: 'competitor', label: 'Morgan Stanley',
+          cells: { '2026-10-05': { '*': { mentions: 1, answers: 2, share: 50 }, 'gpt-4o': { mentions: 1, answers: 2, share: 50 } } },
+        })]),
+      },
     })
 
     const csv = await get('?format=csv')

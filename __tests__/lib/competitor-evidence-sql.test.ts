@@ -122,6 +122,7 @@ describe('share of voice reader', () => {
     const morganStanley = view.subjects.find(subject => subject.label === 'Morgan Stanley')
     if (flag === '1') {
       expect(view.ambiguous).toBe(true)
+      expect(view.ambiguousWeeks).toEqual([WEEK])
       expect(morganStanley?.cells[WEEK]).toEqual({
         [ALL_PLATFORMS]: { mentions: 1, answers: 2, share: 50 },
         gemini: { mentions: 1, answers: 1, share: 100 },
@@ -138,6 +139,7 @@ describe('share of voice reader', () => {
       expect(queries[0]).toMatch(/from clients/)
     } else {
       expect(view).not.toHaveProperty('ambiguous')
+      expect(view).not.toHaveProperty('ambiguousWeeks')
       expect(morganStanley?.cells[WEEK][ALL_PLATFORMS]).toEqual({ mentions: 2, answers: 3, share: 66.7 })
       expect(queryText).toMatch(/from pulse_metrics/)
       expect(queryText).not.toMatch(/pulse_answer_competitors|pulse_competitor_forms/)

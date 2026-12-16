@@ -54,6 +54,8 @@ export type ShareOfVoiceView = {
   subjects: SovSubject[]
   prompts: SovPrompt[]
   ambiguous?: boolean
+  /** Canonical weeks with an ambiguous answer, newest first. */
+  ambiguousWeeks?: string[]
 }
 
 type CountedAnswer = {
@@ -111,7 +113,9 @@ export function buildShareOfVoice(input: { brandName: string; refs: CompetitorRe
 export function buildCanonicalShareOfVoice(evidence: CompetitorEvidence): ShareOfVoiceView {
   const weeks = [...evidence.weeks].sort().reverse().slice(0, SOV_WEEKS)
   const others = new Map<string, string>()
+  const ambiguousWeeks = new Set<string>()
   const answers = evidence.answers.filter(answer => weeks.includes(answer.week)).map(answer => {
+    if (answer.ambiguous) ambiguousWeeks.add(answer.week)
     const mentions = new Map<string, string>()
     for (const { key, label, kind } of answer.competitors) {
       mentions.set(key, label)
@@ -119,7 +123,11 @@ export function buildCanonicalShareOfVoice(evidence: CompetitorEvidence): ShareO
     }
     return { ...answer, mentions }
   })
-  return { ...buildView(evidence.brandName, weeks, answers, evidence.configured, others), ambiguous: evidence.ambiguous }
+  return {
+    ...buildView(evidence.brandName, weeks, answers, evidence.configured, others),
+    ambiguous: evidence.ambiguous,
+    ambiguousWeeks: [...ambiguousWeeks].sort().reverse(),
+  }
 }
 
 function buildView(

@@ -388,6 +388,6 @@ export function buildCombinedPulseView(view: ShareOfVoiceView): CombinedPulse {
         brandMentions: prompt.brandMentions,
       })),
     competitors,
-    ...(view.ambiguous ? { ambiguous: true } : {}),
+    ...(view.ambiguousWeeks?.includes(week) ? { ambiguous: true } : {}),
   }
 }
