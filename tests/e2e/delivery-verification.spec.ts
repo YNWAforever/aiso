@@ -56,6 +56,8 @@ const unknownHandoff = (): HandoffView => ({
   state: 'unknown',
   executorRef: null,
   lastEventAt: '2026-12-17T11:35:00.123456Z',
+  canSend: true,
+  block: null,
 })
 
 const completedHandoff = (): HandoffView => ({
@@ -178,6 +180,15 @@ const settle = (page: Page) => page.evaluate(() => new Promise<void>(resolve => 
 
 async function expectNoOverflow(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+}
+
+async function expectAxeClean(page: Page, state: string) {
+  await settle(page)
+  const axe = await new AxeBuilder({ page }).analyze()
+  const blocking = axe.violations
+    .filter(violation => violation.impact === 'serious' || violation.impact === 'critical')
+    .map(violation => ({ id: violation.id, impact: violation.impact, nodes: violation.nodes.length }))
+  expect(blocking, `serious or critical axe findings in ${state}`).toEqual([])
 }
 
 async function expectTargetSize(target: Locator) {
@@ -422,6 +433,7 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
     const unavailableCopy = dv.checkState.unavailable.replace('{time}', handoffTimestamp(CHECKED_AT))
     const tooSoonCopy = dv.block.too_soon.replace('{time}', handoffTimestamp(NEXT_CHECK_AT))
     const completedReceiptCopy = handoffCopy.sme.receipt.completed.replace('{date}', handoffTimestamp(HANDOFF_COMPLETED_AT))
+    const deliveredTimeCopy = handoffTimestamp(DELIVERED_AT)
 
     await load('smeVerification', noDeliveryView(version))
     await expect(panel).toBeVisible()
@@ -434,6 +446,7 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
     await expect(progress.getByRole('listitem').nth(0)).toContainText(dv.steps.approved)
     await expect(deliveryStep).toContainText(dv.steps.delivery)
     await expect(deliveryStep).toContainText(dv.deliveryState.none)
+    await expect(deliveryStep.locator('time')).toHaveCount(0)
     await expect(liveStep).toContainText(dv.steps.live)
     await expect(liveStep).toContainText(dv.checkState.unchecked)
     await expect(panel.getByText(dv.block.no_delivery, { exact: true })).toBeVisible()
@@ -442,6 +455,7 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
     expect(context.verificationPosts).toEqual([])
     expect(context.writeRequests).toEqual([])
     await expectNoOverflow(page)
+    await expectAxeClean(page, 'no-route')
 
     await expectTargetSize(refreshButton)
     const readsBeforeRefresh = context.verificationReads
@@ -454,6 +468,10 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
     await expect(deliveryStep).not.toContainText(dv.deliveryState.none)
     await expect(checkButton).toBeEnabled()
     await expect(refreshButton).toBeEnabled()
+    await expect(deliveryStep.locator('time')).toHaveCount(1)
+    await expect(deliveryStep.locator('time')).toHaveAttribute('dateTime', DELIVERED_AT)
+    await expect(deliveryStep.locator('time')).toHaveText(deliveredTimeCopy)
+    await expectAxeClean(page, 'ready')
 
     await expectTargetSize(checkButton)
     await tabToFocus(page, checkButton)
@@ -484,18 +502,21 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
     const busyStatus = panel.getByRole('status').filter({ hasText: dv.checking })
     await expect(busyStatus).toHaveCount(1)
     expect(context.writeRequests).toEqual([`POST ${verificationPath}`])
+    await expectAxeClean(page, 'checking')
     releasePost()
     await expect(panel.getByRole('status').filter({ hasText: confirmedCopy })).toBeVisible()
     await expect.poll(() => context.deliveryReads).toBe(deliveryBeforeCheck + 1)
     await expect.poll(() => context.outcomeReads).toBe(outcomeBeforeCheck + 1)
     await settle(page)
     await expect(deliveryStep).toContainText(dv.deliveryState.verified_live)
+    await expect(deliveryStep.locator('time')).toHaveAttribute('dateTime', CHECKED_AT)
     await expect(panel.getByText(tooSoonCopy, { exact: true })).toBeVisible()
     await expect(checkButton).toBeDisabled()
     expect(context.verificationPosts).toHaveLength(1)
     expect(context.verificationReads).toBe(verificationBeforeCheck)
     expect(context.handoffCheckPosts).toBe(0)
     await expectNoOverflow(page)
+    await expectAxeClean(page, 'confirmed')
     const verifiedManual = await openManualPath(page, lang)
     const verifiedHistory = verifiedManual.getByRole('region', { name: copy.delivery.history, exact: true })
     await expect(verifiedHistory.getByRole('listitem')).toHaveCount(1)
@@ -514,6 +535,7 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
       refreshUsable?: boolean
       handoffEvidence?: string
       history?: { present: string; absent: string }
+      noResend?: boolean
     }> = [
       {
         name: 'manual self-reported + confirmed',
@@ -553,6 +575,7 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
         checkCopy: dv.checkState.unchecked,
         forbiddenCheckTemplates: [dv.checkState.confirmed, dv.checkState.not_matched, dv.checkState.unavailable],
         handoffEvidence: handoffCopy.sme.state.unknown,
+        noResend: true,
       },
       {
         name: 'handoff completed',
@@ -565,6 +588,7 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
       },
     ]
     for (const evidence of evidenceCases) {
+      const writesBefore = context.writeRequests.length
       context.handoff = evidence.handoff
       await load('smeVerification', evidence.view)
       await expect(panel.getByText(dv.loading, { exact: true })).toHaveCount(0)
@@ -572,7 +596,18 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
       if (evidence.forbiddenDeliveryLabel) {
         await expect(deliveryStep, evidence.name).not.toContainText(evidence.forbiddenDeliveryLabel)
       }
+      if (evidence.view.delivery.at) {
+        await expect(deliveryStep.locator('time')).toHaveCount(1)
+        await expect(deliveryStep.locator('time')).toHaveAttribute('dateTime', evidence.view.delivery.at)
+        await expect(deliveryStep.locator('time')).toHaveText(handoffTimestamp(evidence.view.delivery.at))
+      } else {
+        await expect(deliveryStep.locator('time')).toHaveCount(0)
+      }
       await expect(liveStep, evidence.name).toContainText(evidence.checkCopy)
+      if (evidence.view.delivery.at && evidence.view.check) {
+        expect(evidence.view.delivery.at).not.toBe(evidence.view.check.checkedAt)
+        await expect(deliveryStep).not.toContainText(handoffTimestamp(evidence.view.check.checkedAt))
+      }
       await expect(panel.getByRole('status').filter({ hasText: evidence.checkCopy })).toBeVisible()
       const evidenceText = await panel.innerText()
       for (const template of evidence.forbiddenCheckTemplates) expect(evidenceText).not.toMatch(copyPattern(template))
@@ -584,6 +619,11 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
         await expect(handoff.getByRole('button', { name: handoffCopy.live.check, exact: true })).toHaveCount(0)
         await expect(page.getByRole('button', { name: dv.check, exact: true })).toHaveCount(1)
         expect(context.handoffCheckPosts).toBe(0)
+        if (evidence.noResend) {
+          await expect(handoff.getByRole('button', { name: handoffCopy.send, exact: true })).toHaveCount(0)
+          await expect(handoff.getByRole('button', { name: handoffCopy.resend, exact: true })).toHaveCount(0)
+          await expect(handoff.getByRole('button', { name: handoffCopy.sme.retrySend, exact: true })).toHaveCount(0)
+        }
       }
       if (evidence.history) {
         const manual = await openManualPath(page, lang)
@@ -601,6 +641,8 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
         await expect(panel.getByRole('status').filter({ hasText: evidence.checkCopy })).toBeVisible()
       }
       await expectNoOverflow(page)
+      expect(context.writeRequests).toHaveLength(writesBefore)
+      await expectAxeClean(page, evidence.name)
     }
 
     const blockedCases = [
@@ -613,6 +655,7 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
       await load('smeVerification', blockedView(version, blocked.block))
       await expect(panel.getByText(dv.loading, { exact: true })).toHaveCount(0)
       await expect(deliveryStep).toContainText(dv.deliveryState.exported)
+      await expect(deliveryStep.locator('time')).toHaveAttribute('dateTime', DELIVERED_AT)
       await expect(panel.getByRole('status').filter({ hasText: blocked.copy })).toBeVisible()
       await expect(panel.getByText(blocked.copy, { exact: true })).toBeVisible()
       await expect(checkButton).toBeDisabled()
@@ -622,12 +665,14 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
       await settle(page)
       expect(context.verificationPosts).toHaveLength(postsBefore)
       await expectNoOverflow(page)
+      await expectAxeClean(page, blocked.block)
     }
 
     context.handoff = sentHandoff()
     await load('smeVerification', confirmedTooSoonView(version))
     await expect(panel.getByText(dv.loading, { exact: true })).toHaveCount(0)
     await expect(deliveryStep).toContainText(dv.deliveryState.verified_live)
+    await expect(deliveryStep.locator('time')).toHaveAttribute('dateTime', CHECKED_AT)
     await expect(panel.getByRole('status').filter({ hasText: confirmedCopy })).toBeVisible()
     await expect(panel.getByRole('status').filter({ hasText: tooSoonCopy })).toBeVisible()
     await expect(panel.getByText(tooSoonCopy, { exact: true })).toBeVisible()
@@ -644,11 +689,7 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
     expect(context.handoffCheckPosts).toBe(0)
     await settle(page)
     await expectNoOverflow(page)
-    const axe = await new AxeBuilder({ page }).analyze()
-    const blocking = axe.violations
-      .filter(violation => violation.impact === 'serious' || violation.impact === 'critical')
-      .map(violation => ({ id: violation.id, impact: violation.impact, nodes: violation.nodes.length }))
-    expect(blocking).toEqual([])
+    await expectAxeClean(page, 'terminal-cooldown')
 
     const representative = (test.info().project.name === 'chromium' && lang === 'en' && width === 1440 && theme === 'light')
       || (test.info().project.name === 'mobile' && lang === 'zh-HK' && width === 390 && theme === 'dark')
