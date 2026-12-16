@@ -3,6 +3,7 @@ import { parse } from 'parse5'
 import { checkStructuredData } from '@/lib/checks/structuredData'
 import { createPublicUrlFetcher, type PublicUrlFetch } from '@/lib/security/public-url'
 import { normalizeLlmsTxt, type EditSpecV1, type MetaEditSpec } from './edit-spec'
+import { LIVE_CHECK_SPACING_MS } from './live-check-policy'
 
 /**
  * Site-edit S4: fetch the frozen target URL and look for the approved JSON-LD
@@ -15,7 +16,7 @@ import { normalizeLlmsTxt, type EditSpecV1, type MetaEditSpec } from './edit-spe
 export const LIVE_CHECK_BODY_LIMIT = 2 * 1024 * 1024
 export const LIVE_CHECK_TIMEOUT_MS = 10_000
 /** Minimum spacing between checks of one job, so the button cannot hammer a brand's site. */
-export const LIVE_CHECK_SPACING_MS = 60_000
+export { LIVE_CHECK_SPACING_MS }
 
 export type LiveCheckOutcome = 'found' | 'missing' | 'fetch_failed'
 /** S7: the scan's own structured-data check (c4) run on the fetched page. Null when the page did not load. */
