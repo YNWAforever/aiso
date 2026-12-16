@@ -213,6 +213,28 @@ describe('weekly competitor rollup', () => {
     expect(await brandMetrics()).toEqual(legacy)
   })
 
+  it('replaces the saved competitor map raw -> canonical -> raw across 0 -> 1 -> 0', async () => {
+    await seedRollupAnswers()
+    const raw = { 'Morgan Stanley': 1, '摩根士丹利': 2, 'Shared': 1, 'Conflict only': 1 }
+    const canonical = { 'Morgan Stanley': 2 }
+    const savedMap = async () => (await summaryRows()).at(-1)?.top_competitors
+
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', '0')
+    await computeWeeklySummary(sql, weeklyScope)
+    expect(await savedMap()).toEqual(raw)
+    const metrics = await brandMetrics()
+
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', '1')
+    await computeWeeklySummary(sql, weeklyScope)
+    expect(await savedMap()).toEqual(canonical)
+    expect(await brandMetrics()).toEqual(metrics)
+
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', '0')
+    await computeWeeklySummary(sql, weeklyScope)
+    expect(await savedMap()).toEqual(raw)
+    expect(await brandMetrics()).toEqual(metrics)
+  })
+
   it.each(['1', '0'])('a wrong account cannot create or refresh any rows with flag %s', async flag => {
     vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', flag)
     await seedRollupAnswers()
@@ -418,11 +440,87 @@ describe('scoped competitor evidence', () => {
     await expect(readCompetitorEvidence(failingSql, scope, 4)).rejects.toThrow('database unavailable')
     await pg.exec('begin; drop view pulse_answer_competitors')
     try {
-      expect(await readCompetitorEvidence(sql, { accountId: OTHER, clientId: CLIENT }, 4)).toBeNull()
       await expect(readCompetitorEvidence(sql, scope, 4)).rejects.toThrow(/pulse_answer_competitors/)
     } finally {
       await pg.exec('rollback')
     }
+  })
+
+  it('reads the brand, configured identities and answers in one scoped statement', async () => {
+    await sql`insert into competitors(account_id, client_id, name, aliases)
+      values (${ACCOUNT}, ${CLIENT}, 'Rival', array['Rival Co'])`
+    await answer(['Rival'], { platform: 'gpt-4o' })
+    await answer(['Rival Co'], { platform: 'gemini' })
+    const statements: string[] = []
+    const recordingSql = ((parts: TemplateStringsArray, ...values: unknown[]) => {
+      statements.push(sqlText(parts))
+      return sql(parts, ...values)
+    }) as unknown as typeof sql
+
+    const evidence = await readCompetitorEvidence(recordingSql, scope, 4)
+
+    expect(evidence).toMatchObject({
+      brandName: 'Fixture Brand',
+      configured: [{ key: 'competitor:rival', label: 'Rival' }],
+      weeks: [WEEK],
+      ambiguous: false,
+    })
+    expect(evidence?.answers).toHaveLength(2)
+    expect(statements).toHaveLength(1)
+    expect(statements[0]).toMatch(/pulse_competitor_forms/)
+    expect(statements[0]).toMatch(/pulse_answer_competitors/)
+    expect(statements[0]).toMatch(/f\.account_id\s*=/)
+    expect(statements[0]).toMatch(/f\.client_id\s*=/)
+    expect(statements[0]).toMatch(/s\.account_id\s*=/)
+    expect(statements[0]).toMatch(/s\.client_id\s*=/)
+  })
+
+  it('keeps configured identities and answers on one snapshot when an archive lands between reads', async () => {
+    await sql`insert into competitors(account_id, client_id, name)
+      values (${ACCOUNT}, ${CLIENT}, 'Rival')`
+    await answer(['Rival'])
+    let releaseArchive!: (task: Promise<void>) => void
+    const archiveStarted = new Promise<Promise<void>>(resolve => { releaseArchive = resolve })
+    let calls = 0
+    const archiveRival = () => sql`update competitors set archived_at = now()
+      where account_id = ${ACCOUNT} and client_id = ${CLIENT} and name = 'Rival'`.then(() => undefined)
+    const archivingSql = (async (parts: TemplateStringsArray, ...values: unknown[]) => {
+      calls += 1
+      const text = sqlText(parts)
+      const hasForms = text.includes('pulse_competitor_forms')
+      const hasAnswers = text.includes('pulse_answer_competitors')
+      if (hasForms && !hasAnswers) {
+        const rows = await sql(parts, ...values)
+        const archive = archiveRival()
+        releaseArchive(archive)
+        await archive
+        return rows
+      }
+      if (hasAnswers && !hasForms) {
+        await (await archiveStarted)
+        return sql(parts, ...values)
+      }
+      const rows = await sql(parts, ...values)
+      if (hasForms && hasAnswers) {
+        const archive = archiveRival()
+        releaseArchive(archive)
+        await archive
+      }
+      return rows
+    }) as unknown as typeof sql
+
+    const evidence = await readCompetitorEvidence(archivingSql, scope, 4)
+
+    expect(calls).toBe(1)
+    expect(evidence?.configured).toEqual([{ key: 'competitor:rival', label: 'Rival' }])
+    expect(evidence?.answers[0].competitors).toEqual([
+      { key: 'competitor:rival', label: 'Rival', kind: 'competitor' },
+    ])
+    const afterArchive = await readCompetitorEvidence(sql, scope, 4)
+    expect(afterArchive?.configured).toEqual([])
+    expect(afterArchive?.answers[0].competitors).toEqual([
+      { key: 'other:rival', label: 'Rival', kind: 'other' },
+    ])
   })
 
   it.each([

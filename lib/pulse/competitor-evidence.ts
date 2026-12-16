@@ -69,43 +69,86 @@ export async function readCompetitorEvidence(
   sql: ReturnType<typeof db>, scope: PulseScope, windowWeeks: EvidenceWindow,
 ): Promise<CompetitorEvidence | null> {
   const { accountId, clientId } = scope
-  const [client] = await sql`
-    select brand_name from clients where account_id = ${accountId} and id = ${clientId}
-  `
-  if (!client) return null
-
-  const [configured, answers] = await Promise.all([
-    sql`
-      select subject_key as key, label from pulse_competitor_forms
-      where account_id = ${accountId} and client_id = ${clientId} and kind = 'name'
-      order by subject_order
-    `,
-    sql`
-      with eligible as (
-        select account_id, client_id, observation_id, scan_week, platform, prompt_id, brand_mentioned, recorded_at,
-               dense_rank() over (order by scan_week desc) as week_rank
-        from pulse_usable_answers
-        where account_id = ${accountId} and client_id = ${clientId}
-      )
-      select a.observation_id as "observationId", a.scan_week::text as week, a.platform,
-             a.prompt_id as "promptId", m.question, a.brand_mentioned as "brandMentioned",
-             coalesce(jsonb_agg(jsonb_build_object('key', s.subject_key, 'label', s.label, 'kind', s.kind)
-                       order by s.subject_key) filter (where s.subject_key is not null), '[]') as competitors,
+  const [row] = await sql`
+    with owned as (
+      select id, account_id, brand_name
+      from clients
+      where account_id = ${accountId} and id = ${clientId}
+    ),
+    eligible as (
+      select a.observation_id, a.scan_week, a.platform, a.prompt_id, a.brand_mentioned, a.recorded_at,
+             dense_rank() over (order by a.scan_week desc) as week_rank
+      from pulse_usable_answers a
+      join owned o on o.id = a.client_id and o.account_id = a.account_id
+      where a.account_id = ${accountId} and a.client_id = ${clientId}
+    ),
+    configured as (
+      select coalesce(
+        jsonb_agg(
+          jsonb_build_object('key', f.subject_key, 'label', f.label)
+          order by f.subject_order
+        ),
+        '[]'::jsonb
+      ) as items
+      from pulse_competitor_forms f
+      join owned o on o.id = f.client_id and o.account_id = f.account_id
+      where f.account_id = ${accountId} and f.client_id = ${clientId} and f.kind = 'name'
+    ),
+    answer_rows as (
+      select a.observation_id, a.scan_week, a.platform, a.prompt_id, m.question,
+             a.brand_mentioned, a.recorded_at,
+             coalesce(
+               jsonb_agg(
+                 jsonb_build_object('key', s.subject_key, 'label', s.label, 'kind', s.kind)
+                 order by s.subject_key
+               ) filter (where s.subject_key is not null),
+               '[]'::jsonb
+             ) as competitors,
              coalesce(bool_or(s.kind = 'ambiguous'), false) as ambiguous
       from eligible a
-      left join pulse_metrics m on m.id = a.observation_id and m.client_id = a.client_id and m.scan_week = a.scan_week
+      left join pulse_metrics m
+        on m.id = a.observation_id and m.client_id = ${clientId} and m.scan_week = a.scan_week
       left join pulse_answer_competitors s
         on s.account_id = ${accountId} and s.client_id = ${clientId}
        and s.observation_id = a.observation_id and s.scan_week = a.scan_week
       where a.week_rank <= ${windowWeeks}
-      group by a.observation_id, a.scan_week, a.platform, a.prompt_id, m.question, a.brand_mentioned, a.recorded_at
-      order by a.scan_week desc, a.recorded_at, a.observation_id
-    `,
-  ]) as [CompetitorIdentity[], CompetitorEvidenceAnswer[]]
+      group by a.observation_id, a.scan_week, a.platform, a.prompt_id, m.question,
+               a.brand_mentioned, a.recorded_at
+    ),
+    answers as (
+      select coalesce(
+        jsonb_agg(
+          jsonb_build_object(
+            'observationId', r.observation_id,
+            'week', r.scan_week::text,
+            'platform', r.platform,
+            'promptId', r.prompt_id,
+            'question', r.question,
+            'brandMentioned', r.brand_mentioned,
+            'competitors', r.competitors,
+            'ambiguous', r.ambiguous
+          )
+          order by r.scan_week desc, r.recorded_at, r.observation_id
+        ),
+        '[]'::jsonb
+      ) as items
+      from answer_rows r
+    )
+    select o.brand_name, c.items as configured, a.items as answers
+    from owned o
+    cross join configured c
+    cross join answers a
+  ` as unknown as Array<{
+    brand_name: string
+    configured: CompetitorIdentity[] | null
+    answers: CompetitorEvidenceAnswer[] | null
+  }>
+  if (!row) return null
 
+  const answers = row.answers ?? []
   return {
-    brandName: client.brand_name,
-    configured,
+    brandName: row.brand_name,
+    configured: row.configured ?? [],
     weeks: [...new Set(answers.map(answer => answer.week))],
     answers,
     ambiguous: answers.some(answer => answer.ambiguous),
