@@ -4,6 +4,7 @@ import type { IllustrationName } from '@/components/ui/illustration'
 import { taskHref } from '@/lib/tasks/navigation'
 import type { TaskStatus } from '@/lib/tasks/status'
 import type { StudioHomeTemplate } from '@/lib/conversation-studio/home'
+import type { PrimaryNextStep, SecondaryStep } from './primary-next-step'
 
 /**
  * The brand Today projection: one recommended action, at most three numbers, the
@@ -12,11 +13,12 @@ import type { StudioHomeTemplate } from '@/lib/conversation-studio/home'
  * Copy lives in messages (`today.*`); this model only carries keys and states.
  */
 
-export type TodayAction =
+export type TodayAction = { secondary?: SecondaryStep[] } & (
   | { kind: 'fix'; href: string; checkKey: string; points: number }
   | { kind: 'next'; href: string; labelKey: NextStepKey; reasonKey?: NonNullable<WorkspaceHome['nextStep']>['reasonKey'] }
   | { kind: 'none'; href: string }
   | { kind: 'saved_work'; href: string; title: string; status: TaskStatus }
+)
 
 export type TodaySavedWork =
   | { state: 'empty' }
@@ -33,10 +35,7 @@ export type TodayFirstTask =
   | { kind: 'baseline'; blocked: boolean }
   | { kind: 'first_change' }
 
-export type NextStepKey = keyof {
-  configure: string; configureNeedsPro: string; start: string; repair: string; results: string; opportunities: string
-  review: string; status: string; work: string; scan: string
-}
+export type NextStepKey = PrimaryNextStep['labelKey'] | 'scan'
 
 export type TodayMetricKey = 'visibility' | 'score' | 'report'
 export type TodayMetricState = Exclude<WorkspaceHome['visibility']['state'], 'complete' | 'error'> | 'unknown' | 'no_rate' | 'scan_incomplete'
@@ -92,19 +91,20 @@ export function buildTodayView(workspace: WorkspaceHome, input: { lang: string; 
   const visibility = workspace.visibility.data
   const top = workspace.priorities.state === 'ready' ? workspace.priorities.primaryAction : null
   const step = workspace.nextStep
+  const localize = (href: string) => href.replace(/^\/__locale__\//, `/${input.lang}/`)
   // Retain the existing site-fix priority for generic monitoring/setup links.
   // Scoped saved-run links must continue to open that exact work, not a website fix.
   const monitorBound = !!step && step.kind !== 'resume_questions' && (step.href.includes('?step=monitor') || /\/(?:prompts|observations)$/.test(step.href))
 
   let action: TodayAction
   let illustration: IllustrationName
-  if (monitorBound && top && health) {
+  if (monitorBound && !step.suppressesSiteFix && top && health) {
     action = { kind: 'fix', href: `${brand}?step=results&scanId=${encodeURIComponent(health.scanId)}`, checkKey: top.checkKey, points: Number(top.pointsAtStake.toFixed(1)) }
     illustration = 'fixes'
   } else if (step) {
     // The workspace projector is locale-neutral. Only replace its path prefix;
     // retain the exact destination, query, fragment, action and blocking reason.
-    const href = step.href.replace(/^\/__locale__\//, `/${input.lang}/`)
+    const href = localize(step.href)
     action = { kind: 'next', href, labelKey: step.labelKey, ...(step.reasonKey ? { reasonKey: step.reasonKey } : {}) }
     illustration = action.href.includes('?step=scan') ? 'scan' : 'tasks'
   } else {
@@ -123,6 +123,19 @@ export function buildTodayView(workspace: WorkspaceHome, input: { lang: string; 
   if (!top && genericFallback && savedWork?.state === 'ready' && savedWork.status !== 'delivered') {
     action = { kind: 'saved_work', href: savedWork.href, title: savedWork.title, status: savedWork.status }
     illustration = 'tasks'
+  }
+
+  if (step?.secondary?.length) {
+    const seen = new Set([action.href])
+    if (savedWork && savedWork.state !== 'empty') seen.add(savedWork.href)
+    const secondary: SecondaryStep[] = []
+    for (const link of step.secondary) {
+      const href = localize(link.href)
+      if (seen.has(href)) continue
+      secondary.push({ href, labelKey: link.labelKey })
+      seen.add(href)
+    }
+    if (secondary.length) action.secondary = secondary
   }
 
   // The onboarding handoff: only a brand whose checklist is still open gets the

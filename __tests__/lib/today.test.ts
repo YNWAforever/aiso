@@ -272,3 +272,34 @@ describe('Today semantic next steps', () => {
     expect(work.action).toMatchObject({ kind: 'next', labelKey: 'work', href: '/en/dashboard/c1/opportunities?draft=saved' })
   })
 })
+
+describe('first-answer recovery Today projection', () => {
+  const nextStepWithSecondary = {
+    kind: 'review_run' as const, labelKey: 'progress' as const,
+    href: '/__locale__/dashboard/c1?step=monitor&run=r1#first-monitoring',
+    suppressesSiteFix: true as const,
+    secondary: [
+      { href: '/__locale__/dashboard/c1/observations?week=2026-09-28&observation=o1', labelKey: 'savedAnswer' as const },
+      { href: '/__locale__/dashboard/c1/sources?source=s1&version=v1', labelKey: 'work' as const },
+    ],
+  }
+
+  it('keeps first-week guidance when a site fix exists and carries secondary links', () => {
+    const view = buildTodayView(home({ nextStep: nextStepWithSecondary, priorities: { primaryAction: fixPriority }, health }), { lang: 'en' })
+    expect(view.action).toEqual({
+      kind: 'next', href: '/en/dashboard/c1?step=monitor&run=r1#first-monitoring', labelKey: 'progress',
+      secondary: [
+        { href: '/en/dashboard/c1/observations?week=2026-09-28&observation=o1', labelKey: 'savedAnswer' },
+        { href: '/en/dashboard/c1/sources?source=s1&version=v1', labelKey: 'work' },
+      ],
+    })
+    expect(view.illustration).toBe('tasks')
+  })
+
+  it('still lets the existing site fix win when guidance does not suppress it', () => {
+    const withoutSuppression = { ...nextStepWithSecondary, suppressesSiteFix: undefined }
+    const view = buildTodayView(home({ nextStep: withoutSuppression, priorities: { primaryAction: fixPriority }, health }), { lang: 'en' })
+    expect(view.action).toMatchObject({ kind: 'fix', checkKey: 'c3_bot_access' })
+    expect(view.action.secondary?.[0]).toEqual({ labelKey: 'savedAnswer', href: '/en/dashboard/c1/observations?week=2026-09-28&observation=o1' })
+  })
+})
