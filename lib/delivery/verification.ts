@@ -102,7 +102,8 @@ export function buildDeliveryVerification(input: DeliveryVerificationInput): Del
   const { version, latestCheck, now } = input
   const delivery = deliveryRoute(input)
   const eligibleAt = latestCheck ? Date.parse(latestCheck.checkedAt) + LIVE_CHECK_SPACING_MS : NaN
-  const block = checkBlock(input, delivery.state, eligibleAt > now.getTime())
+  const nextCheckAt = eligibleAt > now.getTime() ? new Date(eligibleAt).toISOString() : null
+  const block = checkBlock(input, delivery.state, nextCheckAt !== null)
   const check = latestCheck && version.editSpec ? {
     outcome: latestCheck.outcome,
     checkedAt: latestCheck.checkedAt,
@@ -115,7 +116,7 @@ export function buildDeliveryVerification(input: DeliveryVerificationInput): Del
     contentHash: version.contentHash,
     block,
     canCheck: block === null,
-    nextCheckAt: block === 'too_soon' ? new Date(eligibleAt).toISOString() : null,
+    nextCheckAt,
     delivery,
     check,
   }
@@ -175,11 +176,8 @@ export function decodeDeliveryVerificationView(value: unknown, expected: Verific
   const canCheck = boolean(view.canCheck)
   const nextCheckAt = nullableTimestamp(view.nextCheckAt)
   if (canCheck !== (block === null)) invalid()
-  if (block === 'too_soon') {
-    if (nextCheckAt === null || Date.parse(nextCheckAt) <= Date.now()) invalid()
-  } else if (nextCheckAt !== null) {
-    invalid()
-  }
+  if (block === 'too_soon' && nextCheckAt === null) invalid()
+  if (block === null && nextCheckAt !== null) invalid()
   const delivery = record(view.delivery)
   return {
     versionId: expected.versionId,

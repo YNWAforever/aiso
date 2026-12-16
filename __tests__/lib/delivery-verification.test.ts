@@ -61,22 +61,26 @@ describe('live verification meaning', () => {
 })
 
 describe('buildDeliveryVerification', () => {
-  it('uses the first applicable block and only exposes the cooldown for too_soon', () => {
+  it('uses the first applicable block and preserves the cooldown deadline independently', () => {
     const facts = input({
       version: { ...approved, decision: null, editSpec: null },
       latestVersionId: 'newer',
       domainReady: false,
       latestCheck,
     })
-    expect(buildDeliveryVerification(facts)).toMatchObject({ block: 'not_approved', canCheck: false, nextCheckAt: null })
+    expect(buildDeliveryVerification(facts)).toMatchObject({ block: 'not_approved', canCheck: false, nextCheckAt: next })
     facts.version = { ...facts.version, decision: approved.decision }
-    expect(buildDeliveryVerification(facts).block).toBe('superseded')
+    expect(buildDeliveryVerification(facts)).toMatchObject({ block: 'superseded', nextCheckAt: next })
     facts.latestVersionId = approved.id
-    expect(buildDeliveryVerification(facts).block).toBe('no_edit_spec')
+    expect(buildDeliveryVerification(facts)).toMatchObject({ block: 'no_edit_spec', nextCheckAt: next })
     facts.version = approved
-    expect(buildDeliveryVerification(facts).block).toBe('no_delivery')
+    expect(buildDeliveryVerification(facts)).toMatchObject({ block: 'no_delivery', nextCheckAt: next })
     facts.exportedAt = at
-    expect(buildDeliveryVerification(facts)).toMatchObject({ block: 'domain_unverified', nextCheckAt: null })
+    expect(buildDeliveryVerification(facts)).toMatchObject({ block: 'domain_unverified', nextCheckAt: next })
+    expect(buildDeliveryVerification({ ...facts, now: new Date(next) })).toMatchObject({
+      block: 'domain_unverified',
+      nextCheckAt: null,
+    })
     facts.domainReady = true
     expect(buildDeliveryVerification(facts)).toMatchObject({ block: 'too_soon', nextCheckAt: next })
   })
@@ -194,12 +198,31 @@ describe('verification decoders', () => {
     ['blocked view allowing checks', { ...view, block: 'no_delivery', canCheck: true, nextCheckAt: null, delivery: { state: 'none', at: null } }],
     ['unblocked view disallowing checks', { ...view, block: null, canCheck: false, nextCheckAt: null }],
     ['cooldown without a deadline', { ...view, nextCheckAt: null }],
-    ['cooldown with a past deadline', { ...view, nextCheckAt: '2026-12-17T00:59:59.999Z' }],
-    ['cooldown with a deadline equal to now', { ...view, nextCheckAt: at }],
     ['unblocked view with a cooldown deadline', { ...view, block: null, canCheck: true }],
-    ['domain block with a cooldown deadline', { ...view, block: 'domain_unverified' }],
   ])('rejects a %s', (_label, payload) => {
     expect(() => decodeDeliveryVerificationView(payload, identity)).toThrow()
+  })
+
+  it.each([
+    ['at the deadline', next],
+    ['after the deadline', '2026-12-17T01:01:00.001Z'],
+    ['with an ahead client clock', '2026-12-17T02:00:00.000Z'],
+  ])('accepts a server cooldown in both GET and POST responses %s', (_label, receivingTime) => {
+    const verification = buildDeliveryVerification(input({
+      activeAttestation: manual,
+      latestCheck,
+      now: new Date(Date.parse(next) - 1),
+    }))
+    expect(verification).toMatchObject({ block: 'too_soon', nextCheckAt: next })
+    vi.mocked(Date.now).mockReturnValue(Date.parse(receivingTime))
+    expect(decodeDeliveryVerificationView(verification, identity)).toEqual(verification)
+    const payload = { ...result, verification }
+    expect(decodeDeliveryVerificationResult(payload, identity)).toEqual(payload)
+  })
+
+  it.each([next, null])('accepts a domain block with deadline %s', nextCheckAt => {
+    const payload = { ...view, block: 'domain_unverified', nextCheckAt }
+    expect(decodeDeliveryVerificationView(payload, identity)).toEqual(payload)
   })
 
   it.each([
