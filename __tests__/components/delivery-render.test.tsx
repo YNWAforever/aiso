@@ -35,6 +35,20 @@ describe('delivery rendering', () => {
     }
   })
 
+  it.each(['en', 'zh-HK'] as const)('hydrates the opt-in verification fixture with shared copy and one check control %s', lang => {
+    const messages = lang === 'en' ? en : zh
+    const props = hydratedVariants.smeVerification
+    expect(props.deliveryVerificationEnabled).toBe(true)
+    expect(props.initialVersion).toEqual(hydratedVariants.smeWebsite.initialVersion)
+    const html = render(<C9EVersionWorkspaceFixture {...props} />, lang)
+    expect(html).toBe(render(<VersionWorkspace {...props} />, lang))
+    expect(html).toContain(messages.deliveryVerification.title)
+    expect(html).toContain(messages.deliveryVerification.limitation)
+    expect(html).toContain(messages.siteEditHandoff.title)
+    expect(html).not.toContain(messages.siteEditHandoff.sme.title)
+    expect(html.match(new RegExp(`<button[^>]*>${messages.deliveryVerification.check}</button>`, 'g'))).toHaveLength(1)
+  })
+
   it('passes the delivery verification server flag from the versions page', () => {
     const page = readFileSync('app/[lang]/dashboard/[clientId]/work-items/[workItemId]/versions/page.tsx', 'utf8')
     expect(page).toMatch(/deliveryVerificationEnabled=\{isFeatureEnabled\('delivery_verification'\)\}/)
