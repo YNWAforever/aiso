@@ -7,6 +7,106 @@ import zh from '../../messages/zh-HK.json'
 const clientId = '11111111-1111-4111-8111-111111111111'
 const runId = '22222222-2222-4222-8222-222222222222'
 const endpoint = `/api/dashboard/clients/${clientId}/pulse-runs`
+const observationId = '33333333-3333-4333-8333-333333333333'
+const retestId = '44444444-4444-4444-8444-444444444444'
+const week = '2026-11-09'
+const answer = { observationId, runId, week, recordedAt: '2026-11-09T10:00:00.000Z' }
+const canonicalRun = {
+  id: runId, week, purpose: 'canonical', retryable: false, reasons: [],
+  coverage: { expected: 2, succeeded: 2, failed: 0, blocked: 0, pending: 0, classified: 2, mentioned: 1, status: 'completed' },
+}
+const firstOptions = {
+  prompts: 1, variants: 2, expected: 2, remaining: 10, contextConfirmed: true, enabled: true, week,
+  currentCanonicalId: runId, latest: { ...canonicalRun, id: retestId, purpose: 'retest' },
+  legacyObservationIds: [], search: { requested: 'off' },
+}
+const unavailable = { state: 'unavailable', reason: 'unknown', answer: null, latestAnswer: null }
+
+for (const lang of ['en', 'zh-HK']) {
+  const { workspaceHome: { nextStep }, runProgress: copy } = lang === 'en' ? en : zh
+  const base = `/${lang}/dashboard/${clientId}`
+  for (const width of [320, 390, 768, 1440]) for (const dark of [false, true]) {
+    test(`first answer uses the current run and respects pinned retests ${lang} ${width} ${dark ? 'dark' : 'light'}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await fixture(page, lang, dark)
+      const writes: string[] = []
+      const guidance = { state: 'answer', answer, latestAnswer: answer }
+      await page.route(`**${endpoint}/${runId}`, route => route.fulfill({ json: canonicalRun }))
+      await page.route(`**${endpoint}`, route => {
+        if (route.request().method() !== 'GET') { writes.push(route.request().method()); return route.abort() }
+        return route.fulfill({ json: { ...firstOptions, guidance } })
+      })
+      await page.goto(`https://guided.fixture/${lang}?sme=1`)
+      const card = page.locator('#first-monitoring')
+      const link = card.getByRole('link', { name: nextStep.savedAnswer, exact: true })
+      await expect(link).toHaveAttribute('href', `${base}/observations?run=${runId}&week=${week}&observation=${observationId}`)
+      await expect(card.locator('a.bg-primary')).toHaveCount(1)
+      await page.keyboard.press('Tab')
+      await expect(link).toBeFocused()
+      expect(await link.evaluate(element => getComputedStyle(element).outlineStyle)).not.toBe('none')
+      expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      const result = await new AxeBuilder({ page }).analyze()
+      expect(result.violations.filter(issue => ['serious', 'critical'].includes(issue.impact ?? ''))).toEqual([])
+      await page.goto(`https://guided.fixture/${lang}?sme=1&run=${retestId}`)
+      await expect(card.getByRole('link', { name: copy.sme.viewAnswers })).toHaveAttribute('href', `${base}/observations?run=${retestId}&week=${week}`)
+      await expect(link).toHaveCount(0)
+      expect(writes).toEqual([])
+    })
+  }
+
+  test(`blocked monitoring rechecks quota before offering confirmation ${lang}`, async ({ page }) => {
+    await fixture(page, lang)
+    let reads = 0
+    let writes = 0
+    await page.route(`**${endpoint}`, route => {
+      if (route.request().method() !== 'GET') { writes++; return route.abort() }
+      const blocked = ++reads === 1
+      const guidance = { answer: null, latestAnswer: null, ...(blocked ? { state: 'blocked', reason: 'quota_exceeded' } : { state: 'ready' }) }
+      return route.fulfill({ json: { ...firstOptions, remaining: blocked ? 0 : 10, currentCanonicalId: null, latest: null, guidance } })
+    })
+    await page.goto(`https://guided.fixture/${lang}?sme=1`)
+    const card = page.locator('#first-monitoring')
+    const start = card.getByRole('button', { name: copy.sme.start, exact: true })
+    await expect(card.getByText(copy.sme.blockers.quota_exceeded)).toBeVisible()
+    await expect(start).toHaveCount(0)
+    await card.getByRole('button', { name: copy.refresh }).click()
+    await expect(start).toBeVisible()
+    expect(reads).toBe(2)
+    expect(writes).toBe(0)
+  })
+
+  test(`guidance failure closes a pending confirmation and prevents stale writes ${lang}`, async ({ page }) => {
+    await fixture(page, lang)
+    let failed = false
+    let writes = 0
+    await page.route(`**${endpoint}`, route => {
+      if (route.request().method() !== 'GET') { writes++; return route.abort() }
+      const guidance = failed ? unavailable : { state: 'ready', answer: null, latestAnswer: { ...answer, runId: null, week: '2026-11-02' } }
+      return route.fulfill({ json: { ...firstOptions, currentCanonicalId: null, guidance } })
+    })
+    await page.goto(`https://guided.fixture/${lang}?sme=1`)
+    const card = page.locator('#first-monitoring')
+    const start = card.getByRole('button', { name: copy.sme.start, exact: true })
+    await expect(card.getByRole('link', { name: nextStep.savedAnswer })).toHaveAttribute('href', `${base}/observations?week=2026-11-02&observation=${observationId}`)
+    await start.click()
+    const confirm = card.getByRole('button', { name: copy.sme.confirm })
+    await expect(confirm).toBeVisible()
+    failed = true
+    await card.locator('summary').click()
+    await card.getByRole('button', { name: copy.refresh }).click()
+    await expect(card.getByRole('status')).toHaveText(copy.unavailable)
+    await expect(start).toHaveCount(0)
+    await expect(confirm).toHaveCount(0)
+    await expect(card.getByRole('link', { name: nextStep.savedAnswer })).toHaveCount(0)
+    failed = false
+    await card.getByRole('button', { name: copy.refresh }).click()
+    await expect(start).toBeVisible()
+    await expect(confirm).toHaveCount(0)
+    expect(writes).toBe(0)
+  })
+}
+
 async function fixture(page: Page, lang: string, dark = false) {
   const dir = process.env.AISO_FIRST_PULSE_HTML_DIR
   if (!dir) throw new Error('First monitoring component fixtures are required')
