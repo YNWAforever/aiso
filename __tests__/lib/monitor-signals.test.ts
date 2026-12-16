@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildCompetitorBars, buildPlatformGrid, monitorStatus, platformLabel, GRID_WEEKS } from '@/lib/view-models/monitor-signals'
+import type { PulseCompetitorRow } from '@/lib/pulse/competitor-evidence'
 
 const weeks = Array.from({ length: 10 }, (_, i) => `2026-08-${String(i * 3 + 1).padStart(2, '0')}`)
 const series = (platform: string | null, sov: (number | null)[]) => ({ platform, points: weeks.map((week, i) => ({ week, sov: sov[i] ?? null })) })
@@ -34,18 +35,18 @@ describe('platform grid', () => {
 
 describe('competitor bars', () => {
   it('keeps the brand first and at most five competitors, as a share of answers', () => {
-    const rows = [
-      { name: null, mentions: 4, answers: 20 },
-      ...['A', 'B', 'C', 'D', 'E', 'F'].map((name, i) => ({ name, mentions: 10 - i, answers: 20 })),
-      { name: 'Z', mentions: 0, answers: 20 },
+    const rows: PulseCompetitorRow[] = [
+      { key: null, name: null, kind: 'brand', mentions: 4, answers: 20 },
+      ...['A', 'B', 'C', 'D', 'E', 'F'].map((name, i) => ({ key: name, name, kind: 'competitor' as const, mentions: 10 - i, answers: 20 })),
+      { key: 'Z', name: 'Z', kind: 'competitor', mentions: 0, answers: 20 },
     ]
     const bars = buildCompetitorBars(rows)!
-    expect(bars[0]).toEqual({ name: null, mentions: 4, share: 20 })
+    expect(bars[0]).toEqual({ ...rows[0], share: 20 })
     expect(bars.slice(1).map(b => b.name)).toEqual(['A', 'B', 'C', 'D', 'E'])
     expect(bars[1]!.share).toBe(50)
   })
   it('is null without classified answers, so zero is never drawn as a measurement', () => {
-    expect(buildCompetitorBars([{ name: null, mentions: 0, answers: 0 }])).toBeNull()
+    expect(buildCompetitorBars([{ key: null, name: null, kind: 'brand', mentions: 0, answers: 0 }])).toBeNull()
     expect(buildCompetitorBars(undefined)).toBeNull()
   })
 })

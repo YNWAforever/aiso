@@ -1,4 +1,5 @@
 import type { PlatformCell } from '@/components/visuals/PlatformDots'
+import type { PulseCompetitorRow } from '@/lib/pulse/competitor-evidence'
 import type { PulseView } from '@/lib/view-models/pulse'
 
 /**
@@ -59,23 +60,22 @@ export function buildPlatformGrid(series: PulseView['observations']['series']): 
   return { platforms, weeks, cells }
 }
 
-export type CompetitorBar = { name: string | null; share: number; mentions: number }
+export type CompetitorBar = PulseCompetitorRow & { share: number }
 
 /**
  * Brand and competitors by share of classified answers that named them, over
  * the last four weeks with data. The brand always stays in the chart; at most
  * five competitors join it. Null when there were no classified answers.
  */
-export function buildCompetitorBars(rows: { name: string | null; mentions: number; answers: number }[] | undefined): CompetitorBar[] | null {
+export function buildCompetitorBars(rows: PulseCompetitorRow[] | undefined): CompetitorBar[] | null {
   const answers = rows?.[0]?.answers ?? 0
   if (!rows || answers <= 0) return null
-  const share = (mentions: number) => Math.round((1000 * mentions) / answers) / 10
-  const brand = rows.find(row => row.name === null)
-  const competitors = rows.filter(row => row.name !== null && row.mentions > 0)
-    .sort((a, b) => b.mentions - a.mentions || a.name!.localeCompare(b.name!))
+  const brand: PulseCompetitorRow = rows.find(row => row.kind === 'brand')
+    ?? { key: null, name: null, kind: 'brand', mentions: 0, answers }
+  const competitors = rows.filter(row => row.kind !== 'brand' && row.mentions > 0)
+    .sort((a, b) => b.mentions - a.mentions || (a.name ?? '').localeCompare(b.name ?? ''))
     .slice(0, 5)
-  return [brand ?? { name: null, mentions: 0, answers }, ...competitors]
-    .map(row => ({ name: row.name, mentions: row.mentions, share: share(row.mentions) }))
+  return [brand, ...competitors].map(row => ({ ...row, share: Math.round((1000 * row.mentions) / answers) / 10 }))
 }
 
 export type MonitorStatus = { state: 'fresh' | 'stale' | 'never'; lastWeek: string | null }

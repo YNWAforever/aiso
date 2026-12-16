@@ -37,7 +37,7 @@ export default async function CompetitorsPage({
   const competitors = await listCompetitors(sql, profile.account_id, clientId)
   if (!competitors) notFound()
 
-  const rows = pulse.competitors?.status === 'ok' ? pulse.competitors.data : undefined
+  const rows = pulse.competitors?.status === 'ok' ? pulse.competitors.data.rows : undefined
   const bars = buildCompetitorBars(rows)
   const answers = rows?.[0]?.answers ?? 0
   const brandName = pulse.client.brand_name
@@ -53,7 +53,7 @@ export default async function CompetitorsPage({
               {bars.map(bar => {
                 const name = bar.name ?? brandName
                 return (
-                  <li key={bar.name ?? 'brand'} className="flex items-center gap-3">
+                  <li key={bar.key ?? 'brand'} className="flex items-center gap-3">
                     <span className="w-28 shrink-0 truncate text-sm font-medium sm:w-40">{name}</span>
                     <div
                       className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-secondary"

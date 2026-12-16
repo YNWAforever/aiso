@@ -56,6 +56,19 @@ describe('ShareOfVoiceBenchmark', () => {
     expect(html).toContain('href="/en/dashboard/client-1/competitors"')
   })
 
+  it.each([['en', en], ['zh-HK', zhHK]] as const)('shows the shared ambiguity note next to the existing editor link in %s', (lang, copy) => {
+    const html = render({ view: { ...view, ambiguous: true }, lang, copy: copy.shareOfVoice })
+    expect(html).toContain(copy.shareOfVoice.ambiguous)
+    expect(html).toContain(`href="/${lang}/dashboard/client-1/competitors"`)
+    expect(html).toContain(copy.shareOfVoice.manage)
+  })
+
+  it.each([false, undefined])('omits the ambiguity note when ambiguous is %s', ambiguous => {
+    const html = render({ view: { ...view, ambiguous } })
+    expect(html).not.toContain(en.shareOfVoice.ambiguous)
+    expect(html).toContain(en.shareOfVoice.manage)
+  })
+
   it('renders in Traditional Chinese', () => {
     const html = render({ copy: zhHK.shareOfVoice, lang: 'zh-HK' })
     expect(html).toContain('與競爭對手的聲量佔比')

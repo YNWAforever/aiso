@@ -1,4 +1,5 @@
 import { projectObservedSummary, type PulseDisplayState, type PulseCoverageView } from '@/lib/pulse/observed-summary'
+import type { PulseCompetitorComparison } from '@/lib/pulse/competitor-evidence'
 import { aioCutoverWeek } from '@/lib/pulse/cutover'
 import { alertVerdict, type AlertWeek, type AlertVerdict } from '@/lib/pulse/weekly-visibility'
 import { isoDate } from '@/lib/iso-date'
@@ -13,7 +14,7 @@ export type PulseView={
  missed:{state:'ready'|'empty'|'error';data:OwnedPulse['missed']['data']}
  prompts:{state:'ready'|'empty'|'error';data:OwnedPulse['prompts']['data']}
  /** Monitor's extra panels; absent when the loader was not asked for them. */
- competitors?:{state:'ready'|'error';data:NonNullable<OwnedPulse['competitors']>['data']}
+ competitors?:{state:'ready'|'error';data:PulseCompetitorComparison}
  alerts?:{state:'ready'|'error';data:NonNullable<OwnedPulse['alerts']>['data']}
  weekly?:{latest:AlertWeek|null;previous:AlertWeek|null;verdict:AlertVerdict;cutoverWeek:string|null}
 }

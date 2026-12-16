@@ -22,6 +22,48 @@ export type CompetitorEvidence = {
   ambiguous: boolean
 }
 
+export type PulseCompetitorRow = {
+  key: string | null
+  name: string | null
+  kind: 'brand' | 'competitor' | 'other'
+  mentions: number
+  answers: number
+}
+
+export type PulseCompetitorComparison = {
+  rows: PulseCompetitorRow[]
+  weeks: string[]
+  ambiguous: boolean
+}
+
+export function buildCompetitorComparison(evidence: CompetitorEvidence): PulseCompetitorComparison {
+  const answers = evidence.answers.length
+  const counts = new Map<string, number>()
+  const otherLabels = new Map<string, string>()
+  let brandMentions = 0
+  for (const answer of evidence.answers) {
+    if (answer.brandMentioned) brandMentions++
+    const seen = new Set<string>()
+    for (const { key, label, kind } of answer.competitors) {
+      seen.add(key)
+      if (kind === 'other') otherLabels.set(key, label)
+    }
+    for (const key of seen) counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+
+  const configured = evidence.configured.map(({ key, label }) => ({
+    key, name: label, kind: 'competitor' as const, mentions: counts.get(key) ?? 0, answers,
+  }))
+  const others = [...otherLabels].map(([key, name]) => ({
+    key, name, kind: 'other' as const, mentions: counts.get(key) ?? 0, answers,
+  })).sort((a, b) => b.mentions - a.mentions || a.name.localeCompare(b.name))
+  return {
+    rows: [{ key: null, name: null, kind: 'brand', mentions: brandMentions, answers }, ...configured, ...others],
+    weeks: evidence.weeks,
+    ambiguous: evidence.ambiguous,
+  }
+}
+
 /** Only a missing or unowned brand returns null. Read errors propagate to the caller. */
 export async function readCompetitorEvidence(
   sql: ReturnType<typeof db>, scope: PulseScope, windowWeeks: EvidenceWindow,

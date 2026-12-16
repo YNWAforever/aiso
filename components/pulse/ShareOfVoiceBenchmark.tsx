@@ -129,6 +129,7 @@ export function ShareOfVoiceBenchmark({
         </>
       )}
 
+      {state === 'ok' && view?.ambiguous && <p className="text-sm leading-6 text-muted-foreground">{copy.ambiguous}</p>}
       <div className="flex flex-wrap gap-4">
         {state === 'ok' && latest && (
           <a href={csvHref} download className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline">{copy.download}</a>

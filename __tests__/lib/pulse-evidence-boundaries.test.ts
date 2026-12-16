@@ -106,6 +106,10 @@ beforeAll(async () => {
       prompt_topic text,prompt_text text,cited_at timestamptz default now());
     create table scans(id uuid primary key,client_id uuid references clients(id),account_id uuid references accounts(id),
       domain text,score numeric,grade text,created_at timestamptz,results jsonb,agent_status text);
+    create table alert_configs(client_id uuid references clients(id),enabled_sov boolean,sov_threshold numeric,
+      enabled_wow boolean,wow_threshold numeric);
+    create table notifications(account_id uuid references accounts(id),client_id uuid references clients(id),created_at timestamptz);
+    create table onboarding_progress(account_id uuid references accounts(id),client_id uuid references clients(id),prompt_status text);
   `)
   for (const file of ['057_pulse_run_ledger.sql', '058_pulse_classification_repair.sql', '060_provider_citations.sql', '061_competitors.sql', '062_pulse_grounding.sql', '063_search_execution_evidence.sql','065_pulse_run_identity_and_repair.sql','066_pulse_attempt_grounding_grant.sql','067_user_pulse_intents.sql','110_pulse_ai_overview_absent.sql','111_pulse_collection_outcome.sql','112_pulse_decline_run_scope.sql','113_pulse_legacy_aio_dispatch.sql']) {
     await state.pg.exec(readFileSync(`supabase/migrations/${file}`, 'utf8'))
@@ -693,13 +697,14 @@ describe('weekly alert evidence', () => {
 })
 
 it('counts each competitor once per answer and distinguishes unclassified answers from missing weeks', async () => {
+  vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', '0')
   await state.pg!.query(`insert into pulse_metrics(client_id,platform,question,raw_answer,scan_week,brand_mentioned,classification_status,competitors_mentioned)
     values ($1,'gpt-4o','Which vendors?','Northstar and Rival',date_trunc('week',current_date),false,'classified',array['Northstar',' NORTHSTAR ','Rival']),
            ($1,'gpt-4o','Which services?','NORTHSTAR',date_trunc('week',current_date),false,'classified',array['NORTHSTAR']),
            ($1,'gemini-flash','Which vendors?','A saved answer',date_trunc('week',current_date),null,'failed',null),
            ($1,'gpt-4o','Last week?','Brand',date_trunc('week',current_date)-interval '7 days',null,'failed',null)`, [CLIENT])
   const owned = await loadOwnedPulse({ clientId: CLIENT, withSignals: true, profile: { account_id: ACCOUNT } })
-  const bars = buildCompetitorBars(owned?.competitors?.data)
+  const bars = buildCompetitorBars(owned?.competitors?.data.rows)
   expect(bars?.map(bar => [bar.name?.toLowerCase(), bar.mentions, bar.share])).toEqual([[undefined,0,0],['northstar',2,100],['rival',1,50]])
   const benchmark = await readShareOfVoice(db(), ACCOUNT, CLIENT)
   const ranked = benchmark!.subjects.filter(subject => subject.kind !== 'brand').map(subject => {

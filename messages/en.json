@@ -3239,6 +3239,7 @@
       "competitors": {
         "title": "You vs competitors",
         "caption": "Share of answers naming each brand, last 4 weeks",
+        "scope": "Share of {answers} eligible answers naming each brand, {from} to {to}",
         "you": "{brand} (you)",
         "empty": "No answers to compare yet.",
         "share": "{n}% of answers"

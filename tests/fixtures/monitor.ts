@@ -27,7 +27,10 @@ export function monitorView(latestWeek: string | null): PulseView {
     },
     missed: { state: 'empty', data: [] },
     prompts: { state: 'empty', data: [] },
-    competitors: { state: 'ready', data: latestWeek ? [{ name: null, mentions: 3, answers: 12 }, { name: 'Rival Co', mentions: 6, answers: 12 }] : [] },
+    competitors: { state: 'ready', data: { rows: latestWeek ? [
+      { key: null, name: null, kind: 'brand', mentions: 3, answers: 12 },
+      { key: 'competitor:Rival Co', name: 'Rival Co', kind: 'competitor', mentions: 6, answers: 12 },
+    ] : [], weeks: [], ambiguous: false } },
     alerts: { state: 'ready', data: { enabled: true, lastAt: '2026-09-29T07:47:00.000Z', enabledSov: true, sovThreshold: 60, enabledWow: true, wowThreshold: 10 } },
     weekly: { latest, previous, cutoverWeek: null, verdict: alertVerdict({ latest, previous }) },
   }
