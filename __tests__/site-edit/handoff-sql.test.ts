@@ -1,6 +1,6 @@
 import { PGlite } from '@electric-sql/pglite'
 import { readFileSync } from 'node:fs'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * Site-edit S2: migration 089 and every lib/site-edit/handoff-store.ts
@@ -46,6 +46,7 @@ vi.mock('@/lib/change-sets/store', async () => {
 
 import { claimHandoff, readHandoff, recordHandoffOutcome } from '@/lib/site-edit/handoff-store'
 import { recordLiveCheck } from '@/lib/site-edit/live-check-store'
+import { recordReceipt } from '@/lib/site-edit/receipt-store'
 
 const account = '10000000-0000-4000-8000-000000000001'
 const other = '10000000-0000-4000-8000-000000000002'
@@ -64,6 +65,7 @@ const pin = { clientDomain: 'www.bakery.hk', verifiedDomain: 'bakery.hk' }
 
 beforeAll(async () => {
   state.pg = await PGlite.create()
+  await state.pg.exec('create role aeo_app bypassrls')
   await state.pg.exec(`
     create table accounts(id uuid primary key);
     create table profiles(id uuid primary key, account_id uuid not null references accounts(id), deactivated_at timestamptz, display_name text, unique (id, account_id));
@@ -81,6 +83,11 @@ beforeAll(async () => {
   await state.pg.exec(readFileSync('supabase/migrations/092_site_edit_revert_checks.sql', 'utf8'))
   await state.pg.exec(readFileSync('supabase/migrations/094_site_edit_live_check_aeo.sql', 'utf8'))
   await state.pg.exec(readFileSync('supabase/migrations/125_delivery_verification.sql', 'utf8'))
+  await state.pg.exec(`
+    grant select on accounts, profiles, clients, work_item_versions, work_item_decisions,
+      client_domain_verifications, evidence_work_items to aeo_app;
+    grant update on profiles, evidence_work_items to aeo_app;
+  `)
   await q('insert into accounts values ($1), ($2)', [account, other])
   await q('insert into profiles values ($1, $2, null), ($3, $4, null)', [member, account, stranger, other])
   await q(`insert into clients values ($1, $2, 'Bakery', 'www.bakery.hk')`, [client, account])
@@ -93,6 +100,7 @@ beforeEach(async () => {
   await q('insert into work_item_versions values ($1, $2, $3, $4, 1, $5)', [v1, account, client, item, h1])
   await q(`insert into work_item_decisions (account_id, client_id, work_item_id, version_id, content_hash, decision) values ($1, $2, $3, $4, $5, 'approved')`, [account, client, item, v1, h1])
 })
+afterEach(() => { vi.unstubAllEnvs() })
 afterAll(async () => { await state.pg?.close() })
 
 describe('089 + handoff store', () => {
@@ -120,6 +128,32 @@ describe('089 + handoff store', () => {
     expect(read.job).toEqual({ id: first.jobId })
     expect(read.events.map(e => [e.seq, e.kind, e.executorStatus, e.executorRef])).toEqual([[1, 'claim', null, null], [2, 'failed', 503, null], [3, 'claim', null, null], [4, 'sent', 202, 'R-1']])
     expect(await q('select count(*)::int as n from site_edit_jobs')).toEqual([{ n: 1 }])
+  })
+
+  it('lets the app role claim, record/replay a receipt and refuse resend while jobs stay insert-only', async () => {
+    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', '1')
+    await state.pg!.exec('set role aeo_app')
+    try {
+      const first = await claimHandoff(scope(), h1, fresh(), pin)
+      expect(first).toMatchObject({ kind: 'claimed', seq: 1 })
+      if (first.kind !== 'claimed') throw new Error()
+      await recordHandoffOutcome({ accountId: account, jobId: first.jobId, claimSeq: 1, actorId: member,
+        kind: 'unknown', status: null, ref: null })
+      const receipt = {
+        jobId: first.jobId, accountId: account, status: 'completed' as const, url: 'https://www.bakery.hk/',
+        completedAt: '2026-11-04T10:00:00Z', note: null, bodySha256: 'b'.repeat(64),
+      }
+      expect(await recordReceipt(receipt)).toBe('created')
+      expect(await recordReceipt(receipt)).toBe('replayed')
+      expect(await recordReceipt({ ...receipt, status: 'rejected', bodySha256: 'c'.repeat(64) })).toBe('conflict')
+      expect(await claimHandoff(scope(), h1, fresh(), pin)).toEqual({ kind: 'busy' })
+      await expect(q('update site_edit_jobs set created_by = created_by')).rejects.toMatchObject({ code: '42501' })
+      await expect(q('delete from site_edit_jobs')).rejects.toMatchObject({ code: '42501' })
+      expect(await q('select count(*)::int as n from site_edit_receipts')).toEqual([{ n: 1 }])
+      expect(await q('select count(*)::int as n from site_edit_job_events')).toEqual([{ n: 2 }])
+    } finally {
+      await state.pg!.exec('reset role')
+    }
   })
 
   it('records version identity when checking a sent handoff', async () => {

@@ -146,14 +146,16 @@ export type ClaimResult = { kind: 'claimed'; jobId: string; seq: number } | { ki
 export async function claimHandoff(scope: HandoffScope, contentHash: string, staleBefore: Date, pin: EditSpecDomainPin,
   now: Date = new Date()): Promise<ClaimResult> {
   const { accountId, clientId, itemId, versionId, actorId } = scope
+  const sharedLock = isFeatureEnabled('delivery_verification')
   const result = await retryWrite(async () => {
     const sql = db()
     const results = await sql.transaction([
       ...versionLocks(sql, accountId, clientId, itemId, actorId),
-      // The job's row lock, shared with recordReceipt: the claim below runs in a
-      // later statement (fresh READ COMMITTED snapshot), so it sees any receipt
-      // committed before this lock was granted.
-      sql`SELECT id FROM site_edit_jobs WHERE account_id = ${accountId}::uuid AND version_id = ${versionId}::uuid FOR UPDATE`,
+      // Legacy sends keep the job lock; the shared item lock held by
+      // versionLocks is the opt-in serialization point for claims and receipts.
+      ...(sharedLock ? [] : [
+        sql`SELECT id FROM site_edit_jobs WHERE account_id = ${accountId}::uuid AND version_id = ${versionId}::uuid FOR UPDATE`,
+      ]),
       // S8 cap: one brand's claims serialise here, so two sends for different
       // versions of the same brand cannot both see room for the tenth.
       sql`SELECT pg_advisory_xact_lock(9208, hashtext(${clientId}::text))`,
