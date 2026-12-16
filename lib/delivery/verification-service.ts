@@ -1,0 +1,116 @@
+import 'server-only'
+import { readLimitedJson } from '@/lib/approvals/request'
+import { getProfile } from '@/lib/auth'
+import { isFeatureEnabled } from '@/lib/flags'
+import { checkEditSpecDomainPinned } from '@/lib/site-edit/domain'
+import { fetchLivePage } from '@/lib/site-edit/live-check'
+import { deliveryHash, deliveryId } from './input'
+import type { DeliveryScope } from './types'
+import { buildDeliveryVerification, type VerificationBlock } from './verification'
+import { readDeliveryVerification, recordDeliveryVerification, type VerificationFacts, type VerificationWrite } from './verification-store'
+
+const statuses = {
+  UNAUTHENTICATED: 401,
+  INVALID_INPUT: 400,
+  NOT_FOUND: 404,
+  DENIED: 403,
+  NOT_OPEN: 409,
+  DOMAIN_UNVERIFIED: 409,
+  TOO_SOON: 429,
+  CONFLICT: 409,
+  UNAVAILABLE: 503,
+} as const
+
+const blockErrors = {
+  not_approved: 'NOT_OPEN',
+  superseded: 'NOT_OPEN',
+  no_edit_spec: 'NOT_OPEN',
+  no_delivery: 'NOT_OPEN',
+  domain_unverified: 'DOMAIN_UNVERIFIED',
+  too_soon: 'TOO_SOON',
+} satisfies Record<NonNullable<VerificationBlock>, keyof typeof statuses>
+
+const writeErrors = {
+  not_found: 'NOT_FOUND',
+  denied: 'DENIED',
+  ineligible: 'CONFLICT',
+  domain_unverified: 'DOMAIN_UNVERIFIED',
+  too_soon: 'TOO_SOON',
+} satisfies Record<Exclude<VerificationWrite['kind'], 'recorded'>, keyof typeof statuses>
+
+function json(body: unknown, status = 200): Response {
+  return Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
+}
+
+function failure(code: keyof typeof statuses): Response {
+  return json({ error: `DELIVERY_VERIFICATION_${code}` }, statuses[code])
+}
+
+async function readContentHash(request: Request): Promise<string> {
+  const body = await readLimitedJson(request, 1024)
+  if (!body || typeof body !== 'object' || Object.keys(body).length !== 1 || !Object.hasOwn(body, 'contentHash')) {
+    throw new Error('DELIVERY_VERIFICATION_INVALID_INPUT')
+  }
+  return deliveryHash((body as { contentHash: unknown }).contentHash)
+}
+
+async function currentView(scope: DeliveryScope, facts: VerificationFacts) {
+  const spec = facts.version.editSpec
+  const domain = spec && await checkEditSpecDomainPinned(scope.accountId, scope.clientId, spec)
+  const pin = domain && domain.result === 'ok' ? domain.pin : null
+  const verification = buildDeliveryVerification({ ...facts, domainReady: pin !== null, now: new Date() })
+  return { verification, spec, pin }
+}
+
+async function authenticatedVerification(clientId: string, itemId: string, versionId: string, request?: Request): Promise<Response> {
+  if (!isFeatureEnabled('delivery_verification')) return failure('NOT_FOUND')
+
+  try {
+    const profile = await getProfile()
+    if (!profile) return failure('UNAUTHENTICATED')
+    const accountId = deliveryId(profile.account_id)
+    const actorId = deliveryId(profile.id)
+
+    let scope: DeliveryScope
+    let contentHash: string | undefined
+    try {
+      scope = { accountId, actorId, clientId: deliveryId(clientId), itemId: deliveryId(itemId), versionId: deliveryId(versionId) }
+      if (request) contentHash = await readContentHash(request)
+    } catch {
+      return failure('INVALID_INPUT')
+    }
+
+    const read = await readDeliveryVerification(scope)
+    if (read.kind !== 'ok') return failure(writeErrors[read.kind])
+    if (contentHash !== undefined && contentHash !== read.value.version.contentHash) return failure('CONFLICT')
+    const { verification, spec, pin } = await currentView(scope, read.value)
+    if (contentHash === undefined) return json({ verification })
+    if (verification.block !== null) return failure(blockErrors[verification.block])
+    if (!verification.canCheck || !spec || !pin) return failure('UNAVAILABLE')
+
+    const fetched = await fetchLivePage(spec.targetUrl, spec)
+    const recorded = await recordDeliveryVerification(scope, contentHash, {
+      ...fetched, structuredData: fetched.structuredData ?? null, targetUrl: spec.targetUrl, kind: spec.kind, pin,
+    })
+    if (recorded.kind !== 'recorded') return failure(writeErrors[recorded.kind])
+
+    const refreshed = await readDeliveryVerification(scope)
+    if (refreshed.kind !== 'ok') return failure(writeErrors[refreshed.kind])
+    const { outcome, verified, createdDelivery } = recorded
+    return json({
+      verification: (await currentView(scope, refreshed.value)).verification,
+      check: { outcome, verified, createdDelivery },
+    }, 201)
+  } catch {
+    console.error('DELIVERY_VERIFICATION_UNAVAILABLE')
+    return failure('UNAVAILABLE')
+  }
+}
+
+export function getAuthenticatedDeliveryVerification(clientId: string, itemId: string, versionId: string): Promise<Response> {
+  return authenticatedVerification(clientId, itemId, versionId)
+}
+
+export function verifyAuthenticatedDelivery(clientId: string, itemId: string, versionId: string, request: Request): Promise<Response> {
+  return authenticatedVerification(clientId, itemId, versionId, request)
+}
