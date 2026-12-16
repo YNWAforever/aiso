@@ -205,6 +205,29 @@ describe('calculateLocalTrust', () => {
     expect(lowPressureMarket.score).toBeGreaterThan(highPressureMarket.score)
     expect(lowPressure.local_trust_score).toBeGreaterThan(highPressure.local_trust_score)
   })
+
+  it('treats null, empty and malformed competitor maps as no attributed competitor pressure', () => {
+    const marketScore = (topCompetitors: unknown) => calculateLocalTrust({
+      accountId,
+      client,
+      profile,
+      scan,
+      pulseSummary: [{
+        ...pulse[0],
+        brand_mentions: 5,
+        top_competitors: topCompetitors as PulseWeeklySummary['top_competitors'],
+      }],
+      missed: [],
+      competitors: [],
+      previous: null,
+    }).bucket_scores.find(b => b.key === 'market_authority')!.score
+    const empty = marketScore({})
+
+    expect(marketScore(null)).toBe(empty)
+    expect(marketScore({ Rival: Number.NaN })).toBe(empty)
+    expect(marketScore({ Rival: 'not-a-number' })).toBe(empty)
+    expect(marketScore(['not', 'a', 'map'])).toBe(empty)
+  })
 })
 
 describe('estimateRoi', () => {

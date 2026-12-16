@@ -81,7 +81,7 @@ export interface PulseWeeklySummary {
   brand_mentions: number
   sov_score: number
   avg_sentiment_score: number
-  top_competitors: Record<string, number>
+  top_competitors: Record<string, number> | null
   created_at: string
 }
 

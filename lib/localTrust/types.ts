@@ -43,6 +43,11 @@ export type LocalTrustInput = {
   pulseSummary: PulseWeeklySummary[]
   missed: PulseMetric[]
   competitors: AgentCompetitor[]
+  /**
+   * Legacy raw-spelling maximum read from the latest aggregate week's source
+   * rows. Undefined keeps the stored summary map as the fallback.
+   */
+  legacyTopCompetitorMentions?: number
   /** Required, nullable. See the note on `roiScenario` for why it is not optional. */
   previous: LocalTrustBaseline | null
 }
