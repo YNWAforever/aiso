@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import { CLAIM_INTENT_COOKIE, signScanClaimIntent } from '@/lib/security/scan-claim-intent'
-const mocks = vi.hoisted(() => ({ profile: vi.fn(), read: vi.fn(), ownedScan: vi.fn(), complete: vi.fn(), claim: vi.fn(), consume: vi.fn() }))
+const mocks = vi.hoisted(() => ({ profile: vi.fn(), read: vi.fn(), ownedScan: vi.fn(), readScan: vi.fn(), complete: vi.fn(), claim: vi.fn(), consume: vi.fn() }))
 vi.mock('@/lib/auth', () => ({ getProfile: mocks.profile }))
-vi.mock('@/lib/onboarding/store', () => ({ readOnboardingProgress: mocks.read, ownedOnboardingScan: mocks.ownedScan }))
+vi.mock('@/lib/onboarding/store', () => ({
+  readOnboardingProgress: mocks.read,
+  ownedOnboardingScan: mocks.ownedScan,
+  readOnboardingScan: mocks.readScan,
+}))
 vi.mock('@/lib/onboarding/service', () => ({ completeOnboarding: mocks.complete }))
 vi.mock('@/app/api/scans/[id]/claim/route', () => ({ claimScanForAccount: mocks.claim }))
 vi.mock('@/lib/security/scan-claim-attempt', () => ({ consumeScanClaimAttempt: mocks.consume }))
@@ -23,7 +27,7 @@ beforeEach(() => {
   vi.clearAllMocks(); process.env.REPORT_SHARE_SECRET = 'x'.repeat(32)
   mocks.profile.mockResolvedValue({account_id:'synthetic-account'}); mocks.read.mockResolvedValue(null)
   mocks.complete.mockResolvedValue(result); mocks.claim.mockResolvedValue({status:'claimed'}); mocks.consume.mockResolvedValue('consumed')
-  mocks.ownedScan.mockResolvedValue(false)
+  mocks.ownedScan.mockResolvedValue(false); mocks.readScan.mockResolvedValue(null)
 })
 describe('resumable onboarding API boundary', () => {
   it('returns 401 before database effects for an anonymous user', async () => {
@@ -118,6 +122,33 @@ describe('resumable onboarding API boundary', () => {
     expect(mocks.ownedScan).toHaveBeenCalledWith({accountId:'synthetic-account'},scanId)
     expect(mocks.consume).not.toHaveBeenCalled(); expect(mocks.claim).not.toHaveBeenCalled()
   })
+  it('continues after the claim cookie was cleared for a session-owned scan', async () => {
+    mocks.ownedScan.mockResolvedValue(true)
+    mocks.readScan.mockResolvedValue({clientId:null,domain:'synthetic.example',industry:'technology',region:'HK'})
+    const response=await POST(request({brandName:'Synthetic',domain:'synthetic.example',scanId}))
+    expect(response.status).toBe(200)
+    expect(mocks.ownedScan).toHaveBeenCalledWith({accountId:'synthetic-account'},scanId)
+    expect(mocks.consume).not.toHaveBeenCalled(); expect(mocks.claim).not.toHaveBeenCalled()
+    expect(mocks.complete).toHaveBeenCalledWith({accountId:'synthetic-account'},expect.objectContaining({scanId,domain:'synthetic.example'}))
+  })
+  it.each([
+    ['another host','other.example','synthetic.example'],
+    ['a missing host',undefined,'synthetic.example'],
+    ['a scan with no website','synthetic.example',null],
+  ])('rejects %s before spending a claim or saving setup', async (_case, domain, scanDomain) => {
+    mocks.readScan.mockResolvedValue({clientId:null,domain:scanDomain,industry:'technology',region:'HK'})
+    const response=await POST(request({brandName:'Synthetic',...domain?{domain}:{},scanId},signed()))
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({error:'SCAN_DOMAIN_MISMATCH'})
+    expect(mocks.consume).not.toHaveBeenCalled(); expect(mocks.claim).not.toHaveBeenCalled(); expect(mocks.complete).not.toHaveBeenCalled()
+  })
+  it('fails closed when the scan binding lookup is unavailable', async () => {
+    mocks.ownedScan.mockResolvedValue(true)
+    mocks.readScan.mockRejectedValue(new Error('synthetic scan lookup outage'))
+    const response=await POST(request({brandName:'Synthetic',domain:'synthetic.example',scanId}))
+    expect(response.status).toBe(503)
+    expect(mocks.consume).not.toHaveBeenCalled(); expect(mocks.claim).not.toHaveBeenCalled(); expect(mocks.complete).not.toHaveBeenCalled()
+  })
   it('stored progress for a different client cannot bypass claim authorization', async () => {
     mocks.read.mockResolvedValue({...result,scanId})
     expect((await POST(request({brandName:'Synthetic',scanId,clientId:scanId,intentKey:result.intentKey}))).status).toBe(403)
@@ -145,7 +176,7 @@ describe('resumable onboarding API boundary', () => {
   })
 })
 
-it.each(['ONBOARDING_INTENT_CONFLICT', 'ONBOARDING_COMPETITORS_CHANGED'])('returns the specific setup conflict %s', async code => {
+it.each(['ONBOARDING_INTENT_CONFLICT', 'ONBOARDING_COMPETITORS_CHANGED', 'SCAN_DOMAIN_MISMATCH'])('returns the specific setup conflict %s', async code => {
   mocks.complete.mockRejectedValue(new Error(code))
   const response = await POST(request({brandName:'Synthetic', intentKey:'intent'}))
   expect(response.status).toBe(409)

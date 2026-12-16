@@ -3,12 +3,20 @@ import { getProfile } from '@/lib/auth'
 import { readLimitedJson } from '@/lib/approvals/request'
 import { completeOnboarding } from '@/lib/onboarding/service'
 import { parseOnboardingInput } from '@/lib/onboarding/schema'
-import { readOnboardingProgress, ownedOnboardingScan } from '@/lib/onboarding/store'
+import { readOnboardingProgress, ownedOnboardingScan, readOnboardingScan, type OnboardingScan } from '@/lib/onboarding/store'
+import { onboardingDomain } from '@/lib/onboarding/domain'
 import { claimScanForAccount } from '@/app/api/scans/[id]/claim/route'
 import { CLAIM_INTENT_COOKIE, authorizedScanClaimIntent } from '@/lib/security/scan-claim-intent'
 import { consumeScanClaimAttempt } from '@/lib/security/scan-claim-attempt'
 
 export const dynamic = 'force-dynamic'
+
+function hasMatchingScanDomain(scan: OnboardingScan, input: ReturnType<typeof parseOnboardingInput>): boolean {
+  if (scan.clientId !== null) return true
+  const scanDomain = onboardingDomain(scan.domain ?? '')
+  return Boolean(scanDomain && input.domain === scanDomain)
+}
+
 export async function POST(req: NextRequest) {
   let input: ReturnType<typeof parseOnboardingInput>
   let deferQuestions: boolean
@@ -30,23 +38,21 @@ export async function POST(req: NextRequest) {
   try {
     const saved = await readOnboardingProgress(scope, input.intentKey)
     if (scanId && !(saved?.scanId === scanId && (input.clientId === null || saved.clientId === input.clientId))) {
-      // scanId arrives in the request body, so it is caller-supplied and proves
-      // nothing. This is the second claim path into claimScanForAccount and it
-      // used to skip the intent entirely, making it a wider version of the hole
-      // closed in /api/scans/[id]/claim: post any unowned scan id, own it. Same
-      // predicate, same denial.
-      const intent = authorizedScanClaimIntent(req.cookies.get(CLAIM_INTENT_COOKIE)?.value, scanId)
-      if (!intent) {
-        return NextResponse.json({ error: 'Claim unavailable' }, { status: 403 })
-      }
-      // Single-use (AC-03), spent before the effect. Both claim paths share one
-      // cookie, so consuming in only one of them would leave the other as the
-      // replay route — the same asymmetry that made this path the wider hole
-      // before the intent check was added here at all.
-      // A request can stop after claiming the scan but before persisting setup.
-      // Its signed intent plus session-owned readback permits resuming that setup
-      // without trying to spend the single-use claim again.
-      if (!(await ownedOnboardingScan(scope, scanId))) {
+      const owned = await ownedOnboardingScan(scope, scanId)
+      if (!owned) {
+        const intent = authorizedScanClaimIntent(req.cookies.get(CLAIM_INTENT_COOKIE)?.value, scanId)
+        if (!intent) {
+          return NextResponse.json({ error: 'Claim unavailable' }, { status: 403 })
+        }
+        // The signed intent authorizes reading an unowned scan before claiming it.
+        // A mismatched website must fail before the scan is attached or setup writes.
+        const scan = await readOnboardingScan(scope, scanId, true)
+        if (scan && !hasMatchingScanDomain(scan, input)) {
+          return NextResponse.json({ error: 'SCAN_DOMAIN_MISMATCH' }, { status: 409 })
+        }
+        // Single-use (AC-03), spent before the effect. Both claim paths share one
+        // cookie, so consuming in only one of them would leave the other as the
+        // replay route. Same denial for a replayed, foreign or malformed intent.
         let attempt: Awaited<ReturnType<typeof consumeScanClaimAttempt>>
         try {
           attempt = await consumeScanClaimAttempt(intent.attemptId, scanId)
@@ -61,6 +67,11 @@ export async function POST(req: NextRequest) {
         if (claim.status === 'conflict')
           return NextResponse.json({ error: 'Scan belongs to another account' }, { status: 409 })
         if (claim.status === 'error') return NextResponse.json({ error: 'Failed to claim scan' }, { status: 500 })
+      } else {
+        const scan = await readOnboardingScan(scope, scanId, false)
+        if (scan && !hasMatchingScanDomain(scan, input)) {
+          return NextResponse.json({ error: 'SCAN_DOMAIN_MISMATCH' }, { status: 409 })
+        }
       }
     }
 
@@ -69,7 +80,7 @@ export async function POST(req: NextRequest) {
     if (!result) return NextResponse.json({ error: 'Onboarding target unavailable' }, { status: 404 })
     return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
-    if (error instanceof Error && (error.message === 'ONBOARDING_INTENT_CONFLICT' || error.message === 'ONBOARDING_COMPETITORS_CHANGED')) {
+    if (error instanceof Error && (error.message === 'ONBOARDING_INTENT_CONFLICT' || error.message === 'ONBOARDING_COMPETITORS_CHANGED' || error.message === 'SCAN_DOMAIN_MISMATCH')) {
       return NextResponse.json({ error: error.message }, { status: 409 })
     }
     if (error instanceof Error && error.message.includes('BRAND_LIMIT_REACHED')) {
