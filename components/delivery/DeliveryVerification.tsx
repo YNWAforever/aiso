@@ -186,6 +186,7 @@ export function DeliveryVerificationPanelView({ view, loading, busy, error, onCh
         </li>
         <li><span className="font-semibold">{t('steps.delivery')}</span>
           <p>{t(`deliveryState.${view.delivery.state}`)}</p>
+          {view.delivery.at && <p><time dateTime={view.delivery.at}>{handoffTimestamp(view.delivery.at)}</time></p>}
         </li>
         <li><span className="font-semibold">{t('steps.live')}</span>
           <p role="status">{check ? t(`checkState.${check.state}`, { time: handoffTimestamp(check.checkedAt) }) : t('checkState.unchecked')}</p>

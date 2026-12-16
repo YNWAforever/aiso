@@ -67,6 +67,25 @@ describe.each([
     expect(html).not.toMatch(/deliveryVerification\.|role="alert"/)
   })
 
+  it('shows a precise semantic delivery time separately from a different check time', () => {
+    const deliveryAt = '2026-12-17T12:09:58.123456Z'
+    const checkAt = '2026-12-17T12:10:00.654321Z'
+    const html = render({ view: { ...ready, delivery: { state: 'self_reported', at: deliveryAt },
+      check: { outcome: 'found', state: 'confirmed', checkedAt: checkAt, structuredData: 'pass' } } })
+    const deliveryTime = `<time dateTime="${deliveryAt}">2026-12-17 12:09:58.123456 UTC</time>`
+    const checkResult = markup(copy['checkState.confirmed'].replace('{time}', '2026-12-17 12:10:00.654321 UTC'))
+    expect(html).toContain(deliveryTime)
+    expect(html).toContain(checkResult)
+    expect(html.indexOf(deliveryTime)).toBeLessThan(html.indexOf(checkResult))
+    expect(html.match(/<time\b/g)).toHaveLength(1)
+  })
+
+  it('omits the delivery time when the route has no timestamp', () => {
+    const html = render({ view: { ...ready, delivery: { state: 'handoff_sent', at: null }, check: null } })
+    expect(html).toContain(markup(copy['deliveryState.handoff_sent']))
+    expect(html).not.toContain('<time')
+  })
+
   it('announces loading and checking and locks checks until ready', () => {
     const loading = render({ view: null, loading: true })
     expect(loading).toMatch(new RegExp(`role="status"[^>]*>${copy.loading}<`))
