@@ -1554,6 +1554,8 @@
     "scan_conflict": "This scan belongs to another account.",
     "claim_unauthorized": "Please sign in again to save this report.",
     "claim_failed": "We could not save your report. Please try again.",
+    "save_this_scan": "Save this scan",
+    "sign_in_again": "Sign in again",
     "go_to_dashboard": "Go to dashboard",
     "select_not_specified": "Not specified",
     "industry_retail_ecommerce": "Retail & E-Commerce",
@@ -5497,6 +5499,9 @@
     }
   },
   "resultPage": {
+    "unavailable_title": "We couldn’t load this report",
+    "unavailable_body": "The report could not be loaded. Try again in a moment.",
+    "retry": "Try again",
     "nav_label": "Result actions",
     "share": "Share",
     "share_copied": "Link copied",
@@ -5676,6 +5681,7 @@
     "finePrint": "No credit card · Save this scan for free",
     "preparing": "Preparing your report save…",
     "intentFailed": "Could not prepare your report save. Please try again.",
+    "intentDeferred": "You can still sign in and save this scan from the report.",
     "retrySaving": "Retry saving",
     "savedTitle": "Sign in to your saved report",
     "savedBody": "Use the account that saved this report to view its full details.",

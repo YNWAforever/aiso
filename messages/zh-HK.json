@@ -1556,6 +1556,8 @@
     "scan_conflict": "此掃描已屬於另一個帳戶。",
     "claim_unauthorized": "請重新登入以保存此報告。",
     "claim_failed": "暫時未能保存報告，請再試一次。",
+    "save_this_scan": "儲存這次掃描",
+    "sign_in_again": "重新登入",
     "go_to_dashboard": "前往工作區",
     "select_not_specified": "未指定",
     "industry_retail_ecommerce": "零售及電商",
@@ -5510,6 +5512,9 @@
     }
   },
   "resultPage": {
+    "unavailable_title": "暫時未能載入報告",
+    "unavailable_body": "未能載入這份報告，請稍後再試。",
+    "retry": "重試",
     "nav_label": "結果操作",
     "share": "分享",
     "share_copied": "已複製連結",
@@ -5689,6 +5694,7 @@
     "finePrint": "無需信用卡 · 免費保存此掃描",
     "preparing": "正在準備保存報告…",
     "intentFailed": "暫時未能準備保存報告，請再試一次。",
+    "intentDeferred": "你仍可登入，之後在報告頁面儲存這次掃描。",
     "retrySaving": "重試保存",
     "savedTitle": "登入以查看已保存報告",
     "savedBody": "請使用保存這份報告的帳戶，查看完整內容。",

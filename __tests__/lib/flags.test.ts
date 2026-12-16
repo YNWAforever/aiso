@@ -97,6 +97,20 @@ describe('sme_copilot_ui flag', () => {
   })
 })
 
+describe('activation_continuity flag', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('defaults off and turns on only for exactly "1"', () => {
+    expect(isFeatureEnabled('activation_continuity')).toBe(false)
+    for (const value of ['0', 'true', '1 ', '']) {
+      vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', value)
+      expect(isFeatureEnabled('activation_continuity'), value).toBe(false)
+    }
+    vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', '1')
+    expect(isFeatureEnabled('activation_continuity')).toBe(true)
+  })
+})
+
 describe('studio_streaming flag', () => {
   afterEach(() => vi.unstubAllEnvs())
 
