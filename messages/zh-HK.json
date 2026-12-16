@@ -4601,6 +4601,7 @@
     "change_none": "—",
     "you": "{name}（您）",
     "other": "不在您的列表中",
+    "ambiguous": "部分已儲存的提及使用了多於一名競爭對手的共用名稱，因此未計入任何一方。",
     "by_platform": "按平台",
     "by_question": "按問題",
     "col_question": "問題",

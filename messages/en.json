@@ -4599,6 +4599,7 @@
     "change_none": "—",
     "you": "{name} (you)",
     "other": "Not on your list",
+    "ambiguous": "Some saved mentions use a name shared by more than one competitor. They are not assigned to either competitor.",
     "by_platform": "By platform",
     "by_question": "By question",
     "col_question": "Question",

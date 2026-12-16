@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { buildShareOfVoice, shareOfVoiceCsv, type SovAnswer } from '@/lib/pulse/share-of-voice'
+import { ALL_PLATFORMS, buildCanonicalShareOfVoice, buildShareOfVoice, shareOfVoiceCsv, type SovAnswer } from '@/lib/pulse/share-of-voice'
+import type { CompetitorEvidence } from '@/lib/pulse/competitor-evidence'
 
 const answer = (overrides: Partial<SovAnswer>): SovAnswer => ({
   scan_week: '2026-10-05', platform: 'gpt-4o', prompt_id: 'p1', question: 'Best bank in Hong Kong?',
@@ -91,11 +92,85 @@ describe('buildShareOfVoice', () => {
     expect(empty.weeks).toEqual([])
     expect(empty.subjects.every(s => Object.keys(s.cells).length === 0 && s.change === null)).toBe(true)
     expect(empty.prompts).toEqual([])
+    expect(empty).not.toHaveProperty('ambiguous')
   })
 
   it('caps the history at eight weeks', () => {
     const weeks = Array.from({ length: 10 }, (_, i) => `2026-0${Math.floor(i / 3) + 1}-0${(i % 3) + 1}`)
     expect(buildShareOfVoice({ brandName: 'X', refs: [], answers: weeks.map(scan_week => answer({ scan_week })) }).weeks).toHaveLength(8)
+  })
+})
+
+describe('buildCanonicalShareOfVoice', () => {
+  const morganStanley = { key: 'competitor:morgan stanley', label: 'Morgan Stanley', kind: 'competitor' } as const
+  const citi = { key: 'other:citi', label: 'Citi', kind: 'other' } as const
+  const evidence: CompetitorEvidence = {
+    brandName: 'Fixture Bank',
+    configured: [
+      { key: 'competitor:morgan stanley', label: 'Morgan Stanley' },
+      { key: 'competitor:hsbc', label: 'HSBC' },
+    ],
+    weeks: ['2026-10-05'], ambiguous: true,
+    answers: [
+      { observationId: 'o1', week: '2026-10-05', platform: 'gpt-4o', promptId: 'p1', question: 'Which bank?', brandMentioned: true,
+        competitors: [morganStanley, morganStanley], ambiguous: false },
+      { observationId: 'o2', week: '2026-10-05', platform: 'gpt-4o', promptId: 'p1', question: 'Which bank?', brandMentioned: false,
+        competitors: [morganStanley, citi], ambiguous: false },
+      { observationId: 'o3', week: '2026-10-05', platform: 'gpt-4o', promptId: 'p1', question: 'Which bank?', brandMentioned: false,
+        competitors: [], ambiguous: true },
+    ],
+  }
+
+  it('counts canonical competitors once per eligible answer and keeps zero denominators distinct', () => {
+    const view = buildCanonicalShareOfVoice(evidence)
+    const ms = view.subjects.find(s => s.label === 'Morgan Stanley')!
+    const hsbc = view.subjects.find(s => s.label === 'HSBC')!
+    expect(ms.cells['2026-10-05'][ALL_PLATFORMS]).toEqual({ mentions: 2, answers: 3, share: 66.7 })
+    expect(hsbc.cells['2026-10-05'][ALL_PLATFORMS]).toEqual({ mentions: 0, answers: 3, share: 0 })
+    expect(view.subjects.filter(s => s.kind === 'competitor').map(s => s.label)).toEqual(['Morgan Stanley', 'HSBC'])
+    expect(view.subjects.filter(s => s.kind === 'other').map(s => s.label)).toEqual(['Citi'])
+    expect(view.ambiguous).toBe(true)
+    expect(view.prompts).toEqual([{
+      promptId: 'p1', question: 'Which bank?', answers: 3, brandMentions: 1,
+      competitors: [{ label: 'Morgan Stanley', mentions: 2 }, { label: 'Citi', mentions: 1 }],
+    }])
+  })
+
+  it('keeps the five highest-ranked other identities in the benchmark', () => {
+    const otherMentions = ['A', 'B', 'C', 'D', 'E'].map(label => ({
+      key: `other:${label.toLowerCase()}`, label, kind: 'other' as const,
+    }))
+    const view = buildCanonicalShareOfVoice({
+      ...evidence,
+      answers: [
+        { ...evidence.answers[0], competitors: otherMentions },
+        ...evidence.answers.slice(1),
+        { ...evidence.answers[0], observationId: 'o4', competitors: [citi] },
+      ],
+    })
+    expect(view.subjects.filter(s => s.kind === 'other').map(s => s.label)).toEqual(['Citi', 'A', 'B', 'C', 'D'])
+  })
+
+  it('omits percentages and CSV rows when there are no answers', () => {
+    const view = buildCanonicalShareOfVoice({ ...evidence, answers: [], weeks: [], ambiguous: false })
+    expect(view).toMatchObject({ weeks: [], platforms: [], prompts: [], ambiguous: false })
+    expect(view.subjects.map(({ label, cells, change }) => ({ label, cells, change }))).toEqual([
+      { label: 'Fixture Bank', cells: {}, change: null },
+      { label: 'Morgan Stanley', cells: {}, change: null },
+      { label: 'HSBC', cells: {}, change: null },
+    ])
+    expect(shareOfVoiceCsv(view)).toBe('week,platform,subject,type,mentions,answers,share_percent\r\n')
+  })
+
+  it('exports the canonical row with the existing CSV columns and formula escaping', () => {
+    const csv = shareOfVoiceCsv(buildCanonicalShareOfVoice({
+      ...evidence,
+      configured: [...evidence.configured, { key: 'competitor:=hyperlink("x")', label: '=HYPERLINK("x")' }],
+    }))
+    const lines = csv.trim().split('\r\n')
+    expect(lines[0]).toBe('week,platform,subject,type,mentions,answers,share_percent')
+    expect(lines).toContain('2026-10-05,all,Morgan Stanley,competitor,2,3,66.7')
+    expect(lines).toContain(`2026-10-05,all,"'=HYPERLINK(""x"")",competitor,0,3,0`)
   })
 })
 

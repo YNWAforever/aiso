@@ -1,6 +1,8 @@
 import type { db } from '@/lib/db'
 import { mergeCompetitorRefs, type CompetitorRef } from '@/lib/competitors/schema'
+import { isFeatureEnabled } from '@/lib/flags'
 import { isoDate } from '@/lib/iso-date'
+import { readCompetitorEvidence, type CompetitorEvidence, type CompetitorIdentity } from '@/lib/pulse/competitor-evidence'
 
 type Sql = ReturnType<typeof db>
 
@@ -13,10 +15,8 @@ type Sql = ReturnType<typeof db>
  * with pulse_metrics — which has no unique key and has been inflated by a
  * careless writer before (CLAUDE.md).
  *
- * An answer counts only when it was classified, has a non-blank body and a
- * definite brand decision: the same "successful" rule load-owned-pulse uses,
- * so this never disagrees with the Pulse page's own denominator. Each subject
- * counts at most once per answer, so naming HSBC twice is one mention.
+ * The canonical reader uses eligible Pulse evidence. The legacy reader keeps
+ * its raw classified-answer filter. Each subject counts at most once per answer.
  */
 
 export const SOV_WEEKS = 8
@@ -48,7 +48,22 @@ export type SovPrompt = {
   brandMentions: number
   competitors: { label: string; mentions: number }[]
 }
-export type ShareOfVoiceView = { weeks: string[]; platforms: string[]; subjects: SovSubject[]; prompts: SovPrompt[] }
+export type ShareOfVoiceView = {
+  weeks: string[]
+  platforms: string[]
+  subjects: SovSubject[]
+  prompts: SovPrompt[]
+  ambiguous?: boolean
+}
+
+type CountedAnswer = {
+  week: string
+  platform: string
+  promptId: string | null
+  question: string | null
+  brandMentioned: boolean
+  mentions: Map<string, string>
+}
 
 const key = (value: string) => value.normalize('NFKC').trim().toLowerCase()
 const share = (mentions: number, answers: number) => answers ? Math.round((mentions / answers) * 1000) / 10 : null
@@ -63,7 +78,6 @@ export function buildShareOfVoice(input: { brandName: string; refs: CompetitorRe
   const answers = input.answers.map(a => ({ ...a, scan_week: isoDate(a.scan_week, '') })).filter(a => a.scan_week)
   const weeks = [...new Set(answers.map(a => a.scan_week))].sort().reverse().slice(0, SOV_WEEKS)
   const inWindow = answers.filter(a => weeks.includes(a.scan_week))
-  const platforms = [...new Set(inWindow.map(a => a.platform))].sort()
 
   // Subjects each answer mentions: canonical competitor names and other names,
   // once per answer, never the brand itself.
@@ -81,29 +95,63 @@ export function buildShareOfVoice(input: { brandName: string; refs: CompetitorRe
     }
     return labels
   }
-  const tagged = inWindow.map(a => ({ ...a, labels: mentionsOf(a) }))
-  type Tagged = (typeof tagged)[number]
+  const counted = inWindow.map(a => ({
+    week: a.scan_week,
+    platform: a.platform,
+    promptId: a.prompt_id,
+    question: a.question,
+    brandMentioned: a.brand_mentioned,
+    mentions: new Map([...mentionsOf(a)].map(label => [label, label])),
+  }))
+  const configured = input.refs.map(ref => ({ key: ref.name, label: ref.name }))
+  const others = new Map([...otherLabels.values()].map(label => [label, label]))
+  return buildView(input.brandName, weeks, counted, configured, others)
+}
 
+export function buildCanonicalShareOfVoice(evidence: CompetitorEvidence): ShareOfVoiceView {
+  const weeks = [...evidence.weeks].sort().reverse().slice(0, SOV_WEEKS)
+  const others = new Map<string, string>()
+  const answers = evidence.answers.filter(answer => weeks.includes(answer.week)).map(answer => {
+    const mentions = new Map<string, string>()
+    for (const { key, label, kind } of answer.competitors) {
+      mentions.set(key, label)
+      if (kind === 'other') others.set(key, label)
+    }
+    return { ...answer, mentions }
+  })
+  return { ...buildView(evidence.brandName, weeks, answers, evidence.configured, others), ambiguous: evidence.ambiguous }
+}
+
+function buildView(
+  brandName: string,
+  weeks: string[],
+  answers: CountedAnswer[],
+  configured: CompetitorIdentity[],
+  otherLabels: Map<string, string>,
+): ShareOfVoiceView {
+  const platforms = [...new Set(answers.map(a => a.platform))].sort()
   const latest = weeks[0]
+  const latestAnswers = answers.filter(a => a.week === latest)
   // scan_week is a calendar date. Parse in UTC so DST cannot shorten a week.
   const previous = weeks[1]
   const consecutiveWeeks = latest && previous && Date.parse(latest) - Date.parse(previous) === 7 * 86_400_000
-  const others = [...new Set(otherLabels.values())]
-    .map(label => ({
+  const others = [...otherLabels]
+    .map(([key, label]) => ({
+      key,
       label,
-      mentions: tagged.filter(a => a.scan_week === latest && a.labels.has(label)).length,
-      total: tagged.filter(a => a.labels.has(label)).length,
+      mentions: latestAnswers.filter(a => a.mentions.has(key)).length,
+      total: answers.filter(a => a.mentions.has(key)).length,
     }))
     .sort((a, b) => b.mentions - a.mentions || b.total - a.total || a.label.localeCompare(b.label))
     .slice(0, MAX_OTHER_BRANDS)
 
-  const subjects: { kind: SovSubject['kind']; label: string; hit: (a: Tagged) => boolean }[] = [
-    { kind: 'brand', label: input.brandName, hit: a => a.brand_mentioned === true },
-    ...input.refs.map(r => ({ kind: 'competitor' as const, label: r.name, hit: (a: Tagged) => a.labels.has(r.name) })),
-    ...others.map(o => ({ kind: 'other' as const, label: o.label, hit: (a: Tagged) => a.labels.has(o.label) })),
+  const subjects: { kind: SovSubject['kind']; label: string; hit: (a: CountedAnswer) => boolean }[] = [
+    { kind: 'brand', label: brandName, hit: a => a.brandMentioned === true },
+    ...configured.map(c => ({ kind: 'competitor' as const, label: c.label, hit: (a: CountedAnswer) => a.mentions.has(c.key) })),
+    ...others.map(o => ({ kind: 'other' as const, label: o.label, hit: (a: CountedAnswer) => a.mentions.has(o.key) })),
   ]
 
-  const cellFor = (rows: Tagged[], hit: (a: Tagged) => boolean): SovCell => {
+  const cellFor = (rows: CountedAnswer[], hit: (a: CountedAnswer) => boolean): SovCell => {
     const mentions = rows.filter(hit).length
     return { mentions, answers: rows.length, share: share(mentions, rows.length) }
   }
@@ -111,7 +159,7 @@ export function buildShareOfVoice(input: { brandName: string; refs: CompetitorRe
   const built: SovSubject[] = subjects.map(({ kind, label, hit }) => {
     const cells: SovSubject['cells'] = {}
     for (const week of weeks) {
-      const rows = tagged.filter(a => a.scan_week === week)
+      const rows = answers.filter(a => a.week === week)
       cells[week] = { [ALL_PLATFORMS]: cellFor(rows, hit) }
       for (const platform of platforms) {
         const scoped = rows.filter(a => a.platform === platform)
@@ -123,20 +171,25 @@ export function buildShareOfVoice(input: { brandName: string; refs: CompetitorRe
     return { kind, label, cells, change: now !== null && before !== null ? Math.round((now - before) * 10) / 10 : null }
   })
 
-  const prompts: SovPrompt[] = []
-  for (const a of tagged.filter(a => a.scan_week === latest)) {
+  const promptCounts: (Omit<SovPrompt, 'competitors'> & { mentions: Map<string, SovPrompt['competitors'][number]> })[] = []
+  for (const a of latestAnswers) {
     const question = (a.question ?? '').trim()
-    let prompt = prompts.find(p => (a.prompt_id ? p.promptId === a.prompt_id : p.question === question))
-    if (!prompt) { prompt = { promptId: a.prompt_id, question, answers: 0, brandMentions: 0, competitors: [] }; prompts.push(prompt) }
+    let prompt = promptCounts.find(p => (a.promptId ? p.promptId === a.promptId : p.question === question))
+    if (!prompt) {
+      prompt = { promptId: a.promptId, question, answers: 0, brandMentions: 0, mentions: new Map() }
+      promptCounts.push(prompt)
+    }
     prompt.answers += 1
-    if (a.brand_mentioned) prompt.brandMentions += 1
-    for (const label of a.labels) {
-      const entry = prompt.competitors.find(c => c.label === label)
+    if (a.brandMentioned) prompt.brandMentions += 1
+    for (const [key, label] of a.mentions) {
+      const entry = prompt.mentions.get(key)
       if (entry) entry.mentions += 1
-      else prompt.competitors.push({ label, mentions: 1 })
+      else prompt.mentions.set(key, { label, mentions: 1 })
     }
   }
-  for (const prompt of prompts) prompt.competitors.sort(byMentionsThenLabel)
+  const prompts = promptCounts.map(({ mentions, ...prompt }) => ({
+    ...prompt, competitors: [...mentions.values()].sort(byMentionsThenLabel),
+  }))
 
   return { weeks, platforms, subjects: built, prompts }
 }
@@ -167,6 +220,11 @@ export function shareOfVoiceCsv(view: ShareOfVoiceView): string {
 
 /** Null when the client is not the account's. Every statement carries the account. */
 export async function readShareOfVoice(sql: Sql, accountId: string, clientId: string): Promise<ShareOfVoiceView | null> {
+  if (isFeatureEnabled('pulse_competitor_trust')) {
+    const evidence = await readCompetitorEvidence(sql, { accountId, clientId }, SOV_WEEKS)
+    return evidence ? buildCanonicalShareOfVoice(evidence) : null
+  }
+
   const [client] = await sql`select brand_name, competitors from clients where id = ${clientId} and account_id = ${accountId} limit 1`
   if (!client) return null
   const [competitorRows, answers] = await Promise.all([

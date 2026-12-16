@@ -1,8 +1,9 @@
 import { PGlite } from '@electric-sql/pglite'
 import { readFileSync } from 'node:fs'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { db } from '@/lib/db'
 import { readCompetitorEvidence, type CompetitorEvidence } from '@/lib/pulse/competitor-evidence'
+import { ALL_PLATFORMS, readShareOfVoice, shareOfVoiceCsv } from '@/lib/pulse/share-of-voice'
 
 const ACCOUNT = '10000000-0000-4000-8000-000000000001'
 const OTHER = '10000000-0000-4000-8000-000000000002'
@@ -26,6 +27,7 @@ beforeAll(async () => {
     create table clients(id uuid primary key, account_id uuid references accounts(id), brand_name text, competitors text[]);
     create table client_entities(client_id uuid primary key references clients(id), account_id uuid references accounts(id),
       display_name text, aliases jsonb not null default '[]');
+    create table prompt_bank(id uuid primary key, client_id uuid references clients(id));
     create table competitors(id uuid primary key default gen_random_uuid(), account_id uuid references accounts(id),
       client_id uuid references clients(id), name text, aliases text[] default '{}',
       created_at timestamptz default now(), archived_at timestamptz);
@@ -95,6 +97,53 @@ const setCompetitorAliases = (aliases: string[]) => sql`update competitors set a
 function configuredMentionCounts(evidence: CompetitorEvidence | null, label: string) {
   return evidence?.answers.map(answer => answer.competitors.filter(c => c.label === label).length)
 }
+
+describe('share of voice reader', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it.each(['1', '0'])('reads the scoped count and CSV for flag %s', async flag => {
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', flag)
+    await sql`insert into competitors(account_id, client_id, name, aliases, created_at) values
+      (${ACCOUNT}, ${CLIENT}, 'Morgan Stanley', array['摩根士丹利', 'Shared'], '2026-01-01'),
+      (${ACCOUNT}, ${CLIENT}, 'HSBC', array['Shared', 'Morgan Stanley'], '2026-01-02')`
+    await answer(['Morgan Stanley', '摩根士丹利'])
+    await answer(['Shared'], { platform: 'claude' })
+    await answer(['摩根士丹利'], { platform: 'gpt-4o', purpose: 'canonical', conflict: true })
+    const queries: string[] = []
+    const recordingSql = ((parts: TemplateStringsArray, ...values: unknown[]) => {
+      queries.push(parts.join('?'))
+      return sql(parts, ...values)
+    }) as typeof sql
+
+    const view = await readShareOfVoice(recordingSql, ACCOUNT, CLIENT)
+    expect(view).not.toBeNull()
+    if (!view) throw new Error('expected share of voice for owned brand')
+    const queryText = queries.join('\n')
+    const morganStanley = view.subjects.find(subject => subject.label === 'Morgan Stanley')
+    if (flag === '1') {
+      expect(view.ambiguous).toBe(true)
+      expect(morganStanley?.cells[WEEK]).toEqual({
+        [ALL_PLATFORMS]: { mentions: 1, answers: 2, share: 50 },
+        gemini: { mentions: 1, answers: 1, share: 100 },
+        claude: { mentions: 0, answers: 1, share: 0 },
+      })
+      expect(view.subjects.find(subject => subject.label === 'HSBC')?.cells[WEEK][ALL_PLATFORMS])
+        .toEqual({ mentions: 0, answers: 2, share: 0 })
+      expect(shareOfVoiceCsv(view)).toContain('2026-10-05,all,Morgan Stanley,competitor,1,2,50')
+      expect(queryText).toMatch(/pulse_competitor_forms/)
+      expect(queryText).toMatch(/pulse_answer_competitors/)
+      queries.length = 0
+      expect(await readShareOfVoice(recordingSql, OTHER, CLIENT)).toBeNull()
+      expect(queries).toHaveLength(1)
+      expect(queries[0]).toMatch(/from clients/)
+    } else {
+      expect(view).not.toHaveProperty('ambiguous')
+      expect(morganStanley?.cells[WEEK][ALL_PLATFORMS]).toEqual({ mentions: 2, answers: 3, share: 66.7 })
+      expect(queryText).toMatch(/from pulse_metrics/)
+      expect(queryText).not.toMatch(/pulse_answer_competitors|pulse_competitor_forms/)
+    }
+  })
+})
 
 describe('scoped competitor evidence', () => {
   it('folds a bilingual alias once per answer and leaves raw arrays untouched', async () => {
