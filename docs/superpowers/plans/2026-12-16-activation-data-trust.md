@@ -10,6 +10,8 @@
 
 **Spec:** [Activation and data trust design](../specs/2026-12-16-activation-data-trust-design.md). Read both documents before execution.
 
+> **Execution status:** Phase 2A (Tasks 1–3) is implemented and verified. Tasks 4–11 remain planned.
+
 ## Global Constraints
 
 - Use Node 24.x, Next.js 16 App Router and `proxy.ts`. Read `CLAUDE.md` and the relevant local Next guides before coding. Add no runtime dependencies.
