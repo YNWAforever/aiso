@@ -233,7 +233,6 @@ function WizardForm({
     try {
       const normalized = onboardingDomain(domain) ?? ''
       setDomain(normalized)
-      setWebsiteUrl(normalized)
       setDomainInvalid(false)
       if (scanSiteIncluded && normalized !== scannedSite) {
         setScanSiteConflict(true)

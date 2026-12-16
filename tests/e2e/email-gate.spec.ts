@@ -1,6 +1,7 @@
 import { TEST_SCAN_ID } from '../constants.js'
 import { expect, test } from '@playwright/test'
 import { ResultPage } from './pages/ResultPage.js'
+import en from '../../messages/en.json'
 
 const LANG = 'en'
 // Offline public-result contract, not real Auth or mail acceptance.
@@ -47,9 +48,13 @@ test.describe('Account unlock on a seeded public result', () => {
   })
 })
 
-test('unknown scan ID returns not-found', async ({ page }) => {
+test('unknown scan ID stays reloadable when the database cannot be read', async ({ page }) => {
   const response = await page.goto('/' + LANG + '/result/00000000-dead-beef-0000-000000000000', {
     waitUntil: 'networkidle',
   })
-  expect(response?.status()).toBe(404)
+  expect(response?.status()).toBe(200)
+  const unavailable = page.getByTestId('result-unavailable')
+  await expect(unavailable).toBeVisible()
+  await expect(unavailable).toContainText(en.resultPage.unavailable_title)
+  await expect(unavailable.getByRole('link', { name: en.resultPage.retry })).toBeVisible()
 })
