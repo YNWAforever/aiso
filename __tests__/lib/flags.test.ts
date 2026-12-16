@@ -111,6 +111,19 @@ describe('activation_continuity flag', () => {
   })
 })
 
+describe('pulse_first_answer flag', () => {
+  afterEach(() => vi.unstubAllEnvs())
+  it('defaults off and enables only for exactly "1"', () => {
+    expect(isFeatureEnabled('pulse_first_answer')).toBe(false)
+    for (const value of ['0', 'true', '1 ', '']) {
+      vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', value)
+      expect(isFeatureEnabled('pulse_first_answer'), value).toBe(false)
+    }
+    vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', '1')
+    expect(isFeatureEnabled('pulse_first_answer')).toBe(true)
+  })
+})
+
 describe('studio_streaming flag', () => {
   afterEach(() => vi.unstubAllEnvs())
 
