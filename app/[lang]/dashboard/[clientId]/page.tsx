@@ -13,7 +13,7 @@ import { projectScanStatus } from '@/lib/view-models/scan-status'
 import { notFound, redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { requireAuth } from '@/lib/auth'
-import { isConversationStudioEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isConversationStudioEnabled, isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
 import { STUDIO_DEFAULT_HOME } from '@/lib/dashboard-nav'
 import { BrandToday } from '@/components/dashboard/today/BrandToday'
 import { db } from '@/lib/db'
@@ -122,7 +122,11 @@ export default async function DashboardPage({
   if (step === 'home') {
     let owned
     try {
-      owned = await loadOwnedWorkspace({ clientId, profile, scanId, withTaskCount: true, ...(smeCopilot ? { withSavedWork: true } : {}) })
+      owned = await loadOwnedWorkspace({
+        clientId, profile, scanId, withTaskCount: true,
+        ...(smeCopilot ? { withSavedWork: true } : {}),
+        ...(smeCopilot && isFeatureEnabled('pulse_first_answer') ? { withActivation: true } : {}),
+      })
     } catch {
       return <LoadError title={t('workspace_load_error_title')} body={t('workspace_load_error_body')} retryHref={`/${lang}/dashboard/${clientId}`} backHref={`/${lang}/dashboard`} />
     }

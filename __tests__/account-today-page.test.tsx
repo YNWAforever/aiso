@@ -37,6 +37,12 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllEnvs())
 
+it.each(['1', '0'])('gates first-answer reads on single-brand Today with flag %s', async flag => {
+  vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', flag)
+  await render()
+  expect(mocks.workspace.mock.calls[0][0].withActivation).toBe(flag === '1' ? true : undefined)
+})
+
 it('loads saved work once only in the authenticated one-brand SME Today branch', async () => {
   const page = await render()
   expect(page.type).toBe(BrandToday)

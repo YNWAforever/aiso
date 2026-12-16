@@ -100,20 +100,26 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
         <Illustration name={view.illustration} className="h-14 w-20 shrink-0" />
         <div className="min-w-0 flex-1">
           <h2 id="today-action-heading" className="text-xs font-bold uppercase tracking-wider text-primary-accessible">{t(firstTask ? 'firstTask.caption' : 'actionCaption')}</h2>
-          <p className="mt-1 text-base font-semibold text-foreground">{actionSentence}</p>
+          {(!workspace.activationGuidance || action.kind !== 'next') && <p className="mt-1 text-base font-semibold text-foreground">{actionSentence}</p>}
           {actionDetail && <p className="mt-0.5 text-sm text-muted-foreground">{actionDetail}</p>}
           {actionReason && <p className="mt-0.5 text-sm text-muted-foreground">{actionReason}</p>}
           {firstTask && <p className="mt-1 text-sm text-muted-foreground">{t(`firstTask.why.${firstTask.kind}`)}</p>}
         </div>
         {action.kind !== 'none' && <Link
           href={action.href}
-          prefetch={action.kind === 'saved_work' ? false : undefined}
+          prefetch={action.kind === 'saved_work' || workspace.activationGuidance ? false : undefined}
           className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary-accessible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           {action.kind === 'saved_work' ? t('savedWork.open') : action.kind === 'fix' ? w('nextAction.fixCta') : w(`nextStep.${action.labelKey}`)}
           <ArrowRight aria-hidden="true" className="size-4" />
         </Link>}
       </div>
+      {action.secondary?.length ? <div className="mt-2 flex flex-wrap gap-x-5 sm:justify-end">
+        {action.secondary.map(link => <Link key={link.href} href={link.href} prefetch={false}
+          className="inline-flex min-h-11 items-center rounded-sm text-sm font-semibold text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+          {w(`nextStep.${link.labelKey}`)}
+        </Link>)}
+      </div> : null}
       {firstTaskSteps && <ol aria-label={t('firstTask.pathLabel')} className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-primary/20 pt-3 text-xs">
         {firstTaskSteps.map((taskStep, index) => {
           const current = taskStep === firstTask?.kind

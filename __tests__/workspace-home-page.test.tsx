@@ -25,6 +25,12 @@ afterEach(() => vi.unstubAllEnvs())
 const profile = { id: 'profile-a', account_id: 'account-a', accounts: { plan: 'free' } }
 const render = (search = {}) => Page({ params: Promise.resolve({ lang: 'en', clientId: 'client-a' }), searchParams: Promise.resolve(search) })
 beforeEach(() => { vi.clearAllMocks(); vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '0'); mocks.auth.mockResolvedValue(profile); mocks.load.mockResolvedValue({ client: {} }); mocks.project.mockReturnValue({ client: { id: 'client-a' } }); mocks.today.mockReturnValue({ chatTask: null }); mocks.savedTask.mockResolvedValue({ state: 'empty' }); mocks.sql.mockResolvedValue([]); mocks.pulse.mockResolvedValue(null) })
+it.each([['1', '1'], ['1', '0'], ['0', '1']])('requests first-answer facts only with SME %s and first answer %s', async (sme, activation) => {
+  vi.stubEnv('FEATURE_SME_COPILOT_UI', sme)
+  vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', activation)
+  await render({ step: 'home' })
+  expect(mocks.load.mock.calls[0][0].withActivation).toBe(sme === '1' && activation === '1' ? true : undefined)
+})
 it.each(['0', '1'])('opts in to saved work only for authenticated SME home flag %s', async flag => {
   vi.stubEnv('FEATURE_SME_COPILOT_UI', flag)
   const page = await render({ step: 'home', scanId: 'selected-scan' })

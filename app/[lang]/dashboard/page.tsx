@@ -15,7 +15,7 @@ import { PortfolioView } from '@/components/dashboard/PortfolioView'
 import { AddBrandWizard } from '@/components/dashboard/AddBrandWizard'
 import { BrandToday } from '@/components/dashboard/today/BrandToday'
 import { LoadError } from '@/components/dashboard/states/LoadError'
-import { isConversationStudioEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isConversationStudioEnabled, isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 
 /**
@@ -56,7 +56,10 @@ export default async function DashboardPage({ params, searchParams }: {
     const todayT = await getTranslations({ locale: lang, namespace: 'today' })
     let workspace: ReturnType<typeof buildWorkspaceHome> | null = null
     try {
-      const owned = await loadOwnedWorkspace({ clientId: client.id, profile, scanId: undefined, withTaskCount: true, withSavedWork: true })
+      const owned = await loadOwnedWorkspace({
+        clientId: client.id, profile, scanId: undefined, withTaskCount: true, withSavedWork: true,
+        ...(isFeatureEnabled('pulse_first_answer') ? { withActivation: true } : {}),
+      })
       if (owned) {
         const monthlyReport = entitlement.features.client_reports_online ? await readCurrentMonthReportEntry(profile.account_id, client.id) : null
         workspace = buildWorkspaceHome(owned, monthlyReport)

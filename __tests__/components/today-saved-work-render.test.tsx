@@ -93,6 +93,38 @@ afterAll(async () => {
 describe.each(['en', 'zh-HK'])('saved-work hero with actual %s messages', lang => {
   beforeEach(() => { copy.lang = lang })
 
+  it.each([
+    ['progress', 'View monitoring progress', '查看監測進度'],
+    ['savedAnswer', 'Open saved answer', '查看已儲存的回答'],
+    ['reviewChecks', 'Review incomplete checks', '查看未完成的檢查'],
+    ['reviewEvidence', 'Review saved evidence', '查看已儲存證據'],
+  ] as const)('labels the %s primary link', async (labelKey, english, chinese) => {
+    const html = await hero(home({ nextStep: { kind: 'review_run', href: '/__locale__/dashboard/c1/observations?run=r1', labelKey } }))
+    expect(html).toContain(lang === 'en' ? english : chinese)
+    expect(html).not.toContain('workspaceHome.nextStep')
+    expect(html.match(/<a /g)).toHaveLength(1)
+  })
+
+  it('keeps the exact answer before pending work and deduplicates existing task links', async () => {
+    const base = '/__locale__/dashboard/c1'
+    const answer = { href: `${base}/observations?week=2026-10-05&observation=obs`, labelKey: 'savedAnswer' as const }
+    const draft = { href: `${base}/opportunities?draft=work-1`, labelKey: 'work' as const }
+    const nextStep = { kind: 'review_run', labelKey: 'progress', href: `${base}?step=monitor&run=r1#first-monitoring` } as const
+    for (const savedWork of [undefined, { status: 'ok' as const, data: [task()] }]) {
+      copy.links = []
+      const html = await hero(home({ nextStep: { ...nextStep, secondary: [answer, draft] }, savedWork }))
+      const links = html.match(/<a [^>]+>/g) ?? []
+      expect(links).toHaveLength(3)
+      expect(links[1]).toContain(`/${lang}/dashboard/c1/observations?week=2026-10-05&amp;observation=obs`)
+      expect(links[2]).toContain(`/${lang}/dashboard/c1/opportunities?draft=work-1`)
+      for (const link of links.slice(1)) {
+        expect(link).toContain('min-h-11')
+        expect(link).toContain('focus-visible:')
+      }
+      expect(copy.links.slice(1, 3).every(link => link.prefetch === false)).toBe(true)
+    }
+  })
+
   it('labels the latest monthly draft when an earlier version is shared', async () => {
     const workspace = home({ monthlyReport: { month: '2026-12', status: 'published_with_changes', versionNumber: 2 } })
     const html = renderToStaticMarkup(await BrandToday({ workspace, lang, chatEnabled: false, clientReportsOnline: true }))
