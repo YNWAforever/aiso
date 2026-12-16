@@ -87,7 +87,7 @@ describe('buildDeliveryVerification', () => {
 
   it.each([
     ['no route', {}, 'none', null],
-    ['withdrawn-only', { activeAttestation: null }, 'none', null],
+    ['withdrawn-only', { activeAttestation: null, latestCheck }, 'none', null],
     ['export', { exportedAt: at }, 'exported', at],
     ['sent over export', { exportedAt: at, handoff: { state: 'sent', receipt: null } }, 'handoff_sent', null],
     ['unknown over export', { exportedAt: at, handoff: { state: 'unknown', receipt: null } }, 'handoff_unknown', null],
@@ -104,7 +104,7 @@ describe('buildDeliveryVerification', () => {
     expect(view.delivery).toEqual({ state, at: time })
     expect(view.block).toBe(state === 'none' ? 'no_delivery' : null)
     expect(view.canCheck).toBe(state !== 'none')
-    expect(view.check).toBeNull()
+    expect(view.check).toEqual(facts.latestCheck ? { ...latestCheck, state: 'confirmed' } : null)
   })
 
   it.each([

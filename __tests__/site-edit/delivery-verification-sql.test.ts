@@ -7,7 +7,8 @@ import { attestDelivery, withdrawDelivery } from '@/lib/delivery/store'
 import { readDeliveryVerification, recordDeliveryVerification } from '@/lib/delivery/verification-store'
 import type { VerificationOutcome } from '@/lib/delivery/verification'
 import { parseEditSpec, type EditSpecKind } from '@/lib/site-edit/edit-spec'
-import { autoCheckAfterReceipt, checkAuthenticatedLivePage } from '@/lib/site-edit/handoff-service'
+import { autoCheckAfterReceipt, checkAuthenticatedLivePage, readAuthenticatedHandoff } from '@/lib/site-edit/handoff-service'
+import { decodeHandoff } from '@/lib/site-edit/handoff-read-view'
 import { readHandoff } from '@/lib/site-edit/handoff-store'
 import { LIVE_CHECK_SPACING_MS } from '@/lib/site-edit/live-check-policy'
 import { LIVE_CHECK_NOTES, recordLiveCheck } from '@/lib/site-edit/live-check-store'
@@ -378,6 +379,30 @@ describe('delivery verification SQL', () => {
     }])
     expect(await readHandoff(scope)).toMatchObject({ kind: 'ok', job: null, liveCheck: { outcome: 'found', attested: true } })
   })
+
+  it.each(['found', 'missing', 'fetch_failed'] as const)(
+    'keeps a direct %s check in the shared store but returns a jobless handoff wire view its decoder accepts',
+    async outcome => {
+      vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', '1')
+      await exportVersion()
+      expect(await recordDeliveryVerification(scope, hash, check('jsonld', outcome))).toMatchObject({
+        kind: 'recorded',
+        outcome,
+      })
+      expect(await readHandoff(scope)).toMatchObject({ kind: 'ok', job: null, liveCheck: { outcome } })
+
+      const response = await readAuthenticatedHandoff(clientId, itemId, versionId)
+      expect(response.status).toBe(200)
+      const body = await response.json() as { handoff: Record<string, unknown> }
+      expect(decodeHandoff(body)).toEqual(body.handoff)
+      expect(body.handoff).toMatchObject({
+        jobId: null,
+        liveCheck: null,
+        canCheck: false,
+        checkBlock: 'not_open',
+      })
+    },
+  )
 
   it.each(kinds)('records a loaded mismatch and a failed fetch for %s without verifying either', async kind => {
     await resetVersion(kind)

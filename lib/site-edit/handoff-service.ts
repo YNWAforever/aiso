@@ -89,9 +89,10 @@ function view(read: Extract<Awaited<ReturnType<typeof readHandoff>>, { kind: 'ok
     : null
   const open = read.job !== null && read.receipt?.status !== 'rejected' && (read.receipt?.status === 'completed' || state === 'sent' || state === 'unknown')
   const checkable = open && read.version.decision?.decision === 'approved' && read.latestId === read.version.id && Boolean(read.version.editSpec)
-  const rested = !read.liveCheck || now.getTime() - Date.parse(read.liveCheck.checkedAt) >= LIVE_CHECK_SPACING_MS
+  const liveCheck = read.job ? read.liveCheck : null
+  const rested = !liveCheck || now.getTime() - Date.parse(liveCheck.checkedAt) >= LIVE_CHECK_SPACING_MS
   return { state, jobId: read.job?.id ?? null, executorRef: sent?.executorRef ?? null, lastEventAt: latest?.at ?? null, canSend: block === null, block,
-    receipt: read.receipt, liveCheck: read.liveCheck, canCheck: checkable && rested, checkBlock: !checkable ? 'not_open' : !rested ? 'too_soon' : null }
+    receipt: read.receipt, liveCheck, canCheck: checkable && rested, checkBlock: !checkable ? 'not_open' : !rested ? 'too_soon' : null }
 }
 
 async function sessionScope(clientId: string, itemId: string, versionId: string): Promise<{ scope: HandoffScope; entitled: boolean }> {
