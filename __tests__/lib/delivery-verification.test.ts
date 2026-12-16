@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   buildDeliveryVerification,
   decodeDeliveryVerificationResult,
@@ -61,14 +61,14 @@ describe('live verification meaning', () => {
 })
 
 describe('buildDeliveryVerification', () => {
-  it('uses the first applicable block in precedence order and exposes the cooldown', () => {
+  it('uses the first applicable block and only exposes the cooldown for too_soon', () => {
     const facts = input({
       version: { ...approved, decision: null, editSpec: null },
       latestVersionId: 'newer',
       domainReady: false,
       latestCheck,
     })
-    expect(buildDeliveryVerification(facts)).toMatchObject({ block: 'not_approved', canCheck: false, nextCheckAt: next })
+    expect(buildDeliveryVerification(facts)).toMatchObject({ block: 'not_approved', canCheck: false, nextCheckAt: null })
     facts.version = { ...facts.version, decision: approved.decision }
     expect(buildDeliveryVerification(facts).block).toBe('superseded')
     facts.latestVersionId = approved.id
@@ -76,9 +76,9 @@ describe('buildDeliveryVerification', () => {
     facts.version = approved
     expect(buildDeliveryVerification(facts).block).toBe('no_delivery')
     facts.exportedAt = at
-    expect(buildDeliveryVerification(facts).block).toBe('domain_unverified')
+    expect(buildDeliveryVerification(facts)).toMatchObject({ block: 'domain_unverified', nextCheckAt: null })
     facts.domainReady = true
-    expect(buildDeliveryVerification(facts).block).toBe('too_soon')
+    expect(buildDeliveryVerification(facts)).toMatchObject({ block: 'too_soon', nextCheckAt: next })
   })
 
   it.each([
@@ -144,6 +144,14 @@ const result: DeliveryVerificationResult = {
 }
 
 describe('verification decoders', () => {
+  beforeEach(() => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse(at))
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   it('returns fresh copies with only public fields at every depth', () => {
     const payload = {
       ...result,
@@ -169,6 +177,66 @@ describe('verification decoders', () => {
     expect(decodeDeliveryVerificationView(empty, identity)).toEqual(empty)
     const precise = { ...view, delivery: { ...view.delivery, at: '2026-12-17T01:00:00.123456Z' } }
     expect(decodeDeliveryVerificationView(precise, identity)).toEqual(precise)
+  })
+
+  it.each([
+    ['found', 'confirmed'],
+    ['found', 'not_matched'],
+    ['missing', 'confirmed'],
+    ['missing', 'not_matched'],
+    ['fetch_failed', 'unavailable'],
+  ] as const)('accepts a recorded %s outcome with state %s', (outcome, state) => {
+    const payload = { ...view, check: { ...latestCheck, outcome, state } }
+    expect(decodeDeliveryVerificationView(payload, identity)).toEqual(payload)
+  })
+
+  it.each([
+    ['blocked view allowing checks', { ...view, block: 'no_delivery', canCheck: true, nextCheckAt: null, delivery: { state: 'none', at: null } }],
+    ['unblocked view disallowing checks', { ...view, block: null, canCheck: false, nextCheckAt: null }],
+    ['cooldown without a deadline', { ...view, nextCheckAt: null }],
+    ['cooldown with a past deadline', { ...view, nextCheckAt: '2026-12-17T00:59:59.999Z' }],
+    ['cooldown with a deadline equal to now', { ...view, nextCheckAt: at }],
+    ['unblocked view with a cooldown deadline', { ...view, block: null, canCheck: true }],
+    ['domain block with a cooldown deadline', { ...view, block: 'domain_unverified' }],
+  ])('rejects a %s', (_label, payload) => {
+    expect(() => decodeDeliveryVerificationView(payload, identity)).toThrow()
+  })
+
+  it.each([
+    ['fetch_failed', 'confirmed'],
+    ['fetch_failed', 'not_matched'],
+    ['fetch_failed', 'unchecked'],
+    ['found', 'unavailable'],
+    ['found', 'unchecked'],
+    ['missing', 'unavailable'],
+    ['missing', 'unchecked'],
+  ] as const)('rejects a recorded %s outcome with state %s', (outcome, state) => {
+    const payload = { ...view, check: { ...latestCheck, outcome, state } }
+    expect(() => decodeDeliveryVerificationView(payload, identity)).toThrow()
+  })
+
+  it.each([
+    ['fetch_failed', true, true],
+    ['fetch_failed', true, false],
+    ['fetch_failed', false, true],
+    ['found', false, true],
+    ['missing', false, true],
+  ] as const)('rejects a POST outcome of %s with verified=%s and createdDelivery=%s', (outcome, verified, createdDelivery) => {
+    const payload = { ...result, check: { outcome, verified, createdDelivery } }
+    expect(() => decodeDeliveryVerificationResult(payload, identity)).toThrow()
+  })
+
+  it.each([
+    ['fetch_failed', false, false, 'unavailable'],
+    ['found', true, true, 'confirmed'],
+    ['missing', true, true, 'confirmed'],
+    ['missing', false, false, 'not_matched'],
+  ] as const)('accepts a POST outcome of %s with verified=%s and createdDelivery=%s', (outcome, verified, createdDelivery, state) => {
+    const payload = {
+      verification: { ...view, check: { ...latestCheck, outcome, state } },
+      check: { outcome, verified, createdDelivery },
+    }
+    expect(decodeDeliveryVerificationResult(payload, identity)).toEqual(payload)
   })
 
   it.each([

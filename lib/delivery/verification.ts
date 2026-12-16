@@ -87,14 +87,14 @@ function deliveryRoute(input: DeliveryVerificationInput): DeliveryVerificationVi
 function checkBlock(
   input: DeliveryVerificationInput,
   route: DeliveryRouteState,
-  nextCheckAt: string | null,
+  coolingDown: boolean,
 ): VerificationBlock {
   if (input.version.decision?.decision !== 'approved') return 'not_approved'
   if (input.version.id !== input.latestVersionId) return 'superseded'
   if (!input.version.editSpec) return 'no_edit_spec'
   if (route === 'none') return 'no_delivery'
   if (!input.domainReady) return 'domain_unverified'
-  if (nextCheckAt !== null) return 'too_soon'
+  if (coolingDown) return 'too_soon'
   return null
 }
 
@@ -102,8 +102,7 @@ export function buildDeliveryVerification(input: DeliveryVerificationInput): Del
   const { version, latestCheck, now } = input
   const delivery = deliveryRoute(input)
   const eligibleAt = latestCheck ? Date.parse(latestCheck.checkedAt) + LIVE_CHECK_SPACING_MS : NaN
-  const nextCheckAt = eligibleAt > now.getTime() ? new Date(eligibleAt).toISOString() : null
-  const block = checkBlock(input, delivery.state, nextCheckAt)
+  const block = checkBlock(input, delivery.state, eligibleAt > now.getTime())
   const check = latestCheck && version.editSpec ? {
     outcome: latestCheck.outcome,
     checkedAt: latestCheck.checkedAt,
@@ -116,7 +115,7 @@ export function buildDeliveryVerification(input: DeliveryVerificationInput): Del
     contentHash: version.contentHash,
     block,
     canCheck: block === null,
-    nextCheckAt,
+    nextCheckAt: block === 'too_soon' ? new Date(eligibleAt).toISOString() : null,
     delivery,
     check,
   }
@@ -157,10 +156,14 @@ function nullableTimestamp(value: unknown): string | null {
 function decodeCheck(value: unknown): DeliveryVerificationCheck | null {
   if (value === null) return null
   const check = record(value)
+  const outcome = literal(check.outcome, outcomes)
+  const state = literal(check.state, liveStates)
+  // The payload carries no edit kind, so either loaded outcome may be a match.
+  if (state === 'unchecked' || (state === 'unavailable') !== (outcome === 'fetch_failed')) invalid()
   return {
-    outcome: literal(check.outcome, outcomes),
+    outcome,
     checkedAt: timestamp(check.checkedAt),
-    state: literal(check.state, liveStates),
+    state,
     structuredData: literal(check.structuredData, structuredDataStates),
   }
 }
@@ -168,13 +171,22 @@ function decodeCheck(value: unknown): DeliveryVerificationCheck | null {
 export function decodeDeliveryVerificationView(value: unknown, expected: VerificationIdentity): DeliveryVerificationView {
   const view = record(value)
   if (view.versionId !== expected.versionId || view.contentHash !== expected.contentHash) invalid()
+  const block = literal(view.block, blocks)
+  const canCheck = boolean(view.canCheck)
+  const nextCheckAt = nullableTimestamp(view.nextCheckAt)
+  if (canCheck !== (block === null)) invalid()
+  if (block === 'too_soon') {
+    if (nextCheckAt === null || Date.parse(nextCheckAt) <= Date.now()) invalid()
+  } else if (nextCheckAt !== null) {
+    invalid()
+  }
   const delivery = record(view.delivery)
   return {
     versionId: expected.versionId,
     contentHash: expected.contentHash,
-    block: literal(view.block, blocks),
-    canCheck: boolean(view.canCheck),
-    nextCheckAt: nullableTimestamp(view.nextCheckAt),
+    block,
+    canCheck,
+    nextCheckAt,
     delivery: {
       state: literal(delivery.state, routeStates),
       at: nullableTimestamp(delivery.at),
@@ -186,12 +198,12 @@ export function decodeDeliveryVerificationView(value: unknown, expected: Verific
 export function decodeDeliveryVerificationResult(value: unknown, expected: VerificationIdentity): DeliveryVerificationResult {
   const result = record(value)
   const check = record(result.check)
+  const outcome = literal(check.outcome, outcomes)
+  const verified = boolean(check.verified)
+  const createdDelivery = boolean(check.createdDelivery)
+  if ((outcome === 'fetch_failed' && verified) || (createdDelivery && !verified)) invalid()
   return {
     verification: decodeDeliveryVerificationView(result.verification, expected),
-    check: {
-      outcome: literal(check.outcome, outcomes),
-      verified: boolean(check.verified),
-      createdDelivery: boolean(check.createdDelivery),
-    },
+    check: { outcome, verified, createdDelivery },
   }
 }
