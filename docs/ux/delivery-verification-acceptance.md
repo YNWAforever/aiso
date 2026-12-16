@@ -2,20 +2,20 @@
 
 ## Candidate and scope
 
-The verified Task 7 candidate is on `codex/delivery-verification` at base revision `a0c6e221` with the Task 7 fixture, render, browser-proof and acceptance files applied. The checks ran locally on 17 December 2026 in Singapore, on Windows, using Node `v24.24.0`, Next.js `16.3.8`, Vitest `4.1.11` and Playwright `1.60.0`. Each PowerShell block below starts in a fresh shell with Node 24 selected and prepended to `PATH`:
+The verified candidate revision is `e4bf5989` on `codex/delivery-verification`, plus the scoped flags-mock correction and this acceptance update. The checks ran locally on 17 December 2026 in Singapore, on Windows, using Node `v24.24.0`, Next.js `16.3.8`, Vitest `4.1.11` and Playwright `1.60.0`. Each PowerShell block below starts in a fresh shell with Node 24 selected and prepended to `PATH`:
 
 ```powershell
 $node24 = (Get-Command node -All | Where-Object { $_.Version -like '24.*' } | Select-Object -First 1).Source
 $env:PATH = (Split-Path -Parent $node24) + ';' + $env:PATH
 ```
 
-Task 7 adds no production code, runtime dependency or environment variable. It consumes the real `VersionWorkspace`, `DeliveryVerification`, `HandoffPanel`, `DeliveryWorkspace` and `OutcomeWorkspace` components through the existing C9E hydrated-component fixture, with a closed offline Playwright route set.
+This verification scope adds no production code, runtime dependency or environment variable. It consumes the real `VersionWorkspace`, `DeliveryVerification`, `HandoffPanel`, `DeliveryWorkspace` and `OutcomeWorkspace` components through the existing C9E hydrated-component fixture, with a closed offline Playwright route set.
 
 ## Migration 125, response safety and hosted limits
 
 `supabase/migrations/125_delivery_verification.sql` remains the single additive migration. Migrations 001–124 were not changed. The migration generalized live checks, preserves legacy job-check identity through the insert trigger, constrains a `verified_live` delivery to exactly one job-or-check link, and keeps both ledgers append-only.
 
-The controller's independent offline verification at `0df9a4e1` and this candidate's full unit run both passed 168 tests across the six delivery-verification evidence files:
+Independent offline verification at `0df9a4e1` and the current candidate's full unit run both passed 168 tests across the six delivery-verification evidence files:
 
 ```powershell
 & $node24 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run test:unit -- __tests__/migrations/delivery-verification-migration.test.ts __tests__/api/delivery-verification.test.ts __tests__/lib/delivery-verification.test.ts __tests__/site-edit/live-check-response.test.ts __tests__/components/delivery-verification-interaction.test.tsx __tests__/components/delivery-export-interaction.test.tsx --maxWorkers=2 --reporter=default --silent=passed-only
@@ -24,6 +24,8 @@ The controller's independent offline verification at `0df9a4e1` and this candida
 - All 8 PGlite migration tests in `__tests__/migrations/delivery-verification-migration.test.ts` passed, along with the other 160 tests in the six files.
 - The migration tests cover old job-check backfill without rewriting values or links, trigger `EXECUTE` revocation, old-style app-role job inserts, authoritative job identity, required direct-check identity, exactly-one verified link uniqueness, and insert-only grants with RLS and no policies on both ledgers.
 - The opt-in response checks reject 204/205/206, unexpected `Content-Range`, blank or whitespace bodies, redirects and unanchored media types as `fetch_failed`, while keeping legitimate `XHTML`/`llms.txt` and confirmed absence checks. Existing flag-off redirect budget, transport limits, 206 behavior and loose media-type handling remain covered by the same 21-test file.
+
+A built API check on loopback with a local anonymous auth stub confirmed both GET and POST returned `Cache-Control: no-store`; before opt-in and after rollback both verbs returned 404 with no auth calls, while `FEATURE_DELIVERY_VERIFICATION` set to the exact string `1` returned 401. No external requests were made.
 
 No hosted Neon migration was applied, no hosted `schema_migrations` ledger row was written, and no hosted grant check ran. No approved disposable Neon target was available. PGlite proves the local SQL behavior, not a hosted migration or production adoption. Cross-connection Neon lock contention remains unverified; in the accepted bounded race, two requests that both pass eligibility before either records may each perform one guarded GET, but the version lock and write-time cooldown allow at most one check write and at most one linked `verified_live` event, with the other request refused as `429`.
 
@@ -54,12 +56,12 @@ Representative local panel screenshots were saved under the gitignored `artifact
 
 ## Commands and results
 
-### Controller baseline and RED
+### Baseline fixture RED
 
-The controller prepared the baseline at `a0c6e221` with the isolated fixture environment below: `npm run build` passed with 22/22 static pages and `node scripts/ci/prepare-component-fixtures.mjs` passed 408 tests in 31 files. Those prepared `.next/component-fixtures/C9E` artifacts were used for the focused RED run before the `smeVerification` variant existed:
+The baseline fixture at `a0c6e221` was built with the isolated fixture environment below: `npm run build` passed with 22/22 static pages and `node scripts/ci/prepare-component-fixtures.mjs` passed 408 tests in 31 files. Those prepared `.next/component-fixtures/C9E` artifacts were used for the focused RED run before the `smeVerification` variant existed:
 
 ```powershell
-$env:PLAYWRIGHT_BROWSERS_PATH = 'C:/Users/laich/AppData/Local/ms-playwright'
+$env:PLAYWRIGHT_BROWSERS_PATH = (Join-Path $HOME 'AppData/Local/ms-playwright')
 $env:E2E_FIXTURE_MODE = '1'
 $env:C9E_HTML_DIR = '.next/component-fixtures/C9E'
 $env:C9E_CSS_PATH = '.next/component-fixtures/build.css'
@@ -86,7 +88,7 @@ The first build attempt caught a TypeScript narrowing error in the new spec (`ev
 ### Full combined browser matrix
 
 ```powershell
-$env:PLAYWRIGHT_BROWSERS_PATH = 'C:/Users/laich/AppData/Local/ms-playwright'
+$env:PLAYWRIGHT_BROWSERS_PATH = (Join-Path $HOME 'AppData/Local/ms-playwright')
 $env:E2E_FIXTURE_MODE = '1'
 $env:C9E_HTML_DIR = '.next/component-fixtures/C9E'
 $env:C9E_CSS_PATH = '.next/component-fixtures/build.css'
@@ -97,32 +99,33 @@ Result: exit 0 — 320 passed in 6.2 minutes. The 32 verification cases and all 
 
 ### Rollback and compatibility
 
-The flag-off `legacyWebsite`/`smeWebsite` fixture assertions passed with zero verification reads or writes, and the existing `c9e-delivery.spec.ts` handoff behavior passed in full (288 cases across both projects). The controller's comparison also confirmed 30/30 default-off C9E rendered roots matched the previous Phase 2B-2 checkout, and the task-label layout spot check passed in offline Chromium. Turning the server flag off therefore continues to hide the verification panel and returns the legacy response/UI behavior without rewriting checks or delivery history.
+The flag-off `legacyWebsite`/`smeWebsite` fixture assertions passed with zero verification reads or writes, and the existing `c9e-delivery.spec.ts` handoff behavior passed in full (288 cases across both projects). A default-off comparison also confirmed 30/30 default-off C9E rendered roots matched the previous Phase 2B-2 checkout, and the task-label layout spot check passed in offline Chromium. Turning the server flag off therefore continues to hide the verification panel and returns the legacy response/UI behavior without rewriting checks or delivery history.
 
 ### Static checks
 
 ```powershell
 & $node24 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run typecheck
-& $node24 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run lint
+& $node24 'node_modules/eslint/bin/eslint.js' __tests__/components/change-set-pages.test.tsx
 & $node24 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run audit:text
+git diff --check
 ```
 
-Typecheck exited 0 with `Types generated successfully` and no `tsc` diagnostics. Lint exited 0 with no findings. The text audit printed `text audit: clean`.
+Typecheck exited 0 with `Types generated successfully` and no `tsc` diagnostics. The scoped ESLint run exited 0 with no findings. The text audit printed `text audit: clean`, and `git diff --check` exited 0.
 
-### Full unit suite and known out-of-scope defect
+### Full unit suite
 
 ```powershell
 $env:CI = '1'
 $env:STUDIO_BROWSER_CHECK = '1'
-$env:PLAYWRIGHT_BROWSERS_PATH = 'C:/Users/laich/AppData/Local/ms-playwright'
+$env:PLAYWRIGHT_BROWSERS_PATH = (Join-Path $HOME 'AppData/Local/ms-playwright')
 & $node24 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run test:unit -- --exclude=__tests__/integration/** --maxWorkers=4 --reporter=dot --reporter=json --silent=passed-only
 ```
 
-Result: exit 1 — 792 test files passed, 1 failed and 1 skipped (794 total); 11,373 tests passed, 22 failed and 15 skipped (11,410 total). All 22 failures are in the pre-existing out-of-scope `__tests__/components/change-set-pages.test.tsx`: its line 20 mock replaces `@/lib/flags` with only `{ isSmeCopilotUiEnabled: ... }`, while `app/[lang]/dashboard/[clientId]/work-items/[workItemId]/versions/page.tsx` now calls `isFeatureEnabled('delivery_verification')`. The failing assertion message is:
+Result: exit 0 — 793 test files passed and 1 skipped (794 total); 11,399 tests passed and 15 skipped (11,414 total); duration 306.10s. The only skipped file is the POSIX-gated n8n deployment suite (15 tests). The six delivery-verification/PGlite files passed 168/168 inside this run.
 
-`Error: [vitest] No "isFeatureEnabled" export is defined on the "@/lib/flags" mock. Did you forget to return it from "vi.mock"?`
+The scoped flags-mock correction in `__tests__/components/change-set-pages.test.tsx` uses `importOriginal` and delegates `isFeatureEnabled` to the real resolver while preserving the existing SME test stub. Four behavioral cases assert `deliveryVerificationEnabled` true/false independently of SME through `FEATURE_DELIVERY_VERIFICATION` values `1`/`0`. The focused file rerun passed 35/35 after a title-only correction that uses all three fields.
 
-The six delivery-verification/PGlite files still passed 168/168 inside that same run; the only skipped file is the POSIX-gated n8n deployment suite (15 tests). No production or out-of-scope test file was modified during Task 7. A follow-up owner should update that test mock (or include `importOriginal`/`isFeatureEnabled`) before treating the full unit gate as green.
+Historical pre-review failure: an earlier `e4bf5989` run failed 22 assertions in `__tests__/components/change-set-pages.test.tsx` because its partial `@/lib/flags` mock lacked `isFeatureEnabled`; that failure is resolved by the scoped correction above.
 
 ## Stop conditions
 
