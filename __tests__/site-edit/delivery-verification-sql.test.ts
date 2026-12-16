@@ -7,6 +7,7 @@ import { attestDelivery, withdrawDelivery } from '@/lib/delivery/store'
 import { readDeliveryVerification, recordDeliveryVerification } from '@/lib/delivery/verification-store'
 import type { VerificationOutcome } from '@/lib/delivery/verification'
 import { parseEditSpec, type EditSpecKind } from '@/lib/site-edit/edit-spec'
+import { autoCheckAfterReceipt, checkAuthenticatedLivePage } from '@/lib/site-edit/handoff-service'
 import { readHandoff } from '@/lib/site-edit/handoff-store'
 import { LIVE_CHECK_SPACING_MS } from '@/lib/site-edit/live-check-policy'
 import { LIVE_CHECK_NOTES, recordLiveCheck } from '@/lib/site-edit/live-check-store'
@@ -15,8 +16,14 @@ import { approvedVersion } from '../delivery/fixtures'
 const state = vi.hoisted(() => ({
   pg: null as PGlite | null,
   afterLocks: null as (() => Promise<void>) | null,
+  fetchLivePage: vi.fn(),
 }))
 vi.mock('server-only', () => ({}))
+vi.mock('@/lib/auth', () => ({ getProfile: async () => ({ id: actorId, account_id: accountId, accounts: null }) }))
+vi.mock('@/lib/site-edit/live-check', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/site-edit/live-check')>(),
+  fetchLivePage: state.fetchLivePage,
+}))
 vi.mock('@/lib/db', async () => {
   const { neon, SqlTemplate } = await import('@neondatabase/serverless')
   const neonTag = neon('postgresql://unused@localhost/unused')
@@ -125,13 +132,13 @@ async function exportVersion(id = versionId, contentHash = hash) {
   [accountId, clientId, itemId, id, contentHash, pageHash, actorId, actor, decisionTime])
 }
 
-async function handoff(kind: 'sent' | 'unknown' | 'claim' | 'failed', receipt?: 'completed' | 'rejected') {
+async function handoff(kind: 'sent' | 'unknown' | 'claim' | 'failed', receipt?: 'completed' | 'rejected', createdAt = decisionTime) {
   const jobId = randomUUID()
   await q(`insert into site_edit_jobs (account_id, client_id, work_item_id, version_id, content_hash, id, created_by)
     values ($1, $2, $3, $4, $5, $6, $7)`, [...identity, hash, jobId, actorId])
   await q(`insert into site_edit_job_events (account_id, job_id, seq, kind, actor_id, executor_status, created_at)
     values ($1, $2, 1, $3, $4, $5, $6)`,
-  [accountId, jobId, kind, actorId, kind === 'sent' ? 202 : kind === 'failed' ? 503 : null, decisionTime])
+  [accountId, jobId, kind, actorId, kind === 'sent' ? 202 : kind === 'failed' ? 503 : null, createdAt])
   if (receipt) {
     await q(`insert into site_edit_receipts (account_id, job_id, status, url, completed_at, body_sha256)
       values ($1, $2, $3, $4, $5, $6)`, [accountId, jobId, receipt, target('jsonld'), decisionTime, pageHash])
@@ -179,7 +186,8 @@ beforeAll(async () => {
     create table profiles(id uuid primary key, account_id uuid not null references accounts(id),
       display_name text, deactivated_at timestamptz, unique (id, account_id));
     create table clients(id uuid primary key, account_id uuid not null references accounts(id), domain text, brand_name text, unique (id, account_id));
-    create table client_domain_verifications(client_id uuid, account_id uuid, domain text, verified_at timestamptz);
+    create table client_domain_verifications(client_id uuid, account_id uuid, domain text, verified_at timestamptz,
+      token text, last_checked_at timestamptz, last_outcome text);
     create table evidence_work_items(id uuid primary key, account_id uuid not null, client_id uuid not null,
       source_kind text not null default 'pulse-metric', edit_spec jsonb,
       constraint evidence_work_items_edit_spec_check check (true));
@@ -205,6 +213,7 @@ beforeAll(async () => {
 })
 
 beforeEach(async () => {
+  state.fetchLivePage.mockReset()
   await state.pg!.exec(`
     delete from work_item_delivery_events where site_edit_live_check_id is not null;
     delete from site_edit_live_checks; delete from work_item_delivery_events; delete from work_item_export_events;
@@ -212,7 +221,8 @@ beforeEach(async () => {
     delete from client_domain_verifications; update profiles set deactivated_at = null;
   `)
   await q('update clients set domain = $1 where id = $2', [pin.clientDomain, clientId])
-  await q('insert into client_domain_verifications values ($1, $2, $3, now())', [clientId, accountId, pin.verifiedDomain])
+  await q(`insert into client_domain_verifications (client_id, account_id, domain, verified_at)
+    values ($1, $2, $3, now())`, [clientId, accountId, pin.verifiedDomain])
   await resetVersion()
 })
 
@@ -397,6 +407,79 @@ describe('delivery verification SQL', () => {
     expect(await events()).toEqual([])
     expect((await recordDeliveryVerification(scope, hash, check('jsonld', 'found', { checkedAt: new Date(checkedAt.getTime() + 1) }))).kind)
       .toBe('recorded')
+  })
+
+  it.each(['member', 'receipt'] as const)('refuses a %s check when the client domain changes during the fetch', async trigger => {
+    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', '1')
+    const job = trigger === 'member' ? await handoff('sent') : await handoff('claim', 'completed')
+    state.fetchLivePage.mockImplementationOnce(async () => {
+      await q('update clients set domain = $1 where id = $2', ['new.example', clientId])
+      return { outcome: 'found', httpStatus: 200, pageSha256: pageHash, checkedAt }
+    })
+    if (trigger === 'member') {
+      const request = new Request('https://aiso.example/handoff/live-check', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contentHash: hash }),
+      })
+      const response = await checkAuthenticatedLivePage(clientId, itemId, versionId, request)
+      expect(response.status).toBe(409)
+      expect(await response.json()).toEqual({ error: 'HANDOFF_DOMAIN_UNVERIFIED' })
+    } else {
+      await expect(autoCheckAfterReceipt(job, accountId)).resolves.toBeUndefined()
+    }
+    expect(state.fetchLivePage).toHaveBeenCalledTimes(1)
+    expect(await checks()).toEqual([])
+    expect(await events()).toEqual([])
+  })
+
+  it('requires a matching, still-verified pin for both ledgers with the flag on', async () => {
+    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', '1')
+    await handoff('sent')
+    for (const badPin of [undefined, { ...pin, clientDomain: pin.verifiedDomain }, { ...pin, verifiedDomain: 'other.example' }]) {
+      expect(await recordLiveCheck(scope, hash, { ...check(), pin: badPin }))
+        .toEqual({ kind: 'domain_unverified' })
+    }
+    await q('update client_domain_verifications set verified_at = null where account_id = $1', [accountId])
+    expect(await recordLiveCheck(scope, hash, check())).toEqual({ kind: 'domain_unverified' })
+    expect(await checks()).toEqual([])
+    expect(await events()).toEqual([])
+  })
+
+  it('requires the full frozen target and edit kind before recording either ledger with the flag on', async () => {
+    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', '1')
+    await handoff('sent')
+    expect(await recordLiveCheck(scope, hash, check('jsonld', 'found', { targetUrl: target('jsonld') + 'different' })))
+      .toEqual({ kind: 'ineligible' })
+    expect(await recordLiveCheck(scope, hash, check('meta'))).toEqual({ kind: 'ineligible' })
+    expect(await checks()).toEqual([])
+    expect(await events()).toEqual([])
+  })
+
+  it('records a stale claim only with the flag on', async () => {
+    const job = await handoff('claim')
+    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', '0')
+    expect(await recordLiveCheck(scope, hash, check())).toEqual({ kind: 'ineligible' })
+    expect(await checks()).toEqual([])
+    expect(await events()).toEqual([])
+    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', '1')
+    expect(await recordLiveCheck(scope, hash, check())).toMatchObject({ kind: 'recorded', attested: true })
+    expect(await checks()).toMatchObject([{ job_id: job, outcome: 'found', attestation_id: expect.any(String) }])
+    expect(await events()).toMatchObject([{ site_edit_job_id: job, provenance: 'verified_live' }])
+  })
+
+  it.each(['fresh claim', 'failed', 'rejected', 'newer claim', 'no job'])('keeps a %s handoff ineligible with the flag on', async scenario => {
+    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', '1')
+    const now = new Date().toISOString()
+    if (scenario === 'fresh claim') await handoff('claim', undefined, now)
+    if (scenario === 'failed') await handoff('failed')
+    if (scenario === 'rejected') await handoff('claim', 'rejected')
+    if (scenario === 'newer claim') {
+      const job = await handoff('sent')
+      await q(`insert into site_edit_job_events (account_id, job_id, seq, kind, actor_id, created_at)
+        values ($1, $2, 2, 'claim', $3, $4)`, [accountId, job, actorId, now])
+    }
+    expect(await recordLiveCheck(scope, hash, check())).toEqual({ kind: 'ineligible' })
+    expect(await checks()).toEqual([])
+    expect(await events()).toEqual([])
   })
 
   it.each([true, false])('shares cooldown across overlapping direct and handoff writes (direct locks first: %s)', async directFirst => {

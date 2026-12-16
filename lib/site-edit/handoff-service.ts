@@ -152,6 +152,7 @@ export async function checkAuthenticatedLivePage(clientId: string, itemId: strin
     if (written.kind === 'denied') throw new HandoffError('HANDOFF_DENIED')
     if (written.kind === 'not_found') throw new HandoffError('HANDOFF_NOT_FOUND')
     if (written.kind === 'ineligible') throw new HandoffError('LIVE_CHECK_NOT_OPEN')
+    if (written.kind === 'domain_unverified') throw new HandoffError('HANDOFF_DOMAIN_UNVERIFIED')
     if (written.kind === 'too_soon') throw new HandoffError('LIVE_CHECK_TOO_SOON')
     const after = await load(scope)
     return json({ handoff: view(after, handoffConfig() !== null, new Date(), true, scope.actorId),
@@ -165,7 +166,7 @@ async function runLiveCheck(scope: HandoffScope, read: Extract<Awaited<ReturnTyp
   const domain = await checkEditSpecDomainPinned(scope.accountId, scope.clientId, spec)
   if (domain.result !== 'ok') throw new HandoffError('HANDOFF_DOMAIN_UNVERIFIED')
   const fetched = await fetchLivePage(spec.targetUrl, spec)
-  return recordLiveCheck(scope, read.version.contentHash, { ...fetched, targetUrl: spec.targetUrl, kind: spec.kind, trigger })
+  return recordLiveCheck(scope, read.version.contentHash, { ...fetched, targetUrl: spec.targetUrl, kind: spec.kind, trigger, pin: domain.pin })
 }
 
 /**

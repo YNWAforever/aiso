@@ -28,6 +28,7 @@ const ITEM = '40000000-0000-4000-8000-000000000001'
 const VERSION = '50000000-0000-4000-8000-000000000001'
 const JOB = '60000000-0000-4000-8000-000000000001'
 const HASH = 'a'.repeat(64)
+const PIN = { clientDomain: 'https://www.bakery.hk/', verifiedDomain: 'www.bakery.hk' }
 const payload = { '@context': 'https://schema.org', '@type': 'Organization', name: 'Bakery', sameAs: ['https://x.example'] }
 const spec = { schemaVersion: 1, kind: 'jsonld', targetUrl: 'https://www.bakery.hk/', schemaType: 'Organization', payload }
 const ctx = { params: Promise.resolve({ clientId: CLIENT, workItemId: ITEM, versionId: VERSION }) }
@@ -45,7 +46,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   m.getProfile.mockResolvedValue({ id: PROFILE, account_id: ACCOUNT, accounts: { plan: 'pro', status: 'active', stripe_subscription_id: 'sub_1' } })
   m.readHandoff.mockResolvedValue(read())
-  m.checkEditSpecDomainPinned.mockResolvedValue({ result: 'ok', pin: {} })
+  m.checkEditSpecDomainPinned.mockResolvedValue({ result: 'ok', pin: PIN })
   m.fetchLivePage.mockResolvedValue({ outcome: 'found', httpStatus: 200, pageSha256: 'c'.repeat(64), checkedAt: new Date() })
   m.recordLiveCheck.mockResolvedValue({ kind: 'recorded', outcome: 'found', attested: true, alreadyAttested: false })
 })
@@ -146,7 +147,7 @@ describe('POST …/handoff/live-check', () => {
     expect(response.status).toBe(201)
     expect(m.fetchLivePage).toHaveBeenCalledWith('https://www.bakery.hk/', expect.objectContaining({ kind: 'jsonld', payload }))
     expect(m.recordLiveCheck).toHaveBeenCalledWith({ accountId: ACCOUNT, actorId: PROFILE, clientId: CLIENT, itemId: ITEM, versionId: VERSION }, HASH,
-      expect.objectContaining({ outcome: 'found', targetUrl: 'https://www.bakery.hk/', kind: 'jsonld' }))
+      expect.objectContaining({ outcome: 'found', targetUrl: 'https://www.bakery.hk/', kind: 'jsonld', pin: PIN }))
     expect((await response.json()).check).toEqual({ outcome: 'found', attested: true, alreadyAttested: false })
     m.recordLiveCheck.mockRejectedValueOnce(new Error('db down'))
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -168,7 +169,7 @@ describe('S6 autoCheckAfterReceipt', () => {
     expect(m.loadAutoCheckScope).toHaveBeenCalledWith(JOB, ACCOUNT)
     expect(m.readHandoff).toHaveBeenCalledWith(scope)
     expect(m.fetchLivePage).toHaveBeenCalledWith('https://www.bakery.hk/', expect.objectContaining({ kind: 'jsonld', payload }))
-    expect(m.recordLiveCheck).toHaveBeenCalledWith(scope, HASH, expect.objectContaining({ trigger: 'receipt', kind: 'jsonld' }))
+    expect(m.recordLiveCheck).toHaveBeenCalledWith(scope, HASH, expect.objectContaining({ trigger: 'receipt', kind: 'jsonld', pin: PIN }))
   })
 
   it('silently skips a receipt check when another check records after preflight', async () => {

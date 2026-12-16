@@ -74,9 +74,10 @@ beforeAll(async () => {
     create table accounts(id uuid primary key);
     create table profiles(id uuid primary key, account_id uuid not null references accounts(id), display_name text, deactivated_at timestamptz, unique (id, account_id));
     create table clients(id uuid primary key, account_id uuid not null references accounts(id), brand_name text, domain text, unique (id, account_id));
+    create table client_domain_verifications(client_id uuid, account_id uuid, domain text, verified_at timestamptz);
     create table evidence_work_items(id uuid primary key, account_id uuid not null, client_id uuid not null, source_kind text not null default 'scan-check', unique (account_id, client_id, id));
     create table work_item_versions(id uuid primary key, account_id uuid not null, client_id uuid not null, work_item_id uuid not null,
-      version_number int not null, content_hash text not null, unique (account_id, client_id, work_item_id, id, content_hash));
+      version_number int not null, content_hash text not null, content jsonb, unique (account_id, client_id, work_item_id, id, content_hash));
     create table work_item_decisions(id uuid primary key default gen_random_uuid(), account_id uuid, client_id uuid, work_item_id uuid, version_id uuid,
       content_hash text, decision text, decided_at timestamptz default now() - interval '1 hour');
   `)

@@ -71,7 +71,7 @@ beforeAll(async () => {
     create table client_domain_verifications(client_id uuid, account_id uuid, domain text, verified_at timestamptz);
     create table evidence_work_items(id uuid primary key, account_id uuid not null, client_id uuid not null, source_kind text not null default 'scan-check', unique (account_id, client_id, id));
     create table work_item_versions(id uuid primary key, account_id uuid not null, client_id uuid not null, work_item_id uuid not null,
-      version_number int not null, content_hash text not null, unique (account_id, client_id, work_item_id, id, content_hash));
+      version_number int not null, content_hash text not null, content jsonb, unique (account_id, client_id, work_item_id, id, content_hash));
     create table work_item_decisions(account_id uuid, client_id uuid, work_item_id uuid, version_id uuid, content_hash text, decision text, decided_at timestamptz default now(), id uuid primary key default gen_random_uuid(), actor_id uuid not null default '20000000-0000-4000-8000-000000000001');
   `)
   await state.pg.exec(readFileSync('supabase/migrations/043_delivery_attestations.sql', 'utf8'))
