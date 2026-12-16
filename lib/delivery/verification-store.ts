@@ -155,6 +155,7 @@ export async function recordDeliveryVerification(
   const { accountId, clientId, itemId, versionId, actorId } = scope
   if (!validIds(accountId, clientId, itemId, versionId, actorId)) return { kind: 'not_found' }
   const checkedAt = check.checkedAt.toISOString()
+  const destination = check.targetUrl.slice(0, 500)
   const verified = liveCheckVerifies(check.kind, check.outcome)
   const pinMatchesTarget = normalizeVerificationDomain(check.pin.clientDomain) === check.pin.verifiedDomain
     && editSpecTargetsDomain(check, check.pin.verifiedDomain)
@@ -207,7 +208,7 @@ export async function recordDeliveryVerification(
         )
         SELECT v.account_id, v.client_id, v.work_item_id, v.id, v.content_hash, v.decision_id, 'approved',
           'attest', p.id, jsonb_build_object('profileId', p.id, 'displayName', p.display_name, 'role', 'account_member'),
-          ${requestId}::uuid, ${check.targetUrl}, c.checked_at, ${LIVE_CHECK_NOTES[check.kind]}, 'verified_live', NULL, c.id
+          ${requestId}::uuid, ${destination}, c.checked_at, ${LIVE_CHECK_NOTES[check.kind]}, 'verified_live', NULL, c.id
         FROM inserted_check c CROSS JOIN eligible v CROSS JOIN member p
         WHERE ${verified}::boolean AND NOT EXISTS (SELECT 1 FROM active)
         RETURNING id

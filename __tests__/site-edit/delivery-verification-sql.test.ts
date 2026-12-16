@@ -1,13 +1,15 @@
 import { PGlite } from '@electric-sql/pglite'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { freezeReview } from '@/lib/change-sets/validation'
 import { attestDelivery, withdrawDelivery } from '@/lib/delivery/store'
 import { readDeliveryVerification, recordDeliveryVerification } from '@/lib/delivery/verification-store'
 import type { VerificationOutcome } from '@/lib/delivery/verification'
 import { parseEditSpec, type EditSpecKind } from '@/lib/site-edit/edit-spec'
-import { LIVE_CHECK_NOTES } from '@/lib/site-edit/live-check-store'
+import { readHandoff } from '@/lib/site-edit/handoff-store'
+import { LIVE_CHECK_SPACING_MS } from '@/lib/site-edit/live-check-policy'
+import { LIVE_CHECK_NOTES, recordLiveCheck } from '@/lib/site-edit/live-check-store'
 import { approvedVersion } from '../delivery/fixtures'
 
 const state = vi.hoisted(() => ({
@@ -75,8 +77,8 @@ async function q(text: string, values: unknown[] = []) {
   return (await state.pg!.query<Record<string, unknown>>(text, values)).rows
 }
 
-async function seedVersion(kind: EditSpecKind | null = 'jsonld', id = versionId, number = 1, decision = 'approved') {
-  const base = { schemaVersion: 1, kind, targetUrl: target(kind ?? 'jsonld') }
+async function seedVersion(kind: EditSpecKind | null = 'jsonld', id = versionId, number = 1, decision = 'approved', targetUrl = target(kind ?? 'jsonld')) {
+  const base = { schemaVersion: 1, kind, targetUrl }
   const editSpec = kind === null ? null : parseEditSpec({
     ...base,
     ...(kind === 'meta' ? { title: 'Bakery', description: null } : kind === 'llms_txt' ? { content: '# Bakery' } : {
@@ -103,9 +105,9 @@ async function seedVersion(kind: EditSpecKind | null = 'jsonld', id = versionId,
   return { hash: frozen.contentHash, decisionId: approval }
 }
 
-async function resetVersion(kind: EditSpecKind | null = 'jsonld', decision = 'approved') {
+async function resetVersion(kind: EditSpecKind | null = 'jsonld', decision = 'approved', targetUrl?: string) {
   await state.pg!.exec('delete from work_item_decisions; delete from work_item_versions')
-  ;({ hash, decisionId } = await seedVersion(kind, versionId, 1, decision))
+  ;({ hash, decisionId } = await seedVersion(kind, versionId, 1, decision, targetUrl))
 }
 
 function check(kind: EditSpecKind = 'jsonld', outcome: VerificationOutcome = 'found', overrides: Partial<Check> = {}): Check {
@@ -176,7 +178,7 @@ beforeAll(async () => {
     create table accounts(id uuid primary key);
     create table profiles(id uuid primary key, account_id uuid not null references accounts(id),
       display_name text, deactivated_at timestamptz, unique (id, account_id));
-    create table clients(id uuid primary key, account_id uuid not null references accounts(id), domain text, unique (id, account_id));
+    create table clients(id uuid primary key, account_id uuid not null references accounts(id), domain text, brand_name text, unique (id, account_id));
     create table client_domain_verifications(client_id uuid, account_id uuid, domain text, verified_at timestamptz);
     create table evidence_work_items(id uuid primary key, account_id uuid not null, client_id uuid not null,
       source_kind text not null default 'pulse-metric', edit_spec jsonb,
@@ -198,7 +200,7 @@ beforeAll(async () => {
   }
   await q('insert into accounts values ($1), ($2)', [accountId, otherAccount])
   await q(`insert into profiles values ($1, $2, 'Editor', null), ($3, $4, null, null)`, [actorId, accountId, otherActor, otherAccount])
-  await q('insert into clients values ($1, $2, $3), ($4, $2, $3)', [clientId, accountId, pin.clientDomain, otherClient])
+  await q("insert into clients values ($1, $2, $3, 'Bakery'), ($4, $2, $3, 'Other')", [clientId, accountId, pin.clientDomain, otherClient])
   await q('insert into evidence_work_items (id, account_id, client_id) values ($1, $2, $3)', [itemId, accountId, clientId])
 })
 
@@ -215,6 +217,7 @@ beforeEach(async () => {
 })
 
 afterAll(async () => { await state.pg?.close() })
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('delivery verification SQL', () => {
   it('reads the retained public version and keeps account, client and membership boundaries', async () => {
@@ -304,6 +307,21 @@ describe('delivery verification SQL', () => {
     expect(await checks()).toHaveLength(2)
   })
 
+  it('records a verified check for a long frozen URL and trims the event destination', async () => {
+    const targetUrl = target('jsonld') + 'a'.repeat(550)
+    await resetVersion('jsonld', 'approved', targetUrl)
+    await exportVersion()
+    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', '1')
+    expect(await recordDeliveryVerification(scope, hash, check('jsonld', 'found', { targetUrl })))
+      .toEqual({ kind: 'recorded', outcome: 'found', verified: true, createdDelivery: true })
+    const stored = await checks()
+    expect(stored).toMatchObject([{ job_id: null, attestation_id: null, outcome: 'found' }])
+    expect(await events()).toMatchObject([{
+      provenance: 'verified_live', site_edit_live_check_id: stored[0].id, destination: targetUrl.slice(0, 500),
+    }])
+    expect(await readHandoff(scope)).toMatchObject({ kind: 'ok', job: null, liveCheck: { outcome: 'found', attested: true } })
+  })
+
   it.each(kinds)('records a loaded mismatch and a failed fetch for %s without verifying either', async kind => {
     await resetVersion(kind)
     await exportVersion()
@@ -379,6 +397,54 @@ describe('delivery verification SQL', () => {
     expect(await events()).toEqual([])
     expect((await recordDeliveryVerification(scope, hash, check('jsonld', 'found', { checkedAt: new Date(checkedAt.getTime() + 1) }))).kind)
       .toBe('recorded')
+  })
+
+  it.each([true, false])('shares cooldown across overlapping direct and handoff writes (direct locks first: %s)', async directFirst => {
+    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', '1')
+    const job = await handoff('sent', 'completed')
+    const direct = () => recordDeliveryVerification(scope, hash, check('jsonld', 'missing'))
+    const legacy = () => recordLiveCheck(scope, hash, { ...check(), trigger: 'receipt' })
+    const [first, second] = directFirst ? await overlap(direct, legacy) : await overlap(legacy, direct)
+    expect(first.kind).toBe('recorded')
+    expect(second).toEqual({ kind: 'too_soon' })
+    expect(await checks()).toMatchObject([{ job_id: directFirst ? null : job }])
+    expect(await events()).toHaveLength(directFirst ? 0 : 1)
+    expect(await readHandoff(scope)).toMatchObject({
+      kind: 'ok', liveCheck: {
+        outcome: directFirst ? 'missing' : 'found', attested: !directFirst, checkedAt: '2026-09-07T00:00:00.000000Z',
+      },
+    })
+
+    const repeat = directFirst ? recordLiveCheck : recordDeliveryVerification
+    const beforeBoundary = new Date(checkedAt.getTime() + LIVE_CHECK_SPACING_MS - 1)
+    expect(await repeat(scope, hash, check('jsonld', 'missing', { checkedAt: beforeBoundary }))).toEqual({ kind: 'too_soon' })
+    expect(await checks()).toHaveLength(1)
+    const boundary = new Date(checkedAt.getTime() + LIVE_CHECK_SPACING_MS)
+    expect((await repeat(scope, hash, check('jsonld', 'missing', { checkedAt: boundary }))).kind).toBe('recorded')
+    expect(await checks()).toHaveLength(2)
+    expect(await events()).toHaveLength(directFirst ? 0 : 1)
+    expect(await readHandoff(scope)).toMatchObject({
+      kind: 'ok', liveCheck: { outcome: 'missing', attested: false, checkedAt: '2026-09-07T00:01:00.000000Z' },
+    })
+  })
+
+  it.each([undefined, '0', '1 '])('keeps job-only reads and unrestricted legacy writes with flag %s', async flag => {
+    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', flag)
+    const job = await handoff('sent')
+    expect((await recordDeliveryVerification(scope, hash, check('jsonld', 'missing'))).kind).toBe('recorded')
+    expect(await readHandoff(scope)).toMatchObject({ kind: 'ok', liveCheck: null })
+    expect(await recordLiveCheck(scope, hash, check())).toEqual({
+      kind: 'recorded', outcome: 'found', attested: true, alreadyAttested: false,
+    })
+    const oneMillisecondLater = new Date(checkedAt.getTime() + 1)
+    expect(await recordLiveCheck(scope, hash, check('jsonld', 'found', { checkedAt: oneMillisecondLater }))).toEqual({
+      kind: 'recorded', outcome: 'found', attested: false, alreadyAttested: true,
+    })
+    expect((await checks()).filter(row => row.job_id === job)).toHaveLength(2)
+    expect(await events()).toHaveLength(1)
+    expect(await readHandoff(scope)).toMatchObject({
+      kind: 'ok', liveCheck: { outcome: 'found', attested: false, checkedAt: '2026-09-07T00:00:00.001000Z' },
+    })
   })
 
   it.each([0, 59_999])('resolves overlapping attempts %d ms apart to one check', async offset => {

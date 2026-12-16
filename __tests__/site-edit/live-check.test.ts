@@ -129,6 +129,17 @@ describe('POST …/handoff/live-check', () => {
     expect(m.fetchLivePage).not.toHaveBeenCalled()
   })
 
+  it('returns 429 when another check records after preflight', async () => {
+    m.recordLiveCheck.mockResolvedValueOnce({ kind: 'too_soon' })
+    const response = await post()
+    expect(response.status).toBe(429)
+    expect(response.headers.get('Cache-Control')).toBe('no-store')
+    expect(await response.json()).toEqual({ error: 'LIVE_CHECK_TOO_SOON' })
+    expect(m.fetchLivePage).toHaveBeenCalledTimes(1)
+    expect(m.recordLiveCheck).toHaveBeenCalledTimes(1)
+    expect(m.readHandoff).toHaveBeenCalledTimes(1)
+  })
+
   it('fetches the frozen target (never a caller URL), records against the session account, and 201s only after the write', async () => {
     m.readHandoff.mockResolvedValueOnce(read({ events: [], job: { id: JOB }, receipt: { status: 'completed', completedAt: '2026-11-04T01:00:00Z' } }))
     const response = await post()
@@ -158,6 +169,20 @@ describe('S6 autoCheckAfterReceipt', () => {
     expect(m.readHandoff).toHaveBeenCalledWith(scope)
     expect(m.fetchLivePage).toHaveBeenCalledWith('https://www.bakery.hk/', expect.objectContaining({ kind: 'jsonld', payload }))
     expect(m.recordLiveCheck).toHaveBeenCalledWith(scope, HASH, expect.objectContaining({ trigger: 'receipt', kind: 'jsonld' }))
+  })
+
+  it('silently skips a receipt check when another check records after preflight', async () => {
+    m.loadAutoCheckScope.mockResolvedValueOnce(scope)
+    m.readHandoff.mockResolvedValueOnce(completed)
+    m.recordLiveCheck.mockResolvedValueOnce({ kind: 'too_soon' })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await expect(autoCheckAfterReceipt(JOB, ACCOUNT)).resolves.toBeUndefined()
+      expect(m.recordLiveCheck).toHaveBeenCalledTimes(1)
+      expect(spy).not.toHaveBeenCalled()
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('does nothing when the job has no sender, is another version, is spaced out, superseded or off-domain — and never throws', async () => {

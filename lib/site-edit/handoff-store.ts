@@ -1,6 +1,7 @@
 import 'server-only'
 import { db } from '@/lib/db'
 import { retryWrite, versionDTO, versionLocks } from '@/lib/change-sets/store'
+import { isFeatureEnabled } from '@/lib/flags'
 import type { EditSpecDomainPin } from './domain'
 import type { VersionDetail } from '@/lib/change-sets/types'
 import { SITE_EDIT_CAP_TIME_ZONE, SITE_EDIT_MONTHLY_SENDS_PER_BRAND, type HandoffEvent } from './handoff'
@@ -24,7 +25,7 @@ export type HandoffRead =
       /** S8 cap: other jobs of this brand counted this month, and whether this job already counts. */
       monthSends: { others: number; selfCounted: boolean } }
 
-/** S4: the newest live-page check of this job. `attested` = it wrote the verified attestation. */
+/** Newest live-page check, job-only until delivery verification is enabled. */
 export type LiveCheckView = { outcome: 'found' | 'missing' | 'fetch_failed'; checkedAt: string; attested: boolean
   /** S7: the scan's structured-data check (c4) on the same fetched page; null when not run. */
   structuredData: 'pass' | 'warn' | 'fail' | null }
@@ -60,6 +61,7 @@ function liveCheckRow(value: unknown): LiveCheckView | null {
 
 export async function readHandoff(scope: HandoffScope, now: Date = new Date()): Promise<HandoffRead> {
   const { accountId, clientId, itemId, versionId, actorId } = scope
+  const sharedChecks = isFeatureEnabled('delivery_verification')
   const [row] = await db()`
     WITH member AS MATERIALIZED (
       SELECT p.id FROM profiles p WHERE p.id = ${actorId}::uuid AND p.account_id = ${accountId}::uuid AND p.deactivated_at IS NULL
@@ -97,9 +99,16 @@ export async function readHandoff(scope: HandoffScope, now: Date = new Date()): 
       (SELECT jsonb_build_object('status', r.status, 'completed_at', to_char(r.completed_at AT TIME ZONE 'UTC', ${ISO}))
         FROM site_edit_receipts r JOIN job j ON r.job_id = j.id AND r.account_id = ${accountId}::uuid) AS receipt,
       (SELECT jsonb_build_object('outcome', c.outcome, 'checked_at', to_char(c.checked_at AT TIME ZONE 'UTC', ${ISO}),
-        'attested', c.attestation_id IS NOT NULL, 'structured_data', c.structured_data_status)
-        FROM site_edit_live_checks c JOIN job j ON c.job_id = j.id AND c.account_id = ${accountId}::uuid
-        ORDER BY c.checked_at DESC, c.recorded_at DESC LIMIT 1) AS live_check,
+        'attested', c.attestation_id IS NOT NULL OR (${sharedChecks}::boolean AND EXISTS (
+          SELECT 1 FROM work_item_delivery_events e
+          WHERE e.account_id = c.account_id AND e.client_id = c.client_id AND e.work_item_id = c.work_item_id
+            AND e.version_id = c.version_id AND e.content_hash = c.content_hash AND e.site_edit_live_check_id = c.id
+        )), 'structured_data', c.structured_data_status)
+        FROM site_edit_live_checks c JOIN version v
+          ON c.account_id = v.account_id AND c.client_id = v.client_id AND c.work_item_id = v.work_item_id
+          AND c.version_id = v.id AND c.content_hash = v.content_hash
+        WHERE ${sharedChecks}::boolean OR c.job_id = (SELECT id FROM job)
+        ORDER BY c.checked_at DESC, c.recorded_at DESC, (CASE WHEN ${sharedChecks}::boolean THEN c.id END) DESC LIMIT 1) AS live_check,
       COALESCE((SELECT jsonb_agg(jsonb_build_object('seq', e.seq, 'kind', e.kind, 'executor_status', e.executor_status,
         'executor_ref', e.executor_ref, 'created_at', to_char(e.created_at AT TIME ZONE 'UTC', ${ISO})) ORDER BY e.seq)
         FROM site_edit_job_events e JOIN job j ON e.job_id = j.id AND e.account_id = ${accountId}::uuid), '[]'::jsonb) AS events`

@@ -152,6 +152,7 @@ export async function checkAuthenticatedLivePage(clientId: string, itemId: strin
     if (written.kind === 'denied') throw new HandoffError('HANDOFF_DENIED')
     if (written.kind === 'not_found') throw new HandoffError('HANDOFF_NOT_FOUND')
     if (written.kind === 'ineligible') throw new HandoffError('LIVE_CHECK_NOT_OPEN')
+    if (written.kind === 'too_soon') throw new HandoffError('LIVE_CHECK_TOO_SOON')
     const after = await load(scope)
     return json({ handoff: view(after, handoffConfig() !== null, new Date(), true, scope.actorId),
       check: { outcome: written.outcome, attested: written.attested, alreadyAttested: written.alreadyAttested } }, 201)
@@ -183,6 +184,8 @@ export async function autoCheckAfterReceipt(jobId: string, accountId: string): P
     const read = await readHandoff(scope)
     if (read.kind !== 'ok' || read.job?.id !== jobId) return
     if (view(read, handoffConfig() !== null, new Date()).checkBlock) return
+    // A concurrent check may have started the cooldown after this read. A
+    // refused write is an expected no-op for the receipt callback.
     await runLiveCheck(scope, read, 'receipt')
   } catch (error) {
     console.error('[site-edit] automatic live check skipped', { name: error instanceof Error ? error.name : typeof error,
