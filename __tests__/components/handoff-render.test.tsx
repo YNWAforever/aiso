@@ -70,6 +70,27 @@ describe.each(['en', 'zh-HK'])('handoff SSR contract (%s)', lang => {
   const copy = (lang === 'en' ? en : zh).siteEditHandoff
   const renderView = (state: HandoffReadState, smeCopilot = true, saved = version) => render(<HandoffPanelView version={saved} state={state} smeCopilot={smeCopilot} onSend={noop} onCheck={noop} onRefresh={noop} />, lang)
 
+  it.each([false, true])('suppresses only live-check UI (SME=%s)', smeCopilot => {
+    const panelProps = { clientId: REQUEST_ID, version, smeCopilot }
+    expect(render(<HandoffPanel {...panelProps} />, lang)).toBe(render(<HandoffPanel {...panelProps} suppressLiveCheck={false} />, lang))
+    const props = { version, smeCopilot, onSend: noop, onCheck: noop, onRefresh: noop }
+    const receipt = { status: 'completed', completedAt: at } as const
+    const state = ready(sent({ state: 'unknown', receipt, liveCheck: checked() }))
+    const omitted = render(<HandoffPanelView {...props} state={state} />, lang)
+    expect(omitted).toBe(render(<HandoffPanelView {...props} state={state} suppressLiveCheck={false} />, lang))
+    expect(controls(omitted).some(button => button.includes(copy.live.check))).toBe(true)
+    const suppressed = render(<HandoffPanelView {...props} state={state} suppressLiveCheck />, lang)
+    expect(controls(suppressed).some(button => button.includes(copy.live.check))).toBe(false)
+    expect(controls(suppressed).some(button => button.includes(copy.sme.refresh))).toBe(true)
+    const date = smeCopilot ? handoffTimestamp(at) : at.slice(0, 10)
+    expect(suppressed).toContain((smeCopilot ? copy.sme.receipt : copy.receipt).completed.replace('{date}', date))
+    expect(suppressed).not.toContain((smeCopilot ? copy.sme.result : copy.live.result).found.replace('{date}', date))
+    const unsent = render(<HandoffPanelView {...props} state={ready()} suppressLiveCheck />, lang)
+    const send = controls(unsent).find(button => button.endsWith(`>${copy.send}</button>`))
+    expect(send).toBeDefined()
+    expect(send).not.toContain('disabled=""')
+  })
+
   it('keeps omitted/false legacy props identical and initial SSR read-only for V1 and V2', () => {
     for (const saved of [version, multi]) {
       const props = { clientId: REQUEST_ID, version: saved }

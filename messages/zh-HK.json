@@ -3961,6 +3961,62 @@
       "withdrawConfirm": "請提供原因以撤回此記錄。原記錄會保留在歷史中；撤回並不表示交付從未發生。"
     }
   },
+  "deliveryVerification": {
+    "title": "線上頁面核實",
+    "intro": "檢查已批准的變更目前是否已在你的線上頁面。",
+    "progressLabel": "交付核實進度",
+    "refresh": "重新整理",
+    "loading": "正在讀取交付核實狀態…",
+    "unavailable": "暫時無法讀取交付核實狀態，請稍後再試。",
+    "check": "檢查線上頁面",
+    "checking": "正在檢查線上頁面…",
+    "steps": {
+      "approved": "已批准",
+      "delivery": "交付",
+      "live": "線上頁面"
+    },
+    "deliveryState": {
+      "none": "未記錄交付",
+      "exported": "已匯出套件",
+      "handoff_sent": "已傳送給開發人員",
+      "handoff_unknown": "未能確定開發人員的交付結果",
+      "handoff_completed": "開發人員回報已完成",
+      "self_reported": "擁有人記錄了交付（自行申報）",
+      "verified_live": "已於線上頁面核實交付"
+    },
+    "checkState": {
+      "unchecked": "尚未檢查線上頁面",
+      "confirmed": "已於 {time} 在線上頁面確認已批准的變更",
+      "not_matched": "頁面已載入，但於 {time} 仍未符合已批准的變更",
+      "unavailable": "於 {time} 無法載入線上頁面。這不代表變更不存在"
+    },
+    "block": {
+      "not_approved": "此版本尚未批准。",
+      "superseded": "此版本不是最新版本，因此無法檢查。",
+      "no_edit_spec": "此版本沒有可檢查的網站變更。",
+      "no_delivery": "請先記錄交付、匯出套件或傳送給開發人員，然後再檢查線上頁面。",
+      "domain_unverified": "請先核實此品牌的網域，然後再檢查線上頁面。",
+      "too_soon": "兩次線上檢查之間請相隔一分鐘。你可以在 {time} 後再檢查。"
+    },
+    "limitation": "線上檢查只記錄頁面在該時間點的狀況，不能證明變更會一直維持，也不代表成效有所改善。",
+    "taskStatus": {
+      "confirmed": "已於線上確認",
+      "not_matched": "線上檢查未符合",
+      "unavailable": "無法檢查線上頁面",
+      "unchecked": "尚未檢查線上頁面"
+    },
+    "errors": {
+      "unauthenticated": "請重新登入以核實此交付。",
+      "denied": "你已無權核實此交付。",
+      "not_found": "找不到此版本。",
+      "not_open": "此版本目前無法進行線上檢查。請重新整理以查看原因。",
+      "domain_unverified": "請先核實此品牌的網域，然後再檢查線上頁面。",
+      "too_soon": "兩次線上檢查之間請相隔一分鐘。",
+      "conflict": "此版本已變更。請先重新整理再檢查。",
+      "invalid": "核實請求無效。",
+      "unavailable": "線上核實暫時不可用，請稍後再試。"
+    }
+  },
   "siteEditHandoff": {
     "sme": {
       "title": "開發交接與即時網頁檢查",

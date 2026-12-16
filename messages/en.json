@@ -3959,6 +3959,62 @@
       "withdrawConfirm": "Give a reason to withdraw this record. The original stays in history; withdrawal does not mean delivery never happened."
     }
   },
+  "deliveryVerification": {
+    "title": "Live page verification",
+    "intro": "Check whether the approved change is on your live page now.",
+    "progressLabel": "Delivery verification progress",
+    "refresh": "Refresh",
+    "loading": "Loading delivery verification…",
+    "unavailable": "Delivery verification could not load. Try again.",
+    "check": "Check live page",
+    "checking": "Checking the live page…",
+    "steps": {
+      "approved": "Approved",
+      "delivery": "Delivery",
+      "live": "Live page"
+    },
+    "deliveryState": {
+      "none": "No delivery recorded",
+      "exported": "Package exported",
+      "handoff_sent": "Sent to developer",
+      "handoff_unknown": "Developer delivery outcome unknown",
+      "handoff_completed": "Developer reported completed",
+      "self_reported": "Delivery recorded by owner (self-reported)",
+      "verified_live": "Delivery verified on the live page"
+    },
+    "checkState": {
+      "unchecked": "Live page not checked yet",
+      "confirmed": "Approved change confirmed on the live page at {time}",
+      "not_matched": "The page loaded, but it did not match the approved change at {time}",
+      "unavailable": "The live page could not be loaded at {time}. This does not mean the change is missing"
+    },
+    "block": {
+      "not_approved": "This version is not approved yet.",
+      "superseded": "This is not the latest version, so it cannot be checked.",
+      "no_edit_spec": "This version has no website change to check.",
+      "no_delivery": "Record a delivery, export the package, or send it to a developer before checking the live page.",
+      "domain_unverified": "Verify this brand's domain before checking the live page.",
+      "too_soon": "Please wait a minute between live checks. You can check again at {time}."
+    },
+    "limitation": "A live check records the page at one point in time. It does not prove the change remains live or that results improved.",
+    "taskStatus": {
+      "confirmed": "Live confirmed",
+      "not_matched": "Live check did not match",
+      "unavailable": "Live check unavailable",
+      "unchecked": "Live check not run"
+    },
+    "errors": {
+      "unauthenticated": "Sign in again to verify this delivery.",
+      "denied": "You no longer have permission to verify this delivery.",
+      "not_found": "This version could not be found.",
+      "not_open": "A live check is not available for this version now. Refresh to see why.",
+      "domain_unverified": "Verify this brand's domain before checking the live page.",
+      "too_soon": "Please wait a minute between live checks.",
+      "conflict": "This version changed. Refresh before checking again.",
+      "invalid": "The verification request was invalid.",
+      "unavailable": "Live verification is temporarily unavailable. Try again later."
+    }
+  },
   "siteEditHandoff": {
     "sme": {
       "title": "Developer handoff and live check",
