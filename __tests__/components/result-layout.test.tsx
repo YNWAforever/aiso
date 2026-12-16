@@ -32,9 +32,9 @@ function scan(owned: boolean): Scan {
     account_id: owned ? 'account-1' : null, created_at: '2026-10-20T00:00:00Z', results: results as Scan['results'] }
 }
 
-function render(owned: boolean, locale = 'en', continuation?: ResultContinuation) {
+function render(owned: boolean, locale = 'en', continuation?: ResultContinuation, workspaceHref?: string) {
   const row = scan(owned)
-  return renderWithIntl(<ResultClient lang={locale} summary={buildPublicResultSummary(row)} fullScan={owned ? row : undefined} continuation={continuation} />, locale)
+  return renderWithIntl(<ResultClient lang={locale} summary={buildPublicResultSummary(row)} fullScan={owned ? row : undefined} continuation={continuation} workspaceHref={workspaceHref} />, locale)
 }
 
 describe('result page layout', () => {
@@ -72,6 +72,21 @@ describe('result page layout', () => {
     expect(html).toContain('data-testid="fix-pack-action"')
     expect(html).not.toContain('data-testid="save-result"')
     expect(html).not.toContain('id="save"')
+  })
+
+  it('sends a linked owner to the brand overview with the selected scan', () => {
+    const href = '/en/dashboard/11111111-1111-4111-8111-111111111111?step=overview&scanId=layout'
+    const html = render(true, 'en', 'owner', href)
+    expect(html).toContain(`href="${href.replace('&', '&amp;')}"`)
+    expect(html).toContain('Open your Fix Pack')
+  })
+
+  it('labels the unassigned owner action as finishing setup', () => {
+    const href = '/en/onboarding?scan=layout'
+    const html = render(true, 'en', 'owner', href)
+    expect(html).toContain(`href="${href}"`)
+    expect(html).toContain('Finish brand setup')
+    expect(html).not.toContain('Open your Fix Pack')
   })
 
   it.each(['signed_out', 'undefined'] as const)('offers sign-in for %s public continuity', mode => {

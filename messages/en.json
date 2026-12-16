@@ -5509,6 +5509,7 @@
     "share_title": "Website readiness score for {domain}",
     "pdf": "Save PDF",
     "save": "Save result",
+    "finish_setup": "Finish brand setup",
     "full_access": "Get full access",
     "your_score": "Your score",
     "grade_line": {
@@ -5785,6 +5786,11 @@
     "s1Title": "What's your brand name?",
     "s1Subtitle": "This is how AI agents will look for you.",
     "s1Placeholder": "e.g. Fimmick",
+    "confirmedSite": "Scanned website: {domain}",
+    "editWebsite": "Edit website",
+    "scanSiteChanged": "This scan is for {domain}. Restore that website or continue without the scan.",
+    "useScanWebsite": "Use scanned website",
+    "continueWithoutScan": "Continue without scan",
     "continue": "Continue",
     "back": "Back",
     "s2Title": "Your website domain",
@@ -5848,6 +5854,7 @@
       "competitorsChanged": "The competitor list has changed in Settings. Open the saved brand to review the current list and finish your edits.",
       "scanElsewhere": "That scan belongs to another account, so it cannot be added to this brand. You can finish setup without it.",
       "claimUnavailable": "That scan can no longer be added here. You can finish setup without it.",
+      "scanSiteMismatch": "This scan is for a different website. Restore its website or continue without the scan.",
       "notFound": "We could not find that brand or scan any more. Reload this page and try again.",
       "unavailable": "Setup is temporarily unavailable. Your answers are kept here; try again in a minute."
     },

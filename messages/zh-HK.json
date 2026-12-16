@@ -5522,6 +5522,7 @@
     "share_title": "{domain} 的網站就緒分數",
     "pdf": "儲存 PDF",
     "save": "儲存結果",
+    "finish_setup": "完成品牌設定",
     "full_access": "解鎖完整版",
     "your_score": "你的分數",
     "grade_line": {
@@ -5798,6 +5799,11 @@
     "s1Title": "你的品牌名稱是？",
     "s1Subtitle": "AI 將以此名稱搜尋你的品牌。",
     "s1Placeholder": "例如 Fimmick",
+    "confirmedSite": "已掃描網站：{domain}",
+    "editWebsite": "修改網站",
+    "scanSiteChanged": "這次掃描對應 {domain}。請還原該網站，或選擇不附加掃描繼續。",
+    "useScanWebsite": "使用掃描網站",
+    "continueWithoutScan": "不附加掃描，繼續",
     "continue": "繼續",
     "back": "返回",
     "s2Title": "你的網站域名",
@@ -5861,6 +5867,7 @@
       "competitorsChanged": "競爭對手清單已在設定中更改。請開啟已儲存的品牌，核對最新清單並完成修改。",
       "scanElsewhere": "該掃描屬於另一個帳戶，不能加入此品牌。你可以在沒有它的情況下完成設定。",
       "claimUnavailable": "該掃描已不能加入這裡。你可以在沒有它的情況下完成設定。",
+      "scanSiteMismatch": "這次掃描對應另一個網站。請還原該網站，或選擇不附加掃描繼續。",
       "notFound": "找不到該品牌或掃描。請重新載入此頁再試。",
       "unavailable": "設定暫時無法使用。你的答案已保留在此，請稍後再試。"
     },

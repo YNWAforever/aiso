@@ -6,6 +6,7 @@ import {trackFunnelEvent,consumeOneTimeFunnelEvent} from '@/lib/funnel-client'
 import {loadBrowserDraft,saveBrowserDraft,removeBrowserDraft} from '@/lib/onboarding/browser-draft'
 import { MAX_BRAND_NAME_LENGTH, normalizeEntityInput } from '@/lib/entities/schema'
 import { onboardingDomain } from '@/lib/onboarding/domain'
+import { stepAfterName, workspaceAfterSetup } from '@/lib/onboarding/continuation'
 import { BrandAssistant } from './BrandAssistant'
 import { UpgradeCard } from '@/components/dashboard/UpgradeCard'
 import { createTranslator } from 'next-intl'
@@ -39,6 +40,9 @@ const REGIONS = PROMPT_MARKETS
 function domainForEditing(raw: string) {
   try { return onboardingDomain(raw) ?? '' } catch { return raw }
 }
+function validOnboardingDomain(raw: string) {
+  try { return onboardingDomain(raw) ?? '' } catch { return '' }
+}
 
 const TOTAL_STEPS = 4
 
@@ -50,6 +54,7 @@ interface Props {
   initialIndustry?: string
   initialRegion?: string
   scanId?: string
+  scanState?: 'available' | 'missing' | 'unavailable'
 }
 
 type ScanChoice = 'included' | 'unavailable' | 'elsewhere' | 'omitted'
@@ -58,7 +63,7 @@ type Draft = {
   intentKey?: string; brand?: string; aliasText?: string; domain?: string; websiteUrl?: string; review?: BrandReview | null
   industry?: string; region?: string; market?: string; language?: PromptLanguage; description?: string; competitors?: string[]
   competitorDomains?: Record<string,string>; competitorInput?: string; competitorDomainInput?: string
-  step?: number; clientId?: string; partial?: boolean; recoveredReady?: boolean; submittedPayload?: string
+  step?: number; clientId?: string; confirmedScanId?: string | null; partial?: boolean; recoveredReady?: boolean; submittedPayload?: string
 }
 type DomainCheck = { status: 'idle' | 'checking' | 'live' | 'unreachable' | 'limited' | 'error'; domain?: string; title?: string | null }
 /** A competitor website is checked when it is added, never on submit. */
@@ -80,6 +85,7 @@ export function OnboardingWizard(props: Props) {
       for (const key of ['brand','aliasText','domain','websiteUrl','industry','region','description','clientId','competitorInput','competitorDomainInput'] as const) {
         if (typeof saved[key] === 'string') clean[key] = saved[key]
       }
+      if (typeof saved.confirmedScanId === 'string') clean.confirmedScanId = saved.confirmedScanId
       if (Array.isArray(saved.competitors) && saved.competitors.every((v: unknown) => typeof v === 'string')) clean.competitors = saved.competitors
       if (saved.competitorDomains && typeof saved.competitorDomains === 'object' && !Array.isArray(saved.competitorDomains)) {
         const domains: Record<string, string> = Object.create(null)
@@ -101,7 +107,7 @@ export function OnboardingWizard(props: Props) {
 
 function WizardForm({
   lang, accountId = 'fixture', initialBrand = '', initialDomain = '',
-  initialIndustry = '', initialRegion = '', scanId, draft, draftReady,
+  initialIndustry = '', initialRegion = '', scanId, scanState, draft, draftReady,
 }: Props & { draft: Draft; draftReady: boolean }) {
   const router = useRouter()
   const isZh = lang === 'zh-HK'
@@ -110,11 +116,21 @@ function WizardForm({
     ? createTranslator({ locale: 'zh-HK', messages: zh, namespace: 'onboardingWizard' })
     : createTranslator({ locale: 'en', messages: en, namespace: 'onboardingWizard' })
   const shared = isZh ? zh : en
-  const [scanChoice, setScanChoice] = useState<ScanChoice>(draft.scanChoice ?? 'included')
+  const [scanChoice, setScanChoice] = useState<ScanChoice>(draft.scanChoice ?? (scanState === 'missing' || scanState === 'unavailable' ? 'unavailable' : 'included'))
   const scanError = scanChoice === 'unavailable' ? t('errors.claimUnavailable') : scanChoice === 'elsewhere' ? t('errors.scanElsewhere') : ''
+  const prefillDomain = scanState === 'missing' || scanState === 'unavailable' ? '' : domainForEditing(initialDomain)
+  const scannedSite = scanState === 'missing' || scanState === 'unavailable' ? '' : validOnboardingDomain(initialDomain)
+  const hasKnownScanSite = Boolean(scanId && scannedSite)
+  const scanSiteIncluded = scanChoice !== 'omitted' && hasKnownScanSite
+  const [scanSiteConflict, setScanSiteConflict] = useState(false)
 
   function showServerError(status: number, code: unknown) {
     if (status === 409 && code === 'ONBOARDING_COMPETITORS_CHANGED') { setError(t('errors.competitorsChanged')); return }
+    if (status === 409 && code === 'SCAN_DOMAIN_MISMATCH') {
+      if (scanSiteIncluded) { setScanChoice('included'); setScanSiteConflict(true); setError(''); setStep(2) }
+      else setError(t('errors.scanSiteMismatch'))
+      return
+    }
     if (status === 403 && code === 'BRAND_LIMIT_REACHED') { setBrandLimit(true); return }
     if (scanId && scanChoice !== 'omitted') {
       // These exact responses precede brand creation. An ambiguous failure must replay the original request.
@@ -127,8 +143,7 @@ function WizardForm({
   const recoveryCopy = shared.onboardingSetup
   const started=useRef(false)
   useEffect(()=>{if(draftReady&&consumeOneTimeFunnelEvent(started))trackFunnelEvent({name:'onboarding_started',locale:lang==='zh-HK'?'zh-HK':'en'})},[draftReady,lang])
-  const hasScanPrefill = Boolean(scanId && initialBrand && initialDomain)
-  const [step, setStep] = useState(draft.step ?? (hasScanPrefill ? 3 : 1))
+  const [step, setStep] = useState(draft.step ?? 1)
   const previousStepRef = useRef(step)
   const stepHeadingRef = useRef<HTMLHeadingElement>(null)
 
@@ -142,8 +157,8 @@ function WizardForm({
 
   const [brand, setBrand]           = useState(draft.brand ?? initialBrand)
   const [aliasText, setAliasText] = useState(draft.aliasText ?? '')
-  const [domain, setDomain]         = useState(draft.domain ?? domainForEditing(initialDomain))
-  const [websiteUrl, setWebsiteUrl] = useState(draft.websiteUrl ?? draft.domain ?? initialDomain)
+  const [domain, setDomain]         = useState(draft.domain ?? prefillDomain)
+  const [websiteUrl, setWebsiteUrl] = useState(draft.websiteUrl ?? draft.domain ?? prefillDomain)
   const manualBrandRef = useRef<HTMLInputElement>(null)
   const [industry, setIndustry]     = useState(draft.industry ?? initialIndustry)
   const [region, setRegion]         = useState(draft.region ?? initialRegion)
@@ -171,6 +186,7 @@ function WizardForm({
   const [error, setError]     = useState('')
   const [intentKey, setIntentKey] = useState(() => draft.intentKey ?? (draftReady ? crypto.randomUUID() : ''))
   const [clientId, setClientId] = useState<string | null>(draft.clientId ?? null)
+  const [confirmedScanId, setConfirmedScanId] = useState<string | null>(draft.confirmedScanId ?? null)
   const [partial, setPartial] = useState(draft.partial ?? false)
   const [brandLimit, setBrandLimit] = useState(false)
   const [recoveredReady, setRecoveredReady] = useState(draft.recoveredReady ?? false)
@@ -180,13 +196,14 @@ function WizardForm({
   useEffect(() => {
     if (!draftReady || submitted.current) return
     saveBrowserDraft(draftKey, JSON.stringify({ intentKey, scanChoice, brand, aliasText, domain, websiteUrl, review, industry, region, market: selectedMarket, language,
-      description, competitors, competitorDomains, competitorInput, competitorDomainInput, step, clientId, partial, recoveredReady, submittedPayload }))
+      description, competitors, competitorDomains, competitorInput, competitorDomainInput, step, clientId, confirmedScanId, partial, recoveredReady, submittedPayload }))
   }, [draftReady, draftKey, intentKey, scanChoice, brand, aliasText, domain, websiteUrl, review, industry, region, selectedMarket, language, description,
-    competitors, competitorDomains, competitorInput, competitorDomainInput, step, clientId, partial, recoveredReady, submittedPayload])
+    competitors, competitorDomains, competitorInput, competitorDomainInput, step, clientId, confirmedScanId, partial, recoveredReady, submittedPayload])
 
   function handleDomainChange(raw: string) {
     setReview(null)
     setDomainInvalid(false)
+    setScanSiteConflict(false)
     domainCheckVersion.current++
     setDomainCheck({ status: 'idle' })
     setDomain(raw)
@@ -195,13 +212,24 @@ function WizardForm({
 
   function continueFromWebsite() {
     try {
-      setDomain(onboardingDomain(domain) ?? '')
+      const normalized = onboardingDomain(domain) ?? ''
+      setDomain(normalized)
+      setWebsiteUrl(normalized)
       setDomainInvalid(false)
+      if (scanSiteIncluded && normalized !== scannedSite) {
+        setScanSiteConflict(true)
+        return
+      }
+      setScanSiteConflict(false)
       setStep(3)
     } catch {
       setDomainInvalid(true)
       document.getElementById('onboarding-domain')?.focus()
     }
+  }
+
+  function nextStepAfterBrand(): 2 | 3 {
+    return stepAfterName(scannedSite, domain, scanSiteIncluded)
   }
 
   async function checkDomain() {
@@ -338,6 +366,11 @@ function WizardForm({
         competitors: entry.competitors, competitorDomains: websites, scanId: scanChoice === 'omitted' ? undefined : scanId }
       const requestScanChoice = scanChoice === 'omitted' ? 'omitted' : 'included'
       setScanChoice(requestScanChoice)
+      const confirmedFrom = (progress: unknown): string | null => {
+        if (requestScanChoice === 'omitted' || !progress || typeof progress !== 'object') return null
+        const value = (progress as { scanId?: unknown }).scanId
+        return typeof value === 'string' && value === scanId ? value : null
+      }
       setBrandLimit(false)
       const payload=JSON.stringify(values)
       const send = (v: typeof values, key: string, target: string | null, defer: boolean) => fetch('/api/onboarding/complete', {
@@ -361,11 +394,13 @@ function WizardForm({
           if (typeof body.clientId !== 'string' || !body.progress) throw new Error('Invalid progress')
           targetClientId = body.clientId
           setClientId(body.clientId)
+          const recoveredScanId = confirmedFrom(body.progress)
+          setConfirmedScanId(recoveredScanId)
           if (body.progress.prompts === 'ready') {
             setPartial(false)
             setRecoveredReady(true)
             saveBrowserDraft(draftKey, JSON.stringify({ intentKey, ...values, market: selectedMarket, competitorDomains: entry.domains, websiteUrl, scanChoice: requestScanChoice, review,
-              step, clientId: body.clientId, partial: false, recoveredReady: true, submittedPayload: previous }))
+              step, clientId: body.clientId, confirmedScanId: recoveredScanId, partial: false, recoveredReady: true, submittedPayload: previous }))
             return
           }
         }
@@ -390,12 +425,14 @@ function WizardForm({
       }
       if (typeof data.clientId !== 'string' || !data.progress) throw new Error('Invalid progress')
       setClientId(data.clientId)
+      const confirmedScan = confirmedFrom(data.progress)
+      setConfirmedScanId(confirmedScan)
       // Keep the request intent: recovery may reuse the original progress row's identity.
       if (!deferQuestions && data.progress.prompts !== 'ready') { setPartial(true); setError(language && market ? t('seedPartial') : ''); return }
       submitted.current = true
       trackFunnelEvent({ name: 'onboarding_completed', locale: lang === 'zh-HK' ? 'zh-HK' : 'en' })
       try { removeBrowserDraft(draftKey) } catch { /* optional storage */ }
-      navigateToWorkspace(data.clientId, deferQuestions && data.progress.prompts !== 'ready')
+      navigateToWorkspace(data.clientId, confirmedScan)
     } catch { if (!request.signal.aborted) setError(t('genericError')) }
     finally {
       completionRequest.current = null
@@ -403,10 +440,8 @@ function WizardForm({
     }
   }
 
-  function navigateToWorkspace(targetClientId: string, questionsDeferred = false) {
-    // The explicit overview also exposes the next step when Studio is the default home.
-    const workspace = `/${lang}/dashboard/${targetClientId}`
-    router.push(questionsDeferred ? `${workspace}?step=overview` : workspace)
+  function navigateToWorkspace(targetClientId: string, associatedScanId: string | null = null) {
+    router.push(workspaceAfterSetup(lang, targetClientId, associatedScanId))
   }
 
   const needsQuestionContext = partial && (!language || !market)
@@ -480,10 +515,22 @@ function WizardForm({
               for (const [name, domain] of Object.entries(merged.domains)) void checkCompetitorDomain(name, domain)
               setAliasText(aliases.join('\n'))
               setBrand(suggestion.brandName); setDomain(suggestion.domain); setDescription(suggestion.description)
-              setIndustry(suggestion.industry ?? ''); setLanguage(suggestion.language); setSelectedMarket(suggestion.market); setStep(4)
+              setIndustry(suggestion.industry ?? ''); setLanguage(suggestion.language); setSelectedMarket(suggestion.market)
+              if (scanSiteIncluded && domainForEditing(suggestion.domain ?? '') !== scannedSite) {
+                setScanSiteConflict(true)
+                setStep(2)
+              } else setStep(4)
             }} />
             <h2 className="text-lg font-bold text-foreground mb-1"><label htmlFor="onboarding-brand">{t('s1Title')}</label></h2>
             <p className="text-sm text-muted-foreground mb-6">{t('s1Subtitle')}</p>
+            {hasKnownScanSite && scanChoice !== 'omitted' && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2">
+                <p className="text-xs text-muted-foreground">{t('confirmedSite', { domain: scannedSite })}</p>
+                <button type="button" onClick={() => setStep(2)} className="min-h-11 rounded-lg px-2 text-xs font-semibold text-primary underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                  {t('editWebsite')}
+                </button>
+              </div>
+            )}
             <input
               id="onboarding-brand"
               ref={manualBrandRef}
@@ -491,11 +538,11 @@ function WizardForm({
               value={brand}
               maxLength={MAX_BRAND_NAME_LENGTH}
               onChange={e => setBrand(e.target.value)}
-              onKeyDown={e => { if (!e.nativeEvent.isComposing && e.key === 'Enter' && brand.trim()) setStep(2) }}
+              onKeyDown={e => { if (!e.nativeEvent.isComposing && e.key === 'Enter' && brand.trim()) setStep(nextStepAfterBrand()) }}
               placeholder={t('s1Placeholder')}
               className={`${inputClass} mb-6`}
             />
-            <button onClick={() => setStep(2)} disabled={!brand.trim()} className={btnPrimary}>
+            <button onClick={() => setStep(nextStepAfterBrand())} disabled={!brand.trim()} className={btnPrimary}>
               {t('continue')} <ChevronRight className="size-4" />
             </button>
           </div>
@@ -533,13 +580,56 @@ function WizardForm({
               </button>
             </div>
             <p id="onboarding-domain-status" role="status" aria-live="polite" aria-busy={domainCheck.status === 'checking'} className={`text-2xs mb-6 ${domainCheckTone}`}>{domainCheckCopy}</p>
+            {scanSiteConflict && scanSiteIncluded && (
+              <div role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
+                <p>{t('scanSiteChanged', { domain: scannedSite })}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDomain(scannedSite)
+                      setWebsiteUrl(scannedSite)
+                      setDomainInvalid(false)
+                      setDomainCheck({ status: 'idle' })
+                      domainCheckVersion.current++
+                      setScanSiteConflict(false)
+                      setStep(3)
+                    }}
+                    className={btnPrimary}
+                  >
+                    {t('useScanWebsite')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScanChoice('omitted')
+                      setConfirmedScanId(null)
+                      setScanSiteConflict(false)
+                      if (!clientId) setSubmittedPayload(undefined)
+                      setStep(3)
+                    }}
+                    className={btnBack}
+                  >
+                    {t('continueWithoutScan')}
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="flex flex-wrap gap-3">
               <button onClick={() => setStep(1)} className={btnBack}>{t('back')}</button>
               <button onClick={continueFromWebsite} className={btnPrimary}>
                 {t('continue')} <ChevronRight className="size-4" />
               </button>
             </div>
-            <button onClick={() => {handleDomainChange('');setStep(3)}} className="w-full text-xs text-muted-foreground hover:text-foreground mt-3 transition">
+            <button onClick={() => {
+              handleDomainChange('')
+              if (scanId) {
+                setScanChoice('omitted')
+                setConfirmedScanId(null)
+                if (!clientId) setSubmittedPayload(undefined)
+              }
+              setStep(3)
+            }} className="w-full text-xs text-muted-foreground hover:text-foreground mt-3 transition">
               {t('s2Skip')}
             </button>
           </div>
@@ -743,9 +833,11 @@ function WizardForm({
             {recoveredReady && <p role="status" className="text-sm mb-4">{recoveryCopy.reconciledReady}</p>}
             {brandLimit && <div className="mb-4"><UpgradeCard title={(lang === 'zh-HK' ? zh : en).dashboard.upgrade.brandLimitTitle} body={(lang === 'zh-HK' ? zh : en).dashboard.upgrade.brandLimitShort} cta={(lang === 'zh-HK' ? zh : en).dashboard.upgrade.cta} href={`/${lang}/pricing`} /></div>}
             {(error || scanError) && <p role="alert" className="text-destructive text-sm mb-4">{error || scanError}</p>}
-            {scanError && <button type="button" className={`${btnBack} mb-3 w-full`} onClick={() => {
+            {(scanError || error === t('errors.scanSiteMismatch')) && <button type="button" className={`${btnBack} mb-3 w-full`} onClick={() => {
               setScanChoice('omitted')
               setError('')
+              setScanSiteConflict(false)
+              setConfirmedScanId(null)
               if (!clientId) setSubmittedPayload(undefined)
             }}>{t('removeScan')}</button>}
             {(error === recoveryCopy.cacheUnavailable || error === t('errors.competitorsChanged')) && <a href={clientId ? `/${lang}/dashboard/${clientId}` : `/${lang}/dashboard`} className={btnBack}>{recoveryCopy.reviewBrands}</a>}
@@ -757,7 +849,7 @@ function WizardForm({
                 {!loading && <ChevronRight className="size-4" />}
               </button>
             </div>
-            {(partial || recoveredReady) && clientId && <button type="button" onClick={() => navigateToWorkspace(clientId, partial)} className={`${btnBack} mt-3 w-full`}>{t('openWorkspace')}</button>}
+            {(partial || recoveredReady) && clientId && <button type="button" onClick={() => navigateToWorkspace(clientId, confirmedScanId)} className={`${btnBack} mt-3 w-full`}>{t('openWorkspace')}</button>}
             {!partial && !recoveredReady && <button onClick={() => void complete(true)} disabled={loading} className="w-full text-xs text-muted-foreground hover:text-foreground mt-3 transition">
               {t('s4Skip')}
             </button>}

@@ -11,6 +11,7 @@ import { buildOwnedResultEvidence } from '@/lib/result-evidence'
 import { buildPublicResultSummary, canViewFullResult, hasFailedScanPage } from '@/lib/result-access'
 import { compareScanEvidence } from '@/lib/scan-evidence'
 import { isFeatureEnabled } from '@/lib/flags'
+import { workspaceAfterSetup } from '@/lib/onboarding/continuation'
 import { redactSecrets } from '@/lib/security/redact-secrets'
 import type { Scan } from '@/lib/types'
 import type { Metadata } from 'next'
@@ -181,12 +182,20 @@ export default async function ResultPage({
   const previous = unlocked && viewerAccountId ? await getPreviousOwnedScan(scan, viewerAccountId) : null
 
   let continuation: ResultContinuation | undefined
-  if (isFeatureEnabled('activation_continuity')) {
+  let workspaceHref: string | undefined
+  const continuityEnabled = isFeatureEnabled('activation_continuity')
+  if (continuityEnabled) {
     if (viewer.status === 'unavailable') continuation = 'unavailable'
     else if (unlocked) continuation = 'owner'
     else if (viewer.profile === null) continuation = 'signed_out'
     else if (scan.account_id === null) continuation = 'save'
     else continuation = 'inaccessible'
+    if (unlocked) {
+      const linkedClientId = 'client_id' in scan && typeof scan.client_id === 'string' ? scan.client_id : null
+      workspaceHref = linkedClientId
+        ? workspaceAfterSetup(lang, linkedClientId, scan.id)
+        : `/${lang}/onboarding?scan=${encodeURIComponent(scan.id)}`
+    }
   }
 
   return (
@@ -197,6 +206,7 @@ export default async function ResultPage({
       ownedEvidence={unlocked ? buildOwnedResultEvidence((scan.results as Record<string, unknown>).evidence, scan.results as Record<string, unknown>) : undefined}
       previous={previous}
       {...(continuation ? { continuation } : {})}
+      {...(workspaceHref ? { workspaceHref } : {})}
     />
   )
 }

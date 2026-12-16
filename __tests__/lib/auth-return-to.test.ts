@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { normalizeAuthNext } from '@/lib/auth-navigation'
 import { safeReturnTo } from '@/lib/auth-return-to'
+import { workspaceAfterSetup } from '@/lib/onboarding/continuation'
 const client = '11111111-1111-4111-8111-111111111111'
 describe('validated return destination', () => {
   it.each([
@@ -38,6 +39,10 @@ describe('validated return destination', () => {
     expect(safeReturnTo(`/en/onboarding?scan=${client}&access_token=secret`,'en')).toBe(`/en/onboarding?scan=${client}`)
     expect(safeReturnTo('/zh-HK/onboarding?scan=bad','zh-HK')).toBe('/zh-HK/onboarding')
     expect(safeReturnTo(`/en/onboarding?scan=${client}&scan=${client}`,'en')).toBe('/en/onboarding')
+  })
+  it.each(['en', 'zh-HK'])('retains the explicit overview and associated scan after re-login in %s', lang => {
+    const target = workspaceAfterSetup(lang, client, client)
+    expect(safeReturnTo(`${target}&access_token=secret`, lang)).toBe(target)
   })
   it('preserves exact version and run item context after authentication',()=>{
     const sources=`/zh-HK/dashboard/${client}/sources?source=${client}&version=${client}#source-review`

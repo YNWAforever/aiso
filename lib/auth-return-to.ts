@@ -52,7 +52,7 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
     const scan = single('scan')
     if(onboarding && scan && uuid.test(scan)) kept.set('scan',scan)
     const step = single('step')
-    if ((path === dashboard || clientRoot.test(path)) && step && ['home', 'scan', 'results', 'improve', 'monitor', 'roi'].includes(step)) kept.set('step', step)
+    if ((path === dashboard || clientRoot.test(path)) && step && ['home', 'overview', 'scan', 'results', 'improve', 'monitor', 'roi'].includes(step)) kept.set('step', step)
     const monitorRun = single('run')
     if (clientRoot.test(path) && step === 'monitor' && monitorRun && uuid.test(monitorRun)) kept.set('run', monitorRun)
     const scanId = single('scanId')

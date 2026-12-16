@@ -54,6 +54,7 @@ type Props = {
   /** The owner's previous scan of the same domain; drives the one celebration. */
   previous?: { score: number; grade: string } | null
   continuation?: ResultContinuation
+  workspaceHref?: string
 }
 
 /**
@@ -64,7 +65,7 @@ type Props = {
  * Anonymous viewers see each check's verdict (no messages, details or
  * remediation from the scan); owners also get the scan's own findings.
  */
-export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous, continuation }: Props) {
+export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous, continuation, workspaceHref }: Props) {
   const t = useTranslations('resultPage')
   const checkNames = useTranslations('checks')
   const portfolio = useTranslations('portfolio')
@@ -258,12 +259,12 @@ export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous,
 
         {fullScan ? (
           <Link
-            href={`/${lang}/dashboard`}
+            href={workspaceHref ?? `/${lang}/dashboard`}
             data-testid="fix-pack-action"
             data-print-hide
             className="block rounded-2xl bg-foreground px-6 py-4 text-center text-sm font-bold text-background transition hover:bg-foreground/90"
           >
-            {t('fix_pack')}
+            {workspaceHref?.includes('/onboarding?') ? t('finish_setup') : t('fix_pack')}
           </Link>
         ) : continuation === 'save' ? null : canSave ? (
           <div id="save" tabIndex={-1} className="scroll-mt-20 focus:outline-none" data-print-hide>
