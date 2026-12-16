@@ -1,5 +1,5 @@
 'use client'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { VersionDetail } from '@/lib/change-sets/types'
 import type { AttestInput, DeliveryEvent, DeliveryPage } from '@/lib/delivery/types'
@@ -31,7 +31,18 @@ function pageDTO(value: unknown, version: VersionDetail): DeliveryPage {
 function responseError(status: number) {
   return status === 401 ? 'unauthenticated' : status === 403 ? 'denied' : status === 409 ? 'conflict' : status === 400 || status === 413 || status === 422 ? 'invalid' : 'unavailable'
 }
-export function DeliveryWorkspace({ clientId, version, onDirtyChange, onDeliveryChange, smeCopilot = false, emphasize = true, refreshKey = 0 }: { clientId: string; version: VersionDetail; onDirtyChange: (dirty: boolean) => void; onDeliveryChange?: () => void; smeCopilot?: boolean; emphasize?: boolean; refreshKey?: number }) {
+export function DeliveryWorkspace({
+  clientId, version, onDirtyChange, onDeliveryChange, onExportRecorded, smeCopilot = false, emphasize = true, refreshKey = 0,
+}: {
+  clientId: string
+  version: VersionDetail
+  onDirtyChange: (dirty: boolean) => void
+  onDeliveryChange?: () => void
+  onExportRecorded?: () => void
+  smeCopilot?: boolean
+  emphasize?: boolean
+  refreshKey?: number
+}) {
   const t = useTranslations('delivery'), id = useId()
   const lastRefresh = useRef(refreshKey)
   const [page, setPage] = useState<DeliveryPage | null>(null), [authority, setAuthority] = useState(false)
@@ -41,9 +52,11 @@ export function DeliveryWorkspace({ clientId, version, onDirtyChange, onDelivery
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(''), [status, setStatus] = useState('')
   const [fields, setFields] = useState<DeliveryFields>(emptyFields), [target, setTarget] = useState<string | null>(null), [reason, setReason] = useState('')
   const generation = useRef(0), lock = useRef(false), dirty = useRef(false), alive = useRef(true)
+  const exportRequest = useRef<AbortController | null>(null)
   const operation = useRef<{ payload: string; requestId: string } | null>(null), statusRef = useRef<HTMLParagraphElement>(null), reasonRef = useRef<HTMLTextAreaElement>(null)
   const base = `/api/clients/${encodeURIComponent(clientId)}/work-items/${encodeURIComponent(version.workItemId)}/versions/${encodeURIComponent(version.id)}`
   const endpoint = base + '/delivery'
+  useLayoutEffect(() => () => { exportRequest.current?.abort() }, [base, version.contentHash])
   const markDirty = useCallback((next: boolean) => { dirty.current = next; onDirtyChange(next) }, [onDirtyChange])
   const load = useCallback(async (cursor: string | null = null, preserveError = false) => {
     const token = ++generation.current, requestedRefresh = lastRefresh.current
@@ -107,19 +120,33 @@ export function DeliveryWorkspace({ clientId, version, onDirtyChange, onDelivery
   }
   async function download(format: 'json' | 'text') {
     if (lock.current || !authorized || !page?.capabilities.canExport) return
+    const controller = onExportRecorded ? new AbortController() : null
+    exportRequest.current = controller
     lock.current = true; setBusy(true); setError('')
     try {
-      const res = await fetch(base + '/export?format=' + format, { cache: 'no-store' })
+      const res = await fetch(base + '/export?format=' + format, {
+        cache: 'no-store', ...(controller && { signal: controller.signal }),
+      })
       if (!res.ok) throw Error(responseError(res.status))
       const filename = `delivery-${deliveryId(version.id)}.${format === 'json' ? 'json' : 'txt'}`
       if (res.headers.get('Content-Disposition') !== `attachment; filename="${filename}"` || !/^[a-f0-9]{64}$/.test(res.headers.get('X-Aiso-Export-Sha256') ?? '') || !res.headers.get('Content-Type')?.startsWith(format === 'json' ? 'application/json' : 'text/plain')) throw Error()
-      const url = URL.createObjectURL(await res.blob()), anchor = document.createElement('a')
+      const artifact = await res.blob()
+      if (controller?.signal.aborted) return
+      const url = URL.createObjectURL(artifact), anchor = document.createElement('a')
       anchor.href = url; anchor.download = filename; document.body.append(anchor); anchor.click(); anchor.remove()
       setTimeout(() => URL.revokeObjectURL(url), 0)
       setStatus('downloaded')
     } catch (failure) {
-      setAuthority(false); setError(failure instanceof Error && ['unauthenticated', 'denied', 'conflict', 'invalid'].includes(failure.message) ? failure.message : 'unavailable')
-    } finally { lock.current = false; setBusy(false) }
+      if (!controller?.signal.aborted) {
+        setAuthority(false); setError(failure instanceof Error && ['unauthenticated', 'denied', 'conflict', 'invalid'].includes(failure.message) ? failure.message : 'unavailable')
+      }
+      return
+    } finally {
+      exportRequest.current = null
+      lock.current = false
+      if (!controller?.signal.aborted || alive.current) setBusy(false)
+    }
+    onExportRecorded?.()
   }
   const button = 'min-h-11 rounded border border-border px-4 py-2 font-semibold disabled:opacity-50' + (smeCopilot ? ' focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring' : '')
   return <section className={smeCopilot ? 'min-w-0 space-y-4' : 'space-y-4 rounded-xl border border-border p-4'} aria-label={t(smeCopilot ? 'sme.title' : 'title')} aria-busy={loading || busy}>

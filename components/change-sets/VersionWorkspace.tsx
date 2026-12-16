@@ -131,6 +131,9 @@ function ScopedVersionWorkspace({
     setOutcomeRefresh(value => value + 1)
     if (deliveryVerificationEnabled) setVerificationRefresh(value => value + 1)
   }, [deliveryVerificationEnabled])
+  const exportRecorded = useCallback(() => {
+    if (alive.current) setVerificationRefresh(value => value + 1)
+  }, [])
   const refreshDeliveryAndOutcome = useCallback(() => {
     if (!alive.current) return
     setDeliveryRefresh(value => value + 1)
@@ -375,7 +378,8 @@ function ScopedVersionWorkspace({
       const details = manualDetailsRef.current
       if (details) { details.open = true; details.querySelector('summary')?.focus() }
     } : undefined} />
-  const manualDelivery = selected && <DeliveryWorkspace key={selected.id + selected.contentHash} clientId={clientId} version={selected} onDirtyChange={deliveryDirtyChange} onDeliveryChange={deliveryChanged} smeCopilot={smeCopilot} emphasize={deliveryEmphasize} refreshKey={deliveryRefresh} />
+  const manualDelivery = selected && <DeliveryWorkspace key={selected.id + selected.contentHash} clientId={clientId} version={selected} onDirtyChange={deliveryDirtyChange} onDeliveryChange={deliveryChanged}
+    onExportRecorded={deliveryVerificationEnabled ? exportRecorded : undefined} smeCopilot={smeCopilot} emphasize={deliveryEmphasize} refreshKey={deliveryRefresh} />
   const deliveryChoice = `${clientId}:${workItemId}:${selected?.id ?? ''}:delivery`
   const downstream = selected && <>
     {smeCopilot ? <div className="space-y-3">
