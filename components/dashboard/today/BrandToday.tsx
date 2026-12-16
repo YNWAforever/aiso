@@ -272,7 +272,8 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
           </div>}
         </section>}
 
-        <RunProgress clientId={workspace.client.id} lang={lang} smeCopilot brandName={workspace.client.brand_name} />
+        <RunProgress clientId={workspace.client.id} lang={lang} smeCopilot brandName={workspace.client.brand_name}
+          canEditPrompts={workspace.activationGuidance?.status === 'ready' ? workspace.activationGuidance.facts.setup.canEditPrompts : undefined} />
 
         <nav aria-label={w('tools')}>
           <ul className="grid gap-2 sm:grid-cols-2">

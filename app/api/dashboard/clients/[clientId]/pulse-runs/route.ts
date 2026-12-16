@@ -3,10 +3,26 @@ import {readLimitedJson} from '@/lib/approvals/request'
 import {isFeatureEnabled} from '@/lib/flags'
 import {authorizeUserPulse,userPulseError} from '@/lib/pulse/runs/user-access'
 import {parsePulseIntent,readUserPulseOptions,startOrResumeUserPulse,wakeUserPulse} from '@/lib/pulse/runs/user-dispatch'
+import { readMonitoringSetupContext, readMonitoringGuidanceFor } from '@/lib/pulse/runs/monitoring-guidance-read'
+import { deriveMonitoringGuidance } from '@/lib/view-models/monitoring-guidance'
 export const dynamic='force-dynamic'
 export const maxDuration=60
 export async function GET(_req:Request,{params}:{params:Promise<{clientId:string}>}){
- try{const access=await authorizeUserPulse((await params).clientId);if(!access.ok)return access.response;return Response.json(await readUserPulseOptions(access.scope),{headers:{'Cache-Control':'no-store'}})}catch(error){return userPulseError(error)}
+  try {
+    const access = await authorizeUserPulse((await params).clientId)
+    if (!access.ok) return access.response
+    const options = await readUserPulseOptions(access.scope)
+    const headers = { 'Cache-Control': 'no-store' }
+    if (!isFeatureEnabled('pulse_first_answer')) return Response.json(options, { headers })
+    const read = await readMonitoringSetupContext(access.scope)
+      .then(context => readMonitoringGuidanceFor(access.scope, options, context))
+      .catch(() => null)
+    const guidance = deriveMonitoringGuidance(read?.status === 'ready' ? read.facts : null)
+    if (guidance.state === 'unavailable') console.error('[pulse/user] guidance unavailable')
+    return Response.json({ ...options, guidance }, { headers })
+  } catch (error) {
+    return userPulseError(error)
+  }
 }
 export async function POST(req:Request,{params}:{params:Promise<{clientId:string}>}){
  try{

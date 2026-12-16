@@ -11,10 +11,11 @@ export type MonitoringSetup = {
   unfinishedOnboarding?: boolean
 }
 
-export type MonitoringState =
-  | 'unavailable' | 'progress' | 'incomplete' | 'unclassified'
-  | 'absent' | 'answer' | 'review' | 'existing'
-  | 'blocked' | 'resume' | 'configure' | 'ready'
+export const monitoringStates = [
+  'unavailable', 'progress', 'incomplete', 'unclassified', 'absent', 'answer',
+  'review', 'existing', 'blocked', 'resume', 'configure', 'ready',
+] as const
+export type MonitoringState = typeof monitoringStates[number]
 
 export type MonitoringRun = Pick<UserPulseRun, 'id' | 'week' | 'purpose' | 'coverage'>
 
