@@ -81,6 +81,8 @@ beforeAll(async () => {
       checked_at, actor_id, attestation_id)
     values ($1, $2, $3, 'found', 200, $4, $5, $6, $7)
   `, [CHECK, JOB, ACCOUNT, HASH, originalTime, MEMBER, EVENT])
+  // Mirror the migration owner's function default from 038.
+  await pg.exec('alter default privileges in schema public grant execute on functions to aeo_app')
   await pg.exec(migration('125_delivery_verification'))
 })
 
@@ -100,7 +102,16 @@ describe('125 delivery verification', () => {
     })
   })
 
-  it('accepts old-style job writes as the app role', async () => {
+  it('revokes the default app EXECUTE grant on the trigger function', async () => {
+    const { rows } = await pg.query(`
+      select has_function_privilege(
+        'aeo_app', 'public.fill_site_edit_live_check_job_identity()', 'EXECUTE'
+      ) as can_execute
+    `)
+    expect(rows).toEqual([{ can_execute: false }])
+  })
+
+  it('accepts old-style job writes as the app role after revoking function EXECUTE', async () => {
     await pg.exec('set role aeo_app')
     try {
       const { rows } = await pg.query(`

@@ -57,7 +57,16 @@ begin
 end;
 $$;
 
-revoke all on function public.fill_site_edit_live_check_job_identity() from public;
+-- Only the migration owner needs EXECUTE to create the trigger.
+revoke execute on function public.fill_site_edit_live_check_job_identity() from public;
+
+do $acl$
+begin
+  if to_regrole('aeo_app') is not null then
+    revoke execute on function public.fill_site_edit_live_check_job_identity() from aeo_app;
+  end if;
+end
+$acl$;
 
 create trigger site_edit_live_checks_fill_job_identity
   before insert on public.site_edit_live_checks
