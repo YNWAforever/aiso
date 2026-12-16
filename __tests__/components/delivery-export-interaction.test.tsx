@@ -108,18 +108,22 @@ it.each([
   expect(anchor.click).not.toHaveBeenCalled()
 })
 
-it('aborts an export on cleanup and ignores a late successful response', async () => {
+it('finishes an accepted download after scope cleanup without notifying the stale workspace', async () => {
   const recorded = vi.fn()
-  let respond!: (response: Response) => void
-  fetchMock.mockImplementationOnce(() => new Promise(resolve => { respond = resolve }))
+  const response = exportResponse()
+  let receiveBody!: (body: Blob) => void
+  const body = new Promise<Blob>(resolve => { receiveBody = resolve })
+  vi.spyOn(response, 'blob').mockReturnValueOnce(body)
+  fetchMock.mockResolvedValueOnce(response)
   const pending = click('exportText', recorded)
-  const signal = fetchMock.mock.lastCall?.[1]?.signal
+  await vi.waitFor(() => { expect(response.blob).toHaveBeenCalledOnce() })
   hooks.cleanup?.()
-  respond(exportResponse())
+  receiveBody(new Blob(['approved change']))
   await pending
-  expect(signal?.aborted).toBe(true)
+  expect(fetchMock).toHaveBeenLastCalledWith(url, { cache: 'no-store' })
   expect(recorded).not.toHaveBeenCalled()
-  expect(anchor.click).not.toHaveBeenCalled()
+  expect(anchor.click).toHaveBeenCalledOnce()
+  expect(anchor.download).toBe(filename)
 })
 
 it('keeps the legacy download and success status with the export notification omitted', async () => {

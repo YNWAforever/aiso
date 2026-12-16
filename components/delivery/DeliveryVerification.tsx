@@ -7,6 +7,10 @@ import {
   decodeDeliveryVerificationResult, decodeDeliveryVerificationView, type DeliveryVerificationView,
 } from '@/lib/delivery/verification'
 import { handoffTimestamp } from '@/lib/site-edit/handoff-read-view'
+import { LIVE_CHECK_SPACING_MS } from '@/lib/site-edit/live-check-policy'
+
+const MAX_COOLDOWN_READS = 2
+const COOLDOWN_BUFFER_MS = 1_000
 
 const responseErrors = {
   DELIVERY_VERIFICATION_UNAUTHENTICATED: 'errors.unauthenticated',
@@ -45,9 +49,20 @@ type Snapshot = {
   loading: boolean
   busy: boolean
   error: string | null
+  cooldown: { delayMs: number; remainingReads: number } | null
 }
 
 type VerificationRequest = { method: 'GET' | 'POST'; controller: AbortController }
+
+function cooldownDelay(nextCheckAt: string, responseDate: string | null, remainingReads: number): number {
+  const remainingMs = Date.parse(nextCheckAt) - Date.parse(responseDate ?? '')
+  // HTTP Date avoids browser clock skew. If the first timed read is still
+  // blocked, wait the full spacing before spending the last automatic read.
+  const waitMs = remainingReads === MAX_COOLDOWN_READS && remainingMs > 0
+    ? Math.min(remainingMs, LIVE_CHECK_SPACING_MS)
+    : LIVE_CHECK_SPACING_MS
+  return waitMs + COOLDOWN_BUFFER_MS
+}
 
 function ScopedVerification({ endpoint, versionId, contentHash, refreshKey, onRecordedChange }: {
   endpoint: string
@@ -56,19 +71,25 @@ function ScopedVerification({ endpoint, versionId, contentHash, refreshKey, onRe
   refreshKey?: number
   onRecordedChange?: () => void
 }) {
-  const [snapshot, setSnapshot] = useState<Snapshot>({ view: null, loading: true, busy: false, error: null })
+  const [snapshot, setSnapshot] = useState<Snapshot>({ view: null, loading: true, busy: false, error: null, cooldown: null })
   const viewRef = useRef<DeliveryVerificationView | null>(null)
   const active = useRef<VerificationRequest | null>(null)
+  const mounted = useRef(false)
   const readAfterCheck = useRef(false)
   const recordedChange = useRef(onRecordedChange)
   useLayoutEffect(() => { recordedChange.current = onRecordedChange }, [onRecordedChange])
-  useLayoutEffect(() => () => {
-    active.current?.controller.abort()
-    active.current = null
-    readAfterCheck.current = false
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      active.current?.controller.abort()
+      active.current = null
+      readAfterCheck.current = false
+    }
   }, [])
 
-  const request = useCallback(async function request(method: VerificationRequest['method']) {
+  const request = useCallback(async function request(method: VerificationRequest['method'], remainingReads = MAX_COOLDOWN_READS) {
+    if (!mounted.current) return
     if (active.current?.method === 'POST') {
       if (method === 'GET') readAfterCheck.current = true
       return
@@ -78,14 +99,24 @@ function ScopedVerification({ endpoint, versionId, contentHash, refreshKey, onRe
     const controller = new AbortController()
     const operation = { method, controller }
     active.current = operation
-    setSnapshot({ view: viewRef.current, loading: method === 'GET', busy: method === 'POST', error: null })
+    setSnapshot({ view: viewRef.current, loading: method === 'GET', busy: method === 'POST', error: null, cooldown: null })
     const expected = { versionId, contentHash }
     let view: DeliveryVerificationView | null = null
     let error: string | null = null
+    let responseDate: string | null = null
     try {
       const res = await fetch(endpoint, method === 'POST'
         ? { method, signal: controller.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contentHash }) }
         : { cache: 'no-store', signal: controller.signal })
+      if (active.current !== operation) return
+      if (method === 'POST' && res.status === 429) {
+        // A refused POST carries an error code. Only the status GET carries the deadline.
+        active.current = null
+        readAfterCheck.current = false
+        void request('GET')
+        return
+      }
+      responseDate = res.headers.get('Date')
       const body: unknown = await res.json()
       if (!res.ok) {
         error = verificationError(body && typeof body === 'object' && 'error' in body ? body.error : null)
@@ -100,7 +131,10 @@ function ScopedVerification({ endpoint, versionId, contentHash, refreshKey, onRe
     if (active.current !== operation) return
     active.current = null
     viewRef.current = view
-    setSnapshot({ view, loading: false, busy: false, error })
+    const cooldown = remainingReads > 0 && view?.block === 'too_soon' && view.nextCheckAt
+      ? { delayMs: cooldownDelay(view.nextCheckAt, responseDate, remainingReads), remainingReads }
+      : null
+    setSnapshot({ view, loading: false, busy: false, error, cooldown })
     if (method === 'POST') {
       if (readAfterCheck.current) {
         readAfterCheck.current = false
@@ -115,14 +149,16 @@ function ScopedVerification({ endpoint, versionId, contentHash, refreshKey, onRe
     return () => clearTimeout(timer)
   }, [refreshKey, request])
 
-  const nextCheckAt = snapshot.view?.block === 'too_soon' ? snapshot.view.nextCheckAt : null
+  const { cooldown, ...panel } = snapshot
   useEffect(() => {
-    if (!nextCheckAt) return
-    const timer = setTimeout(() => { void request('GET') }, Math.max(0, Date.parse(nextCheckAt) - Date.now()) + 250)
+    if (!cooldown) return
+    const timer = setTimeout(() => {
+      if (!active.current) void request('GET', cooldown.remainingReads - 1)
+    }, cooldown.delayMs)
     return () => clearTimeout(timer)
-  }, [nextCheckAt, request])
+  }, [cooldown, request])
 
-  return <DeliveryVerificationPanelView {...snapshot}
+  return <DeliveryVerificationPanelView {...panel}
     onCheck={() => { void request('POST') }} onRefresh={() => { void request('GET') }} />
 }
 

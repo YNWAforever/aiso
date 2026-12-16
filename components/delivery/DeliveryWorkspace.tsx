@@ -52,11 +52,14 @@ export function DeliveryWorkspace({
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(''), [status, setStatus] = useState('')
   const [fields, setFields] = useState<DeliveryFields>(emptyFields), [target, setTarget] = useState<string | null>(null), [reason, setReason] = useState('')
   const generation = useRef(0), lock = useRef(false), dirty = useRef(false), alive = useRef(true)
-  const exportRequest = useRef<AbortController | null>(null)
+  const exportScope = useRef(0)
   const operation = useRef<{ payload: string; requestId: string } | null>(null), statusRef = useRef<HTMLParagraphElement>(null), reasonRef = useRef<HTMLTextAreaElement>(null)
   const base = `/api/clients/${encodeURIComponent(clientId)}/work-items/${encodeURIComponent(version.workItemId)}/versions/${encodeURIComponent(version.id)}`
   const endpoint = base + '/delivery'
-  useLayoutEffect(() => () => { exportRequest.current?.abort() }, [base, version.contentHash])
+  useLayoutEffect(() => {
+    const scope = exportScope
+    return () => { scope.current++ }
+  }, [base, version.contentHash, onExportRecorded])
   const markDirty = useCallback((next: boolean) => { dirty.current = next; onDirtyChange(next) }, [onDirtyChange])
   const load = useCallback(async (cursor: string | null = null, preserveError = false) => {
     const token = ++generation.current, requestedRefresh = lastRefresh.current
@@ -120,33 +123,22 @@ export function DeliveryWorkspace({
   }
   async function download(format: 'json' | 'text') {
     if (lock.current || !authorized || !page?.capabilities.canExport) return
-    const controller = onExportRecorded ? new AbortController() : null
-    exportRequest.current = controller
+    const scopeAtStart = exportScope.current
     lock.current = true; setBusy(true); setError('')
     try {
-      const res = await fetch(base + '/export?format=' + format, {
-        cache: 'no-store', ...(controller && { signal: controller.signal }),
-      })
+      const res = await fetch(base + '/export?format=' + format, { cache: 'no-store' })
       if (!res.ok) throw Error(responseError(res.status))
       const filename = `delivery-${deliveryId(version.id)}.${format === 'json' ? 'json' : 'txt'}`
       if (res.headers.get('Content-Disposition') !== `attachment; filename="${filename}"` || !/^[a-f0-9]{64}$/.test(res.headers.get('X-Aiso-Export-Sha256') ?? '') || !res.headers.get('Content-Type')?.startsWith(format === 'json' ? 'application/json' : 'text/plain')) throw Error()
-      const artifact = await res.blob()
-      if (controller?.signal.aborted) return
-      const url = URL.createObjectURL(artifact), anchor = document.createElement('a')
+      const url = URL.createObjectURL(await res.blob()), anchor = document.createElement('a')
       anchor.href = url; anchor.download = filename; document.body.append(anchor); anchor.click(); anchor.remove()
       setTimeout(() => URL.revokeObjectURL(url), 0)
       setStatus('downloaded')
     } catch (failure) {
-      if (!controller?.signal.aborted) {
-        setAuthority(false); setError(failure instanceof Error && ['unauthenticated', 'denied', 'conflict', 'invalid'].includes(failure.message) ? failure.message : 'unavailable')
-      }
+      setAuthority(false); setError(failure instanceof Error && ['unauthenticated', 'denied', 'conflict', 'invalid'].includes(failure.message) ? failure.message : 'unavailable')
       return
-    } finally {
-      exportRequest.current = null
-      lock.current = false
-      if (!controller?.signal.aborted || alive.current) setBusy(false)
-    }
-    onExportRecorded?.()
+    } finally { lock.current = false; setBusy(false) }
+    if (scopeAtStart === exportScope.current) onExportRecorded?.()
   }
   const button = 'min-h-11 rounded border border-border px-4 py-2 font-semibold disabled:opacity-50' + (smeCopilot ? ' focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring' : '')
   return <section className={smeCopilot ? 'min-w-0 space-y-4' : 'space-y-4 rounded-xl border border-border p-4'} aria-label={t(smeCopilot ? 'sme.title' : 'title')} aria-busy={loading || busy}>
