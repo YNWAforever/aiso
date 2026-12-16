@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import en from '../../messages/en.json'
 import zh from '../../messages/zh-HK.json'
@@ -9,6 +9,32 @@ const WEEK = '2026-10-12'
 const LOCALES = ['en', 'zh-HK'] as const
 const WIDTHS = [320, 390, 768, 1440] as const
 const THEMES = ['light', 'dark'] as const
+
+async function tabToFocus(page: Page, target: Locator) {
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  })
+  let reached = false
+  for (let step = 0; step < 100 && !reached; step += 1) {
+    await page.keyboard.press('Tab')
+    reached = await target.evaluate(element => document.activeElement === element)
+  }
+  expect(reached).toBe(true)
+  await expect(target).toBeFocused()
+  const outline = await target.evaluate(element => {
+    const style = window.getComputedStyle(element)
+    return { style: style.outlineStyle, width: Number.parseFloat(style.outlineWidth) }
+  })
+  expect(outline.style).not.toBe('none')
+  expect(outline.width).toBeGreaterThan(0)
+}
+
+async function expectTargetSize(target: Locator) {
+  const box = await target.boundingBox()
+  expect(box).not.toBeNull()
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
+  expect(box?.width ?? 0).toBeGreaterThanOrEqual(44)
+}
 
 for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEMES) {
   test(`competitor trust ${lang} ${width} ${theme}`, async ({ page }) => {
@@ -60,16 +86,15 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
     await expect(reviewLink).toHaveCount(1)
     await expect(reviewLink).toBeVisible()
     await expect(reviewLink).toHaveAttribute('href', `/${lang}/dashboard/client-a/competitors`)
-    const reviewBox = await reviewLink.boundingBox()
-    expect(reviewBox).not.toBeNull()
-    expect(reviewBox?.height ?? 0).toBeGreaterThanOrEqual(44)
-    expect(reviewBox?.width ?? 0).toBeGreaterThanOrEqual(44)
+    await expectTargetSize(reviewLink)
 
     const benchmark = page.getByRole('region', { name: copy.shareOfVoice.title })
     await expect(benchmark).toBeVisible()
     await expect(benchmark.getByText(copy.shareOfVoice.ambiguous, { exact: true })).toHaveCount(1)
-    await expect(benchmark.getByRole('link', { name: copy.shareOfVoice.manage, exact: true }))
-      .toHaveAttribute('href', `/${lang}/dashboard/client-a/competitors`)
+    const benchmarkManageLink = benchmark.getByRole('link', { name: copy.shareOfVoice.manage, exact: true })
+    await expect(benchmarkManageLink).toHaveCount(1)
+    await expect(benchmarkManageLink).toHaveAttribute('href', `/${lang}/dashboard/client-a/competitors`)
+    await expectTargetSize(benchmarkManageLink)
     const comparisonTable = benchmark.getByRole('table').first()
     const weekCaption = copy.shareOfVoice.week.replace('{week}', WEEK)
     await expect(comparisonTable).toBeVisible()
@@ -92,22 +117,7 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
     await expect(otherRow).toContainText(copy.shareOfVoice.other)
     await expect(otherRow).toContainText(copy.shareOfVoice.mentions_value.replace('{mentions}', '1').replace('{answers}', '3'))
 
-    await page.evaluate(() => {
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-    })
-    let reachedReviewLink = false
-    for (let step = 0; step < 100 && !reachedReviewLink; step += 1) {
-      await page.keyboard.press('Tab')
-      reachedReviewLink = await reviewLink.evaluate(element => document.activeElement === element)
-    }
-    expect(reachedReviewLink).toBe(true)
-    await expect(reviewLink).toBeFocused()
-    const outline = await reviewLink.evaluate(element => {
-      const style = window.getComputedStyle(element)
-      return { style: style.outlineStyle, width: Number.parseFloat(style.outlineWidth) }
-    })
-    expect(outline.style).not.toBe('none')
-    expect(outline.width).toBeGreaterThan(0)
+    await tabToFocus(page, reviewLink)
 
     const scrollers = [
       page.getByRole('region', { name: weekCaption, exact: true }),
@@ -135,15 +145,14 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
       expect(scrollerOutline.width).toBeGreaterThan(0)
       if (await scroller.evaluate(element => element.scrollWidth > element.clientWidth)) {
         const before = await scroller.evaluate(element => element.scrollLeft)
-        for (let press = 0; press < 6; press += 1) {
-          await page.keyboard.press('ArrowRight')
-          if (await scroller.evaluate(element => element.scrollLeft) > before) break
-        }
-        expect(await scroller.evaluate(element => element.scrollLeft)).toBeGreaterThan(before)
+        await page.keyboard.press('ArrowRight')
+        await expect.poll(() => scroller.evaluate(element => element.scrollLeft)).toBeGreaterThan(before)
         keyboardScrollVerified = true
       }
     }
     if (width < 1440) expect(keyboardScrollVerified).toBe(true)
+
+    await tabToFocus(page, benchmarkManageLink)
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     const axe = await new AxeBuilder({ page }).analyze()

@@ -2,7 +2,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import { ShareOfVoiceBenchmark } from '@/components/pulse/ShareOfVoiceBenchmark'
-import { buildShareOfVoice, type SovAnswer } from '@/lib/pulse/share-of-voice'
+import { buildCanonicalShareOfVoice, buildShareOfVoice, type SovAnswer } from '@/lib/pulse/share-of-voice'
+import type { CompetitorEvidence } from '@/lib/pulse/competitor-evidence'
 import en from '@/messages/en.json'
 import zhHK from '@/messages/zh-HK.json'
 
@@ -84,6 +85,19 @@ describe('ShareOfVoiceBenchmark', () => {
     expect(html).not.toContain('<table')
     expect(html).not.toContain('format=csv')
   })
+
+  it.each([['en', en], ['zh-HK', zhHK]] as const)(
+    'says there are no eligible answers for a canonical empty view in %s',
+    (lang, copy) => {
+      const evidence: CompetitorEvidence = {
+        brandName: 'Fimmick Bank', configured: [], weeks: [], answers: [], ambiguous: false,
+      }
+      const html = render({ view: buildCanonicalShareOfVoice(evidence), copy: copy.shareOfVoice, lang })
+      expect(html).toContain(copy.shareOfVoice.empty_eligible)
+      expect(html).not.toContain(copy.shareOfVoice.empty)
+      expect(html).not.toContain('<table')
+    },
+  )
 
   it('shows its own error without tables', () => {
     const html = render({ state: 'error', view: null })

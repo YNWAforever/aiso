@@ -4583,6 +4583,7 @@
     "share_note": "Share of {answers} classified answers that named each brand over the last four weeks.",
     "share_empty": "Mention share appears once Pulse has classified answers for this brand.",
     "share_bar_label": "{name}: {share}% of classified answers",
+    "share_bar_label_eligible": "{name}: {share}% of {answers} eligible answers, {from} to {to}",
     "list_title": "Your competitor list"
   },
   "shareOfVoice": {
@@ -4613,6 +4614,7 @@
     "download": "Download CSV",
     "manage": "Edit competitors",
     "empty": "No classified answers yet. Share of voice appears once Pulse has answered and classified your questions.",
+    "empty_eligible": "No eligible answers yet. Share of voice appears once Pulse has saved eligible answers for this brand.",
     "error": "Share of voice could not load. Refresh later to try again."
   },
   "trustSignals": {

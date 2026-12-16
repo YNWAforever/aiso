@@ -40,10 +40,17 @@ export default async function CompetitorsPage({
   const comparison = pulse.competitors
   const rows = comparison?.status === 'ok' ? comparison.data.rows : undefined
   const bars = buildCompetitorBars(rows)
+  const weeks = comparison?.status === 'ok' ? comparison.data.weeks : []
   const answers = rows?.[0]?.answers ?? 0
+  const pulseCopy = await getTranslations('pulseView')
+  const from = weeks.at(-1)
+  const to = weeks[0]
+  const scope = bars && from && to
+    ? { from, to, text: pulseCopy('signals.competitors.scope', { answers, from, to }) }
+    : null
   const shareDescription = comparison?.status !== 'ok'
-    ? (await getTranslations('pulseView'))('error')
-    : bars ? t('share_note', { answers }) : t('share_empty')
+    ? pulseCopy('error')
+    : scope ? scope.text : bars ? t('share_note', { answers }) : t('share_empty')
   const brandName = pulse.client.brand_name
 
   return (
@@ -62,7 +69,11 @@ export default async function CompetitorsPage({
                     <div
                       className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-secondary"
                       role="img"
-                      aria-label={t('share_bar_label', { name, share: bar.share })}
+                      aria-label={scope
+                        ? t('share_bar_label_eligible', {
+                            name, share: bar.share, answers, from: scope.from, to: scope.to,
+                          })
+                        : t('share_bar_label', { name, share: bar.share })}
                     >
                       <div className="h-full rounded-full bg-primary" style={{ width: `${bar.share <= 0 ? 0 : Math.max(2, Math.min(100, bar.share))}%` }} />
                     </div>

@@ -4585,6 +4585,7 @@
     "share_note": "過去四週 {answers} 個已分類回答中，各品牌被提及的比例。",
     "share_empty": "當 Pulse 有此品牌的已分類回答後，便會顯示提及佔比。",
     "share_bar_label": "{name}：佔已分類回答 {share}%",
+    "share_bar_label_eligible": "{name}：{share}%，按 {from} 至 {to} 的 {answers} 個合資格回答計算",
     "list_title": "你的競爭對手名單"
   },
   "shareOfVoice": {
@@ -4615,6 +4616,7 @@
     "download": "下載 CSV",
     "manage": "編輯競爭對手",
     "empty": "尚未有已分類的回答。Pulse 回答並分類您的問題後，便會顯示聲量佔比。",
+    "empty_eligible": "尚未有合資格回答。Pulse 儲存此品牌的合資格回答後，便會顯示聲量佔比。",
     "error": "未能載入聲量佔比。請稍後重新整理再試。"
   },
   "trustSignals": {

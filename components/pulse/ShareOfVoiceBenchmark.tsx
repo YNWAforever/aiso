@@ -33,6 +33,7 @@ export function ShareOfVoiceBenchmark({
 
   const latest = view?.weeks[0]
   const csvHref = `/api/dashboard/clients/${encodeURIComponent(clientId)}/share-of-voice?format=csv`
+  const emptyCopy = view && 'ambiguous' in view ? copy.empty_eligible : copy.empty
 
   return (
     <section aria-labelledby="share-of-voice-title" className="mt-8 space-y-4">
@@ -40,7 +41,7 @@ export function ShareOfVoiceBenchmark({
       <p className="text-sm leading-6 text-muted-foreground">{copy.intro}</p>
 
       {state === 'error' && <p role="alert" className="text-sm">{copy.error}</p>}
-      {state === 'ok' && (!view || !latest) && <p className="text-sm text-muted-foreground">{copy.empty}</p>}
+      {state === 'ok' && (!view || !latest) && <p className="text-sm text-muted-foreground">{emptyCopy}</p>}
 
       {state === 'ok' && view && latest && (
         <>
