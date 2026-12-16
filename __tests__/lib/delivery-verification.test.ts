@@ -104,7 +104,8 @@ describe('buildDeliveryVerification', () => {
     expect(view.delivery).toEqual({ state, at: time })
     expect(view.block).toBe(state === 'none' ? 'no_delivery' : null)
     expect(view.canCheck).toBe(state !== 'none')
-    expect(view.check).toEqual(facts.latestCheck ? { ...latestCheck, state: 'confirmed' } : null)
+    const retainedCheck = 'latestCheck' in facts ? facts.latestCheck : null
+    expect(view.check).toEqual(retainedCheck ? { ...latestCheck, state: 'confirmed' } : null)
   })
 
   it.each([

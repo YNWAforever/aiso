@@ -209,11 +209,12 @@ describe('flag-on complete response gate', () => {
   })
 
   it('accepts case-insensitive quoted UTF-8, absent charset, identity encoding and a UTF-8 BOM', async () => {
-    for (const headers of [
+    const acceptedHeaders: Array<Record<string, string>> = [
       { 'content-type': 'TEXT/HTML; CHARSET="UtF-8"' },
       { 'content-type': 'text/html' },
       { 'content-type': 'text/html; charset=utf-8', 'content-encoding': 'Identity' },
-    ]) {
+    ]
+    for (const headers of acceptedHeaders) {
       const result = await fetchWithFlag('1', () => bytesResponse(bytesMatching(), headers))
       expect(result).toMatchObject({
         outcome: 'found',
