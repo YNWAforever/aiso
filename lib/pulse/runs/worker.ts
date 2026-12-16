@@ -87,7 +87,7 @@ async function initializeWeekly(deadlineAt:number,enqueue?:WeeklyEnqueue){
 const defaultPorts:PulseWorkerPorts={refresh:async run=>{const target=await readPulseTarget(run.clientId);return target?.accountId===run.accountId&&(run.purpose!=='outreach'||isOutreachEntitled(target))?target.allowedPlatforms:[]},now:()=>Date.now(),initialize:initializeWeekly,page:listPendingRunPage,unblock:unblockConfiguredItems,
   claim:(run,owner,deadlineAt)=>claimDueItems(run,run.id,{owner,leaseUntil:new Date(deadlineAt),limit:5}),
   process:processLeasedItem,classify:(run,deadlineAt)=>classifySavedAnswers(run,run.id,deadlineAt),block:item=>commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'}),
-  coverage:run=>readRunCoverage(run,run.id),summarize:run=>computeWeeklySummary(db(),{clientId:run.clientId,scanWeek:run.scanWeek}),due:hasDueItems,
+  coverage:run=>readRunCoverage(run,run.id),summarize:run=>computeWeeklySummary(db(),{accountId:run.accountId,clientId:run.clientId,scanWeek:run.scanWeek}),due:hasDueItems,
   checkOutreachPages:async (run,workerDeadlineAt)=>{
     if(run.purpose!=='outreach')return
     const scope={accountId:run.accountId,clientId:run.clientId},runId=run.id

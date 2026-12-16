@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { db } from '@/lib/db'
 import { readCompetitorEvidence, type CompetitorEvidence } from '@/lib/pulse/competitor-evidence'
 import { ALL_PLATFORMS, readShareOfVoice, shareOfVoiceCsv } from '@/lib/pulse/share-of-voice'
+import { computeWeeklySummary } from '@/lib/pulse/summary'
 
 const ACCOUNT = '10000000-0000-4000-8000-000000000001'
 const OTHER = '10000000-0000-4000-8000-000000000002'
@@ -41,8 +42,12 @@ beforeAll(async () => {
       accepted boolean, collection_status text, classification jsonb, classifier_method text);
     create table pulse_metrics(id uuid primary key default gen_random_uuid(), client_id uuid references clients(id),
       prompt_id uuid, platform text, question text, raw_answer text, scan_week date, created_at timestamptz,
-      brand_mentioned boolean, classification_status text, classifier_method text, collection_outcome text,
+      brand_mentioned boolean, sentiment text, classification_status text, classifier_method text, collection_outcome text,
       run_item_id uuid references pulse_run_items(id), brand_snapshot jsonb, competitors_mentioned text[]);
+    create table pulse_weekly_summary(client_id uuid references clients(id), scan_week date not null, platform text,
+      total_queries int, brand_mentions int, sov_score numeric(5,2), avg_sentiment_score numeric(3,2),
+      top_competitors jsonb, created_at timestamptz default now(),
+      unique nulls not distinct (client_id, scan_week, platform));
     alter default privileges grant all on tables to aeo_app, public;
   `)
   for (const migration of ['119_pulse_mention_conflicts', '123_pulse_usable_answers', '124_pulse_competitor_evidence']) {
@@ -60,10 +65,12 @@ beforeEach(async () => {
 async function answer(mentions: string[], options: {
   platform?: string; week?: string; at?: string; purpose?: string; conflict?: boolean
   incomplete?: boolean; declined?: boolean; client?: string; noPrompt?: boolean; mentioned?: boolean
+  promptId?: string; sentiment?: string
 } = {}) {
   const week = options.week ?? WEEK
   const client = options.client ?? CLIENT
   const account = client === FOREIGN ? OTHER : ACCOUNT
+  const promptId = options.promptId ?? PROMPT
   const method = options.conflict ? 'literal-absence' : 'fixture'
   const raw = options.conflict ? 'Fixture Brand fees.' : 'Saved answer.'
   const item = options.purpose ? crypto.randomUUID() : null
@@ -73,7 +80,7 @@ async function answer(mentions: string[], options: {
     await sql`insert into pulse_runs(id, account_id, client_id, scan_week, purpose)
       values (${run}, ${account}, ${client}, ${week}, ${options.purpose})`
     await sql`insert into pulse_run_items(id, run_id, account_id, client_id, prompt_snapshot_id, status, accepted_attempt_id)
-      values (${item}, ${run}, ${account}, ${client}, ${PROMPT}, ${options.incomplete ? 'running' : 'succeeded'},
+      values (${item}, ${run}, ${account}, ${client}, ${promptId}, ${options.incomplete ? 'running' : 'succeeded'},
         ${options.incomplete ? null : attempt})`
     await sql`insert into pulse_item_attempts(id, item_id, account_id, client_id, raw_answer, accepted, collection_status, classifier_method)
       values (${attempt}, ${item}, ${account}, ${client}, ${raw}, ${!options.incomplete},
@@ -81,10 +88,10 @@ async function answer(mentions: string[], options: {
   }
   const id = crypto.randomUUID()
   await sql`insert into pulse_metrics(id, client_id, prompt_id, platform, question, raw_answer, scan_week,
-    created_at, brand_mentioned, classification_status, classifier_method, collection_outcome, run_item_id, competitors_mentioned)
-    values (${id}, ${client}, ${options.noPrompt ? null : PROMPT}, ${options.platform ?? 'gemini'},
+    created_at, brand_mentioned, sentiment, classification_status, classifier_method, collection_outcome, run_item_id, competitors_mentioned)
+    values (${id}, ${client}, ${options.noPrompt ? null : promptId}, ${options.platform ?? 'gemini'},
       ${options.noPrompt ? null : 'Saved question?'}, ${raw}, ${week}, ${options.at ?? week}, ${options.mentioned ?? !options.conflict},
-      'classified', ${method}, ${options.declined ? 'declined' : 'answered'}, ${item}, ${mentions})`
+      ${options.sentiment ?? null}, 'classified', ${method}, ${options.declined ? 'declined' : 'answered'}, ${item}, ${mentions})`
   return id
 }
 
@@ -97,6 +104,85 @@ const setCompetitorAliases = (aliases: string[]) => sql`update competitors set a
 function configuredMentionCounts(evidence: CompetitorEvidence | null, label: string) {
   return evidence?.answers.map(answer => answer.competitors.filter(c => c.label === label).length)
 }
+
+describe('weekly competitor rollup', () => {
+  const weeklyScope = { ...scope, scanWeek: WEEK }
+  const summaryRows = () => sql`
+    select s.* from pulse_weekly_summary s join clients c on c.id = s.client_id
+    where c.account_id = ${ACCOUNT} and s.client_id = ${CLIENT} and s.scan_week = ${WEEK}
+    order by s.platform nulls last`
+  const brandMetrics = () => sql`
+    select s.platform, s.total_queries, s.brand_mentions, s.sov_score, s.avg_sentiment_score
+    from pulse_weekly_summary s join clients c on c.id = s.client_id
+    where c.account_id = ${ACCOUNT} and s.client_id = ${CLIENT} and s.scan_week = ${WEEK}
+    order by s.platform nulls last`
+
+  afterEach(() => vi.unstubAllEnvs())
+
+  async function seedRollupAnswers() {
+    await sql`insert into competitors(account_id, client_id, name, aliases) values
+      (${ACCOUNT}, ${CLIENT}, 'Morgan Stanley', array['摩根士丹利', 'Shared']),
+      (${ACCOUNT}, ${CLIENT}, 'HSBC', array['Shared'])`
+    await answer(['Morgan Stanley', '摩根士丹利'], { purpose: 'canonical', sentiment: 'positive' })
+    await answer(['摩根士丹利'], { platform: 'claude', sentiment: 'negative' })
+    await answer(['Shared'], { promptId: crypto.randomUUID(), mentioned: false })
+    await answer(['Conflict only'], { purpose: 'canonical', conflict: true, promptId: crypto.randomUUID() })
+    await answer(['Retest only'], { purpose: 'retest', platform: 'claude' })
+  }
+
+  it('counts canonical subjects per platform and upserts one aggregate', async () => {
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', '1')
+    await seedRollupAnswers()
+
+    const result = await computeWeeklySummary(sql, { ...weeklyScope, scanWeek: '2026-10-07' })
+    expect(result).toEqual({ scanWeek: WEEK, platformRows: 2, aggregateRows: 1 })
+    expect((await summaryRows()).map(({ platform, top_competitors }) => ({ platform, top_competitors }))).toEqual([
+      { platform: 'claude', top_competitors: { 'Morgan Stanley': 1 } },
+      { platform: 'gemini', top_competitors: { 'Morgan Stanley': 1 } },
+      { platform: null, top_competitors: { 'Morgan Stanley': 2 } },
+    ])
+
+    await computeWeeklySummary(sql, weeklyScope)
+    expect((await summaryRows()).filter(row => row.platform === null)).toHaveLength(1)
+  })
+
+  it('preserves all brand metrics when the flag changes', async () => {
+    await seedRollupAnswers()
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', '0')
+    await computeWeeklySummary(sql, weeklyScope)
+    const legacy = await brandMetrics()
+    expect(legacy).toHaveLength(3)
+    expect(legacy.at(-1)).toMatchObject({
+      platform: null, total_queries: 4, brand_mentions: 2, sov_score: '50.00', avg_sentiment_score: '0.00',
+    })
+    expect((await summaryRows()).at(-1)?.top_competitors).toEqual({
+      'Morgan Stanley': 1, '摩根士丹利': 2, 'Shared': 1, 'Conflict only': 1,
+    })
+
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', '1')
+    await computeWeeklySummary(sql, weeklyScope)
+    expect(await brandMetrics()).toEqual(legacy)
+  })
+
+  it.each(['1', '0'])('a wrong account cannot create or refresh any rows with flag %s', async flag => {
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', flag)
+    await seedRollupAnswers()
+    const wrongScope = { ...weeklyScope, accountId: OTHER }
+    const noRows = { scanWeek: WEEK, platformRows: 0, aggregateRows: 0 }
+
+    expect(await computeWeeklySummary(sql, wrongScope)).toEqual(noRows)
+    expect(await summaryRows()).toEqual([])
+
+    await computeWeeklySummary(sql, weeklyScope)
+    await sql`update pulse_weekly_summary s set created_at = '2000-01-01'
+      from clients c where c.id = s.client_id and c.account_id = ${ACCOUNT}
+        and s.client_id = ${CLIENT} and s.scan_week = ${WEEK}`
+    const before = await summaryRows()
+    expect(before).toHaveLength(3)
+    expect(await computeWeeklySummary(sql, wrongScope)).toEqual(noRows)
+    expect(await summaryRows()).toEqual(before)
+  })
+})
 
 describe('share of voice reader', () => {
   afterEach(() => vi.unstubAllEnvs())

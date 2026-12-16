@@ -182,7 +182,7 @@ beforeEach(async () => {
 describe('brand numbers ignore an outreach run for the same brand-week', () => {
   it('computeWeeklySummary (weekly mention rate and share of voice)', async () => {
     await expectUnmoved(async () => {
-      await computeWeeklySummary(db(), { clientId: CLIENT, scanWeek: WEEK })
+      await computeWeeklySummary(db(), { accountId: ACCOUNT, clientId: CLIENT, scanWeek: WEEK })
       return (await q('select platform,total_queries,brand_mentions,sov_score from pulse_weekly_summary where client_id=$1 order by platform nulls first', [CLIENT])).rows
     }, rows => expect(rows[0]).toMatchObject({ platform: null, total_queries: 4, brand_mentions: 2 }))
   })
@@ -239,7 +239,7 @@ describe('brand numbers ignore an outreach run for the same brand-week', () => {
   it('brand-month readers (AI Overviews and weekly rollups)', async () => {
     const period = periodOf(WEEK.slice(0, 7))!
     await expectUnmoved(async () => {
-      await computeWeeklySummary(db(), { clientId: CLIENT, scanWeek: WEEK })
+      await computeWeeklySummary(db(), { accountId: ACCOUNT, clientId: CLIENT, scanWeek: WEEK })
       return { aio: await readMonthAiOverviews(ACCOUNT, CLIENT, period), weeks: await readMonthPulseWeeks(ACCOUNT, CLIENT, period) }
     }, month => expect(month.aio).toEqual({ shown: 2, recorded: 2 }))
   })

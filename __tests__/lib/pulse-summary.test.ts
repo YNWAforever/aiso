@@ -1,11 +1,13 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { computeWeeklySummary } from '@/lib/pulse/summary'
 
 const queries: string[] = []
+const bindings: unknown[][] = []
 let nextRows: unknown[] = []
 
-function fakeSql(strings: TemplateStringsArray) {
+function fakeSql(strings: TemplateStringsArray, ...values: unknown[]) {
   queries.push(strings.join('?'))
+  bindings.push(values)
   return Promise.resolve(nextRows)
 }
 
@@ -13,11 +15,32 @@ const sql = fakeSql as unknown as Parameters<typeof computeWeeklySummary>[0]
 
 async function run(rows: unknown[] = []) {
   queries.length = 0
+  bindings.length = 0
   nextRows = rows
-  return computeWeeklySummary(sql, { clientId: 'client-1', scanWeek: '2026-01-07' })
+  return computeWeeklySummary(sql, { accountId: 'account-1', clientId: 'client-1', scanWeek: '2026-01-07' })
 }
 
 describe('computeWeeklySummary', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it.each(['1', '0'])('scopes one upsert and selects the competitor source for flag %s', async flag => {
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', flag)
+    await run()
+    const [statement] = queries
+
+    expect(queries).toHaveLength(1)
+    if (flag === '1') {
+      expect(statement).toMatch(/pulse_answer_competitors/)
+      expect(statement).not.toMatch(/unnest\s*\(\s*coalesce\s*\(\s*m\.competitors_mentioned/i)
+    } else {
+      expect(statement).not.toMatch(/pulse_answer_competitors|pulse_competitor_forms/)
+      expect(statement).toMatch(/unnest\s*\(\s*coalesce\s*\(\s*m\.competitors_mentioned/i)
+    }
+    expect(statement).toMatch(/account_id/)
+    expect(bindings[0]).toContain('account-1')
+    expect(statement).toMatch(/on conflict \(client_id, scan_week, platform\) do update/i)
+  })
+
   it('writes per-platform and aggregate rows from one statement', async () => {
     // The whole point of GROUPING SETS here: two grouping levels in a single
     // pass, so the aggregate cannot drift from the per-platform rows it sums.
@@ -54,7 +77,9 @@ describe('computeWeeklySummary', () => {
   })
 
   it('counts competitors in a separate grouping so unnest cannot inflate totals', async () => {
-    const [statement] = queries.length ? queries : (await run(), queries)
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', '0')
+    await run()
+    const [statement] = queries
 
     expect(statement).toMatch(/competitor_tallies/)
     // unnest must not appear in the same FROM as the total_queries count.

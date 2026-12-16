@@ -542,7 +542,7 @@ describe('weekly alert evidence', () => {
       await recordClassification(lease, { status: 'classified', method: 'fixture', version: 'v1',
         brandMentioned: ++mentioned <= mentions, sentiment: 'neutral', mentionPosition: null, competitorsMentioned: [] })
     }
-    if (keep.some(lease => lease.model !== AIO_MODEL)) await computeWeeklySummary(db(), { clientId: CLIENT, scanWeek: week })
+    if (keep.some(lease => lease.model !== AIO_MODEL)) await computeWeeklySummary(db(), { accountId: ACCOUNT, clientId: CLIENT, scanWeek: week })
     return run
   }
   const weeksFor = async (account = ACCOUNT, clients: string[] = [CLIENT]) =>
@@ -585,7 +585,7 @@ describe('weekly alert evidence', () => {
              ($1,'gemini-flash','Legacy B','Another old answer',$2,false,'classified'),
              ($1,'gemini-flash','Legacy C','A third old answer',$2,true,'classified'),
              ($1,'gemini-flash','Legacy D','A fourth old answer',$2,false,'classified')`, [CLIENT, WEEK])
-    await computeWeeklySummary(db(), { clientId: CLIENT, scanWeek: WEEK })
+    await computeWeeklySummary(db(), { accountId: ACCOUNT, clientId: CLIENT, scanWeek: WEEK })
     const [week] = await weeksFor()
     expect(week.evidence).toMatchObject({ provenance: 'legacy', expected: null, recorded: 4, answered: 4,
       classified: 4, mentioned: 2, state: 'complete' })
