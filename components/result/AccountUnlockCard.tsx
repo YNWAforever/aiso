@@ -134,6 +134,7 @@ export function AccountUnlockCard({ scanId, lang, continuity = false }: Props) {
   const googlePopupTargetRef = useRef<string | null>(null)
   const hasStartedClaimIntent = useRef(false)
   const prepareVersion = useRef(0)
+  const activeRef = useRef(true)
   const [prepared, setPrepared] = useState<AccountUnlockContinuation | null>(null)
   const next = continuity ? unlockNext(lang, scanId, prepared) : prepared?.next ?? buildScanClaimNext(lang, scanId)
   const mode = prepared?.mode ?? (continuity ? null : 'claim')
@@ -148,10 +149,13 @@ export function AccountUnlockCard({ scanId, lang, continuity = false }: Props) {
     setLoading(null)
   }
 
-  useEffect(() => () => {
-    if (googlePopupMonitorRef.current) clearInterval(googlePopupMonitorRef.current)
-    if (googlePopupTimeoutRef.current) clearTimeout(googlePopupTimeoutRef.current)
-    prepareVersion.current += 1
+  useEffect(() => {
+    activeRef.current = true
+    return () => {
+      activeRef.current = false
+      if (googlePopupMonitorRef.current) clearInterval(googlePopupMonitorRef.current)
+      if (googlePopupTimeoutRef.current) clearTimeout(googlePopupTimeoutRef.current)
+    }
   }, [])
 
   const prepareClaimIntent = useCallback(async (showPreparing = true) => {
@@ -159,11 +163,11 @@ export function AccountUnlockCard({ scanId, lang, continuity = false }: Props) {
     if (showPreparing) setIntentState('preparing')
     try {
       const value = await prepareAccountUnlock(scanId, lang)
-      if (version !== prepareVersion.current) return
+      if (!activeRef.current || version !== prepareVersion.current) return
       setPrepared(value)
       setIntentState('ready')
     } catch {
-      if (version !== prepareVersion.current) return
+      if (!activeRef.current || version !== prepareVersion.current) return
       setPrepared(null)
       setIntentState('error')
     }

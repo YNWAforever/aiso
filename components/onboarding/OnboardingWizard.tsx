@@ -55,6 +55,9 @@ interface Props {
   initialRegion?: string
   scanId?: string
   scanState?: 'available' | 'missing' | 'unavailable'
+  continuity?: boolean
+  verifiedClientId?: string
+  verifiedScanId?: string
 }
 
 type ScanChoice = 'included' | 'unavailable' | 'elsewhere' | 'omitted'
@@ -107,7 +110,8 @@ export function OnboardingWizard(props: Props) {
 
 function WizardForm({
   lang, accountId = 'fixture', initialBrand = '', initialDomain = '',
-  initialIndustry = '', initialRegion = '', scanId, scanState, draft, draftReady,
+  initialIndustry = '', initialRegion = '', scanId, scanState, continuity: continuityProp,
+  verifiedClientId, verifiedScanId, draft, draftReady,
 }: Props & { draft: Draft; draftReady: boolean }) {
   const router = useRouter()
   const isZh = lang === 'zh-HK'
@@ -116,26 +120,32 @@ function WizardForm({
     ? createTranslator({ locale: 'zh-HK', messages: zh, namespace: 'onboardingWizard' })
     : createTranslator({ locale: 'en', messages: en, namespace: 'onboardingWizard' })
   const shared = isZh ? zh : en
-  const [scanChoice, setScanChoice] = useState<ScanChoice>(draft.scanChoice ?? (scanState === 'missing' || scanState === 'unavailable' ? 'unavailable' : 'included'))
+  const continuity = continuityProp ?? scanState !== undefined
+  const unavailableScan = continuity && (scanState === 'missing' || scanState === 'unavailable')
+  const [scanChoice, setScanChoice] = useState<ScanChoice>(draft.scanChoice ?? (unavailableScan ? 'unavailable' : 'included'))
   const scanError = scanChoice === 'unavailable' ? t('errors.claimUnavailable') : scanChoice === 'elsewhere' ? t('errors.scanElsewhere') : ''
-  const prefillDomain = scanState === 'missing' || scanState === 'unavailable' ? '' : domainForEditing(initialDomain)
-  const scannedSite = scanState === 'missing' || scanState === 'unavailable' ? '' : validOnboardingDomain(initialDomain)
+  const prefillDomain = unavailableScan ? '' : domainForEditing(initialDomain)
+  const scannedSite = continuity && !unavailableScan ? validOnboardingDomain(initialDomain) : ''
   const hasKnownScanSite = Boolean(scanId && scannedSite)
   const scanSiteIncluded = scanChoice !== 'omitted' && hasKnownScanSite
   const [scanSiteConflict, setScanSiteConflict] = useState(false)
 
   function showServerError(status: number, code: unknown) {
-    if (status === 409 && code === 'ONBOARDING_COMPETITORS_CHANGED') { setError(t('errors.competitorsChanged')); return }
+    if (status === 409 && code === 'ONBOARDING_COMPETITORS_CHANGED') { setSubmittedPayload(undefined); setError(t('errors.competitorsChanged')); return }
     if (status === 409 && code === 'SCAN_DOMAIN_MISMATCH') {
+      setSubmittedPayload(undefined)
       if (scanSiteIncluded) { setScanChoice('included'); setScanSiteConflict(true); setError(''); setStep(2) }
       else setError(t('errors.scanSiteMismatch'))
       return
     }
-    if (status === 403 && code === 'BRAND_LIMIT_REACHED') { setBrandLimit(true); return }
+    if (status === 409 && code === 'SCAN_CONFLICT') {
+      setSubmittedPayload(undefined); setError(t('errors.scanConflict')); return
+    }
+    if (status === 403 && code === 'BRAND_LIMIT_REACHED') { setSubmittedPayload(undefined); setBrandLimit(true); return }
     if (scanId && scanChoice !== 'omitted') {
       // These exact responses precede brand creation. An ambiguous failure must replay the original request.
-      if ((status === 403 && code === 'Claim unavailable') || (status === 404 && code === 'Scan not found')) { setScanChoice('unavailable'); return }
-      if (status === 409 && code === 'Scan belongs to another account') { setScanChoice('elsewhere'); return }
+      if ((status === 403 && code === 'Claim unavailable') || (status === 404 && code === 'Scan not found')) { setSubmittedPayload(undefined); setScanChoice('unavailable'); return }
+      if (status === 409 && code === 'Scan belongs to another account') { setSubmittedPayload(undefined); setScanChoice('elsewhere'); return }
     }
     setError(code === 'ONBOARDING_INTENT_CONFLICT' ? t('errors.conflict') : status === 404 ? t('errors.notFound')
       : status >= 500 ? t('errors.unavailable') : t('genericError'))
@@ -185,11 +195,15 @@ function WizardForm({
   const [loading, setLoading] = useState(false)
   const [error, setError]     = useState('')
   const [intentKey, setIntentKey] = useState(() => draft.intentKey ?? (draftReady ? crypto.randomUUID() : ''))
-  const [clientId, setClientId] = useState<string | null>(draft.clientId ?? null)
-  const [confirmedScanId, setConfirmedScanId] = useState<string | null>(draft.confirmedScanId ?? null)
-  const [partial, setPartial] = useState(draft.partial ?? false)
+  const initialClientId = continuity ? verifiedClientId ?? null : draft.clientId ?? null
+  const [clientId, setClientId] = useState<string | null>(initialClientId)
+  const [clientVerified, setClientVerified] = useState(Boolean(initialClientId))
+  const [confirmedScanId, setConfirmedScanId] = useState<string | null>(
+    continuity ? (initialClientId ? verifiedScanId ?? null : null) : draft.confirmedScanId ?? null,
+  )
+  const [partial, setPartial] = useState(initialClientId ? draft.partial ?? false : false)
   const [brandLimit, setBrandLimit] = useState(false)
-  const [recoveredReady, setRecoveredReady] = useState(draft.recoveredReady ?? false)
+  const [recoveredReady, setRecoveredReady] = useState(initialClientId ? draft.recoveredReady ?? false : false)
   const submitted = useRef(false)
   const [submittedPayload, setSubmittedPayload] = useState(draft.submittedPayload)
   const draftKey = `aiso:onboarding:${accountId}:${scanId ?? 'new'}`
@@ -211,6 +225,11 @@ function WizardForm({
   }
 
   function continueFromWebsite() {
+    if (continuity && !brand.trim()) {
+      setStep(1)
+      window.requestAnimationFrame(() => manualBrandRef.current?.focus())
+      return
+    }
     try {
       const normalized = onboardingDomain(domain) ?? ''
       setDomain(normalized)
@@ -394,6 +413,7 @@ function WizardForm({
           if (typeof body.clientId !== 'string' || !body.progress) throw new Error('Invalid progress')
           targetClientId = body.clientId
           setClientId(body.clientId)
+          setClientVerified(true)
           const recoveredScanId = confirmedFrom(body.progress)
           setConfirmedScanId(recoveredScanId)
           if (body.progress.prompts === 'ready') {
@@ -425,6 +445,7 @@ function WizardForm({
       }
       if (typeof data.clientId !== 'string' || !data.progress) throw new Error('Invalid progress')
       setClientId(data.clientId)
+      setClientVerified(true)
       const confirmedScan = confirmedFrom(data.progress)
       setConfirmedScanId(confirmedScan)
       // Keep the request intent: recovery may reuse the original progress row's identity.
@@ -432,7 +453,7 @@ function WizardForm({
       submitted.current = true
       trackFunnelEvent({ name: 'onboarding_completed', locale: lang === 'zh-HK' ? 'zh-HK' : 'en' })
       try { removeBrowserDraft(draftKey) } catch { /* optional storage */ }
-      navigateToWorkspace(data.clientId, confirmedScan)
+      navigateToWorkspace(data.clientId, deferQuestions && data.progress.prompts !== 'ready', confirmedScan)
     } catch { if (!request.signal.aborted) setError(t('genericError')) }
     finally {
       completionRequest.current = null
@@ -440,8 +461,13 @@ function WizardForm({
     }
   }
 
-  function navigateToWorkspace(targetClientId: string, associatedScanId: string | null = null) {
-    router.push(workspaceAfterSetup(lang, targetClientId, associatedScanId))
+  function navigateToWorkspace(targetClientId: string, questionsDeferred = false, associatedScanId: string | null = null) {
+    if (continuity) {
+      router.push(workspaceAfterSetup(lang, targetClientId, associatedScanId))
+      return
+    }
+    const workspace = `/${lang}/dashboard/${targetClientId}`
+    router.push(questionsDeferred ? `${workspace}?step=overview` : workspace)
   }
 
   const needsQuestionContext = partial && (!language || !market)
@@ -526,7 +552,10 @@ function WizardForm({
             {hasKnownScanSite && scanChoice !== 'omitted' && (
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2">
                 <p className="text-xs text-muted-foreground">{t('confirmedSite', { domain: scannedSite })}</p>
-                <button type="button" onClick={() => setStep(2)} className="min-h-11 rounded-lg px-2 text-xs font-semibold text-primary underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                <button type="button" onClick={() => {
+                  if (!brand.trim()) { manualBrandRef.current?.focus(); return }
+                  setStep(2)
+                }} className="min-h-11 rounded-lg px-2 text-xs font-semibold text-primary underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
                   {t('editWebsite')}
                 </button>
               </div>
@@ -605,7 +634,6 @@ function WizardForm({
                       setScanChoice('omitted')
                       setConfirmedScanId(null)
                       setScanSiteConflict(false)
-                      if (!clientId) setSubmittedPayload(undefined)
                       setStep(3)
                     }}
                     className={btnBack}
@@ -622,11 +650,15 @@ function WizardForm({
               </button>
             </div>
             <button onClick={() => {
+              if (continuity && !brand.trim()) {
+                setStep(1)
+                window.requestAnimationFrame(() => manualBrandRef.current?.focus())
+                return
+              }
               handleDomainChange('')
               if (scanId) {
                 setScanChoice('omitted')
                 setConfirmedScanId(null)
-                if (!clientId) setSubmittedPayload(undefined)
               }
               setStep(3)
             }} className="w-full text-xs text-muted-foreground hover:text-foreground mt-3 transition">
@@ -672,12 +704,18 @@ function WizardForm({
               </div>
             </div>
             <div className="flex flex-wrap gap-3">
-              <button onClick={() => setStep(2)} className={btnBack}>{t('back')}</button>
-              <button onClick={() => setStep(4)} className={btnPrimary}>
+              <button onClick={() => setStep(continuity && stepAfterName(scannedSite, domain, scanSiteIncluded) === 3 ? 1 : 2)} className={btnBack}>{t('back')}</button>
+              <button onClick={() => {
+                if (continuity && !brand.trim()) { setStep(1); return }
+                setStep(4)
+              }} className={btnPrimary}>
                 {t('continue')} <ChevronRight className="size-4" />
               </button>
             </div>
-            <button onClick={() => setStep(4)} className="w-full text-xs text-muted-foreground hover:text-foreground mt-3 transition">
+            <button onClick={() => {
+              if (continuity && !brand.trim()) { setStep(1); return }
+              setStep(4)
+            }} className="w-full text-xs text-muted-foreground hover:text-foreground mt-3 transition">
               {t('s3Skip')}
             </button>
           </div>
@@ -838,19 +876,18 @@ function WizardForm({
               setError('')
               setScanSiteConflict(false)
               setConfirmedScanId(null)
-              if (!clientId) setSubmittedPayload(undefined)
             }}>{t('removeScan')}</button>}
             {(error === recoveryCopy.cacheUnavailable || error === t('errors.competitorsChanged')) && <a href={clientId ? `/${lang}/dashboard/${clientId}` : `/${lang}/dashboard`} className={btnBack}>{recoveryCopy.reviewBrands}</a>}
 
             <div className="flex flex-wrap gap-3">
               <button onClick={() => setStep(3)} className={btnBack}>{t('back')}</button>
-              <button onClick={() => needsQuestionContext ? setStep(3) : void complete()} disabled={loading || recoveredReady} className={`${btnPrimary} disabled:opacity-60`}>
+              <button onClick={() => needsQuestionContext ? setStep(3) : void complete()} disabled={loading || recoveredReady || (continuity && !brand.trim())} className={`${btnPrimary} disabled:opacity-60`}>
                 {loading ? t('settingUp') : needsQuestionContext ? t('chooseContext') : partial ? t('retrySeed') : t('goToDashboard')}
                 {!loading && <ChevronRight className="size-4" />}
               </button>
             </div>
-            {(partial || recoveredReady) && clientId && <button type="button" onClick={() => navigateToWorkspace(clientId, confirmedScanId)} className={`${btnBack} mt-3 w-full`}>{t('openWorkspace')}</button>}
-            {!partial && !recoveredReady && <button onClick={() => void complete(true)} disabled={loading} className="w-full text-xs text-muted-foreground hover:text-foreground mt-3 transition">
+            {(partial || recoveredReady) && clientId && clientVerified && <button type="button" onClick={() => navigateToWorkspace(clientId, partial, confirmedScanId)} className={`${btnBack} mt-3 w-full`}>{t('openWorkspace')}</button>}
+            {!partial && !recoveredReady && <button onClick={() => void complete(true)} disabled={loading || (continuity && !brand.trim())} className="w-full text-xs text-muted-foreground hover:text-foreground mt-3 transition">
               {t('s4Skip')}
             </button>}
           </fieldset>

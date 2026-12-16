@@ -4,8 +4,9 @@ import { authLocale, safeReturnTo } from '@/lib/auth-return-to'
 import { redactSecrets } from '@/lib/security/redact-secrets'
 import { cookies } from 'next/headers'
 import { CLAIM_INTENT_COOKIE, authorizedScanClaimIntent } from '@/lib/security/scan-claim-intent'
-import { readOnboardingScan, type OnboardingScan } from '@/lib/onboarding/store'
+import { readOnboardingScan, readVerifiedOnboardingContinuation, type OnboardingScan } from '@/lib/onboarding/store'
 import { workspaceAfterSetup } from '@/lib/onboarding/continuation'
+import { isFeatureEnabled } from '@/lib/flags'
 import { OnboardingWizard } from '@/components/onboarding/OnboardingWizard'
 import { UUID } from '@/lib/onboarding/schema'
 
@@ -18,6 +19,7 @@ export default async function OnboardingPage({
 }) {
   const { lang: requestedLang } = await params
   const lang = authLocale(requestedLang)
+  const continuity = isFeatureEnabled('activation_continuity')
   const { scan } = await searchParams
   const scanId = typeof scan === 'string' && UUID.test(scan) ? scan : undefined
   const profile = await getProfile()
@@ -46,11 +48,20 @@ export default async function OnboardingPage({
     }
   }
 
-  if (scanData?.clientId && scanId) {
+  if (continuity && scanData?.clientId && scanId) {
     redirect(workspaceAfterSetup(lang, scanData.clientId, scanId))
   }
 
-  const scanState: 'available' | 'missing' | 'unavailable' | undefined = scanId
+  let verified: Awaited<ReturnType<typeof readVerifiedOnboardingContinuation>> = null
+  if (continuity && scanId && !scanData?.clientId) {
+    try {
+      verified = await readVerifiedOnboardingContinuation({ accountId: profile.account_id }, scanId)
+    } catch (err) {
+      console.error('[onboarding] verified scan continuation lookup failed:', redactSecrets((err as Error)?.message ?? String(err)))
+    }
+  }
+
+  const scanState: 'available' | 'missing' | 'unavailable' | undefined = continuity && scanId
     ? lookupFailed ? 'unavailable' : scanData ? 'available' : validIntent ? 'missing' : 'unavailable'
     : undefined
 
@@ -60,6 +71,9 @@ export default async function OnboardingPage({
       accountId={profile.account_id}
       scanId={scanId}
       scanState={scanState}
+      continuity={continuity}
+      verifiedClientId={verified?.clientId}
+      verifiedScanId={verified?.scanId}
       initialBrand=""
       initialDomain={scanData?.domain ?? ''}
       initialIndustry={scanData?.industry ?? ''}

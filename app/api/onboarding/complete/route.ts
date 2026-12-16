@@ -12,7 +12,6 @@ import { consumeScanClaimAttempt } from '@/lib/security/scan-claim-attempt'
 export const dynamic = 'force-dynamic'
 
 function hasMatchingScanDomain(scan: OnboardingScan, input: ReturnType<typeof parseOnboardingInput>): boolean {
-  if (scan.clientId !== null) return true
   const scanDomain = onboardingDomain(scan.domain ?? '')
   return Boolean(scanDomain && input.domain === scanDomain)
 }
@@ -85,6 +84,9 @@ export async function POST(req: NextRequest) {
     }
     if (error instanceof Error && error.message.includes('BRAND_LIMIT_REACHED')) {
       return NextResponse.json({ error: 'BRAND_LIMIT_REACHED' }, { status: 403 })
+    }
+    if (error instanceof Error && error.message === 'ONBOARDING_SCAN_CONFLICT') {
+      return NextResponse.json({ error: 'SCAN_CONFLICT' }, { status: 409 })
     }
     return NextResponse.json({ error: 'ONBOARDING_UNAVAILABLE' }, { status: 503 })
   }

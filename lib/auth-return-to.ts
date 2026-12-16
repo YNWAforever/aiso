@@ -81,7 +81,7 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
       if (question?.trim() && Array.from(question).length <= 500) kept.set('question', question)
       if (limit && /^(?:[1-9]\d?|100)$/.test(limit)) kept.set('limit', limit)
       if (answerCursor && /^[A-Za-z0-9_-]{1,512}$/.test(answerCursor) && (kept.has('week') || kept.has('run'))) kept.set('cursor', answerCursor)
-      for (const [key, allowed] of [['result', ['all', 'success', 'incomplete']], ['mention', ['all', 'mentioned', 'not-mentioned', 'absent', 'unknown']]] as const) {
+      for (const [key, allowed] of [['result', ['all', 'success', 'incomplete', 'no_overview']], ['mention', ['all', 'mentioned', 'not-mentioned', 'absent', 'unknown']]] as const) {
         const value = single(key)
         if (value && (allowed as readonly string[]).includes(value)) kept.set(key, value)
       }

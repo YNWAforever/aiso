@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { parseOnboardingInput } from '@/lib/onboarding/schema'
 import { completeOnboarding, generateOnboardingSeed, resumeOnboardingQuestions } from '@/lib/onboarding/service'
 import { callOpenRouter } from '@/lib/openrouter'
-import { initializeOnboarding, readOnboardingScan } from '@/lib/onboarding/store'
+import { initializeOnboarding, readOnboardingScan, readVerifiedOnboardingContinuation } from '@/lib/onboarding/store'
 
 const local = vi.hoisted(() => ({ pg: null as PGlite | null }))
 vi.mock('server-only', () => ({}))
@@ -286,5 +286,49 @@ describe('onboarding persistence in local PostgreSQL', () => {
     expect(await rows('select id from clients where account_id=$1')).toEqual([{ id: saved!.clientId }])
     const [stored] = (await local.pg!.query<{ client_id: string | null }>('select client_id from scans where id=$1', [scanId])).rows
     expect(stored?.client_id).toBe(saved?.clientId)
+  })
+
+  it('compares scanned hosts with the same www normalization as onboarding input', async () => {
+    const scanId = randomUUID()
+    await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,$2,'www.studio.example','technology','HK')", [scanId, account.accountId])
+    const saved = await save(input({ scanId, domain: 'studio.example' }))
+    expect(saved?.scanId).toBe(scanId)
+    expect((await local.pg!.query<{ client_id: string | null }>('select client_id from scans where id=$1', [scanId])).rows)
+      .toEqual([{ client_id: saved?.clientId }])
+  })
+
+  it('rejects changing a linked brand website while retaining its original scan', async () => {
+    const scanId = randomUUID()
+    await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,$2,'studio.example','technology','HK')", [scanId, account.accountId])
+    const saved = await save(input({ scanId, domain: 'studio.example' }))
+    await expect(save(input({ clientId: saved!.clientId, brandName: 'Studio', domain: 'other.example', scanId })))
+      .rejects.toThrow('SCAN_DOMAIN_MISMATCH')
+    expect(await rows('select domain from clients where account_id=$1')).toEqual([{ domain: 'studio.example' }])
+    expect((await local.pg!.query<{ client_id: string | null }>('select client_id from scans where id=$1', [scanId])).rows)
+      .toEqual([{ client_id: saved?.clientId }])
+  })
+
+  it('rejects attaching a second scan to a brand with existing progress', async () => {
+    const firstScan = randomUUID(), secondScan = randomUUID()
+    for (const id of [firstScan, secondScan]) {
+      await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,$2,'studio.example','technology','HK')", [id, account.accountId])
+    }
+    const saved = await save(input({ scanId: firstScan, domain: 'studio.example' }))
+    await expect(save(input({ clientId: saved!.clientId, brandName: 'Studio', domain: 'studio.example', scanId: secondScan })))
+      .rejects.toThrow('ONBOARDING_SCAN_CONFLICT')
+    expect((await local.pg!.query<{ scan_id: string | null }>('select scan_id from onboarding_progress where account_id=$1', [account.accountId])).rows)
+      .toEqual([{ scan_id: firstScan }])
+    expect((await local.pg!.query<{ client_id: string | null }>('select client_id from scans where id=$1', [secondScan])).rows)
+      .toEqual([{ client_id: null }])
+  })
+
+  it('returns a saved scan association only to the account that owns the linked brand', async () => {
+    const scanId = randomUUID()
+    await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,$2,'studio.example','technology','HK')", [scanId, account.accountId])
+    const saved = await save(input({ scanId, domain: 'studio.example' }))
+    expect(await readVerifiedOnboardingContinuation(account, scanId)).toEqual({ clientId: saved!.clientId, scanId })
+    const other = { accountId: randomUUID() }
+    await local.pg!.query('insert into accounts(id) values ($1)', [other.accountId])
+    expect(await readVerifiedOnboardingContinuation(other, scanId)).toBeNull()
   })
 })

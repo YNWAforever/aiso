@@ -4,6 +4,7 @@ import { signScanClaimIntent } from '@/lib/security/scan-claim-intent'
 
 const mocks = vi.hoisted(() => ({
   readScan: vi.fn(),
+  verified: vi.fn(),
   cookie: undefined as string | undefined,
 }))
 
@@ -12,7 +13,10 @@ vi.mock('next/navigation', () => ({ redirect: (url: string) => { throw new Error
 vi.mock('next/headers', () => ({
   cookies: vi.fn(async () => ({ get: () => mocks.cookie === undefined ? undefined : { value: mocks.cookie } })),
 }))
-vi.mock('@/lib/onboarding/store', () => ({ readOnboardingScan: mocks.readScan }))
+vi.mock('@/lib/onboarding/store', () => ({
+  readOnboardingScan: mocks.readScan,
+  readVerifiedOnboardingContinuation: mocks.verified,
+}))
 vi.mock('@/components/onboarding/OnboardingWizard', () => ({
   OnboardingWizard: () => null,
 }))
@@ -28,6 +32,9 @@ type WizardProps = {
   initialDomain: string
   initialIndustry: string
   initialRegion: string
+  continuity?: boolean
+  verifiedClientId?: string
+  verifiedScanId?: string
 }
 
 async function renderPage(scan?: string, lang = 'en'): Promise<WizardProps> {
@@ -45,12 +52,16 @@ describe('onboarding page scan pre-fill', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.readScan.mockReset()
+    mocks.verified.mockReset()
+    mocks.verified.mockResolvedValue(null)
     mocks.cookie = undefined
-    process.env.REPORT_SHARE_SECRET = 'local-test-signing-secret-that-is-long-enough'
+    process.env.REPORT_SHARE_SECRET = 'x'.repeat(40)
+    vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', '1')
     vi.mocked(getProfile).mockResolvedValue({ account_id: 'synthetic-account' } as never)
   })
   afterEach(() => {
     delete process.env.REPORT_SHARE_SECRET
+    vi.unstubAllEnvs()
   })
 
   it('returns an anonymous first-use visit to the served login route with safe context', async () => {
@@ -143,6 +154,23 @@ describe('onboarding page scan pre-fill', () => {
   it('routes an owner of a linked scan directly to that brand workspace', async () => {
     mocks.readScan.mockResolvedValue({ clientId, domain: 'testbrand.com', industry: 'technology', region: 'HK' })
     await expect(renderPage(scanId)).rejects.toThrow(`redirect:/en/dashboard/${clientId}?step=overview&scanId=${scanId}`)
+  })
+
+  it('passes only a server-verified progress association to a resumed draft', async () => {
+    mocks.readScan.mockResolvedValue({ clientId: null, domain: 'testbrand.com', industry: 'technology', region: 'HK' })
+    mocks.verified.mockResolvedValue({ clientId, scanId })
+    const props = await renderPage(scanId)
+    expect(mocks.verified).toHaveBeenCalledWith({ accountId: 'synthetic-account' }, scanId)
+    expect(props).toMatchObject({ continuity: true, verifiedClientId: clientId, verifiedScanId: scanId })
+  })
+
+  it('restores the previous onboarding presentation when the flag is off', async () => {
+    vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', '0')
+    mocks.readScan.mockResolvedValue({ clientId, domain: 'testbrand.com', industry: 'technology', region: 'HK' })
+    const props = await renderPage(scanId)
+    expect(props).toMatchObject({ continuity: false, scanState: undefined, initialDomain: 'testbrand.com', initialBrand: '' })
+    expect(mocks.verified).not.toHaveBeenCalled()
+    expect(props.verifiedClientId).toBeUndefined()
   })
 
   it('degrades to blank fields, not a thrown error, when the lookup fails', async () => {

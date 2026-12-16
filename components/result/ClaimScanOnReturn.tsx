@@ -11,7 +11,7 @@ export type ResultContinuation =
 
 export type ClaimReturnState =
   | 'idle' | 'claiming' | 'claimed' | 'already-owned'
-  | 'not-found' | 'conflict' | 'unauthorized' | 'forbidden' | 'error'
+  | 'not-found' | 'conflict' | 'unauthorized' | 'forbidden' | 'error' | 'rate-limited'
 
 export function plainScanResultPath(lang: string, scanId: string): string {
   return `/${lang}/result/${encodeURIComponent(scanId)}`
@@ -21,7 +21,10 @@ export function buildScanClaimNext(lang: string, scanId: string): string {
   return `${plainScanResultPath(lang, scanId)}?claim=1`
 }
 
-export async function requestScanClaim(scanId: string, lang: string, renewIntent = false): Promise<Response> {
+export async function requestScanClaim(
+  scanId: string, lang: string, renewIntent = false, signal?: AbortSignal,
+): Promise<Response> {
+  const options = signal ? { signal } : {}
   if (renewIntent) {
     // A failed write may have already spent the original one-use intent.
     // Re-mint through the existing public gate; a newly owned scan is refused.
@@ -29,10 +32,11 @@ export async function requestScanClaim(scanId: string, lang: string, renewIntent
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ lang }),
+      ...options,
     })
     if (!intent.ok) return intent
   }
-  return fetch(`/api/scans/${encodeURIComponent(scanId)}/claim`, { method: 'POST' })
+  return fetch(`/api/scans/${encodeURIComponent(scanId)}/claim`, { method: 'POST', ...options })
 }
 
 export function classifyClaimResponse(
@@ -46,6 +50,7 @@ export function classifyClaimResponse(
   if (status === 409) return 'conflict'
   if (status === 401) return 'unauthorized'
   if (status === 403) return 'forbidden'
+  if (status === 429) return 'rate-limited'
   return 'error'
 }
 
@@ -68,22 +73,41 @@ export function ClaimScanOnReturn({
   const t = useTranslations('home')
   const attempted = useRef(false)
   const inFlight = useRef(false)
+  const lifecycle = useRef(0)
+  const controllerRef = useRef<AbortController | null>(null)
   const replaceFrame = useRef<number | null>(null)
   const [state, setState] = useState<ClaimReturnState>('idle')
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
   const plain = plainScanResultPath(lang, scanId)
   const explicitSave = continuation === 'save'
 
+  useEffect(() => {
+    lifecycle.current += 1
+    attempted.current = false
+    return () => {
+      lifecycle.current += 1
+      attempted.current = false
+      inFlight.current = false
+      controllerRef.current?.abort()
+      controllerRef.current = null
+      if (replaceFrame.current !== null) window.cancelAnimationFrame(replaceFrame.current)
+    }
+  }, [lang, scanId])
+
   const claim = useCallback(async (renewIntent = false) => {
     if (inFlight.current) return
     inFlight.current = true
+    const generation = lifecycle.current
+    const controller = new AbortController()
+    controllerRef.current = controller
     setState('claiming')
     try {
-      const response = await requestScanClaim(scanId, lang, renewIntent)
+      const response = await requestScanClaim(scanId, lang, renewIntent, controller.signal)
       let body: unknown = null
       try {
         body = await response.json()
       } catch {}
+      if (controller.signal.aborted || generation !== lifecycle.current) return
       if (renewIntent && response.status === 409 && body && typeof body === 'object'
         && 'error' in body && body.error === 'Scan already belongs to an account') {
         // The original claim may have succeeded before its response was lost.
@@ -96,6 +120,7 @@ export function ClaimScanOnReturn({
       if (result === 'claimed' || result === 'already-owned') {
         trackFunnelEvent({ name: 'scan_claim_succeeded', locale, scanId })
         replaceFrame.current = window.requestAnimationFrame(() => {
+          if (generation !== lifecycle.current) return
           router.replace(plain)
         })
       } else {
@@ -113,10 +138,14 @@ export function ClaimScanOnReturn({
         })
       }
     } catch {
+      if (controller.signal.aborted || generation !== lifecycle.current) return
       setState('error')
       trackFunnelEvent({ name: 'scan_claim_failed', locale, scanId, errorCode: 'temporary' })
     } finally {
-      inFlight.current = false
+      if (generation === lifecycle.current) {
+        inFlight.current = false
+        if (controllerRef.current === controller) controllerRef.current = null
+      }
     }
   }, [lang, locale, plain, router, scanId])
 
@@ -126,18 +155,38 @@ export function ClaimScanOnReturn({
       return
     }
     if (continuation !== undefined && continuation !== 'save') return
-    if (searchParams.get('claim') !== '1' || attempted.current) return
-    attempted.current = true
-    void claim()
+    if (searchParams.get('claim') !== '1') return
+    const timer = setTimeout(() => {
+      if (attempted.current) return
+      attempted.current = true
+      void claim()
+    }, 0)
+    return () => clearTimeout(timer)
   }, [claim, continuation, plain, router, searchParams, scanId])
-
-  useEffect(() => () => {
-    if (replaceFrame.current !== null) window.cancelAnimationFrame(replaceFrame.current)
-  }, [])
 
   const hasClaimParam = searchParams.get('claim') === '1'
   const isSaved = state === 'claimed' || state === 'already-owned'
-  if (continuation === 'signed_out' || continuation === 'owner' || continuation === 'inaccessible' || continuation === 'unavailable') {
+  if (continuation === 'unavailable') {
+    return (
+      <div className="rounded-xl border border-border bg-card px-4 py-3" data-testid="claim-status">
+        <p role="status" className="text-sm font-medium text-foreground/80">{t('claim_access_unavailable')}</p>
+        <Link href={plain} className="mt-2 inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-bold text-primary underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+          {t('reload_result')}
+        </Link>
+      </div>
+    )
+  }
+  if (continuation === 'inaccessible') {
+    return (
+      <div className="rounded-xl border border-border bg-card px-4 py-3" data-testid="claim-status">
+        <p role="status" className="text-sm font-medium text-foreground/80">{t('scan_conflict')}</p>
+        <Link href={`/${lang}/dashboard`} className="mt-2 inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-bold text-primary underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+          {t('go_to_dashboard')}
+        </Link>
+      </div>
+    )
+  }
+  if (continuation === 'signed_out' || continuation === 'owner') {
     return null
   }
   if (!hasClaimParam && !isSaved && !explicitSave) return null
@@ -152,10 +201,16 @@ export function ClaimScanOnReturn({
           ? t('scan_conflict')
           : state === 'unauthorized'
             ? t('claim_unauthorized')
-            : state === 'forbidden' || state === 'error'
+            : state === 'rate-limited'
+              ? t('claim_rate_limited')
+              : state === 'error' && explicitSave
+                ? t('claim_recheck')
+              : state === 'forbidden' || state === 'error'
               ? t('claim_failed')
               : ''
   const retryable = state === 'error' || state === 'forbidden'
+  const explicitAction = explicitSave && !isSaved && (state === 'idle' || state === 'forbidden')
+  const recheck = explicitSave && state === 'error'
   const saveLabel = state === 'claiming'
     ? t('claiming_report')
     : state === 'idle' ? t('save_this_scan') : t('retry_saving')
@@ -170,10 +225,9 @@ export function ClaimScanOnReturn({
       <p role="status" aria-live="polite" className="text-sm font-medium text-foreground/80">
         {message}
       </p>
-      {explicitSave && !isSaved && state !== 'unauthorized' ? (
+      {explicitAction ? (
         <button
           type="button"
-          disabled={state === 'claiming'}
           onClick={() => {
             if (retryable) trackFunnelEvent({ name: 'scan_retry_clicked', locale, scanId })
             void claim(true)
@@ -182,6 +236,11 @@ export function ClaimScanOnReturn({
         >
           {saveLabel}
         </button>
+      ) : null}
+      {recheck ? (
+        <Link href={plain} className="mt-2 inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-bold text-primary underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+          {t('reload_result')}
+        </Link>
       ) : null}
       {retryable && !explicitSave ? (
         <button

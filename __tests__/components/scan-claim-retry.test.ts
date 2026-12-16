@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   attempts: new Set<string>(), calls: [] as string[], cookie: '',
   search: 'claim=1',
   slots: [] as unknown[], cursor: 0, effects: [] as Array<() => unknown>,
+  cleanups: [] as Array<() => void>,
   navigate: vi.fn(), replace: vi.fn(), track: vi.fn(),
 }))
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(),
@@ -24,7 +25,13 @@ vi.mock('react', async original => ({ ...await original<typeof import('react')>(
     return state.slots[index]
   },
   useCallback: (callback: unknown) => callback,
-  useEffect: (effect: () => unknown) => { state.effects.push(effect) },
+  useEffect: (effect: () => unknown) => {
+    state.effects.push(() => {
+      const cleanup = effect()
+      if (typeof cleanup === 'function') state.cleanups.push(cleanup as () => void)
+      return cleanup
+    })
+  },
 }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: state.replace }),
@@ -87,6 +94,7 @@ beforeEach(async () => {
   state.search = 'claim=1'
   state.attempts.clear(); state.calls.length = 0
   state.slots = []; state.cursor = 0; state.effects = []
+  state.cleanups = []
   state.navigate.mockClear(); state.replace.mockClear(); state.track.mockClear()
   vi.stubEnv('REPORT_SHARE_SECRET', 'local-test-signing-secret-that-is-long-enough')
   vi.stubGlobal('fetch', localRequest)
@@ -111,6 +119,8 @@ function mountClaim(lang = 'en', props: { continuation?: claimReturn.ResultConti
     render,
     linkHrefs: () => nodes(render()).map(node => node.props.href).filter((href): href is string => typeof href === 'string'),
     buttons: () => nodes(render()).filter(node => node.type === 'button'),
+    links: () => nodes(render()).filter(node => typeof node.props.href === 'string'),
+    unmount: () => { state.cleanups.splice(0).forEach(cleanup => cleanup()) },
     retry: () => {
       const button = nodes(render()).find(node => node.type === 'button')
       expect(button).toBeDefined()
@@ -302,5 +312,68 @@ describe('scan claim retry after a consumed attempt', () => {
     expect(view.render()).toBeNull()
     expect(state.calls).toEqual([])
     expect(state.attempts.size).toBe(0)
+  })
+
+  it.each([
+    [404, { error: 'Scan not found' }, 'scan_not_found'],
+    [409, { error: 'Scan belongs to another account' }, 'scan_conflict'],
+    [429, { error: 'Too many requests' }, 'claim_rate_limited'],
+  ] as const)('does not retry an explicit save after a terminal %s response', async (status, body, message) => {
+    state.search = ''
+    state.calls.length = 0
+    vi.stubGlobal('fetch', async (input: string) => {
+      state.calls.push(input)
+      return input.endsWith('/claim-intent')
+        ? Response.json({ ok: true })
+        : Response.json(body, { status })
+    })
+    const view = mountClaim('en', { continuation: 'save' })
+    await view.retry()
+    await vi.waitFor(() => expect(view.message()).toBe(message))
+    expect(view.buttons()).toHaveLength(0)
+    expect(state.calls.filter(path => path.endsWith('/claim'))).toHaveLength(1)
+  })
+
+  it('offers a read-only result reload after an ambiguous explicit save', async () => {
+    state.search = ''
+    state.calls.length = 0
+    vi.stubGlobal('fetch', async (input: string) => {
+      state.calls.push(input)
+      return input.endsWith('/claim-intent')
+        ? Response.json({ ok: true })
+        : Response.json({ error: 'Temporarily unavailable' }, { status: 503 })
+    })
+    const view = mountClaim('en', { continuation: 'save' })
+    await view.retry()
+    await vi.waitFor(() => expect(view.message()).toBe('claim_recheck'))
+    expect(view.buttons()).toHaveLength(0)
+    expect(view.linkHrefs()).toContain(`/en/result/${scanId}`)
+    expect(state.calls.filter(path => path.endsWith('/claim'))).toHaveLength(1)
+  })
+
+  it('aborts an in-flight save on unmount and ignores a late completion', async () => {
+    state.search = ''
+    state.calls.length = 0
+    vi.stubGlobal('fetch', (_input: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+    }))
+    const view = mountClaim('en', { continuation: 'save' })
+    void view.retry()
+    view.unmount()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(state.replace).not.toHaveBeenCalled()
+    expect(state.track).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['unavailable', 'claim_access_unavailable', `/en/result/${scanId}`],
+    ['inaccessible', 'scan_conflict', '/en/dashboard'],
+  ] as const)('renders a distinct read-only recovery for %s ownership', (continuation, message, href) => {
+    state.calls.length = 0
+    const view = mountClaim('en', { continuation })
+    expect(view.message()).toBe(message)
+    expect(view.linkHrefs()).toContain(href)
+    expect(view.buttons()).toHaveLength(0)
+    expect(state.calls).toEqual([])
   })
 })

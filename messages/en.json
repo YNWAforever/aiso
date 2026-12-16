@@ -1554,6 +1554,10 @@
     "scan_conflict": "This scan belongs to another account.",
     "claim_unauthorized": "Please sign in again to save this report.",
     "claim_failed": "We could not save your report. Please try again.",
+    "claim_recheck": "We could not confirm whether this scan was saved. Reload the result to check before trying again.",
+    "claim_rate_limited": "Too many save attempts. Wait a moment and reload the result.",
+    "claim_access_unavailable": "We could not confirm save access. Reload the result before trying again.",
+    "reload_result": "Reload result",
     "save_this_scan": "Save this scan",
     "sign_in_again": "Sign in again",
     "go_to_dashboard": "Go to dashboard",
@@ -5855,6 +5859,7 @@
       "scanElsewhere": "That scan belongs to another account, so it cannot be added to this brand. You can finish setup without it.",
       "claimUnavailable": "That scan can no longer be added here. You can finish setup without it.",
       "scanSiteMismatch": "This scan is for a different website. Restore its website or continue without the scan.",
+      "scanConflict": "This brand already has a different scan attached. Open the saved brand or remove the scan.",
       "notFound": "We could not find that brand or scan any more. Reload this page and try again.",
       "unavailable": "Setup is temporarily unavailable. Your answers are kept here; try again in a minute."
     },

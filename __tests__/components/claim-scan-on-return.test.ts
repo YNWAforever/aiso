@@ -31,6 +31,7 @@ describe('scan claim return', () => {
     [200, { ok: false }, 'error'],
     [401, { error: 'Unauthorized' }, 'unauthorized'],
     [403, { error: 'Claim unavailable' }, 'forbidden'],
+    [429, { error: 'Too many requests' }, 'rate-limited'],
   ] as const)('classifies claim response %s', (status, body, expected) => {
     expect(classifyClaimResponse(status, body)).toBe(expected)
   })

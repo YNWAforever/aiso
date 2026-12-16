@@ -96,10 +96,10 @@ export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous,
   }, [lang, summary.id])
 
   useEffect(() => {
-    if (summary.collectionFailed || fullScan || !consumeOneTimeFunnelEvent(signupCtaTracked)) return
+    if (summary.collectionFailed || fullScan || !canSave || !consumeOneTimeFunnelEvent(signupCtaTracked)) return
     const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
     trackFunnelEvent({ name: 'signup_cta_viewed', locale, scanId: summary.id })
-  }, [fullScan, lang, summary.id, summary.collectionFailed])
+  }, [canSave, fullScan, lang, summary.id, summary.collectionFailed])
 
   if (summary.collectionFailed) return <main className="mx-auto max-w-2xl space-y-4 px-4 py-12" data-testid="collection-failed">
     <p className="break-all text-sm text-muted-foreground">{summary.domain}</p>
@@ -287,7 +287,8 @@ export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous,
         owner={owner}
         onClose={() => setOpenKey(null)}
         onClosed={onDrawerClosed}
-        onSignup={goToSave}
+        onSignup={canSave ? goToSave : undefined}
+        ownerHref={workspaceHref ?? `/${lang}/dashboard`}
         geoScale={geoScale(assessments)}
       />}
     </div>

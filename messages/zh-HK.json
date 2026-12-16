@@ -1556,6 +1556,10 @@
     "scan_conflict": "此掃描已屬於另一個帳戶。",
     "claim_unauthorized": "請重新登入以保存此報告。",
     "claim_failed": "暫時未能保存報告，請再試一次。",
+    "claim_recheck": "暫時未能確認這次掃描是否已保存。請重新載入結果核對後再試。",
+    "claim_rate_limited": "保存嘗試次數過多。請稍候並重新載入結果。",
+    "claim_access_unavailable": "暫時未能確認保存權限。請重新載入結果再試。",
+    "reload_result": "重新載入結果",
     "save_this_scan": "儲存這次掃描",
     "sign_in_again": "重新登入",
     "go_to_dashboard": "前往工作區",
@@ -5868,6 +5872,7 @@
       "scanElsewhere": "該掃描屬於另一個帳戶，不能加入此品牌。你可以在沒有它的情況下完成設定。",
       "claimUnavailable": "該掃描已不能加入這裡。你可以在沒有它的情況下完成設定。",
       "scanSiteMismatch": "這次掃描對應另一個網站。請還原該網站，或選擇不附加掃描繼續。",
+      "scanConflict": "此品牌已附加另一份掃描。請開啟已儲存的品牌，或移除這次掃描。",
       "notFound": "找不到該品牌或掃描。請重新載入此頁再試。",
       "unavailable": "設定暫時無法使用。你的答案已保留在此，請稍後再試。"
     },

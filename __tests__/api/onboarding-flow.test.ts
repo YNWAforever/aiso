@@ -149,6 +149,14 @@ describe('resumable onboarding API boundary', () => {
     expect(response.status).toBe(503)
     expect(mocks.consume).not.toHaveBeenCalled(); expect(mocks.claim).not.toHaveBeenCalled(); expect(mocks.complete).not.toHaveBeenCalled()
   })
+  it('rejects changing the website of a scan already linked to a brand', async () => {
+    mocks.ownedScan.mockResolvedValue(true)
+    mocks.readScan.mockResolvedValue({clientId,domain:'synthetic.example',industry:'technology',region:'HK'})
+    const response=await POST(request({brandName:'Synthetic',domain:'other.example',clientId,scanId}))
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({error:'SCAN_DOMAIN_MISMATCH'})
+    expect(mocks.complete).not.toHaveBeenCalled()
+  })
   it('stored progress for a different client cannot bypass claim authorization', async () => {
     mocks.read.mockResolvedValue({...result,scanId})
     expect((await POST(request({brandName:'Synthetic',scanId,clientId:scanId,intentKey:result.intentKey}))).status).toBe(403)
@@ -181,4 +189,11 @@ it.each(['ONBOARDING_INTENT_CONFLICT', 'ONBOARDING_COMPETITORS_CHANGED', 'SCAN_D
   const response = await POST(request({brandName:'Synthetic', intentKey:'intent'}))
   expect(response.status).toBe(409)
   expect(await response.json()).toEqual({error:code})
+})
+
+it('returns a stable scan conflict code for a brand already bound to another scan', async () => {
+  mocks.complete.mockRejectedValue(new Error('ONBOARDING_SCAN_CONFLICT'))
+  const response = await POST(request({brandName:'Synthetic',intentKey:'intent'}))
+  expect(response.status).toBe(409)
+  expect(await response.json()).toEqual({error:'SCAN_CONFLICT'})
 })

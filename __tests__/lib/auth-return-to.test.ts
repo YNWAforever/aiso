@@ -65,6 +65,12 @@ describe('validated return destination', () => {
     const monitor = `/${lang}/dashboard/${client}?step=monitor&run=${client}#first-monitoring`
     expect(normalizeAuthNext(lang, monitor)).toBe(monitor)
   })
+  it('retains one no-overview observation filter after authentication', () => {
+    const target = `/en/dashboard/${client}/observations?run=${client}&week=2026-11-16&result=no_overview`
+    expect(safeReturnTo(`/en/dashboard/${client}/observations?run=${client}&week=2026-11-16&result=no_overview`, 'en')).toBe(target)
+    expect(safeReturnTo(`/en/dashboard/${client}/observations?result=no_overview&result=success`, 'en'))
+      .toBe(`/en/dashboard/${client}/observations`)
+  })
   it.each([null, [], { next: '/en/dashboard' }, '/en/dashboard?step=monitor&step=roi', '/en/dashboard#access_token=secret'])('does not adopt ambiguous context %j', raw => {
     expect(safeReturnTo(raw, 'en')).toBe('/en/dashboard')
   })
