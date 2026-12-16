@@ -104,8 +104,8 @@ export async function initializeOnboarding(scope: OnboardingScope, input: Onboar
         and exists (
           select 1 from scans s where s.id = ${input.scanId}::uuid and s.account_id = ${scope.accountId}
             and (${input.domain}::text is null or s.domain is null
-              or regexp_replace(rtrim(lower(btrim(s.domain)), '.'), '^www[0-9]*[.]', '')
-                <> regexp_replace(rtrim(lower(btrim(${input.domain}::text)), '.'), '^www[0-9]*[.]', ''))
+              or regexp_replace(rtrim(lower(btrim(s.domain)), '.'), '^www[0-9]?[.]', '')
+                <> regexp_replace(rtrim(lower(btrim(${input.domain}::text)), '.'), '^www[0-9]?[.]', ''))
         )
     ), scan_conflict as (
       select 1 where ${input.scanId}::uuid is not null and exists (
@@ -216,8 +216,8 @@ export async function initializeOnboarding(scope: OnboardingScope, input: Onboar
       where id = ${input.scanId}::uuid and account_id = ${scope.accountId}
         and (client_id is null or client_id = (select client_id from progress))
         and (client_id is not null or (${input.domain}::text is not null
-          and regexp_replace(rtrim(lower(btrim(domain)), '.'), '^www[0-9]*[.]', '')
-            = regexp_replace(rtrim(lower(btrim(${input.domain}::text)), '.'), '^www[0-9]*[.]', '')))
+          and regexp_replace(rtrim(lower(btrim(domain)), '.'), '^www[0-9]?[.]', '')
+            = regexp_replace(rtrim(lower(btrim(${input.domain}::text)), '.'), '^www[0-9]?[.]', '')))
       returning id
     ) select to_jsonb(progress) as progress,trial.trial_ends_at,null::text as reason from progress join trial on true
     union all select null::jsonb,null::timestamptz,'intent_conflict' from previous where request_hash is not null and request_hash <> ${hash}

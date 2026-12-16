@@ -210,7 +210,7 @@ export function ClaimScanOnReturn({
               : ''
   const retryable = state === 'error' || state === 'forbidden'
   const explicitAction = explicitSave && !isSaved && (state === 'idle' || state === 'forbidden')
-  const recheck = explicitSave && state === 'error'
+  const recheck = explicitSave && (state === 'error' || state === 'rate-limited')
   const saveLabel = state === 'claiming'
     ? t('claiming_report')
     : state === 'idle' ? t('save_this_scan') : t('retry_saving')

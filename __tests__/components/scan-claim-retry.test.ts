@@ -331,6 +331,7 @@ describe('scan claim retry after a consumed attempt', () => {
     await view.retry()
     await vi.waitFor(() => expect(view.message()).toBe(message))
     expect(view.buttons()).toHaveLength(0)
+    if (status === 429) expect(view.linkHrefs()).toContain(`/en/result/${scanId}`)
     expect(state.calls.filter(path => path.endsWith('/claim'))).toHaveLength(1)
   })
 

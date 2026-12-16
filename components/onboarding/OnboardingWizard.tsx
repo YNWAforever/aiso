@@ -403,7 +403,7 @@ function WizardForm({
       let targetClientId=clientId
       const previous=submittedPayload
       // Resolve the original immutable request before changing an unknown-outcome intent.
-      if(!targetClientId&&previous!==undefined&&previous!==payload){
+      if(previous!==undefined&&previous!==payload){
         const recovered = await send(JSON.parse(previous) as typeof values, intentKey, null, true)
         const body = await recovered.json()
         if (request.signal.aborted) return
@@ -871,13 +871,13 @@ function WizardForm({
             {recoveredReady && <p role="status" className="text-sm mb-4">{recoveryCopy.reconciledReady}</p>}
             {brandLimit && <div className="mb-4"><UpgradeCard title={(lang === 'zh-HK' ? zh : en).dashboard.upgrade.brandLimitTitle} body={(lang === 'zh-HK' ? zh : en).dashboard.upgrade.brandLimitShort} cta={(lang === 'zh-HK' ? zh : en).dashboard.upgrade.cta} href={`/${lang}/pricing`} /></div>}
             {(error || scanError) && <p role="alert" className="text-destructive text-sm mb-4">{error || scanError}</p>}
-            {(scanError || error === t('errors.scanSiteMismatch')) && <button type="button" className={`${btnBack} mb-3 w-full`} onClick={() => {
+            {(scanError || error === t('errors.scanSiteMismatch') || error === t('errors.scanConflict')) && <button type="button" className={`${btnBack} mb-3 w-full`} onClick={() => {
               setScanChoice('omitted')
               setError('')
               setScanSiteConflict(false)
               setConfirmedScanId(null)
             }}>{t('removeScan')}</button>}
-            {(error === recoveryCopy.cacheUnavailable || error === t('errors.competitorsChanged')) && <a href={clientId ? `/${lang}/dashboard/${clientId}` : `/${lang}/dashboard`} className={btnBack}>{recoveryCopy.reviewBrands}</a>}
+            {(error === recoveryCopy.cacheUnavailable || error === t('errors.competitorsChanged') || error === t('errors.scanConflict')) && <a href={clientId && clientVerified ? `/${lang}/dashboard/${clientId}` : `/${lang}/dashboard`} className={btnBack}>{recoveryCopy.reviewBrands}</a>}
 
             <div className="flex flex-wrap gap-3">
               <button onClick={() => setStep(3)} className={btnBack}>{t('back')}</button>

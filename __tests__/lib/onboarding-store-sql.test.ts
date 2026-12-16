@@ -297,6 +297,14 @@ describe('onboarding persistence in local PostgreSQL', () => {
       .toEqual([{ client_id: saved?.clientId }])
   })
 
+  it('does not collapse multi-digit www prefixes into the scanned host', async () => {
+    const scanId = randomUUID()
+    await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,$2,'www10.studio.example','technology','HK')", [scanId, account.accountId])
+    await expect(save(input({ scanId, domain: 'studio.example' }))).rejects.toThrow('SCAN_DOMAIN_MISMATCH')
+    expect((await local.pg!.query<{ client_id: string | null }>('select client_id from scans where id=$1', [scanId])).rows)
+      .toEqual([{ client_id: null }])
+  })
+
   it('rejects changing a linked brand website while retaining its original scan', async () => {
     const scanId = randomUUID()
     await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,$2,'studio.example','technology','HK')", [scanId, account.accountId])
