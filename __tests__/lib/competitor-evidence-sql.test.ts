@@ -184,7 +184,7 @@ describe('weekly competitor rollup', () => {
       )
       plans.push(rows[0]['QUERY PLAN'][0].Plan)
       return []
-    }) as typeof sql
+    }) as unknown as ReturnType<typeof db>
 
     await computeWeeklySummary(explainSql, weeklyScope)
 
