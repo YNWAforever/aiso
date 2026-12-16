@@ -4,7 +4,7 @@
  * from client components ??flags gate server-rendered behavior only, per
  * ADR-011's dark-launch requirement.
  */
-export type FeatureFlag = 'donor_ui_shell' | 'search_console' | 'pulse_attempts' | 'pulse_grounding' | 'outcome_integrations' | 'closed_loop_visibility' | 'enterprise_os' | 'conversation_studio' | 'conversation_studio_live' | 'conversation_studio_mcp' | 'studio_streaming' | 'sme_copilot_ui' | 'citation_outreach' | 'activation_continuity' | 'pulse_first_answer'
+export type FeatureFlag = 'donor_ui_shell' | 'search_console' | 'pulse_attempts' | 'pulse_grounding' | 'outcome_integrations' | 'closed_loop_visibility' | 'enterprise_os' | 'conversation_studio' | 'conversation_studio_live' | 'conversation_studio_mcp' | 'studio_streaming' | 'sme_copilot_ui' | 'citation_outreach' | 'activation_continuity' | 'pulse_first_answer' | 'pulse_competitor_trust'
 
 export function isFeatureEnabled(flag: FeatureFlag): boolean {
   if (flag === 'conversation_studio_live' && !isFeatureEnabled('conversation_studio')) return false

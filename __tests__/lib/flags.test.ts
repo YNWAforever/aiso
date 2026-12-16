@@ -124,6 +124,20 @@ describe('pulse_first_answer flag', () => {
   })
 })
 
+describe('pulse_competitor_trust flag', () => {
+  afterEach(() => vi.unstubAllEnvs())
+  it('defaults off and enables only for exactly "1"', () => {
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', undefined)
+    expect(isFeatureEnabled('pulse_competitor_trust')).toBe(false)
+    for (const value of ['0', 'true', '1 ', '']) {
+      vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', value)
+      expect(isFeatureEnabled('pulse_competitor_trust')).toBe(false)
+    }
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', '1')
+    expect(isFeatureEnabled('pulse_competitor_trust')).toBe(true)
+  })
+})
+
 describe('studio_streaming flag', () => {
   afterEach(() => vi.unstubAllEnvs())
 

@@ -1,0 +1,255 @@
+import { PGlite } from '@electric-sql/pglite'
+import { readFileSync } from 'node:fs'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import type { db } from '@/lib/db'
+import { readCompetitorEvidence, type CompetitorEvidence } from '@/lib/pulse/competitor-evidence'
+
+const ACCOUNT = '10000000-0000-4000-8000-000000000001'
+const OTHER = '10000000-0000-4000-8000-000000000002'
+const CLIENT = '20000000-0000-4000-8000-000000000001'
+const FOREIGN = '20000000-0000-4000-8000-000000000002'
+const PROMPT = '30000000-0000-4000-8000-000000000001'
+const WEEK = '2026-10-05'
+const scope = { accountId: ACCOUNT, clientId: CLIENT }
+let pg: PGlite
+
+const sql = (async (parts: TemplateStringsArray, ...values: unknown[]) => {
+  const text = parts.reduce((query, part, index) => query + (index ? `$${index}` : '') + part, '')
+  return (await pg.query(text, values)).rows
+}) as unknown as ReturnType<typeof db>
+
+beforeAll(async () => {
+  pg = await PGlite.create()
+  await pg.exec(`
+    create role aeo_app;
+    create table accounts(id uuid primary key);
+    create table clients(id uuid primary key, account_id uuid references accounts(id), brand_name text, competitors text[]);
+    create table client_entities(client_id uuid primary key references clients(id), account_id uuid references accounts(id),
+      display_name text, aliases jsonb not null default '[]');
+    create table competitors(id uuid primary key default gen_random_uuid(), account_id uuid references accounts(id),
+      client_id uuid references clients(id), name text, aliases text[] default '{}',
+      created_at timestamptz default now(), archived_at timestamptz);
+    create table pulse_runs(id uuid primary key, account_id uuid references accounts(id), client_id uuid references clients(id),
+      scan_week date, purpose text, manifest jsonb default '{}');
+    create table pulse_run_items(id uuid primary key, run_id uuid references pulse_runs(id),
+      account_id uuid references accounts(id), client_id uuid references clients(id), prompt_snapshot_id uuid,
+      status text, accepted_attempt_id uuid);
+    create table pulse_item_attempts(id uuid primary key, item_id uuid references pulse_run_items(id),
+      account_id uuid references accounts(id), client_id uuid references clients(id), raw_answer text,
+      accepted boolean, collection_status text, classification jsonb, classifier_method text);
+    create table pulse_metrics(id uuid primary key default gen_random_uuid(), client_id uuid references clients(id),
+      prompt_id uuid, platform text, question text, raw_answer text, scan_week date, created_at timestamptz,
+      brand_mentioned boolean, classification_status text, classifier_method text, collection_outcome text,
+      run_item_id uuid references pulse_run_items(id), brand_snapshot jsonb, competitors_mentioned text[]);
+    alter default privileges grant all on tables to aeo_app, public;
+  `)
+  for (const migration of ['119_pulse_mention_conflicts', '123_pulse_usable_answers', '124_pulse_competitor_evidence']) {
+    await pg.exec(readFileSync(`supabase/migrations/${migration}.sql`, 'utf8'))
+  }
+})
+afterAll(async () => { await pg?.close() })
+beforeEach(async () => {
+  await pg.exec('truncate accounts cascade')
+  await sql`insert into accounts values (${ACCOUNT}), (${OTHER})`
+  await sql`insert into clients(id, account_id, brand_name) values
+    (${CLIENT}, ${ACCOUNT}, 'Fixture Brand'), (${FOREIGN}, ${OTHER}, 'Foreign Brand')`
+})
+
+async function answer(mentions: string[], options: {
+  platform?: string; week?: string; at?: string; purpose?: string; conflict?: boolean
+  incomplete?: boolean; declined?: boolean; client?: string; noPrompt?: boolean; mentioned?: boolean
+} = {}) {
+  const week = options.week ?? WEEK
+  const client = options.client ?? CLIENT
+  const account = client === FOREIGN ? OTHER : ACCOUNT
+  const method = options.conflict ? 'literal-absence' : 'fixture'
+  const raw = options.conflict ? 'Fixture Brand fees.' : 'Saved answer.'
+  const item = options.purpose ? crypto.randomUUID() : null
+  if (item) {
+    const run = crypto.randomUUID()
+    const attempt = crypto.randomUUID()
+    await sql`insert into pulse_runs(id, account_id, client_id, scan_week, purpose)
+      values (${run}, ${account}, ${client}, ${week}, ${options.purpose})`
+    await sql`insert into pulse_run_items(id, run_id, account_id, client_id, prompt_snapshot_id, status, accepted_attempt_id)
+      values (${item}, ${run}, ${account}, ${client}, ${PROMPT}, ${options.incomplete ? 'running' : 'succeeded'},
+        ${options.incomplete ? null : attempt})`
+    await sql`insert into pulse_item_attempts(id, item_id, account_id, client_id, raw_answer, accepted, collection_status, classifier_method)
+      values (${attempt}, ${item}, ${account}, ${client}, ${raw}, ${!options.incomplete},
+        ${options.incomplete ? 'started' : 'succeeded'}, ${method})`
+  }
+  const id = crypto.randomUUID()
+  await sql`insert into pulse_metrics(id, client_id, prompt_id, platform, question, raw_answer, scan_week,
+    created_at, brand_mentioned, classification_status, classifier_method, collection_outcome, run_item_id, competitors_mentioned)
+    values (${id}, ${client}, ${options.noPrompt ? null : PROMPT}, ${options.platform ?? 'gemini'},
+      ${options.noPrompt ? null : 'Saved question?'}, ${raw}, ${week}, ${options.at ?? week}, ${options.mentioned ?? !options.conflict},
+      'classified', ${method}, ${options.declined ? 'declined' : 'answered'}, ${item}, ${mentions})`
+  return id
+}
+
+const rawMentionArrays = () => sql`
+  select m.id, m.competitors_mentioned from pulse_metrics m join clients c on c.id = m.client_id
+  where c.account_id = ${ACCOUNT} and m.client_id = ${CLIENT} order by m.id`
+const setCompetitorAliases = (aliases: string[]) => sql`update competitors set aliases = ${aliases}
+  where account_id = ${ACCOUNT} and client_id = ${CLIENT} and name = 'Morgan Stanley'`
+
+function configuredMentionCounts(evidence: CompetitorEvidence | null, label: string) {
+  return evidence?.answers.map(answer => answer.competitors.filter(c => c.label === label).length)
+}
+
+describe('scoped competitor evidence', () => {
+  it('folds a bilingual alias once per answer and leaves raw arrays untouched', async () => {
+    await sql`insert into competitors(account_id, client_id, name, aliases)
+      values (${ACCOUNT}, ${CLIENT}, 'Morgan Stanley', array['摩根士丹利'])`
+    await answer(['Morgan Stanley', '摩根士丹利', 'MORGAN STANLEY'], { purpose: 'canonical', at: '2026-10-05T09:00:00Z' })
+    await answer(['摩根士丹利'], { platform: 'claude', at: '2026-10-05T10:00:00Z' })
+    await answer([], { platform: 'gpt-4o', at: '2026-10-05T11:00:00Z', noPrompt: true })
+    const before = await rawMentionArrays()
+    const evidence = await readCompetitorEvidence(sql, scope, 4)
+    expect(evidence?.configured).toContainEqual({ key: 'competitor:morgan stanley', label: 'Morgan Stanley' })
+    expect(evidence?.answers).toHaveLength(3)
+    expect(configuredMentionCounts(evidence, 'Morgan Stanley')).toEqual([1, 1, 0])
+    expect(evidence?.answers[2]).toMatchObject({ question: null, promptId: null, competitors: [] })
+    await setCompetitorAliases(['摩根士丹利'])
+    expect(configuredMentionCounts(await readCompetitorEvidence(sql, scope, 4), 'Morgan Stanley')).toEqual([1, 1, 0])
+    await setCompetitorAliases([])
+    const split = await readCompetitorEvidence(sql, scope, 4)
+    expect(configuredMentionCounts(split, 'Morgan Stanley')).toEqual([1, 0, 0])
+    expect(configuredMentionCounts(split, '摩根士丹利')).toEqual([1, 1, 0])
+    expect(split?.answers[1].competitors).toEqual([{ key: 'other:摩根士丹利', label: '摩根士丹利', kind: 'other' }])
+    expect(await rawMentionArrays()).toEqual(before)
+  })
+
+  it('applies self, exact-name, alias, legacy and unconfigured priority', async () => {
+    await sql`insert into client_entities values (${CLIENT}, ${ACCOUNT}, 'Display Brand', '["FB"]')`
+    await sql`update clients set competitors = array['Legacy Name','Legacy Only','legacy only','Shared','FB']
+      where id = ${CLIENT} and account_id = ${ACCOUNT}`
+    await sql`insert into competitors(account_id,client_id,name,aliases,created_at) values
+      (${ACCOUNT},${CLIENT},'Acme Group',array['Acme','Legacy Name','Shared','FB','Common'],'2026-01-01'),
+      (${ACCOUNT},${CLIENT},'Acme',array['Shared','Common','Solo',' SOLO '],'2026-01-02'),
+      (${ACCOUNT},${CLIENT},'ＦＢ',array['Ignored'],'2026-01-03'),
+      (${ACCOUNT},${CLIENT},'ＡＣＭＥ',array['Duplicate'],'2026-01-04')`
+    const first = await answer(['Ａcme', 'Shared', 'Common', 'FB', 'Fixture Brand', 'Display Brand', ' '])
+    await answer(['Legacy Name', 'Legacy Only', 'Solo'], { platform: 'claude', at: '2026-10-05T10:00:00Z' })
+    await answer(['Ignored', 'Duplicate'], { platform: 'gpt-4o', at: '2026-10-05T11:00:00Z' })
+
+    const evidence = await readCompetitorEvidence(sql, scope, 4)
+    expect(evidence?.configured.map(c => c.label)).toEqual(['Acme Group', 'Acme', 'Legacy Only'])
+    expect(evidence?.answers).toHaveLength(3)
+    expect(evidence?.answers[0].competitors).toEqual([{ key: 'competitor:acme', label: 'Acme', kind: 'competitor' }])
+    expect(evidence?.answers[1].competitors.map(c => c.label).sort()).toEqual(['Acme', 'Acme Group', 'Legacy Only'])
+    expect(evidence?.answers[2].competitors.map(c => c.key).sort()).toEqual(['other:duplicate', 'other:ignored'])
+    expect(evidence?.ambiguous).toBe(true)
+    expect(evidence?.answers.map(a => a.ambiguous)).toEqual([true, false, false])
+    expect(await sql`select subject_key, label from pulse_answer_competitors
+      where account_id = ${ACCOUNT} and client_id = ${CLIENT} and observation_id = ${first} and kind = 'ambiguous'`)
+      .toEqual([{ subject_key: null, label: null }])
+    expect(await sql`select form_key, kind, subject_key, label, subject_order from pulse_competitor_forms
+      where account_id = ${ACCOUNT} and client_id = ${CLIENT} and form_key in ('fb','legacy name','shared','solo')
+      order by form_key`).toEqual([
+      { form_key: 'fb', kind: 'self', subject_key: null, label: 'Fixture Brand', subject_order: null },
+      { form_key: 'legacy name', kind: 'alias', subject_key: 'competitor:acme group', label: 'Acme Group', subject_order: 1 },
+      { form_key: 'shared', kind: 'ambiguous', subject_key: null, label: null, subject_order: null },
+      { form_key: 'solo', kind: 'alias', subject_key: 'competitor:acme', label: 'Acme', subject_order: 2 },
+    ])
+  })
+
+  it('caps active and legacy names together and ignores aliases outside the first ten', async () => {
+    await sql`insert into competitors(account_id,client_id,name,aliases,created_at)
+      select ${ACCOUNT}, ${CLIENT}, 'Name ' || n, array['Alias ' || n], date '2026-01-01' + n
+      from generate_series(1, 11) n`
+    await sql`update clients set competitors = array[' ', 'Name 1', 'Alias 1', 'Last', 'Extra']
+      where id = ${CLIENT} and account_id = ${ACCOUNT}`
+    await answer(['Alias 11'])
+    const full = await readCompetitorEvidence(sql, scope, 4)
+    expect(full?.configured).toHaveLength(10)
+    expect(full?.configured.at(-1)?.label).toBe('Name 10')
+    expect(full?.answers[0].competitors[0].key).toBe('other:alias 11')
+    await sql`update competitors set archived_at = now()
+      where account_id = ${ACCOUNT} and client_id = ${CLIENT} and name in ('Name 10', 'Name 11')`
+    const legacy = await readCompetitorEvidence(sql, scope, 4)
+    expect(legacy?.configured).toHaveLength(10)
+    expect(legacy?.configured.at(-1)).toEqual({ key: 'competitor:last', label: 'Last' })
+  })
+
+  it('ignores archived and foreign aliases and excludes ineligible answers before resolving labels', async () => {
+    await sql`insert into competitors(account_id,client_id,name,aliases,archived_at) values
+      (${ACCOUNT},${CLIENT},'Archived',array['Local'],now()),
+      (${OTHER},${FOREIGN},'Foreign',array['Local'],null)`
+    await answer(['LOCAL', 'HIDDEN'], { client: FOREIGN, week: '2026-09-07' })
+    await answer(['LOCAL'], { week: '2026-09-28' })
+    await answer(['LOCAL'], { week: '2026-09-28', purpose: 'canonical', conflict: true, at: '2026-09-28T10:00:00Z' })
+    const id = await answer(['Local'], { purpose: 'canonical', mentioned: false })
+    await answer(['RETEST'], { purpose: 'retest', at: '2026-10-05T11:00:00Z' })
+    await answer(['OUTREACH'], { purpose: 'outreach', platform: 'claude' })
+    await answer(['INCOMPLETE'], { purpose: 'canonical', platform: 'gpt-4o', incomplete: true })
+    await answer(['DECLINED'], { week: '2026-10-12', declined: true })
+    expect(await readCompetitorEvidence(sql, scope, 4)).toEqual({
+      brandName: 'Fixture Brand', configured: [], weeks: [WEEK], ambiguous: false,
+      answers: [{
+        observationId: id, week: WEEK, platform: 'gemini', promptId: PROMPT, question: 'Saved question?',
+        brandMentioned: false, competitors: [{ key: 'other:local', label: 'Local', kind: 'other' }], ambiguous: false,
+      }],
+    })
+    expect(await sql`select observation_id from pulse_answer_competitors
+      where account_id = ${ACCOUNT} and client_id = ${CLIENT}`).toEqual([{ observation_id: id }])
+  })
+
+  it('lists zero-hit configured names and bounds both windows', async () => {
+    await sql`insert into competitors(account_id,client_id,name,aliases) values
+      (${ACCOUNT},${CLIENT},'Hang Seng Bank',array['Shared']), (${ACCOUNT},${CLIENT},'Acme',array['Shared'])`
+    const weeks = ['2026-10-05', '2026-09-28', '2026-09-21', '2026-09-14',
+      '2026-09-07', '2026-08-31', '2026-08-24', '2026-08-17']
+    await answer([' zebra ', ' Zebra '], { week: '2026-08-03' })
+    for (const week of weeks) await answer(week === '2026-09-07' ? ['Shared'] : ['ZEBRA', 'zebra'], { week })
+    await answer([], { platform: 'claude' })
+    const four = await readCompetitorEvidence(sql, scope, 4)
+    const eight = await readCompetitorEvidence(sql, scope, 8)
+    expect(four?.weeks).toEqual(weeks.slice(0, 4))
+    expect(eight?.weeks).toEqual(weeks)
+    expect(four?.answers).toHaveLength(5)
+    expect(eight?.answers).toHaveLength(9)
+    expect(four?.configured.map(c => c.label)).toContain('Hang Seng Bank')
+    expect(four?.ambiguous).toBe(false)
+    expect(eight?.ambiguous).toBe(true)
+    const zebra = { key: 'other:zebra', kind: 'other', label: 'Zebra' }
+    expect(four?.answers.flatMap(a => a.competitors)).toEqual(Array(4).fill(zebra))
+    expect(eight?.answers.flatMap(a => a.competitors)).toEqual(Array(7).fill(zebra))
+  })
+
+  it.each([4, 8] as const)('keeps configured names without eligible answers over %i weeks', async window => {
+    await sql`update clients set competitors = array['Legacy Only'] where id = ${CLIENT} and account_id = ${ACCOUNT}`
+    await answer(['Legacy Only'], { declined: true })
+    expect(await readCompetitorEvidence(sql, scope, window)).toEqual({
+      brandName: 'Fixture Brand', configured: [{ key: 'competitor:legacy only', label: 'Legacy Only' }],
+      weeks: [], answers: [], ambiguous: false,
+    })
+  })
+
+  it('returns null for a foreign brand and throws on a failed read', async () => {
+    expect(await readCompetitorEvidence(sql, { accountId: OTHER, clientId: CLIENT }, 4)).toBeNull()
+    expect(await readCompetitorEvidence(sql, { accountId: ACCOUNT, clientId: crypto.randomUUID() }, 4)).toBeNull()
+    const failingSql = (() => { throw new Error('database unavailable') }) as unknown as typeof sql
+    await expect(readCompetitorEvidence(failingSql, scope, 4)).rejects.toThrow('database unavailable')
+    await pg.exec('begin; drop view pulse_answer_competitors')
+    try {
+      expect(await readCompetitorEvidence(sql, { accountId: OTHER, clientId: CLIENT }, 4)).toBeNull()
+      await expect(readCompetitorEvidence(sql, scope, 4)).rejects.toThrow(/pulse_answer_competitors/)
+    } finally {
+      await pg.exec('rollback')
+    }
+  })
+
+  it.each([
+    ['pulse_competitor_forms', ['account_id', 'client_id', 'form_key', 'subject_key', 'label', 'kind', 'subject_order']],
+    ['pulse_answer_competitors', ['account_id', 'client_id', 'observation_id', 'scan_week', 'platform', 'subject_key', 'label', 'kind']],
+  ] as const)('exposes only scoped columns and invoker SELECT on %s', async (view, columns) => {
+    const rows = await sql`select column_name from information_schema.columns
+      where table_schema = 'public' and table_name = ${view} order by ordinal_position`
+    expect(rows.map(row => row.column_name)).toEqual(columns)
+    expect(await sql`select 'security_invoker=true' = any(reloptions) as invoker
+      from pg_class where oid = ${`public.${view}`}::regclass`).toEqual([{ invoker: true }])
+    expect(await sql`select grantee, privilege_type from information_schema.table_privileges
+      where table_schema = 'public' and table_name = ${view} and grantee in ('aeo_app', 'PUBLIC')`)
+      .toEqual([{ grantee: 'aeo_app', privilege_type: 'SELECT' }])
+  })
+})
