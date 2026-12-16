@@ -100,10 +100,17 @@ describe('monitoring guidance precedence', () => {
     expect(stateOf(facts({ currentCanonicalId: currentId, run: null })).state).toBe('existing')
   })
 
+  it.each([{ ...currentRef, runId: 'another' }, { ...currentRef, week: previousRef.week }])('rejects a mismatched current answer %o', current => {
+    expect(stateOf(facts({
+      currentCanonicalId: 'run-current', run: run(), evidence: { first: previousRef, latest: previousRef, current },
+    }))).toEqual({ state: 'review', answer: null, latestAnswer: previousRef })
+  })
+
   it('uses legacy current evidence as answer and otherwise existing', () => {
     const blockedLegacy = available({ canStart: false, reasons: ['legacy_review_required'], action: 'view_existing' })
-    expect(stateOf(facts({ availability: blockedLegacy, evidence: { first: currentRef, latest: currentRef, current: currentRef } })))
-      .toEqual({ state: 'answer', answer: currentRef, latestAnswer: currentRef })
+    const legacy = { ...currentRef, runId: null }
+    expect(stateOf(facts({ availability: blockedLegacy, evidence: { first: legacy, latest: legacy, current: legacy } })))
+      .toEqual({ state: 'answer', answer: legacy, latestAnswer: legacy })
     expect(stateOf(facts({ availability: blockedLegacy }))).toEqual({ state: 'existing', answer: null, latestAnswer: null })
   })
 

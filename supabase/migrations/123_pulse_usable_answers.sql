@@ -20,8 +20,7 @@ with ranked as (
     case when m.run_item_id is null then m.raw_answer else a.raw_answer end as effective_answer,
     case
       when m.run_item_id is null then true
-      when i.id is not null and r.id is not null and r.purpose = 'canonical'
-        and i.status = 'succeeded' and i.accepted_attempt_id = a.id
+      when i.status = 'succeeded' and i.accepted_attempt_id = a.id
         and a.item_id = i.id and a.client_id = c.id and a.account_id = c.account_id
         and a.accepted = true and a.collection_status = 'succeeded'
       then true else false
@@ -43,6 +42,7 @@ with ranked as (
    and a.client_id = c.id and a.account_id = c.account_id
   left join public.pulse_mention_conflicts conflict
     on conflict.id = m.id and conflict.client_id = c.id and conflict.account_id = c.account_id
+  where m.run_item_id is null or r.purpose = 'canonical'
 )
 select
   account_id, client_id, observation_id, run_id, scan_week, platform, prompt_id, recorded_at, brand_mentioned

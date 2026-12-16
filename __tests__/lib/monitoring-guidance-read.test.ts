@@ -49,6 +49,7 @@ function options(overrides: Partial<Options> = {}): Options {
 }
 const context = (brandCreatedAt = '2026-10-04T12:00:00.000Z') => ({
   brandCreatedAt,
+  hasOnboardingProgress: true,
   setup: { active: 2, contextConfirmed: true, canEditPrompts: true, unfinishedOnboarding: false },
 })
 
@@ -83,6 +84,13 @@ describe('monitoring guidance reads', () => {
     expect(result.setup).toMatchObject({ active: 2, contextConfirmed: true, canEditPrompts: true, unfinishedOnboarding: false })
     await expect(readMonitoringSetupContext({ accountId: ACCOUNT, clientId: '99999999-9999-4999-8999-999999999999' }))
       .rejects.toThrow('PULSE_RUN_NOT_FOUND')
+  })
+
+  it('requires onboarding progress for first-week priority even for a new brand', async () => {
+    const scope = { accountId: ACCOUNT, clientId: CLIENT }
+    await mocks.pg!.exec('truncate onboarding_progress')
+    const setup = await readMonitoringSetupContext(scope)
+    expect((await readMonitoringGuidanceFor(scope, options(), setup, NOW)).firstWeek).toBe(false)
   })
 
   it('reads the current canonical run when latest is a retest and evidence once for the requested week', async () => {

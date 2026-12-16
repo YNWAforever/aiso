@@ -150,6 +150,14 @@ describe('pulse usable answer view', () => {
     expect(evidence).toEqual({ first: null, latest: null, current: null })
   })
 
+  it.each(['retest', 'outreach'])('does not let a newer %s mask the same canonical answer', async purpose => {
+    const canonical = await ledgerRow({ mentioned: false })
+    await ledgerRow({ purpose, at: '2026-10-05T10:02:00Z' })
+    const evidence = await readAnswerEvidence(scope, WEEK)
+    expect(evidence?.current?.observationId).toBe(canonical.metricId)
+    expect(evidence?.latest?.runId).toBe(canonical.runId)
+  })
+
   it('uses eligible legacy rows when the requested week has no canonical run', async () => {
     const id = await legacyRow({ week: NEXT_WEEK, platform: 'gemini', at: '2026-10-12T10:00:00Z', mentioned: false })
     expect((await readAnswerEvidence(scope, NEXT_WEEK))?.current).toEqual({

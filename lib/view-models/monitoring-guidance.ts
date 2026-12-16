@@ -34,6 +34,10 @@ export type MonitoringGuidance = {
   latestAnswer: AnswerRef | null
 }
 
+export type MonitoringGuidanceRead =
+  | { status: 'ready'; facts: MonitoringFacts; firstWeek: boolean }
+  | { status: 'unavailable'; firstWeek: boolean }
+
 export type MonitoringActionKind =
   | 'resume_questions' | 'confirm_prompts' | 'start_run'
   | 'review_run' | 'review_results' | 'monitoring_status'
@@ -69,7 +73,8 @@ function validRun(facts: MonitoringFacts): MonitoringRun | null {
 
 export function deriveMonitoringGuidance(facts: MonitoringFacts | null): MonitoringGuidance {
   if (!facts) return { state: 'unavailable', reason: 'unknown', answer: null, latestAnswer: null }
-  const currentRef = facts.evidence.current
+  const candidate = facts.evidence.current
+  const currentRef = candidate?.week === facts.week && candidate.runId === facts.currentCanonicalId ? candidate : null
   const latestAnswer = currentRef ?? facts.evidence.latest
   const result = (state: MonitoringState, extra: Partial<MonitoringGuidance> = {}): MonitoringGuidance => ({
     state, answer: null, latestAnswer, ...extra,
@@ -103,7 +108,7 @@ export function deriveMonitoringGuidance(facts: MonitoringFacts | null): Monitor
   return result('blocked', { reason: 'unknown' })
 }
 
-function answerHref(lang: string, clientId: string, ref: AnswerRef): string {
+function answerLink(lang: string, clientId: string, ref: AnswerRef): string {
   return observationsHref(lang, clientId, {
     week: ref.week,
     observation: ref.observationId,
@@ -115,7 +120,7 @@ export function monitoringAction(input: {
   lang: string
   clientId: string
   guidance: MonitoringGuidance
-  setup: MonitoringSetup
+  setup: Pick<MonitoringSetup, 'canEditPrompts'> | null
   run: MonitoringRun | null
 }): MonitoringAction {
   const { lang, clientId, guidance, setup, run } = input
@@ -123,14 +128,14 @@ export function monitoringAction(input: {
   const monitor = monitoringHref(lang, clientId, run?.id)
   const withSecondary = (action: Omit<MonitoringAction, 'answerHref'>): MonitoringAction => (
     guidance.state !== 'answer' && guidance.latestAnswer
-      ? { ...action, answerHref: answerHref(lang, clientId, guidance.latestAnswer) }
+      ? { ...action, answerHref: answerLink(lang, clientId, guidance.latestAnswer) }
       : action
   )
   switch (guidance.state) {
     case 'resume':
       return withSecondary({ kind: 'resume_questions', labelKey: 'configure', href: gettingStartedHref(base, 'questions') })
     case 'configure':
-      return setup.canEditPrompts === false
+      return setup?.canEditPrompts === false
         ? withSecondary({ kind: 'confirm_prompts', labelKey: 'configureNeedsPro', href: `/${lang}/pricing` })
         : withSecondary({ kind: 'confirm_prompts', labelKey: 'configure', href: gettingStartedHref(base, 'questions') })
     case 'ready':
@@ -158,7 +163,7 @@ export function monitoringAction(input: {
       if (!guidance.answer) {
         return { kind: 'monitoring_status', labelKey: 'status', href: monitor, reasonKey: 'unknown' }
       }
-      return { kind: 'review_results', labelKey: 'savedAnswer', href: answerHref(lang, clientId, guidance.answer) }
+      return { kind: 'review_results', labelKey: 'savedAnswer', href: answerLink(lang, clientId, guidance.answer) }
     case 'review':
       return withSecondary({
         kind: 'review_run', labelKey: 'reviewEvidence',

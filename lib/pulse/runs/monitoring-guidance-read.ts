@@ -5,11 +5,9 @@ import { isPromptLanguage, isPromptMarket } from '@/lib/prompts/context'
 import { readAnswerEvidence } from '@/lib/pulse/answer-evidence'
 import { readUserPulseRun, type readUserPulseOptions, type UserPulseRun } from './user-dispatch'
 import type { PulseScope } from './schema'
-import type { MonitoringFacts, MonitoringSetup } from '@/lib/view-models/monitoring-guidance'
+import type { MonitoringFacts, MonitoringGuidanceRead, MonitoringSetup } from '@/lib/view-models/monitoring-guidance'
 
-export type MonitoringGuidanceRead =
-  | { status: 'ready'; facts: MonitoringFacts; firstWeek: boolean }
-  | { status: 'unavailable'; firstWeek: boolean }
+export type { MonitoringGuidanceRead } from '@/lib/view-models/monitoring-guidance'
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -29,10 +27,30 @@ function timestamp(value: unknown): string {
   return ''
 }
 
-export async function readMonitoringSetupContext(scope: PulseScope): Promise<{
+type MonitoringContext = {
   setup: MonitoringSetup
   brandCreatedAt: string
-}> {
+  hasOnboardingProgress: boolean
+}
+
+export function monitoringSetupFromRows(
+  rows: Array<{ id?: unknown; language?: unknown; market?: unknown; prompt_status?: unknown }>,
+  canEditPrompts: boolean,
+): Pick<MonitoringContext, 'setup' | 'hasOnboardingProgress'> {
+  const active = rows.filter(row => row.id != null)
+  const status = rows[0]?.prompt_status
+  return {
+    hasOnboardingProgress: status != null,
+    setup: {
+      active: active.length,
+      contextConfirmed: active.length > 0 && active.every(row => isPromptLanguage(row.language) && isPromptMarket(row.market)),
+      canEditPrompts,
+      unfinishedOnboarding: ['pending', 'failed', 'running'].includes(String(status ?? '')),
+    },
+  }
+}
+
+export async function readMonitoringSetupContext(scope: PulseScope): Promise<MonitoringContext> {
   const sql = db()
   const [clientRows, promptRows] = await Promise.all([
     sql`select c.created_at, a.plan, a.status, a.stripe_subscription_id, a.trial_started_at,
@@ -49,33 +67,25 @@ export async function readMonitoringSetupContext(scope: PulseScope): Promise<{
   const client = clientRows[0] as Record<string, unknown> | undefined
   if (!client) throw new Error('PULSE_RUN_NOT_FOUND')
   const entitlement = resolveCommercialEntitlement(client as CommercialAccount)
-  const promptState = promptRows as Array<{ id?: unknown; language?: unknown; market?: unknown; prompt_status?: unknown }>
-  const active = promptState.filter(row => row.id != null)
   return {
     brandCreatedAt: timestamp(client.created_at),
-    setup: {
-      active: active.length,
-      contextConfirmed: active.length > 0
-        && active.every(row => isPromptLanguage(row.language) && isPromptMarket(row.market)),
-      canEditPrompts: entitlement.features.edit_prompts,
-      unfinishedOnboarding: ['pending', 'failed', 'running'].includes(String(promptState[0]?.prompt_status ?? '')),
-    },
+    ...monitoringSetupFromRows(promptRows, entitlement.features.edit_prompts),
   }
 }
 
 export async function readMonitoringGuidanceFor(
   scope: PulseScope,
   options: Awaited<ReturnType<typeof readUserPulseOptions>>,
-  context: { setup: MonitoringSetup; brandCreatedAt: string },
+  context: MonitoringContext,
   now = new Date(),
 ): Promise<MonitoringGuidanceRead> {
-  const firstWeek = isFirstWeekWindow(context.brandCreatedAt, now)
+  const firstWeek = context.hasOnboardingProgress && isFirstWeekWindow(context.brandCreatedAt, now)
   try {
     let run: UserPulseRun | null = null
     const currentId = options.currentCanonicalId ?? null
     if (currentId) {
       run = options.latest?.id === currentId ? options.latest : await readUserPulseRun(scope, currentId)
-      if (run && (run.purpose !== 'canonical' || run.week !== options.week)) run = null
+      if (run && (run.id !== currentId || run.purpose !== 'canonical' || run.week !== options.week)) run = null
     }
     const evidence = await readAnswerEvidence(scope, options.week)
     if (!evidence) return { status: 'unavailable', firstWeek }
