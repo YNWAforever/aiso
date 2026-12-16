@@ -15,10 +15,28 @@ const WEEK = '2026-10-05'
 const scope = { accountId: ACCOUNT, clientId: CLIENT }
 let pg: PGlite
 
+function sqlText(parts: TemplateStringsArray) {
+  return parts.reduce((query, part, index) => query + (index ? `$${index}` : '') + part, '')
+}
+
 const sql = (async (parts: TemplateStringsArray, ...values: unknown[]) => {
-  const text = parts.reduce((query, part, index) => query + (index ? `$${index}` : '') + part, '')
-  return (await pg.query(text, values)).rows
+  return (await pg.query(sqlText(parts), values)).rows
 }) as unknown as ReturnType<typeof db>
+
+type ExplainNode = {
+  'Node Type': string
+  'Actual Rows': number
+  'Actual Loops': number
+  Plans?: ExplainNode[]
+}
+
+function windowInputRows(node: ExplainNode): number[] {
+  const children = node.Plans ?? []
+  const inputs = node['Node Type'] === 'WindowAgg'
+    ? children.map(child => child['Actual Rows'] * child['Actual Loops'])
+    : []
+  return [...inputs, ...children.flatMap(windowInputRows)]
+}
 
 beforeAll(async () => {
   pg = await PGlite.create()
@@ -144,6 +162,37 @@ describe('weekly competitor rollup', () => {
 
     await computeWeeklySummary(sql, weeklyScope)
     expect((await summaryRows()).filter(row => row.platform === null)).toHaveLength(1)
+  })
+
+  it('limits canonical evidence ranking to the scoped client among 30 clients', async () => {
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', '1')
+    await sql`insert into clients (id, account_id, brand_name)
+      select gen_random_uuid(), case when n = 1 then ${ACCOUNT}::uuid else ${OTHER}::uuid end, 'Fixture ' || n
+      from generate_series(1, 28) n`
+    await sql`insert into pulse_metrics
+      (client_id, prompt_id, platform, question, raw_answer, scan_week, created_at, brand_mentioned,
+        classification_status, classifier_method, collection_outcome, competitors_mentioned)
+      select c.id, gen_random_uuid(), 'gemini', 'Fixture question ' || n, 'Saved answer.',
+        ${WEEK}::date, ${WEEK}::date, true, 'classified', 'fixture', 'answered',
+        array[case when c.id = ${CLIENT}::uuid then 'Scoped Rival' else 'Unrelated Rival' end]
+      from clients c cross join generate_series(1, 50) n`
+
+    const plans: ExplainNode[] = []
+    const explainSql = (async (parts: TemplateStringsArray, ...values: unknown[]) => {
+      const { rows } = await pg.query<{ 'QUERY PLAN': [{ Plan: ExplainNode }] }>(
+        `explain (analyze, format json) ${sqlText(parts)}`, values,
+      )
+      plans.push(rows[0]['QUERY PLAN'][0].Plan)
+      return []
+    }) as typeof sql
+
+    await computeWeeklySummary(explainSql, weeklyScope)
+
+    expect(plans).toHaveLength(1)
+    expect(Math.max(...windowInputRows(plans[0]))).toBe(50)
+    expect((await summaryRows()).at(-1)).toMatchObject({
+      platform: null, total_queries: 50, top_competitors: { 'Scoped Rival': 50 },
+    })
   })
 
   it('preserves all brand metrics when the flag changes', async () => {

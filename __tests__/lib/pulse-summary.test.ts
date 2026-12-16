@@ -31,6 +31,9 @@ describe('computeWeeklySummary', () => {
     expect(queries).toHaveLength(1)
     if (flag === '1') {
       expect(statement).toMatch(/pulse_answer_competitors/)
+      expect(statement).toMatch(/e\.client_id\s*=\s*\(select client_id from summary_scope\)/i)
+      expect(statement).toMatch(/e\.account_id\s*=\s*\(select account_id from summary_scope\)/i)
+      expect(statement).toMatch(/join summary_scope s using \(account_id, client_id, scan_week\)/i)
       expect(statement).not.toMatch(/unnest\s*\(\s*coalesce\s*\(\s*m\.competitors_mentioned/i)
     } else {
       expect(statement).not.toMatch(/pulse_answer_competitors|pulse_competitor_forms/)

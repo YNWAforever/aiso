@@ -40,7 +40,10 @@ const canonicalCompetitorTallies = `
          count(distinct e.observation_id) as mentions
   from pulse_answer_competitors e
   join summary_scope s using (account_id, client_id, scan_week)
-  where e.kind <> 'ambiguous'
+  -- Scalar scope values let the planner filter tenants before ranking evidence.
+  where e.client_id = (select client_id from summary_scope)
+    and e.account_id = (select account_id from summary_scope)
+    and e.kind <> 'ambiguous'
   group by grouping sets (
     (e.client_id, e.scan_week, e.platform, e.subject_key, e.label),
     (e.client_id, e.scan_week, e.subject_key, e.label)
