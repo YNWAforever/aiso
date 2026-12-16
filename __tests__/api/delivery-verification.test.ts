@@ -106,18 +106,30 @@ describe('delivery verification API', () => {
     ['missing body', '', clientId],
     ['missing key', '{}', clientId],
     ['duplicate hash', `{"contentHash":"${'b'.repeat(64)}","contentHash":"${hash}"}`, clientId],
-    ['escaped key', `{"content\\u0048ash":"${hash}"}`, clientId],
+    ['duplicate decoded key', `{"contentHash":"${'b'.repeat(64)}","content\\u0048ash":"${hash}"}`, clientId],
     ['extra key', JSON.stringify({ contentHash: hash, accountId }), clientId],
     ['non-string hash', '{"contentHash":123}', clientId],
     ['uppercase hash', JSON.stringify({ contentHash: hash.toUpperCase() }), clientId],
     ['short hash', JSON.stringify({ contentHash: 'a' }), clientId],
     ['array', JSON.stringify([{ contentHash: hash }]), clientId],
+    ['malformed array', `[{"contentHash":"${hash}"},]`, clientId],
+    ['null', 'null', clientId],
     ['oversized body', JSON.stringify({ contentHash: hash }).padEnd(1025), clientId],
     ['invalid ID', JSON.stringify({ contentHash: hash }), 'bad-id'],
   ])('rejects %s before store or fetch work', async (_name, body, id) => {
     await expectError(await post(body, id), 400, 'INVALID_INPUT')
     expect(m.readDeliveryVerification).not.toHaveBeenCalled()
     expect(m.fetchLivePage).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['hash character', `{"contentHash":"\\u0061${hash.slice(1)}"}`],
+    ['key character', `{"content\\u0048ash":"${hash}"}`],
+  ])('accepts an escaped %s and records the decoded hash', async (_name, body) => {
+    m.fetchLivePage.mockResolvedValue({ outcome: 'missing', checkedAt: now })
+    m.recordDeliveryVerification.mockResolvedValue({ kind: 'recorded', outcome: 'missing', verified: false, createdDelivery: false })
+    expect((await post(body)).status).toBe(201)
+    expect(m.recordDeliveryVerification).toHaveBeenCalledExactlyOnceWith(scope, hash, expect.any(Object))
   })
 
   it.each([['not_found', 404, 'NOT_FOUND'], ['denied', 403, 'DENIED']])(
@@ -200,7 +212,45 @@ describe('delivery verification API', () => {
       ...fetched, structuredData: null, targetUrl: spec.targetUrl, kind: spec.kind, pin,
     })
     expect(m.checkEditSpecDomainPinned).toHaveBeenCalledBefore(m.fetchLivePage)
-    expect(m.readDeliveryVerification).toHaveBeenCalledTimes(1)
+    expect(m.readDeliveryVerification).toHaveBeenCalledTimes(2)
+    expect(m.checkEditSpecDomainPinned).toHaveBeenCalledTimes(1)
+  })
+
+  it('includes a concurrent manual attestation from the post-write snapshot', async () => {
+    const checkedAt = now.toISOString()
+    const deliveredAt = '2026-12-17T00:59:59.000Z'
+    m.fetchLivePage.mockResolvedValue({ outcome: 'found', checkedAt: now })
+    m.recordDeliveryVerification.mockResolvedValue({ kind: 'recorded', outcome: 'found', verified: true, createdDelivery: false })
+    m.readDeliveryVerification.mockResolvedValueOnce({ kind: 'ok', value: facts }).mockResolvedValueOnce({
+      kind: 'ok',
+      value: {
+        ...facts,
+        activeAttestation: { provenance: 'self_reported', deliveredAt, recordedAt: checkedAt },
+        latestCheck: { outcome: 'found', checkedAt, structuredData: null },
+      },
+    })
+    const response = await post()
+    expect(response.status).toBe(201)
+    expect(await response.json()).toMatchObject({
+      verification: { delivery: { state: 'self_reported', at: deliveredAt }, check: { outcome: 'found', checkedAt } },
+      check: { outcome: 'found', verified: true, createdDelivery: false },
+    })
+    expect(m.readDeliveryVerification).toHaveBeenCalledTimes(2)
+    expect(m.readDeliveryVerification.mock.invocationCallOrder[1]).toBeGreaterThan(m.recordDeliveryVerification.mock.invocationCallOrder[0])
+    expect(m.checkEditSpecDomainPinned).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['not_found', 'denied'])('keeps the committed result when the follow-up read returns %s', async kind => {
+    m.fetchLivePage.mockResolvedValue({ outcome: 'found', checkedAt: now })
+    m.recordDeliveryVerification.mockResolvedValue({ kind: 'recorded', outcome: 'found', verified: true, createdDelivery: true })
+    m.readDeliveryVerification.mockResolvedValueOnce({ kind: 'ok', value: facts }).mockResolvedValueOnce({ kind })
+    const response = await post()
+    expect(response.status).toBe(201)
+    expect(await response.json()).toMatchObject({
+      verification: { delivery: { state: 'verified_live' }, check: { outcome: 'found', checkedAt: now.toISOString() } },
+      check: { outcome: 'found', verified: true, createdDelivery: true },
+    })
+    expect(m.readDeliveryVerification).toHaveBeenCalledTimes(2)
     expect(m.checkEditSpecDomainPinned).toHaveBeenCalledTimes(1)
   })
 

@@ -4,7 +4,7 @@ import { isFeatureEnabled } from '@/lib/flags'
 import { getServerSession } from '@/lib/neon-auth'
 import { checkEditSpecDomainPinned } from '@/lib/site-edit/domain'
 import { fetchLivePage } from '@/lib/site-edit/live-check'
-import { deliveryId } from './input'
+import { deliveryHash, deliveryId } from './input'
 import type { DeliveryScope } from './types'
 import { buildDeliveryVerification, type VerificationBlock } from './verification'
 import { readDeliveryVerification, recordDeliveryVerification, type VerificationFacts, type VerificationWrite } from './verification-store'
@@ -46,6 +46,26 @@ function failure(code: keyof typeof statuses): Response {
   return json({ error: `DELIVERY_VERIFICATION_${code}` }, statuses[code])
 }
 
+function parseStrictJson(text: string): unknown {
+  const value: unknown = JSON.parse(text)
+  const objectKeys: Set<string>[] = []
+  // JSON.parse validates the grammar. Scan the original tokens to catch duplicate
+  // decoded keys before using its result. Whole string tokens hide braces in values.
+  for (const [token, string, colon] of text.matchAll(/("(?:[^"\\]|\\[\s\S])*")([ \t\r\n]*:)?|[{}]/gu)) {
+    if (token === '{') {
+      objectKeys.push(new Set())
+    } else if (token === '}') {
+      objectKeys.pop()
+    } else if (colon) {
+      const key = JSON.parse(string) as string
+      const keys = objectKeys.at(-1)
+      if (!keys || keys.has(key)) throw new Error('DELIVERY_VERIFICATION_INVALID_INPUT')
+      keys.add(key)
+    }
+  }
+  return value
+}
+
 async function readContentHash(request: Request): Promise<string> {
   if (!request.body || request.signal.aborted) throw new Error('DELIVERY_VERIFICATION_INVALID_INPUT')
   const reader = request.body.getReader()
@@ -67,10 +87,12 @@ async function readContentHash(request: Request): Promise<string> {
       text += decoder.decode(chunk.value, { stream: true })
     }
     text += decoder.decode()
-    // Match the wire shape before any JSON decoding can collapse duplicate or escaped keys.
-    const match = /^[ \t\r\n]*\{[ \t\r\n]*"contentHash"[ \t\r\n]*:[ \t\r\n]*"([a-f0-9]{64})"[ \t\r\n]*\}[ \t\r\n]*(?![\s\S])/u.exec(text)
-    if (!match) throw new Error('DELIVERY_VERIFICATION_INVALID_INPUT')
-    return match[1]
+    const body = parseStrictJson(text)
+    if (!body || typeof body !== 'object' || Object.getPrototypeOf(body) !== Object.prototype ||
+      Object.keys(body).length !== 1 || !Object.hasOwn(body, 'contentHash')) {
+      throw new Error('DELIVERY_VERIFICATION_INVALID_INPUT')
+    }
+    return deliveryHash((body as { contentHash: unknown }).contentHash)
   } finally {
     request.signal.removeEventListener('abort', cancel)
     reader.releaseLock()
@@ -123,14 +145,18 @@ async function authenticatedVerification(clientId: string, itemId: string, versi
 
     const { outcome, verified, createdDelivery } = recorded
     const checkedAt = fetched.checkedAt.toISOString()
-    // The write rechecked the domain pin and eligibility. Build the receipt from
-    // that committed check and the delivery facts already available in this request.
-    const committedView = buildDeliveryVerification({
+    const refreshed = await readDeliveryVerification(scope).catch(() => null)
+    // The write already rechecked the pin. A failed refresh still leaves enough
+    // information to report the committed result from the pre-fetch snapshot.
+    const committedFacts: VerificationFacts = refreshed?.kind === 'ok' ? refreshed.value : {
       ...read.value,
       activeAttestation: createdDelivery
         ? { provenance: 'verified_live', deliveredAt: checkedAt, recordedAt: checkedAt }
         : read.value.activeAttestation,
       latestCheck: { outcome, checkedAt, structuredData: fetched.structuredData?.status ?? null },
+    }
+    const committedView = buildDeliveryVerification({
+      ...committedFacts,
       domainReady: true,
       now: new Date(),
     })
