@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const m = vi.hoisted(() => ({
   getProfile: vi.fn(),
+  getServerSession: vi.fn(),
   readDeliveryVerification: vi.fn(),
   recordDeliveryVerification: vi.fn(),
   checkEditSpecDomainPinned: vi.fn(),
@@ -9,6 +10,7 @@ const m = vi.hoisted(() => ({
 }))
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/auth', () => ({ getProfile: m.getProfile }))
+vi.mock('@/lib/neon-auth', () => ({ getServerSession: m.getServerSession }))
 vi.mock('@/lib/delivery/verification-store', () => ({
   readDeliveryVerification: m.readDeliveryVerification,
   recordDeliveryVerification: m.recordDeliveryVerification,
@@ -56,6 +58,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(now)
   m.getProfile.mockResolvedValue({ id: actorId, account_id: accountId })
+  m.getServerSession.mockResolvedValue({ data: null, error: null })
   m.readDeliveryVerification.mockResolvedValue({ kind: 'ok', value: facts })
   m.checkEditSpecDomainPinned.mockResolvedValue({ result: 'ok', pin })
 })
@@ -80,11 +83,32 @@ describe('delivery verification API', () => {
     expect(m.readDeliveryVerification).not.toHaveBeenCalled()
   })
 
+  it('denies a signed-in user with no active profile before accessing the store', async () => {
+    m.getProfile.mockResolvedValue(null)
+    m.getServerSession.mockResolvedValue({ data: { user: { id: actorId } }, error: null })
+    await expectError(await get(), 403, 'DENIED')
+    await expectError(await post(), 403, 'DENIED')
+    expect(m.readDeliveryVerification).not.toHaveBeenCalled()
+    expect(m.fetchLivePage).not.toHaveBeenCalled()
+  })
+
+  it('maps a fallback session error to 503 without logging session details', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    m.getProfile.mockResolvedValue(null)
+    m.getServerSession.mockResolvedValue({ data: null, error: new Error('Private session details') })
+    await expectError(await get(), 503, 'UNAVAILABLE')
+    expect(log.mock.calls).toEqual([['DELIVERY_VERIFICATION_UNAVAILABLE']])
+    expect(m.readDeliveryVerification).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['malformed JSON', '{', clientId],
     ['missing body', '', clientId],
     ['missing key', '{}', clientId],
+    ['duplicate hash', `{"contentHash":"${'b'.repeat(64)}","contentHash":"${hash}"}`, clientId],
+    ['escaped key', `{"content\\u0048ash":"${hash}"}`, clientId],
     ['extra key', JSON.stringify({ contentHash: hash, accountId }), clientId],
+    ['non-string hash', '{"contentHash":123}', clientId],
     ['uppercase hash', JSON.stringify({ contentHash: hash.toUpperCase() }), clientId],
     ['short hash', JSON.stringify({ contentHash: 'a' }), clientId],
     ['array', JSON.stringify([{ contentHash: hash }]), clientId],
@@ -154,17 +178,16 @@ describe('delivery verification API', () => {
     ['found', true, true, 'confirmed', 200],
     ['missing', false, false, 'not_matched', 200],
     ['fetch_failed', false, false, 'unavailable', null],
-  ] as const)('records %s exactly once and returns the refreshed view', async (outcome, verified, createdDelivery, state, httpStatus) => {
+  ] as const)('returns the committed %s result even when follow-up reads would fail', async (outcome, verified, createdDelivery, state, httpStatus) => {
     const fetched = { outcome, httpStatus, checkedAt: now, pageSha256: null }
     const latestCheck = { outcome, checkedAt: now.toISOString(), structuredData: null }
     m.fetchLivePage.mockResolvedValue(fetched)
     m.recordDeliveryVerification.mockResolvedValue({ kind: 'recorded', outcome, verified, createdDelivery })
-    m.readDeliveryVerification.mockResolvedValueOnce({ kind: 'ok', value: facts }).mockResolvedValueOnce({
-      kind: 'ok', value: { ...facts, latestCheck, activeAttestation: createdDelivery
-        ? { provenance: 'verified_live', deliveredAt: now.toISOString(), recordedAt: now.toISOString() }
-        : null },
-    })
-    const response = await post()
+    m.readDeliveryVerification.mockResolvedValueOnce({ kind: 'ok', value: facts })
+      .mockRejectedValue(new Error('Store unavailable after write'))
+    m.checkEditSpecDomainPinned.mockResolvedValueOnce({ result: 'ok', pin })
+      .mockRejectedValue(new Error('Domain lookup unavailable after write'))
+    const response = await post(` \r\n { "contentHash" : "${hash}" } \t `)
     expect(response.status).toBe(201)
     expect(response.headers.get('Cache-Control')).toBe('no-store')
     expect(await response.json()).toEqual({ verification: {
@@ -177,7 +200,8 @@ describe('delivery verification API', () => {
       ...fetched, structuredData: null, targetUrl: spec.targetUrl, kind: spec.kind, pin,
     })
     expect(m.checkEditSpecDomainPinned).toHaveBeenCalledBefore(m.fetchLivePage)
-    expect(m.readDeliveryVerification).toHaveBeenCalledTimes(2)
+    expect(m.readDeliveryVerification).toHaveBeenCalledTimes(1)
+    expect(m.checkEditSpecDomainPinned).toHaveBeenCalledTimes(1)
   })
 
   it.each([

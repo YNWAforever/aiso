@@ -1,10 +1,10 @@
 import 'server-only'
-import { readLimitedJson } from '@/lib/approvals/request'
 import { getProfile } from '@/lib/auth'
 import { isFeatureEnabled } from '@/lib/flags'
+import { getServerSession } from '@/lib/neon-auth'
 import { checkEditSpecDomainPinned } from '@/lib/site-edit/domain'
 import { fetchLivePage } from '@/lib/site-edit/live-check'
-import { deliveryHash, deliveryId } from './input'
+import { deliveryId } from './input'
 import type { DeliveryScope } from './types'
 import { buildDeliveryVerification, type VerificationBlock } from './verification'
 import { readDeliveryVerification, recordDeliveryVerification, type VerificationFacts, type VerificationWrite } from './verification-store'
@@ -47,11 +47,34 @@ function failure(code: keyof typeof statuses): Response {
 }
 
 async function readContentHash(request: Request): Promise<string> {
-  const body = await readLimitedJson(request, 1024)
-  if (!body || typeof body !== 'object' || Object.keys(body).length !== 1 || !Object.hasOwn(body, 'contentHash')) {
-    throw new Error('DELIVERY_VERIFICATION_INVALID_INPUT')
+  if (!request.body || request.signal.aborted) throw new Error('DELIVERY_VERIFICATION_INVALID_INPUT')
+  const reader = request.body.getReader()
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+  let bytes = 0
+  let text = ''
+  const cancel = () => reader.cancel().catch(() => {})
+  request.signal.addEventListener('abort', cancel, { once: true })
+  try {
+    for (;;) {
+      const chunk = await reader.read()
+      if (request.signal.aborted) throw new Error('DELIVERY_VERIFICATION_INVALID_INPUT')
+      if (chunk.done) break
+      bytes += chunk.value.byteLength
+      if (bytes > 1024) {
+        await cancel()
+        throw new Error('DELIVERY_VERIFICATION_INVALID_INPUT')
+      }
+      text += decoder.decode(chunk.value, { stream: true })
+    }
+    text += decoder.decode()
+    // Match the wire shape before any JSON decoding can collapse duplicate or escaped keys.
+    const match = /^[ \t\r\n]*\{[ \t\r\n]*"contentHash"[ \t\r\n]*:[ \t\r\n]*"([a-f0-9]{64})"[ \t\r\n]*\}[ \t\r\n]*(?![\s\S])/u.exec(text)
+    if (!match) throw new Error('DELIVERY_VERIFICATION_INVALID_INPUT')
+    return match[1]
+  } finally {
+    request.signal.removeEventListener('abort', cancel)
+    reader.releaseLock()
   }
-  return deliveryHash((body as { contentHash: unknown }).contentHash)
 }
 
 async function currentView(scope: DeliveryScope, facts: VerificationFacts) {
@@ -67,7 +90,11 @@ async function authenticatedVerification(clientId: string, itemId: string, versi
 
   try {
     const profile = await getProfile()
-    if (!profile) return failure('UNAUTHENTICATED')
+    if (!profile) {
+      const { data, error } = await getServerSession()
+      if (error) throw error
+      return failure(data?.user ? 'DENIED' : 'UNAUTHENTICATED')
+    }
     const accountId = deliveryId(profile.account_id)
     const actorId = deliveryId(profile.id)
 
@@ -94,11 +121,21 @@ async function authenticatedVerification(clientId: string, itemId: string, versi
     })
     if (recorded.kind !== 'recorded') return failure(writeErrors[recorded.kind])
 
-    const refreshed = await readDeliveryVerification(scope)
-    if (refreshed.kind !== 'ok') return failure(writeErrors[refreshed.kind])
     const { outcome, verified, createdDelivery } = recorded
+    const checkedAt = fetched.checkedAt.toISOString()
+    // The write rechecked the domain pin and eligibility. Build the receipt from
+    // that committed check and the delivery facts already available in this request.
+    const committedView = buildDeliveryVerification({
+      ...read.value,
+      activeAttestation: createdDelivery
+        ? { provenance: 'verified_live', deliveredAt: checkedAt, recordedAt: checkedAt }
+        : read.value.activeAttestation,
+      latestCheck: { outcome, checkedAt, structuredData: fetched.structuredData?.status ?? null },
+      domainReady: true,
+      now: new Date(),
+    })
     return json({
-      verification: (await currentView(scope, refreshed.value)).verification,
+      verification: committedView,
       check: { outcome, verified, createdDelivery },
     }, 201)
   } catch {
