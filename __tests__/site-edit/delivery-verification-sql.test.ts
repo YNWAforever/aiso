@@ -365,6 +365,30 @@ describe('delivery verification SQL', () => {
     expect(await checks()).toHaveLength(2)
   })
 
+  it.each([
+    ['pre-approval', new Date(Date.parse(decisionTime) - 1)],
+    ['future', new Date(Date.now() + 60_000)],
+  ] as const)('rejects a %s check timestamp as ineligible without either insert', async (_label, at) => {
+    await exportVersion()
+    expect(await recordDeliveryVerification(scope, hash, check('jsonld', 'found', { checkedAt: at })))
+      .toEqual({ kind: 'ineligible' })
+    expect(await checks()).toEqual([])
+    expect(await events()).toEqual([])
+  })
+
+  it('records an exact approval-boundary check and keeps its stored recording times at or after checkedAt', async () => {
+    const boundary = new Date(decisionTime)
+    await exportVersion()
+    expect(await recordDeliveryVerification(scope, hash, check('jsonld', 'found', { checkedAt: boundary })))
+      .toEqual({ kind: 'recorded', outcome: 'found', verified: true, createdDelivery: true })
+    const [stored] = await checks()
+    const [event] = await events()
+    expect(stored).toMatchObject({ checked_at: boundary })
+    expect(event).toMatchObject({ delivered_at: boundary, site_edit_live_check_id: stored.id })
+    expect((stored.recorded_at as Date).getTime()).toBeGreaterThanOrEqual(boundary.getTime())
+    expect((event.recorded_at as Date).getTime()).toBeGreaterThanOrEqual(boundary.getTime())
+  })
+
   it('records a verified check for a long frozen URL and trims the event destination', async () => {
     const targetUrl = target('jsonld') + 'a'.repeat(550)
     await resetVersion('jsonld', 'approved', targetUrl)

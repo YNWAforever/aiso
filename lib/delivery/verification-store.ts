@@ -166,9 +166,10 @@ export async function recordDeliveryVerification(
     // rows committed by the preceding writer, even if this request already fetched.
     const results = await sql.transaction([
       ...versionLocks(sql, accountId, clientId, itemId, actorId),
-      sql`${scopedFacts(sql, scope, true)}, eligible AS (
-        SELECT v.*, d.id AS decision_id FROM version v CROSS JOIN decision d
+      sql`${scopedFacts(sql, scope, true)}, clock AS MATERIALIZED (SELECT clock_timestamp() AS now), eligible AS (
+        SELECT v.*, d.id AS decision_id FROM version v CROSS JOIN decision d CROSS JOIN clock
         WHERE v.content_hash = ${contentHash} AND v.id = (SELECT id FROM latest) AND d.decision = 'approved'
+          AND ${checkedAt}::timestamptz >= d.decided_at AND ${checkedAt}::timestamptz <= clock.now
           AND v.content->'editSpec'->>'kind' = ${check.kind}
           AND v.content->'editSpec'->>'targetUrl' = ${check.targetUrl}
           AND (
@@ -193,23 +194,24 @@ export async function recordDeliveryVerification(
       ), inserted_check AS (
         INSERT INTO site_edit_live_checks (
           account_id, client_id, work_item_id, version_id, content_hash, job_id, attestation_id,
-          outcome, http_status, page_sha256, structured_data_status, structured_data_message, checked_at, actor_id
+          outcome, http_status, page_sha256, structured_data_status, structured_data_message, checked_at, recorded_at, actor_id
         )
         SELECT v.account_id, v.client_id, v.work_item_id, v.id, v.content_hash, NULL, NULL,
           ${check.outcome}, ${check.httpStatus}, ${check.pageSha256}, ${check.structuredData?.status ?? null},
-          ${check.structuredData?.message ?? null}, ${checkedAt}::timestamptz, p.id
-        FROM eligible v CROSS JOIN member p
+          ${check.structuredData?.message ?? null}, ${checkedAt}::timestamptz, clock.now, p.id
+        FROM eligible v CROSS JOIN member p CROSS JOIN clock
         WHERE EXISTS (SELECT 1 FROM pinned_domain) AND NOT EXISTS (SELECT 1 FROM cooldown)
         RETURNING id, checked_at
       ), inserted_delivery AS (
         INSERT INTO work_item_delivery_events (
           account_id, client_id, work_item_id, version_id, content_hash, approval_decision_id, approval_decision,
-          kind, actor_id, actor, request_id, destination, delivered_at, note, provenance, site_edit_job_id, site_edit_live_check_id
+          kind, actor_id, actor, request_id, recorded_at, destination, delivered_at, note, provenance,
+          site_edit_job_id, site_edit_live_check_id
         )
         SELECT v.account_id, v.client_id, v.work_item_id, v.id, v.content_hash, v.decision_id, 'approved',
           'attest', p.id, jsonb_build_object('profileId', p.id, 'displayName', p.display_name, 'role', 'account_member'),
-          ${requestId}::uuid, ${destination}, c.checked_at, ${LIVE_CHECK_NOTES[check.kind]}, 'verified_live', NULL, c.id
-        FROM inserted_check c CROSS JOIN eligible v CROSS JOIN member p
+          ${requestId}::uuid, clock.now, ${destination}, c.checked_at, ${LIVE_CHECK_NOTES[check.kind]}, 'verified_live', NULL, c.id
+        FROM inserted_check c CROSS JOIN eligible v CROSS JOIN member p CROSS JOIN clock
         WHERE ${verified}::boolean AND NOT EXISTS (SELECT 1 FROM active)
         RETURNING id
       )
