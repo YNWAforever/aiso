@@ -57,7 +57,17 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
     : action.kind === 'next'
       ? w(`nextStep.${action.labelKey}`)
       : t('actionNone')
-  const actionDetail = action.kind === 'fix' ? t('fixDetail', { n: String(action.points) }) : undefined
+  let actionDetail = action.kind === 'fix' ? t('fixDetail', { n: String(action.points) }) : undefined
+  const facts = workspace.activationGuidance?.status === 'ready' ? workspace.activationGuidance.facts : null
+  const run = facts?.run
+  if (action.kind === 'next' && ['progress', 'savedAnswer', 'reviewChecks', 'reviewEvidence'].includes(action.labelKey)
+    && run && run.purpose === 'canonical' && run.id === facts?.currentCanonicalId && run.week === facts.week) {
+    const monitoring = await getTranslations('runProgress')
+    const { expected, succeeded, absent, status } = run.coverage
+    actionDetail = absent === expected && expected > 0 ? monitoring('questions.states.no_overview')
+      : action.labelKey === 'reviewChecks' ? monitoring(`sme.states.${status}`)
+      : monitoring('questions.saved', { saved: succeeded, total: expected })
+  }
   const actionReason = action.kind === 'saved_work' ? t(`savedWork.status.${action.status}`)
     : action.kind === 'next' && action.reasonKey && action.reasonKey !== 'unknown'
     ? reasons(action.reasonKey)
