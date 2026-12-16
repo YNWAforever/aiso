@@ -38,13 +38,13 @@ export function GuidedRunProgress({ lang, clientId, brandName, options, run, err
   const base = `/${lang}/dashboard/${encodeURIComponent(clientId)}`
   const availability = options ? derivePulseAvailability({ ...options, currentCanonicalId: options.currentCanonicalId ?? null, legacyCurrentWeek: options.legacyCurrentWeek === true }) : null
   const unavailable = guidance?.state === 'unavailable'
-  const current = !pinnedRun && (run
-    ? run.purpose === 'canonical' && run.week === options?.week && run.id === options.currentCanonicalId
-    : !options?.currentCanonicalId)
+  const currentRun = run?.purpose === 'canonical' && run.week === options?.week && run.id === options.currentCanonicalId
+  const current = !pinnedRun && (run ? currentRun : !options?.currentCanonicalId)
+  const needsReview = currentRun && guidance?.state === 'review'
   const action = current && guidance ? monitoringAction({ lang, clientId, guidance, setup: { canEditPrompts }, run }) : null
   const canStartNew = availability?.canStart === true && !pinnedRun && (!guidance || action?.kind === 'start_run')
   const [confirmation, setConfirmation] = useState<{ action: Action; signature: string } | null>(null)
-  if (confirmation && (unavailable || error)) setConfirmation(null)
+  if (confirmation && (unavailable || (guidance && error))) setConfirmation(null)
   const panel = useRef<HTMLElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const returning = useRef(false)
@@ -88,7 +88,7 @@ export function GuidedRunProgress({ lang, clientId, brandName, options, run, err
   const visibleBlockers = action?.reasonKey && action.reasonKey !== 'unknown'
     ? [action.reasonKey]
     : availability?.reasons.filter(reason => reason !== 'paused' || options?.enabled !== false) ?? []
-  const refreshIsPrimary = unavailable || (action ? action.kind === 'start_run' && !canStartNew
+  const refreshIsPrimary = unavailable || (action ? guidance?.state === 'blocked' || action.kind === 'start_run' && !canStartNew
     : !!options && !availability?.canStart && !run && availability?.action !== 'view_existing' && availability?.action !== 'edit_prompts')
 
   return <section id="first-monitoring" aria-labelledby="monitoring-heading" aria-busy={busy} className="my-6 space-y-4 rounded-2xl border border-border bg-card p-5 sm:p-6">
@@ -105,13 +105,13 @@ export function GuidedRunProgress({ lang, clientId, brandName, options, run, err
     </div> : !options ? <p role="status">{copy.loading}</p> : <>
       <p className="text-sm text-muted-foreground">{c.week}: {formatDisplayDate(options.week, lang)}</p>
       {unavailable ? <p role="status" className="font-semibold">{copy.unavailable}</p>
-        : <p role={guidance ? 'status' : undefined} className="font-semibold">{run ? c.states[run.coverage.status] : !options.enabled ? c.paused : canStartNew ? c.ready : c.needsAttention}</p>}
+        : <p role={guidance ? 'status' : undefined} className="font-semibold">{run ? c.states[run.coverage.status] : !options.enabled ? c.paused : (guidance ? canStartNew : availability?.canStart) ? c.ready : c.needsAttention}</p>}
       {!options.enabled && run && <p className="text-sm text-muted-foreground">{c.paused}</p>}
        {visibleBlockers.length > 0 && <ul className="list-disc space-y-1 pl-5 text-sm" aria-label={copy.availabilityTitle}>{visibleBlockers.map(reason => <li key={reason}>{c.blockers[reason]}</li>)}</ul>}
       {run && <div className="space-y-2" aria-live="polite">
         <p className="text-sm">{run.purpose === 'retest' ? c.retest : c.weekly}: {formatDisplayDate(run.week, lang)}</p>
         <p>{settled}</p>
-        <p className="text-sm text-muted-foreground">{fill(c.checked, { checked: run.coverage.classified, saved: run.coverage.succeeded })}</p>
+        {!needsReview && <p className="text-sm text-muted-foreground">{fill(c.checked, { checked: run.coverage.classified, saved: run.coverage.succeeded })}</p>}
         {run.reasons.map(reason => <p className="text-sm" key={reason}>{copy.reasons[reason as keyof typeof copy.reasons] ?? copy.unavailable}</p>)}
       </div>}
       <div className="flex flex-wrap gap-3">
@@ -128,7 +128,7 @@ export function GuidedRunProgress({ lang, clientId, brandName, options, run, err
         {links?.kind === 'answers' && run?.coverage.status !== 'completed' && links.statusHref !== action?.href &&
           <Link className={button} href={links.statusHref}>{c.viewRunStatus}</Link>}
       </div>
-      {run && <QuestionProgress lang={lang} clientId={clientId} run={run} />}
+      {run && <QuestionProgress lang={lang} clientId={clientId} run={run} needsReview={needsReview} />}
       {confirmation && <section ref={panel} tabIndex={-1} onKeyDown={event => { if (event.key === 'Escape' && !busy) { event.preventDefault(); cancel() } }} aria-labelledby="monitor-confirm-heading" className="space-y-3 rounded-xl border border-primary p-4 focus-visible:outline-2 focus-visible:outline-offset-2">
         <h3 id="monitor-confirm-heading" className="font-semibold">{c.confirmTitle}</h3>
         {brandName && <p>{brandName}</p>}

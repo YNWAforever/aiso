@@ -48,9 +48,22 @@ describe.each(['en', 'zh-HK'])('first answer on guided monitoring in %s', lang =
       ...(state === 'blocked' ? { reason: 'quota_exceeded' as const } : {}) } })
     if (state === 'configure') expect(html).toContain(`href="/${lang}/pricing"`)
     if (state === 'resume') expect(html).toContain(nextStep.configure)
-    if (state === 'blocked') expect(html).toContain(copy.sme.blockers.quota_exceeded)
+    if (state === 'blocked') {
+      expect(html).toContain(copy.sme.blockers.quota_exceeded)
+      expect(html.split('<details')[0]).toContain(`>${copy.refresh}</button>`)
+      expect(html).not.toContain(`href="${base}?step=monitor#first-monitoring"`)
+    }
     if (state === 'existing') expect(html).toContain(nextStep.status)
     expect(html.includes(`>${copy.sme.start}</button>`)).toBe(state === 'ready')
+  })
+  it('keeps saved questions readable without reporting an unresolved verdict as absent', () => {
+    const questions = [{ id: 'q1', question: 'Question', models: [
+      { model: 'example', state: 'absent' as const, observationId: 'obs1', reason: null },
+    ] }]
+    const html = render(lang, { run: { ...completed, questions }, options: current, guidance: { state: 'review', answer: null, latestAnswer: null } })
+    expect(html).toContain(copy.questions.states.unknown)
+    expect(html).not.toContain(copy.questions.states.absent)
+    expect(html).toContain('observation=obs1')
   })
   it('keeps the selected links for a pinned run and retest', () => {
     for (const selected of [{ run, pinnedRun: true }, { run: { ...run, id: 'retest', purpose: 'retest' as const } }]) {

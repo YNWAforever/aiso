@@ -88,7 +88,10 @@ function projectSavedWork(workspace: WorkspaceHome, lang: string): TodaySavedWor
 export function buildTodayView(workspace: WorkspaceHome, input: { lang: string; client_reports_online?: boolean }): TodayView {
   const brand = `/${input.lang}/dashboard/${workspace.client.id}`
   const health = workspace.siteHealth.data
-  const visibility = workspace.visibility.data
+  const guidance = workspace.activationGuidance
+  const latest = workspace.visibility.data
+  const visibility = guidance?.status === 'ready' && latest?.scanWeek === guidance.facts.week && !guidance.facts.evidence.current
+    ? null : latest
   const top = workspace.priorities.state === 'ready' ? workspace.priorities.primaryAction : null
   const step = workspace.nextStep
   const localize = (href: string) => href.replace(/^\/__locale__\//, `/${input.lang}/`)
@@ -142,7 +145,7 @@ export function buildTodayView(workspace: WorkspaceHome, input: { lang: string; 
   // first-task framing. The action itself stays exactly the projectPrimaryNextStep
   // result (or the observed site fix); this adds no ordering, score or write.
   let firstTask: TodayFirstTask | null = null
-  if (workspace.gettingStarted) {
+  if (workspace.gettingStarted && !(guidance?.status === 'unavailable' && step?.kind === 'monitoring_status')) {
     if (action.kind === 'fix') firstTask = { kind: 'first_change' }
     else if (action.kind === 'next' && (step?.kind === 'confirm_prompts' || step?.kind === 'resume_questions')) firstTask = { kind: 'questions' }
     else if (action.kind === 'next' && (step?.kind === 'start_run' || step?.kind === 'monitoring_status')) {

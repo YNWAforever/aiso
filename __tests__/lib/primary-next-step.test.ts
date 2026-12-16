@@ -119,6 +119,15 @@ describe('first-answer recovery guidance projection', () => {
       .toMatchObject({ kind: 'review_results', labelKey: 'savedAnswer' })
   })
 
+  it('keeps established scoped recovery before starting another week, with a previous answer reachable', () => {
+    const href = '/observations?week=2026-09-28&run=last&runStatus=failed#run-status'
+    const step = base(guidance(facts({ evidence: { first: previousRef, latest: previousRef, current: null } }), false), {
+      daily: { ...dailyWork, state: 'failed', nextActions: [{ kind: 'review-failed-run', path: href }] },
+    })
+    expect(step).toMatchObject({ kind: 'review_run', labelKey: 'repair', href: `/en/dashboard/owned${href}`,
+      secondary: [{ labelKey: 'savedAnswer', href: '/en/dashboard/owned/observations?week=2026-09-28&observation=obs-prev' }] })
+  })
+
   it('keeps the old projection unchanged when guidance is absent and reports unknown for unavailable guidance', () => {
     const old = projectPrimaryNextStep({ lang: 'en', clientId: 'owned', setup: setup(), availability: availability(), daily: null })
     expect(old).toMatchObject({ kind: 'start_run', labelKey: 'start', href: '/en/dashboard/owned?step=monitor#first-monitoring' })

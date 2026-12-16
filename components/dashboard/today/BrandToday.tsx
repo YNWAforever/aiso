@@ -23,11 +23,12 @@ import type { WorkspaceHome } from '@/lib/view-models/workspace-home'
  * tools) is behind one disclosure. Reads the existing WorkspaceHome projection
  * and never fetches or writes.
  */
-export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOnline, accountHome = false, savedDiscussion = null, creationControl = null }: {
+export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOnline, canEditPrompts, accountHome = false, savedDiscussion = null, creationControl = null }: {
   workspace: WorkspaceHome
   lang: string
   chatEnabled: boolean
   clientReportsOnline: boolean
+  canEditPrompts?: boolean
   accountHome?: boolean
   /**
    * Account home with one brand: the portfolio's add-brand control (shown only while the
@@ -273,7 +274,7 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
         </section>}
 
         <RunProgress clientId={workspace.client.id} lang={lang} smeCopilot brandName={workspace.client.brand_name}
-          canEditPrompts={workspace.activationGuidance?.status === 'ready' ? workspace.activationGuidance.facts.setup.canEditPrompts : undefined} />
+          canEditPrompts={canEditPrompts} />
 
         <nav aria-label={w('tools')}>
           <ul className="grid gap-2 sm:grid-cols-2">

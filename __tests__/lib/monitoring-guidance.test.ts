@@ -6,7 +6,7 @@ import {
   type MonitoringGuidance,
   type MonitoringSetup,
 } from '@/lib/view-models/monitoring-guidance'
-import type { PulseAvailability, PulseBlockReason } from '@/lib/pulse/runs/availability'
+import type { PulseAvailability } from '@/lib/pulse/runs/availability'
 import type { UserPulseRun } from '@/lib/pulse/runs/user-dispatch'
 import type { AnswerEvidence, AnswerRef } from '@/lib/pulse/answer-evidence'
 

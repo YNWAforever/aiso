@@ -113,7 +113,7 @@ beforeAll(async () => {
       fence int not null default 0);
     create table pulse_metrics(id uuid primary key default gen_random_uuid(), client_id uuid references clients(id),
       prompt_id uuid references prompt_bank(id), platform text, question text, raw_answer text, scan_week date,
-      created_at timestamptz not null default now(), brand_mentioned boolean, classification_status text,
+      created_at timestamptz default now(), brand_mentioned boolean, classification_status text,
       classifier_method text, collection_outcome text not null default 'answered', run_item_id uuid references pulse_run_items(id),
       brand_snapshot jsonb);
   `)
@@ -158,6 +158,15 @@ describe('pulse usable answer view', () => {
     expect(evidence?.latest?.runId).toBe(canonical.runId)
   })
 
+  it('keeps valid references when a historical answer has no recorded timestamp', async () => {
+    const old = await legacyRow({ platform: 'gemini' })
+    await state.pg!.query('update pulse_metrics set created_at=null where id=$1', [old])
+    const current = await ledgerRow({ platform: 'gpt-4o' })
+    const evidence = await readAnswerEvidence(scope, WEEK)
+    expect(evidence?.first?.observationId).toBe(current.metricId)
+    expect(evidence?.latest?.observationId).toBe(current.metricId)
+  })
+
   it('uses eligible legacy rows when the requested week has no canonical run', async () => {
     const id = await legacyRow({ week: NEXT_WEEK, platform: 'gemini', at: '2026-10-12T10:00:00Z', mentioned: false })
     expect((await readAnswerEvidence(scope, NEXT_WEEK))?.current).toEqual({
@@ -197,6 +206,13 @@ describe('pulse usable answer view', () => {
     expect(rows.map(row => row.column_name)).toEqual([
       'account_id', 'client_id', 'observation_id', 'run_id', 'scan_week', 'platform', 'prompt_id', 'recorded_at', 'brand_mentioned',
     ])
+    const grants = await pg.query(`
+      select grantee, privilege_type from information_schema.table_privileges
+      where table_schema = 'public' and table_name = 'pulse_usable_answers' and grantee in ('aeo_app', 'PUBLIC')`)
+    expect(grants.rows).toEqual([{ grantee: 'aeo_app', privilege_type: 'SELECT' }])
+    const view = await pg.query(`select 'security_invoker=true' = any(reloptions) as invoker
+      from pg_class where oid = 'public.pulse_usable_answers'::regclass`)
+    expect(view.rows).toEqual([{ invoker: true }])
     const sql = readFileSync('supabase/migrations/123_pulse_usable_answers.sql', 'utf8')
     expect(sql).toMatch(/security_invoker\s*=\s*true/i)
     expect(sql).toMatch(/grant\s+select\s+on\s+public\.pulse_usable_answers\s+to\s+aeo_app/i)

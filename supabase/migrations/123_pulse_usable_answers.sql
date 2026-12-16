@@ -48,6 +48,7 @@ select
   account_id, client_id, observation_id, run_id, scan_week, platform, prompt_id, recorded_at, brand_mentioned
 from ranked
 where evidence_rank = 1
+  and recorded_at is not null and scan_week is not null
   and ledger_ok
   and collection_outcome = 'answered'
   and effective_answer ~ '[^[:space:]]'

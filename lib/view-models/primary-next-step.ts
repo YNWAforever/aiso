@@ -29,6 +29,11 @@ export function projectPrimaryNextStep({ lang, clientId, setup, daily, availabil
   const work = daily?.nextActions?.find(action =>
     (action.kind === 'review-source' && action.path.startsWith('/sources?')) ||
     (action.kind === 'open-draft' && action.path.startsWith('/opportunities?')))
+  const recovery = daily && ['pending', 'partial', 'failed'].includes(daily.state)
+    ? daily.nextActions?.find(item =>
+      ['review-pending-run', 'review-failed-run', 'review-classification'].includes(item.kind) && item.path.startsWith('/observations?'))
+    : undefined
+  const recoveryLabel = daily?.state === 'pending' ? 'review' : 'repair'
 
   if (guidance) {
     const facts = guidance.status === 'ready' ? guidance.facts : null
@@ -39,6 +44,8 @@ export function projectPrimaryNextStep({ lang, clientId, setup, daily, availabil
     const urgent = guidance.firstWeek && ['resume', 'configure', 'progress', 'incomplete', 'unclassified'].includes(decision.state)
     const primary: PrimaryNextStep = work && !urgent
       ? { kind: 'review_work', labelKey: 'work', href: base + work.path }
+      : !guidance.firstWeek && recovery && decision.state === 'ready'
+      ? { kind: 'review_run', labelKey: recoveryLabel, href: base + recovery.path }
       : { ...action, ...(guidance.firstWeek ? { suppressesSiteFix: true } : {}) }
     const secondary: SecondaryStep[] = []
     const saved = decision.state === 'answer' ? action.href : answerHref
@@ -53,11 +60,9 @@ export function projectPrimaryNextStep({ lang, clientId, setup, daily, availabil
     ? { kind: 'confirm_prompts', labelKey: 'configureNeedsPro', href: `/${lang}/pricing` }
     : { kind: 'confirm_prompts', labelKey: 'configure', href: base + '/prompts' }
   if (daily && ['pending', 'partial', 'failed'].includes(daily.state)) {
-    const action = daily.nextActions?.find(item =>
-      ['review-pending-run', 'review-failed-run', 'review-classification'].includes(item.kind) && item.path.startsWith('/observations?'))
     return {
-      kind: 'review_run', labelKey: daily.state === 'pending' ? 'review' : 'repair',
-      href: action ? base + action.path : daily.state === 'pending' ? monitor : base + '/observations?result=incomplete',
+      kind: 'review_run', labelKey: recoveryLabel,
+      href: recovery ? base + recovery.path : daily.state === 'pending' ? monitor : base + '/observations?result=incomplete',
     }
   }
   if (work) return { kind: 'review_work', labelKey: 'work', href: base + work.path }

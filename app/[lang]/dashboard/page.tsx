@@ -79,6 +79,7 @@ export default async function DashboardPage({ params, searchParams }: {
         lang={lang}
         chatEnabled={chatEnabled}
         clientReportsOnline={entitlement.features.client_reports_online}
+        canEditPrompts={entitlement.features.edit_prompts}
         savedDiscussion={savedDiscussion}
         accountHome
         creationControl={creationControl}

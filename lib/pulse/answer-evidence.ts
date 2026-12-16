@@ -60,7 +60,7 @@ export async function readAnswerEvidence(scope: PulseScope, week: string): Promi
       (select to_jsonb(ref) from (
         select observation_id as "observationId", to_char(scan_week, 'YYYY-MM-DD') as "week",
           run_id as "runId", to_char(recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "recordedAt"
-        from scoped order by recorded_at desc, observation_id desc limit 1
+        from scoped order by recorded_at desc nulls last, observation_id desc limit 1
       ) ref) as latest,
       (select to_jsonb(ref) from (
         select observation_id as "observationId", to_char(scan_week, 'YYYY-MM-DD') as "week",
@@ -71,7 +71,7 @@ export async function readAnswerEvidence(scope: PulseScope, week: string): Promi
             ((select id from current_run) is not null and run_id = (select id from current_run))
             or ((select id from current_run) is null and run_id is null)
           )
-        order by recorded_at desc, observation_id desc limit 1
+        order by recorded_at desc nulls last, observation_id desc limit 1
       ) ref) as current
   `
   const row = rows[0] as { owned?: unknown; first?: unknown; latest?: unknown; current?: unknown } | undefined
