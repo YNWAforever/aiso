@@ -37,9 +37,13 @@ export default async function CompetitorsPage({
   const competitors = await listCompetitors(sql, profile.account_id, clientId)
   if (!competitors) notFound()
 
-  const rows = pulse.competitors?.status === 'ok' ? pulse.competitors.data.rows : undefined
+  const comparison = pulse.competitors
+  const rows = comparison?.status === 'ok' ? comparison.data.rows : undefined
   const bars = buildCompetitorBars(rows)
   const answers = rows?.[0]?.answers ?? 0
+  const shareDescription = comparison?.status !== 'ok'
+    ? (await getTranslations('pulseView'))('error')
+    : bars ? t('share_note', { answers }) : t('share_empty')
   const brandName = pulse.client.brand_name
 
   return (
@@ -47,7 +51,7 @@ export default async function CompetitorsPage({
       <div className="space-y-6">
         <section aria-labelledby="competitor-share-title" className="rounded-2xl border border-border bg-card p-5 sm:p-6">
           <h2 id="competitor-share-title" className="text-lg font-bold text-foreground">{t('share_title')}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{bars ? t('share_note', { answers }) : t('share_empty')}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{shareDescription}</p>
           {bars && (
             <ul className="mt-5 space-y-3">
               {bars.map(bar => {
