@@ -7,6 +7,7 @@ type Copy = (typeof en)['shareOfVoice']
 
 const fill = (template: string, values: Record<string, string | number>) =>
   template.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name] ?? ''))
+const scrollerClass = 'overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 
 /**
  * Share of voice for the brand and each competitor (GEO parity Step 6).
@@ -43,7 +44,7 @@ export function ShareOfVoiceBenchmark({
 
       {state === 'ok' && view && latest && (
         <>
-          <div className="overflow-x-auto">
+          <div className={scrollerClass} role="region" aria-label={fill(copy.week, { week: latest })} tabIndex={0}>
             <table className="w-full min-w-[32rem] text-sm">
               <caption className="mb-2 text-left font-semibold">{fill(copy.week, { week: latest })}</caption>
               <thead>
@@ -74,7 +75,7 @@ export function ShareOfVoiceBenchmark({
           </div>
 
           {view.platforms.length > 0 && (
-            <div className="overflow-x-auto">
+            <div className={scrollerClass} role="region" aria-label={copy.by_platform} tabIndex={0}>
               <table className="w-full min-w-[32rem] text-sm">
                 <caption className="mb-2 text-left font-semibold">{copy.by_platform}</caption>
                 <thead>
@@ -98,7 +99,7 @@ export function ShareOfVoiceBenchmark({
           )}
 
           {view.prompts.length > 0 && (
-            <div className="overflow-x-auto">
+            <div className={scrollerClass} role="region" aria-label={copy.by_question} tabIndex={0}>
               <table className="w-full min-w-[32rem] text-sm">
                 <caption className="mb-2 text-left font-semibold">{copy.by_question}</caption>
                 <thead>
