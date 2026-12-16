@@ -80,7 +80,7 @@ beforeAll(async () => {
     create table work_item_decisions(id uuid primary key default gen_random_uuid(), account_id uuid, client_id uuid, work_item_id uuid, version_id uuid,
       content_hash text, decision text, decided_at timestamptz default now() - interval '1 hour');
   `)
-  for (const file of ['043_delivery_attestations', '089_site_edit_jobs', '090_site_edit_receipts', '091_site_edit_live_checks', '092_site_edit_revert_checks', '094_site_edit_live_check_aeo']) {
+  for (const file of ['043_delivery_attestations', '089_site_edit_jobs', '090_site_edit_receipts', '091_site_edit_live_checks', '092_site_edit_revert_checks', '094_site_edit_live_check_aeo', '125_delivery_verification']) {
     await state.pg.exec(readFileSync(`supabase/migrations/${file}.sql`, 'utf8'))
   }
   await q('insert into accounts values ($1), ($2)', [account, other])
@@ -123,6 +123,8 @@ describe('091 + live-check store', () => {
     expect(await attestations()).toHaveLength(1)
     expect(await q('select outcome, attestation_id is not null as attested from site_edit_live_checks order by recorded_at'))
       .toEqual([{ outcome: 'missing', attested: false }, { outcome: 'fetch_failed', attested: false }, { outcome: 'found', attested: true }, { outcome: 'found', attested: false }])
+    expect(await q('select distinct client_id, work_item_id, version_id, content_hash from site_edit_live_checks'))
+      .toEqual([{ client_id: client, work_item_id: item, version_id: v1, content_hash: h1 }])
     const read = await readHandoff(scope())
     expect(read.kind === 'ok' && read.liveCheck).toMatchObject({ outcome: 'found', attested: false })
   })

@@ -24,7 +24,7 @@ export type LiveCheckWrite =
   | { kind: 'ineligible' }
   | { kind: 'recorded'; outcome: LiveFetch['outcome']; attested: boolean; alreadyAttested: boolean }
 
-const NOTES = {
+export const LIVE_CHECK_NOTES = {
   jsonld: 'Approved JSON-LD found on the live page at check time.',
   jsonld_remove: 'Approved JSON-LD removal confirmed: the block was absent from the live page at check time.',
   meta: 'Approved page title/description found on the live page at check time.',
@@ -52,13 +52,13 @@ export async function loadAutoCheckScope(jobId: string, accountId: string): Prom
 }
 
 export async function recordLiveCheck(scope: HandoffScope, contentHash: string,
-  check: LiveFetch & { targetUrl: string; kind: keyof typeof NOTES; trigger?: LiveCheckTrigger }): Promise<LiveCheckWrite> {
+  check: LiveFetch & { targetUrl: string; kind: keyof typeof LIVE_CHECK_NOTES; trigger?: LiveCheckTrigger }): Promise<LiveCheckWrite> {
   const { accountId, clientId, itemId, versionId, actorId } = scope
   const requestId = randomUUID()
   const destination = check.targetUrl.slice(0, 500)
   // Only a fetch that loaded the page can verify anything; a fetch failure never proves an absence.
   const verifies = check.kind === 'jsonld_remove' ? check.outcome === 'missing' : check.outcome === 'found'
-  const note = NOTES[check.kind] + (check.trigger === 'receipt' ? AUTO_SUFFIX : '')
+  const note = LIVE_CHECK_NOTES[check.kind] + (check.trigger === 'receipt' ? AUTO_SUFFIX : '')
   const row = await retryWrite(async () => {
     const sql = db()
     const results = await sql.transaction([
@@ -103,9 +103,10 @@ export async function recordLiveCheck(scope: HandoffScope, contentHash: string,
             AND ${check.checkedAt.toISOString()}::timestamptz >= v.decided_at AND ${check.checkedAt.toISOString()}::timestamptz <= clock.now
           RETURNING id
         ), checked AS (
-          INSERT INTO site_edit_live_checks (job_id, account_id, outcome, http_status, page_sha256, structured_data_status,
-            structured_data_message, checked_at, actor_id, attestation_id)
-          SELECT j.id, ${accountId}::uuid, ${check.outcome}, ${check.httpStatus}, ${check.pageSha256},
+          INSERT INTO site_edit_live_checks (job_id, account_id, client_id, work_item_id, version_id, content_hash,
+            outcome, http_status, page_sha256, structured_data_status, structured_data_message, checked_at, actor_id, attestation_id)
+          SELECT j.id, ${accountId}::uuid, ${clientId}::uuid, ${itemId}::uuid, ${versionId}::uuid, ${contentHash},
+            ${check.outcome}, ${check.httpStatus}, ${check.pageSha256},
             ${check.structuredData?.status ?? null}, ${check.structuredData?.message ?? null},
             ${check.checkedAt.toISOString()}::timestamptz, p.id, (SELECT id FROM attested)
           FROM job j CROSS JOIN member p

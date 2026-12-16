@@ -45,6 +45,7 @@ vi.mock('@/lib/change-sets/store', async () => {
 })
 
 import { claimHandoff, readHandoff, recordHandoffOutcome } from '@/lib/site-edit/handoff-store'
+import { recordLiveCheck } from '@/lib/site-edit/live-check-store'
 
 const account = '10000000-0000-4000-8000-000000000001'
 const other = '10000000-0000-4000-8000-000000000002'
@@ -65,7 +66,7 @@ beforeAll(async () => {
   state.pg = await PGlite.create()
   await state.pg.exec(`
     create table accounts(id uuid primary key);
-    create table profiles(id uuid primary key, account_id uuid not null references accounts(id), deactivated_at timestamptz, unique (id, account_id));
+    create table profiles(id uuid primary key, account_id uuid not null references accounts(id), deactivated_at timestamptz, display_name text, unique (id, account_id));
     create table clients(id uuid primary key, account_id uuid not null references accounts(id), brand_name text, domain text, unique (id, account_id));
     create table client_domain_verifications(client_id uuid, account_id uuid, domain text, verified_at timestamptz);
     create table evidence_work_items(id uuid primary key, account_id uuid not null, client_id uuid not null, source_kind text not null default 'scan-check', unique (account_id, client_id, id));
@@ -79,6 +80,7 @@ beforeAll(async () => {
   await state.pg.exec(readFileSync('supabase/migrations/091_site_edit_live_checks.sql', 'utf8'))
   await state.pg.exec(readFileSync('supabase/migrations/092_site_edit_revert_checks.sql', 'utf8'))
   await state.pg.exec(readFileSync('supabase/migrations/094_site_edit_live_check_aeo.sql', 'utf8'))
+  await state.pg.exec(readFileSync('supabase/migrations/125_delivery_verification.sql', 'utf8'))
   await q('insert into accounts values ($1), ($2)', [account, other])
   await q('insert into profiles values ($1, $2, null), ($3, $4, null)', [member, account, stranger, other])
   await q(`insert into clients values ($1, $2, 'Bakery', 'www.bakery.hk')`, [client, account])
@@ -87,7 +89,7 @@ beforeAll(async () => {
 })
 
 beforeEach(async () => {
-  await state.pg!.exec('delete from site_edit_receipts; delete from site_edit_job_events; delete from site_edit_jobs; delete from work_item_decisions; delete from work_item_versions')
+  await state.pg!.exec('delete from site_edit_live_checks; delete from work_item_delivery_events; delete from site_edit_receipts; delete from site_edit_job_events; delete from site_edit_jobs; delete from work_item_decisions; delete from work_item_versions')
   await q('insert into work_item_versions values ($1, $2, $3, $4, 1, $5)', [v1, account, client, item, h1])
   await q(`insert into work_item_decisions (account_id, client_id, work_item_id, version_id, content_hash, decision) values ($1, $2, $3, $4, $5, 'approved')`, [account, client, item, v1, h1])
 })
@@ -118,6 +120,19 @@ describe('089 + handoff store', () => {
     expect(read.job).toEqual({ id: first.jobId })
     expect(read.events.map(e => [e.seq, e.kind, e.executorStatus, e.executorRef])).toEqual([[1, 'claim', null, null], [2, 'failed', 503, null], [3, 'claim', null, null], [4, 'sent', 202, 'R-1']])
     expect(await q('select count(*)::int as n from site_edit_jobs')).toEqual([{ n: 1 }])
+  })
+
+  it('records version identity when checking a sent handoff', async () => {
+    const claim = await claimHandoff(scope(), h1, fresh(), pin)
+    if (claim.kind !== 'claimed') throw new Error('Expected a claimed handoff')
+    await recordHandoffOutcome({ accountId: account, jobId: claim.jobId, claimSeq: 1, actorId: member, kind: 'sent', status: 202, ref: null })
+
+    expect(await recordLiveCheck(scope(), h1, {
+      kind: 'jsonld', outcome: 'found', httpStatus: 200, pageSha256: h2,
+      checkedAt: new Date(), targetUrl: 'https://www.bakery.hk/',
+    })).toMatchObject({ kind: 'recorded', outcome: 'found', attested: true })
+    expect(await q('select client_id, work_item_id, version_id, content_hash from site_edit_live_checks'))
+      .toEqual([{ client_id: client, work_item_id: item, version_id: v1, content_hash: h1 }])
   })
 
   it('never re-sends a job a receipt has closed, even when its last outcome was unknown', async () => {
