@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EditSpecV1 } from '@/lib/site-edit/edit-spec'
 
@@ -39,6 +40,10 @@ const spec = {
   schemaType: 'Organization',
   payload,
 } satisfies EditSpecV1
+const removeSpec = {
+  ...spec,
+  kind: 'jsonld_remove',
+} satisfies EditSpecV1
 const llmsContent = '# Example Bakery\n\n> Fresh bread daily.\n'
 const llmsSpec = {
   schemaVersion: 1,
@@ -69,6 +74,14 @@ const fetchWithFlag = (flag: string | undefined, makeResponse: () => Response | 
 const fetchWithDefault = (flag: string | undefined, editSpec: EditSpecV1 = spec) => {
   setFlag(flag)
   return live.fetchLivePage(editSpec.targetUrl, editSpec)
+}
+
+const bytesResponse = (body: Uint8Array, headers: Record<string, string> = { 'content-type': 'text/html; charset=utf-8' }) =>
+  new Response(Uint8Array.from(body), { status: 200, headers })
+
+const bytesMatching = (extra?: Uint8Array) => {
+  const html = Buffer.from(matchingHtml, 'utf8')
+  return extra ? new Uint8Array(Buffer.concat([html, extra])) : new Uint8Array(html)
 }
 
 beforeEach(() => {
@@ -156,6 +169,70 @@ describe('flag-on complete response gate', () => {
       expect(llms).toMatchObject({ outcome: 'found', httpStatus: 200, structuredData: null })
     }
   })
+
+  it.each([
+    ['gzip-encoded page bytes', () => bytesResponse(gzipSync(matchingHtml), {
+      'content-type': 'text/html; charset=utf-8',
+      'content-encoding': 'gzip',
+    })],
+    ['Brotli-encoded page bytes', () => bytesResponse(bytesMatching(), {
+      'content-type': 'text/html; charset=utf-8',
+      'content-encoding': 'br',
+    })],
+    ['an unsupported charset', () => bytesResponse(bytesMatching(), {
+      'content-type': 'text/html; charset=iso-8859-1',
+    })],
+    ['conflicting charsets', () => bytesResponse(bytesMatching(), {
+      'content-type': 'text/html; charset=utf-8; charset=utf-16le',
+    })],
+    ['invalid UTF-8 bytes', () => bytesResponse(bytesMatching(new Uint8Array([0xe9])), {
+      'content-type': 'text/html; charset=utf-8',
+    })],
+    ['UTF-16LE bytes with a BOM', () => bytesResponse(Buffer.concat([
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from(matchingHtml, 'utf16le'),
+    ]), { 'content-type': 'text/html' })],
+    ['UTF-16BE bytes with a BOM', () => bytesResponse(Buffer.concat([
+      Buffer.from([0xfe, 0xff]),
+      Buffer.from(matchingHtml, 'utf16le').swap16(),
+    ]), { 'content-type': 'text/html' })],
+    ['NUL bytes', () => bytesResponse(bytesMatching(new Uint8Array([0x00])), {
+      'content-type': 'text/html',
+    })],
+    ['binary control bytes', () => bytesResponse(bytesMatching(new Uint8Array([0x01])), {
+      'content-type': 'text/html',
+    })],
+  ] as const)('treats %s as fetch_failed so removal cannot be verified falsely', async (_name, makeResponse) => {
+    const result = await fetchWithFlag('1', makeResponse, removeSpec)
+    expect(result).toMatchObject({ outcome: 'fetch_failed', pageSha256: null })
+    expect(result.outcome).not.toBe('missing')
+  })
+
+  it('accepts case-insensitive quoted UTF-8, absent charset, identity encoding and a UTF-8 BOM', async () => {
+    for (const headers of [
+      { 'content-type': 'TEXT/HTML; CHARSET="UtF-8"' },
+      { 'content-type': 'text/html' },
+      { 'content-type': 'text/html; charset=utf-8', 'content-encoding': 'Identity' },
+    ]) {
+      const result = await fetchWithFlag('1', () => bytesResponse(bytesMatching(), headers))
+      expect(result).toMatchObject({
+        outcome: 'found',
+        httpStatus: 200,
+        pageSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      })
+    }
+
+    const bomMatching = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(matchingHtml, 'utf8')])
+    expect(await fetchWithFlag('1', () => bytesResponse(bomMatching))).toMatchObject({ outcome: 'found' })
+
+    const bomOrdinary = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(ordinaryHtml, 'utf8')])
+    const removed = await fetchWithFlag('1', () => bytesResponse(bomOrdinary), removeSpec)
+    expect(removed).toMatchObject({
+      outcome: 'missing',
+      httpStatus: 200,
+      pageSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+    })
+  })
 })
 
 describe('default transport policy', () => {
@@ -227,5 +304,13 @@ describe('flag-off legacy behavior', () => {
       headers: { 'content-type': 'text/html-blurb' },
     }))
     expect(looseType).toMatchObject({ outcome: 'found', httpStatus: 200 })
+  })
+
+  it('keeps the legacy path independent of the strict encoding and charset gates', async () => {
+    const result = await fetchWithFlag(undefined, () => new Response(matchingHtml, {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=iso-8859-1', 'content-encoding': 'gzip' },
+    }))
+    expect(result).toMatchObject({ outcome: 'found', httpStatus: 200 })
   })
 })

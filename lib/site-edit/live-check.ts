@@ -186,8 +186,88 @@ const TYPE_OK = {
   },
 } as const
 
-async function readCapped(response: Response): Promise<string | null> {
-  if (!response.body) return ''
+function unquoteParameter(raw: string): string | null {
+  const value = raw.trim()
+  if (!value) return null
+  if (!value.startsWith('"')) return /^[^\s";]+$/.test(value) ? value : null
+  let out = ''
+  let escaped = false
+  for (let index = 1; index < value.length; index++) {
+    const char = value[index]
+    if (escaped) {
+      out += char
+      escaped = false
+      continue
+    }
+    if (char === '\\') {
+      escaped = true
+      continue
+    }
+    if (char === '"') return value.slice(index + 1).trim() === '' ? out : null
+    out += char
+  }
+  return null
+}
+
+function strictContentTypeOk(type: string): boolean {
+  const first = type.indexOf(';')
+  if (first === -1) return true
+  const parameters: string[] = []
+  let start = first + 1
+  let quoted = false
+  let escaped = false
+  for (let index = start; index < type.length; index++) {
+    const char = type[index]
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (quoted && char === '\\') {
+      escaped = true
+      continue
+    }
+    if (char === '"') quoted = !quoted
+    else if (char === ';' && !quoted) {
+      parameters.push(type.slice(start, index))
+      start = index + 1
+    }
+  }
+  if (quoted || escaped) return false
+  parameters.push(type.slice(start))
+  let charset: string | null = null
+  for (const parameter of parameters) {
+    if (!parameter.trim()) continue
+    const equals = parameter.indexOf('=')
+    if (equals <= 0) return false
+    const name = parameter.slice(0, equals).trim().toLowerCase()
+    const value = unquoteParameter(parameter.slice(equals + 1))
+    if (!name || !value) return false
+    if (name === 'charset') {
+      if (charset !== null) return false
+      charset = value.toLowerCase()
+    }
+  }
+  return charset === null || charset === 'utf-8' || charset === 'utf8'
+}
+
+function strictContentEncodingOk(value: string | null): boolean {
+  return value === null || value.trim().toLowerCase() === 'identity'
+}
+
+function decodeStrictUtf8(bytes: Uint8Array): string | null {
+  if (bytes.length >= 2 && ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff))) return null
+  for (const byte of bytes) {
+    if (byte === 0x00 || byte === 0x7f || (byte < 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0c && byte !== 0x0d)) return null
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+async function readCapped(response: Response): Promise<Uint8Array | null> {
+  if (!response.body) return new Uint8Array()
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
@@ -198,7 +278,7 @@ async function readCapped(response: Response): Promise<string | null> {
     if (size > LIVE_CHECK_BODY_LIMIT) { await reader.cancel(); return null }
     chunks.push(value)
   }
-  return new TextDecoder().decode(Buffer.concat(chunks))
+  return Buffer.concat(chunks)
 }
 
 /** One GET of the target. Never throws: any transport failure, non-2xx, wrong content type or oversized body is `fetch_failed`. */
@@ -212,11 +292,18 @@ export async function fetchLivePage(url: string, spec: EditSpecV1, fetcher?: Pub
     httpStatus = response.status
     const type = response.headers.get('content-type') ?? ''
     const complete = strict ? response.status === 200 && !response.headers.has('content-range') : response.ok
-    if (!complete || !TYPE_OK[strict ? 'strict' : 'legacy'][target].test(type)) {
+    const typeOk = (strict ? TYPE_OK.strict : TYPE_OK.legacy)[target].test(type)
+    const encodingOk = !strict || (
+      strictContentEncodingOk(response.headers.get('content-encoding')) &&
+      typeOk &&
+      strictContentTypeOk(type)
+    )
+    if (!complete || !typeOk || !encodingOk) {
       await response.body?.cancel()
       return { outcome: 'fetch_failed', httpStatus, pageSha256: null, checkedAt: new Date() }
     }
-    const html = await readCapped(response)
+    const bytes = await readCapped(response)
+    const html = bytes === null ? null : strict ? decodeStrictUtf8(bytes) : new TextDecoder().decode(bytes)
     if (html === null || (strict && !html.trim())) return { outcome: 'fetch_failed', httpStatus, pageSha256: null, checkedAt: new Date() }
     const pageSha256 = createHash('sha256').update(html).digest('hex')
     const checkedAt = new Date()
