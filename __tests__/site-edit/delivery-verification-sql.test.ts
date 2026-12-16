@@ -11,6 +11,7 @@ import { autoCheckAfterReceipt, checkAuthenticatedLivePage } from '@/lib/site-ed
 import { readHandoff } from '@/lib/site-edit/handoff-store'
 import { LIVE_CHECK_SPACING_MS } from '@/lib/site-edit/live-check-policy'
 import { LIVE_CHECK_NOTES, recordLiveCheck } from '@/lib/site-edit/live-check-store'
+import { listTasks } from '@/lib/tasks/list'
 import { approvedVersion } from '../delivery/fixtures'
 
 const state = vi.hoisted(() => ({
@@ -178,6 +179,50 @@ async function overlap<First, Second>(first: () => Promise<First>, second: () =>
   }
 }
 
+async function seedScopedTask(owner: { accountId: string; clientId: string; itemId: string }) {
+  const version = randomUUID()
+  const decision = randomUUID()
+  const scopedActor = owner.accountId === accountId ? actorId : otherActor
+  const editSpec = parseEditSpec({
+    schemaVersion: 1,
+    kind: 'jsonld',
+    targetUrl: 'https://www.bakery.hk/',
+    schemaType: 'Organization',
+    payload: { '@context': 'https://schema.org', '@type': 'Organization', name: 'Bakery' },
+  })
+  const frozen = freezeReview({
+    id: owner.itemId,
+    clientId: owner.clientId,
+    status: 'draft',
+    revision: 1,
+    title: review.title,
+    action: review.action,
+    notes: review.notes,
+    locale: review.locale,
+    evidenceSnapshot: review.evidenceSnapshot,
+    editSpec,
+    createdAt: review.submittedAt,
+    updatedAt: review.submittedAt,
+  })
+  const hash = frozen.contentHash
+  await q(`insert into evidence_work_items (id, account_id, client_id, title, check_key, updated_at)
+    values ($1, $2, $3, 'Other scope edit', 'c2_llms_txt', $4)`,
+  [owner.itemId, owner.accountId, owner.clientId, decisionTime])
+  await q(`insert into work_item_versions
+    (account_id, client_id, work_item_id, id, version_number, draft_revision, content_hash, content, validation, submitter, submitted_at)
+    values ($1, $2, $3, $4, 1, 1, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9)`,
+  [owner.accountId, owner.clientId, owner.itemId, version, hash, JSON.stringify(frozen.content),
+    JSON.stringify(frozen.validation), JSON.stringify(actor), decisionTime])
+  await q(`insert into work_item_decisions
+    (id, account_id, client_id, work_item_id, version_id, content_hash, decision, actor_id, actor, reason, decided_at)
+    values ($1, $2, $3, $4, $5, $6, 'approved', $7, $8, 'Reviewed', $9)`,
+  [decision, owner.accountId, owner.clientId, owner.itemId, version, hash, scopedActor, actor, decisionTime])
+  await q(`insert into site_edit_live_checks
+    (account_id, client_id, work_item_id, version_id, content_hash, outcome, http_status, page_sha256, checked_at, actor_id)
+    values ($1, $2, $3, $4, $5, 'found', 200, $6, $7, $8)`,
+  [owner.accountId, owner.clientId, owner.itemId, version, hash, pageHash, checkedAt, scopedActor])
+}
+
 beforeAll(async () => {
   state.pg = await PGlite.create()
   await state.pg.exec(`
@@ -189,7 +234,8 @@ beforeAll(async () => {
     create table client_domain_verifications(client_id uuid, account_id uuid, domain text, verified_at timestamptz,
       token text, last_checked_at timestamptz, last_outcome text);
     create table evidence_work_items(id uuid primary key, account_id uuid not null, client_id uuid not null,
-      source_kind text not null default 'pulse-metric', edit_spec jsonb,
+      source_kind text not null default 'pulse-metric', edit_spec jsonb, title text not null, check_key text,
+      updated_at timestamptz not null default now(),
       constraint evidence_work_items_edit_spec_check check (true));
     create table work_item_versions(id uuid primary key, account_id uuid not null, client_id uuid not null, work_item_id uuid not null,
       version_number int not null, draft_revision int not null, content_hash text not null, content jsonb not null,
@@ -209,7 +255,8 @@ beforeAll(async () => {
   await q('insert into accounts values ($1), ($2)', [accountId, otherAccount])
   await q(`insert into profiles values ($1, $2, 'Editor', null), ($3, $4, null, null)`, [actorId, accountId, otherActor, otherAccount])
   await q("insert into clients values ($1, $2, $3, 'Bakery'), ($4, $2, $3, 'Other')", [clientId, accountId, pin.clientDomain, otherClient])
-  await q('insert into evidence_work_items (id, account_id, client_id) values ($1, $2, $3)', [itemId, accountId, clientId])
+  await q(`insert into evidence_work_items (id, account_id, client_id, title, check_key, updated_at)
+    values ($1, $2, $3, 'Bakery edit', 'c2_llms_txt', $4)`, [itemId, accountId, clientId, decisionTime])
 })
 
 beforeEach(async () => {
@@ -609,6 +656,52 @@ describe('delivery verification SQL', () => {
       await expect(readDeliveryVerification(scope)).rejects.toMatchObject({ code: '42501' })
     } finally {
       await state.pg!.exec('reset role; drop role verification_read_denied')
+    }
+  })
+
+  it('lists confirmed then later not_matched for the real task query while delivered and never crosses scope', async () => {
+    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', '1')
+    await resetVersion('jsonld_remove')
+    expect((await attest()).kind).toBe('created')
+    expect(await recordDeliveryVerification(scope, hash, check('jsonld_remove', 'missing')))
+      .toEqual({ kind: 'recorded', outcome: 'missing', verified: true, createdDelivery: false })
+
+    expect(await listTasks(accountId, clientId)).toMatchObject([{
+      id: itemId,
+      title: 'Bakery edit',
+      status: 'delivered',
+      versionNumber: 1,
+      verification: { state: 'confirmed', checkedAt: checkedAt.toISOString() },
+    }])
+
+    const later = new Date(checkedAt.getTime() + LIVE_CHECK_SPACING_MS)
+    expect(await recordDeliveryVerification(scope, hash, check('jsonld_remove', 'found', { checkedAt: later })))
+      .toEqual({ kind: 'recorded', outcome: 'found', verified: false, createdDelivery: false })
+    expect(await listTasks(accountId, clientId)).toMatchObject([{
+      id: itemId,
+      status: 'delivered',
+      verification: { state: 'not_matched', checkedAt: later.toISOString() },
+    }])
+    expect(await events()).toMatchObject([{ kind: 'attest', provenance: 'self_reported' }])
+
+    const otherItem = randomUUID()
+    const foreignItem = randomUUID()
+    const foreignClient = randomUUID()
+    await q(`insert into clients (id, account_id, domain, brand_name)
+      values ($1, $2, 'https://foreign.example/', 'Foreign')`, [foreignClient, otherAccount])
+    try {
+      await seedScopedTask({ accountId, clientId: otherClient, itemId: otherItem })
+      await seedScopedTask({ accountId: otherAccount, clientId: foreignClient, itemId: foreignItem })
+      expect((await listTasks(accountId, clientId)).map(row => row.id)).toEqual([itemId])
+      expect((await listTasks(accountId, otherClient)).map(row => row.id)).toEqual([otherItem])
+      expect((await listTasks(otherAccount, foreignClient)).map(row => row.id)).toEqual([foreignItem])
+    } finally {
+      const extraItems = [otherItem, foreignItem]
+      await q('delete from site_edit_live_checks where work_item_id = any($1::uuid[])', [extraItems])
+      await q('delete from work_item_decisions where work_item_id = any($1::uuid[])', [extraItems])
+      await q('delete from work_item_versions where work_item_id = any($1::uuid[])', [extraItems])
+      await q('delete from evidence_work_items where id = any($1::uuid[])', [extraItems])
+      await q('delete from clients where id = $1', [foreignClient])
     }
   })
 })

@@ -150,7 +150,15 @@ describe('buildTodayView', () => {
   })
 })
 
-const savedTask = (status: TaskRow['status'] = 'draft', id = 'work-1'): TaskRow => ({ id, title: `Repair ${id}`, status, checkKey: null, versionNumber: status === 'draft' ? null : 2, updatedAt: '2026-11-14T00:00:00Z' })
+const savedTask = (status: TaskRow['status'] = 'draft', id = 'work-1', verification?: TaskRow['verification']): TaskRow => ({
+  id,
+  title: `Repair ${id}`,
+  status,
+  checkKey: null,
+  versionNumber: status === 'draft' ? null : 2,
+  updatedAt: '2026-11-14T00:00:00Z',
+  ...(verification ? { verification } : {}),
+})
 const genericNext: NonNullable<WorkspaceHome['nextStep']> = { kind: 'review_opportunity', labelKey: 'opportunities', href: '/__locale__/dashboard/c1/opportunities' }
 
 describe('Today saved-work continuation', () => {
@@ -180,6 +188,45 @@ describe('Today saved-work continuation', () => {
     const view = buildTodayView(home({ nextStep: genericNext, savedWork: { status: 'ok', data: [savedTask('delivered', 'latest'), savedTask('delivered', 'older')] } }), { lang: 'en' })
     expect(view.savedWork).toEqual({ state: 'ready', title: 'Repair latest', status: 'delivered', href: '/en/dashboard/c1/work-items/latest/versions' })
     expect(view.action).toEqual({ kind: 'next', href: '/en/dashboard/c1/opportunities', labelKey: 'opportunities' })
+  })
+
+  it('carries optional verification without changing saved-work selection, destination or activity order', () => {
+    const checked = { state: 'confirmed' as const, checkedAt: '2026-12-17T01:02:03.000Z' }
+    const retained = { state: 'unchecked' as const, checkedAt: null }
+    const rows = [
+      savedTask('delivered', 'latest', retained),
+      savedTask('approved', 'next', checked),
+      savedTask('draft', 'older'),
+    ]
+    Object.freeze(rows)
+
+    const view = buildTodayView(home({ nextStep: genericNext, savedWork: { status: 'ok', data: rows } }), { lang: 'en' })
+
+    expect(view.savedWork).toEqual({
+      state: 'ready',
+      href: '/en/dashboard/c1/work-items/next/versions',
+      title: 'Repair next',
+      status: 'approved',
+      verification: checked,
+    })
+    expect(rows.map(row => row.id)).toEqual(['latest', 'next', 'older'])
+  })
+
+  it('keeps a delivered verification on the first saved row without promoting it to the primary action', () => {
+    const verification = { state: 'not_matched' as const, checkedAt: '2026-12-17T01:02:03.000Z' }
+    const view = buildTodayView(home({
+      nextStep: genericNext,
+      savedWork: { status: 'ok', data: [savedTask('delivered', 'latest', verification), savedTask('delivered', 'older')] },
+    }), { lang: 'zh-HK' })
+
+    expect(view.savedWork).toEqual({
+      state: 'ready',
+      href: '/zh-HK/dashboard/c1/work-items/latest/versions',
+      title: 'Repair latest',
+      status: 'delivered',
+      verification,
+    })
+    expect(view.action).toEqual({ kind: 'next', href: '/zh-HK/dashboard/c1/opportunities', labelKey: 'opportunities' })
   })
 
   it('distinguishes not requested, empty and unavailable without changing the original action', () => {

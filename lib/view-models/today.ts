@@ -3,6 +3,7 @@ import type { MonthlyReportHomeEntry, WorkspaceHome } from './workspace-home'
 import type { IllustrationName } from '@/components/ui/illustration'
 import { taskHref } from '@/lib/tasks/navigation'
 import type { TaskStatus } from '@/lib/tasks/status'
+import type { TaskVerification } from '@/lib/delivery/verification'
 import type { StudioHomeTemplate } from '@/lib/conversation-studio/home'
 import type { PrimaryNextStep, SecondaryStep } from './primary-next-step'
 
@@ -23,7 +24,7 @@ export type TodayAction = { secondary?: SecondaryStep[] } & (
 export type TodaySavedWork =
   | { state: 'empty' }
   | { state: 'unavailable'; href: string }
-  | { state: 'ready'; href: string; title: string; status: TaskStatus }
+  | { state: 'ready'; href: string; title: string; status: TaskStatus; verification?: TaskVerification }
 
 /**
  * The one handoff from onboarding into the product. It is only projected while
@@ -82,7 +83,13 @@ function projectSavedWork(workspace: WorkspaceHome, lang: string): TodaySavedWor
   // infer that this capped cohort represents every saved task.
   const task = read.data.find(row => row.status !== 'delivered') ?? read.data[0]
   if (!task) return { state: 'empty' }
-  return { state: 'ready', href: taskHref(lang, workspace.client.id, task), title: task.title, status: task.status }
+  return {
+    state: 'ready',
+    href: taskHref(lang, workspace.client.id, task),
+    title: task.title,
+    status: task.status,
+    ...(task.verification ? { verification: task.verification } : {}),
+  }
 }
 
 export function buildTodayView(workspace: WorkspaceHome, input: { lang: string; client_reports_online?: boolean }): TodayView {

@@ -16,7 +16,12 @@ const copy = vi.hoisted(() => ({ lang: 'en', links: [] as { href: string; prefet
 vi.mock('next-intl/server', () => ({
   getTranslations: async (namespace: string) => {
     const source = copy.lang === 'en' ? en : zh
-    const messages: AbstractIntlMessages = { today: source.today, workspaceHome: source.workspaceHome, runProgress: source.runProgress }
+    const messages: AbstractIntlMessages = {
+      today: source.today,
+      workspaceHome: source.workspaceHome,
+      runProgress: source.runProgress,
+      deliveryVerification: source.deliveryVerification,
+    }
     return createTranslator({ locale: copy.lang, messages, namespace })
   },
 }))
@@ -45,7 +50,15 @@ function home(overrides: Partial<WorkspaceHome> = {}): WorkspaceHome {
     ...overrides,
   }
 }
-const task = (status: TaskRow['status'] = 'draft', title = 'Repair crawl access'): TaskRow => ({ id: 'work-1', title, status, checkKey: null, versionNumber: status === 'draft' ? null : 2, updatedAt: '2026-11-14T00:00:00Z' })
+const task = (status: TaskRow['status'] = 'draft', title = 'Repair crawl access', verification?: TaskRow['verification']): TaskRow => ({
+  id: 'work-1',
+  title,
+  status,
+  checkKey: null,
+  versionNumber: status === 'draft' ? null : 2,
+  updatedAt: '2026-11-14T00:00:00Z',
+  ...(verification ? { verification } : {}),
+})
 async function hero(workspace: WorkspaceHome): Promise<string> {
   const html = renderToStaticMarkup(await BrandToday({ workspace, lang: copy.lang, chatEnabled: false, clientReportsOnline: false }))
   const start = html.indexOf('<section aria-labelledby="today-action-heading"')
@@ -232,6 +245,44 @@ describe.each(['en', 'zh-HK'])('saved-work hero with actual %s messages', lang =
     expect(html).toContain(lang === 'en' ? 'Delivery recorded' : '已記錄交付')
     expect(html).not.toMatch(/verified|已驗證|verified_live/i)
     expect(copy.links.find(link => link.href === `/${lang}/dashboard/c1/work-items/work-1/versions`)?.prefetch).toBe(false)
+  })
+
+  it('shows every shared live state beside delivered saved work without changing its links', async () => {
+    const live = (lang === 'en' ? en : zh).deliveryVerification.taskStatus
+    copy.links = []
+    await hero(home({ savedWork: { status: 'ok', data: [task('delivered')] } }))
+    const baselineLinks = [...copy.links]
+    for (const state of ['confirmed', 'not_matched', 'unavailable', 'unchecked'] as const) {
+      copy.links = []
+      const html = await hero(home({
+        savedWork: {
+          status: 'ok',
+          data: [task('delivered', 'Repair crawl access', {
+            state,
+            checkedAt: state === 'unchecked' ? null : '2026-12-17T01:02:03.000Z',
+          })],
+        },
+      }))
+      expect(html).toContain(live[state])
+      expect(html).toContain(lang === 'en' ? 'Open delivery record:' : '查看交付記錄：')
+      expect(html).toContain(lang === 'en' ? 'Delivery recorded' : '已記錄交付')
+      expect(copy.links).toEqual(baselineLinks)
+    }
+  })
+
+  it('does not invent a live state when verification is omitted or saved work is not delivered', async () => {
+    const live = (lang === 'en' ? en : zh).deliveryVerification.taskStatus
+    const omitted = await hero(home({ savedWork: { status: 'ok', data: [task('delivered')] } }))
+    expect(omitted).not.toContain(live.unchecked)
+
+    const approved = await hero(home({
+      nextStep: { kind: 'confirm_prompts', labelKey: 'configure', href: '/__locale__/dashboard/c1/prompts' },
+      savedWork: {
+        status: 'ok',
+        data: [task('approved', 'Repair crawl access', { state: 'confirmed', checkedAt: '2026-12-17T01:02:03.000Z' })],
+      },
+    }))
+    expect(approved).not.toContain(live.confirmed)
   })
 
   it('shows read failure with a Tasks recovery link and never renders stale rows', async () => {
