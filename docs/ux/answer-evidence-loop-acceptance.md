@@ -2,7 +2,7 @@
 
 ## Candidate and scope
 
-The verified implementation is `11a52e7e` on `codex/answer-evidence-loop`, based on Phase 2C at `1e2d6ae5`. The 352-case browser run used `b5fcb5d5`. The final production build regenerated the browser inputs from `11a52e7e`, and all 82 inputs matched the full browser run byte for byte. The final smoke reran both browser projects and both locales.
+The verified implementation is `901768e3` on `codex/answer-evidence-loop`, based on Phase 2C at `1e2d6ae5`. The 352-case browser run used `b5fcb5d5`. The final production build regenerated the browser inputs from `901768e3`, and all 82 inputs matched the full browser run byte for byte. The final smoke reran both browser projects and both locales.
 
 Checks ran locally on Windows in Singapore on 17 December 2026 with Node `v24.24.0`, Next.js `16.3.8`, Vitest `4.1.11`, Playwright `1.60.0` and axe via `@axe-core/playwright`. The API is mocked in the browser fixture; no live service, provider, database or hosted environment was contacted.
 
@@ -177,10 +177,10 @@ Result: ESLint exit 0 with no diagnostics; `text audit: clean`; whitespace check
 | `node scripts/ci/prepare-component-fixtures.mjs` | 414 tests passed in 31 files |
 | Combined recheck, verification and legacy delivery browser suites | 352 passed in 9.2 minutes, including 480 recheck axe scans with zero serious or critical findings |
 | Regenerated browser inputs and focused smoke | 82 of 82 hashes identical. Four smoke cases passed across Chromium and mobile in 49.4 seconds |
-| Full local unit project with `CI=1` and `STUDIO_BROWSER_CHECK=1` | 12,080 passed, zero failures and 15 POSIX-only n8n tests skipped. 803 files passed and one skipped |
+| Full local unit project with `CI=1` and `STUDIO_BROWSER_CHECK=1` | 12,083 passed, zero failures and 15 POSIX-only n8n tests skipped. 803 files passed and one skipped |
 | `npm run typecheck`, `npm run lint`, `npm run audit:text` and `git diff --check 1e2d6ae5 HEAD` | All passed |
 
-The final unit run includes 39 store SQL tests, 98 migration tests, 48 API tests, 22 classification tests and 14 worker-ledger tests for the new journey.
+The final unit run includes 39 store SQL tests, 98 migration tests, 48 API tests, 23 classification tests and 15 worker-ledger tests for the new journey.
 
 Run the integrated checks with Node 24 and the local Playwright browser cache. Use the fixture database and auth environment from [the development guide](../development.md).
 
