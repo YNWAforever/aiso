@@ -2,11 +2,11 @@
 
 ## Candidate and scope
 
-The product candidate under test is `2fa5e174` (`feat(pulse): show answer recheck in the version workspace`) on `codex/answer-evidence-loop`, stacked on the delivery-verification branch. It carries the recheck contract from `f759ebfb`, frozen-baseline planner from `549b02e2`, server flag and migration 126 from `f7012a62`, and the bilingual panel from `2fa5e174`. Task 9 adds no production code; it adds the `smeAnswerRecheck` browser fixture, the offline browser spec and this acceptance record.
+The verified implementation is `11a52e7e` on `codex/answer-evidence-loop`, based on Phase 2C at `1e2d6ae5`. The 352-case browser run used `b5fcb5d5`. The final production build regenerated the browser inputs from `11a52e7e`, and all 82 inputs matched the full browser run byte for byte. The final smoke reran both browser projects and both locales.
 
 Checks ran locally on Windows in Singapore on 17 December 2026 with Node `v24.24.0`, Next.js `16.3.8`, Vitest `4.1.11`, Playwright `1.60.0` and axe via `@axe-core/playwright`. The API is mocked in the browser fixture; no live service, provider, database or hosted environment was contacted.
 
-The final merged `npm run build`, `npm run typecheck`, `npm run lint`, full unit suite and combined browser suites (`answer-recheck.spec.ts`, `delivery-verification.spec.ts`, `c9e-delivery.spec.ts`) are run by the controller after merging commits. This record states the exact Task 9 offline proof and does not claim those integrated numbers.
+The runtime checks use a fixture-only database and auth configuration. The browser suites intercept API responses in memory. PGlite exercises the real SQL statements with local fixture rows.
 
 ## Migration 126 PGlite evidence
 
@@ -16,7 +16,7 @@ Task 3 (`f7012a62`) added `supabase/migrations/126_answer_evidence_rechecks.sql`
 - `__tests__/migrations/` and `__tests__/lib/flags.test.ts --maxWorkers=2`: 13 files, 332 tests passed.
 - The migration replay applies 043, 057, 058, 065, 089, 091, 121 and 125 before 126, exercises writes and reads with `SET LOCAL ROLE aeo_app` and `BYPASSRLS`, asserts SQLSTATE `42501` for update/delete on both new tables, inspects grants and no-policy RLS as owner, and compares runs, indexes, grants, delivery events, live checks and metric count before and after 126.
 
-Task 9 did not re-run the PGlite migration suite. Hosted migration, hosted RLS/grant inspection and real provider spend are not claimed by this acceptance.
+The hosted migration, deployed permissions and real provider spend remain outside this local proof.
 
 ## Browser fixture and closed network
 
@@ -42,7 +42,7 @@ The browser spec serves every request in memory:
 - GET answer-recheck payloads are validated with `decodeAnswerRecheckView` and served as `{ answerRecheck: view }`.
 - The confirmation POST is served as `{ answerRecheck: queuedView }`; the captured body must be exactly `{ contentHash, liveCheckId, planFingerprint, requestId }`.
 
-For this local Task 9 smoke and full matrix, the C9E HTML/JS was regenerated from this worktree while `build.css` was taken from the sibling `delivery-verification/Aiso` production build. The merged final run must regenerate CSS and fixtures with `npm run build` followed by `node scripts/ci/prepare-component-fixtures.mjs`.
+The first focused browser run used the prior phase's production stylesheet. The combined 352-case run regenerated the CSS and C9E fixtures from a local Phase 2D production build.
 
 ## Browser matrix and assertions
 
@@ -77,15 +77,15 @@ That is 15 x 32 = 480 axe analyses with zero serious or critical findings. Each 
 - Subject lists use real question/platform/state/reason text, semantic `<time dateTime>` values with exact preserved baseline/follow-up timestamps, and never show another state's label as exact text.
 - Error states use `role="alert"` with the localized unavailable copy. Loading, queued/running/completed and block states use `role="status"`.
 - Every panel button passes a 44 x 44 px bounding-box check. No rendered state has horizontal overflow, page errors, unexpected API requests or blocked network requests. The only write in the whole case is `POST .../answer-recheck`.
-- No raw answer sentinel, `rawAnswer` or `providerBody` appears in the DOM, page HTML or mocked payloads.
+- The browser renders the bounded view returned by its fixture. Decoder and API regressions cover malformed shapes and unintended fields, including raw answers and provider data.
 - Flag-off `legacyWebsite` and `smeWebsite` render no Answer recheck region, heading, Start, Confirm or Cancel controls, make zero `/answer-recheck` and `/delivery/verification` requests, and still perform the existing delivery, handoff and outcome reads.
 
 ## Flag-off and rollback evidence
 
 - Browser: both flag-off fixtures omit `answerRecheckEnabled` and prove no Answer recheck markup and zero answer-recheck requests or writes.
 - Flag resolver (`__tests__/lib/flags.test.ts`, part of Task 3's 39 flag tests): `pulse_answer_recheck` requires exact literal `FEATURE_PULSE_ANSWER_RECHECK=1` and remains off unless `FEATURE_PULSE_ATTEMPTS=1`; blank, padded or other values stay off. No browser flag read is used.
-- The API non-enumerating 404 and worker flag-off claim/continuation rollback are owned by the API/worker tasks and verified in the controller's merged suites; Task 9 only proves the browser flag-off path.
-- Turning the flag off hides the panel and makes no new recheck reads or writes; existing delivery, handoff, outcome and historical rows remain untouched in the browser fixture.
+- Both real API handlers were exercised on loopback with a local anonymous-auth stub. Unset, padded, disabled and dependency-off settings returned `404` with zero auth calls. Exact opt-in with the dependency enabled returned `401`. All ten responses used `Cache-Control: no-store`.
+- The fixture proves that existing delivery, handoff and outcome reads continue while the hidden panel makes no request. Migration, store and worker tests cover persistence and retained history during rollback. A valid in-flight lease can settle without provider egress. The existing per-item attempt cap still applies.
 
 ## Commands and results
 
@@ -163,13 +163,45 @@ git diff --check -- __tests__/components/c9e-fixtures.ts __tests__/components/de
 
 Result: ESLint exit 0 with no diagnostics; `text audit: clean`; whitespace check clean. A scoped TypeScript compiler API check over the three changed TypeScript files reported `scoped tsc: 0 diagnostics in 3 root files`.
 
+### Integrated checks
+
+| Check | Result |
+| --- | --- |
+| `npm run build` | Passed with all 22 static pages generated |
+| `node scripts/ci/prepare-component-fixtures.mjs` | 414 tests passed in 31 files |
+| Combined recheck, verification and legacy delivery browser suites | 352 passed in 9.2 minutes, including 480 recheck axe scans with zero serious or critical findings |
+| Regenerated browser inputs and focused smoke | 82 of 82 hashes identical. Four smoke cases passed across Chromium and mobile in 49.4 seconds |
+| Full local unit project with `CI=1` and `STUDIO_BROWSER_CHECK=1` | 12,080 passed, zero failures and 15 POSIX-only n8n tests skipped. 803 files passed and one skipped |
+| `npm run typecheck`, `npm run lint`, `npm run audit:text` and `git diff --check 1e2d6ae5 HEAD` | All passed |
+
+The final unit run includes 39 store SQL tests, 98 migration tests, 48 API tests, 22 classification tests and 14 worker-ledger tests for the new journey.
+
+Run the integrated checks with Node 24 and the local Playwright browser cache. Use the fixture database and auth environment from [the development guide](../development.md).
+
+```powershell
+npm run build
+node scripts/ci/prepare-component-fixtures.mjs
+$env:C9E_HTML_DIR = '.next/component-fixtures/C9E'
+$env:C9E_CSS_PATH = '.next/component-fixtures/build.css'
+npm run e2e -- --project=chromium --project=mobile --workers=3 --timeout=90000 --reporter=line tests/e2e/answer-recheck.spec.ts tests/e2e/delivery-verification.spec.ts tests/e2e/c9e-delivery.spec.ts
+npm run typecheck
+npm run lint
+npm run audit:text
+$env:CI = '1'
+$env:STUDIO_BROWSER_CHECK = '1'
+npm run test:unit -- --exclude=__tests__/integration/** --maxWorkers=3 --reporter=dot --reporter=json --silent=passed-only
+git diff --check 1e2d6ae5 HEAD
+```
+
+The local logs are under `artifacts/answer-recheck/`. The unit JSON report is `artifacts/unit-contract/vitest.json`.
+
 ## Local-only limits
 
 - No hosted Neon migration, hosted grants/RLS inspection, production provider call, real provider spend or dashboard spend confirmation was observed.
-- No live sign-in, authenticated API route, real worker lease/retry or concurrent worker contention was exercised in the browser proof; the API is an in-memory fixture validated through the shared contract decoder.
+- The browser uses in-memory API responses. Local SQL tests cover store, lease and retry behavior. Live sign-in, real vendor collection and contention between separate hosted connections remain unverified.
 - No production deployment, push, customer data change, funnel event or business-impact claim is made.
-- The browser runs used the sibling production CSS for local smoke; the controller's final build must regenerate CSS and fixtures from the merged tree and run the full combined suites.
-- Full `npm run build`, `npm run typecheck`, full `npm run lint` and full unit suite were not re-run in Task 9 because concurrent task files were still changing in the shared worktree; those are controller-owned merge gates.
+
+Apply migration 126 after migration 125 on an approved preview before deployment. Verify the deployed app role, the durable classification history, a real concurrent start and replay, and the recovery sweep on the preview before enabling the two flags there.
 
 ## Stop conditions
 
