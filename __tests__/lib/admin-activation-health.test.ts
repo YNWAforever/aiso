@@ -25,6 +25,7 @@ vi.mock('@/lib/db', () => {
 })
 
 import { readActivationHealth } from '@/lib/admin/activation-health'
+import type { ActivationHealthRow } from '@/lib/admin/activation-health-model'
 import { readAnswerEvidence } from '@/lib/pulse/answer-evidence'
 import { coverageFromCounts } from '@/lib/pulse/runs/schema'
 import { currentScanWeek } from '@/lib/pulse/schedule'
@@ -183,7 +184,7 @@ async function seedItem(input: {
         attemptId, itemId, input.accountId, input.clientId, answer, true,
         status === 'succeeded' ? 'succeeded' : 'started',
         JSON.stringify({ brandMentioned: input.mentioned ?? true }),
-        input.method ?? 'fixture', status === 'failed' ? SECRET_ERROR : null,
+        input.method ?? 'fixture', input.status === 'failed' ? SECRET_ERROR : null,
       ],
     )
   }
@@ -234,7 +235,7 @@ async function seedDispatch(accountId: string, clientId: string, promptId: strin
   )
 }
 
-function rowNamed(page: { rows: Array<{ brand: string }> }, brand: string) {
+function rowNamed(page: { rows: ActivationHealthRow[] }, brand: string): ActivationHealthRow {
   const row = page.rows.find(entry => entry.brand === brand)
   expect(row).toBeDefined()
   return row!
