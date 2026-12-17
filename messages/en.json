@@ -3874,6 +3874,79 @@
       "unsaved": "Your unsaved review or delivery details will be lost. Leave this page?"
     }
   },
+  "answerRecheck": {
+    "title": "Answer recheck",
+    "intro": "Compare the answers saved for this change with one new check after live confirmation.",
+    "loading": "Loading answer recheck…",
+    "unavailable": "Answer recheck could not load. Try again.",
+    "refresh": "Refresh",
+    "start": "Run answer recheck",
+    "starting": "Starting answer recheck…",
+    "confirmTitle": "Confirm this answer recheck",
+    "confirmWorkload": "{count} saved baseline answers will be checked again. No automatic or scheduled recheck will start from this confirmation.",
+    "confirmNotice": "This may use provider allowance. Only this bounded recheck is started.",
+    "confirm": "Confirm and run recheck",
+    "cancel": "Cancel",
+    "changed": "The confirmation details changed. Review them again.",
+    "progressLabel": "Rechecked saved answers",
+    "summary": "{matched} match baseline · {changed} changed · {awaiting} awaiting · {incomplete} incomplete · {notComparable} not comparable",
+    "expected": "{count} saved baseline answers",
+    "limitations": "A recheck compares saved answers for the same frozen questions and platforms. It does not prove the change caused the result.",
+    "liveConfirmedAt": "Live page confirmed at {time}",
+    "status": {
+      "queued": "Recheck queued",
+      "running": "Recheck in progress",
+      "partial": "Recheck partially complete",
+      "completed": "Recheck complete",
+      "failed": "Recheck failed",
+      "blocked": "Recheck blocked"
+    },
+    "block": {
+      "not_approved": "This version is not approved yet.",
+      "superseded": "This is not the latest version, so it cannot be rechecked.",
+      "no_pulse_baseline": "This version has no saved Pulse answers to recheck.",
+      "scope_too_large": "This version references too many saved answers for one recheck.",
+      "no_comparable_baseline": "The saved answers do not have enough reproducible context to compare.",
+      "not_live_confirmed": "Confirm the live page before running an answer recheck.",
+      "no_platforms": "No current plan platform can rerun these saved questions.",
+      "quota_exceeded": "This account has reached its weekly answer-recheck allowance."
+    },
+    "state": {
+      "matched": "Matches baseline",
+      "changed": "Changed from baseline",
+      "awaiting": "Awaiting recheck",
+      "incomplete": "Recheck incomplete",
+      "not_comparable": "Not comparable"
+    },
+    "reason": {
+      "baseline_not_reproducible": "The saved baseline lacks reproducible run context.",
+      "conflicting_baseline": "Saved baseline answers for this question and platform conflict.",
+      "platform_unavailable": "This saved question's platform is not included in the current plan.",
+      "baseline_model_unknown": "The model used for the saved baseline is unknown.",
+      "recheck_model_unknown": "The model used for the recheck is unknown.",
+      "actual_model_changed": "The recheck used a different model from the baseline.",
+      "identity_changed": "The recheck's brand identity does not match the saved baseline.",
+      "question_scope_changed": "The recheck question context does not match the saved baseline.",
+      "collection_context_changed": "The recheck used a different collection context from the baseline.",
+      "no_overview": "The platform returned no AI overview.",
+      "collection_failed": "The recheck could not collect this answer.",
+      "collection_blocked": "This platform could not run the recheck.",
+      "classification_pending": "The recheck answer is still being reviewed.",
+      "classification_unknown": "The recheck answer could not be classified.",
+      "mention_needs_review": "The recheck answer needs a brand-mention review.",
+      "evidence_missing": "The saved recheck answer could not be read."
+    },
+    "errors": {
+      "unauthenticated": "Sign in again to recheck answers.",
+      "denied": "You no longer have permission to recheck answers.",
+      "not_found": "This version could not be found.",
+      "not_open": "An answer recheck is not available for this version now. Refresh to see why.",
+      "conflict": "This version or live confirmation changed. Refresh before starting the recheck.",
+      "quota_exceeded": "This account has reached its weekly answer-recheck allowance.",
+      "invalid": "The answer recheck request was invalid.",
+      "unavailable": "Answer recheck is temporarily unavailable. Try again later."
+    }
+  },
   "approverAccess": {
     "title": "Account approvers",
     "scope": "Grant or revoke review access for existing account members. Administrator status does not grant client review authority.",

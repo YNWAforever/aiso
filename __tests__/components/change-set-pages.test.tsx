@@ -68,6 +68,24 @@ describe('review page guards', () => {
     expect(result.props.deliveryVerificationEnabled).toBe(verification)
     expect(result.props.smeCopilot).toBe(sme)
   })
+  it('passes answerRecheckEnabled from the server flag independently of delivery verification and SME', async () => {
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '1')
+    m.version.mockImplementation(async () => Response.json({ version }))
+    m.versions.mockImplementation(async () => Response.json(initial))
+    for (const answerValue of ['0', '1'] as const) {
+      for (const deliveryValue of ['0', '1'] as const) {
+        for (const sme of [false, true]) {
+          vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', answerValue)
+          vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', deliveryValue)
+          m.sme = sme
+          const result = await page()
+          expect(result.props.answerRecheckEnabled).toBe(answerValue === '1')
+          expect(result.props.deliveryVerificationEnabled).toBe(deliveryValue === '1')
+          expect(result.props.smeCopilot).toBe(sme)
+        }
+      }
+    }
+  })
   it.each([false, true])('passes only the existing authenticated viewer ID to SME review help, flag=%s', async sme => {
     m.sme = sme
     const result = await page()
