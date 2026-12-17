@@ -77,6 +77,7 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
     void load()
     return () => controller.abort()
   }, [showCohorts, accountId, cohortRequestKey])
+  if (!showCohorts && cohortState.key !== '') setCohortState({ key: '', status: 'loading' })
   const href = (changes: Partial<DirectoryQuery> = {}) => {
     const next = { ...query, ...changes }
     return '/admin?' + new URLSearchParams({ lang, view: next.view, page: String(next.page), ...(next.q ? { q: next.q } : {}), ...(next.accountId ? { accountId: next.accountId } : {}) })

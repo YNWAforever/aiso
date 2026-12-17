@@ -130,6 +130,7 @@ type AdminFixtureWindow = {
   aisoAdminHealth: (health: unknown) => void
   aisoAdminActivation: (enabled: boolean) => void
   aisoAdminCohorts: (enabled: boolean) => void
+  aisoAdminLang: (lang: string) => void
 }
 type DirectoryNet = {
   nonGetRequests: string[]
@@ -423,6 +424,27 @@ async function setAdminCohortState(page: Page, query: DirectoryQuery, activation
     api.aisoAdminCohorts(cohortsEnabled)
     api.aisoAdminQuery(query)
   }, { query, activationEnabled, cohortsEnabled })
+}
+async function setAdminLang(page: Page, lang: string) {
+  await page.evaluate(value => {
+    const api = window as unknown as Partial<AdminFixtureWindow>
+    if (typeof api.aisoAdminLang !== 'function') throw new Error('aisoAdminLang is missing')
+    api.aisoAdminLang(value)
+  }, lang)
+}
+async function expectNoCohortWeek(page: Page) {
+  await expect(page.locator(`time[dateTime="${COHORT_WEEK}"]`)).toHaveCount(0)
+}
+async function expectHeldCohortFlight(page: Page, lang: string, stillVisible: Locator) {
+  const cohorts = cohortCopy(lang)
+  await expect(stillVisible).toBeVisible()
+  await expectNoCohortWeek(page)
+  const disclosure = await openCohortDisclosure(page, lang)
+  await expect(disclosure.getByRole('status')).toContainText(cohorts.loading)
+  await expect(disclosure.getByRole('alert')).toHaveCount(0)
+  await expectNoCohortWeek(page)
+  await expect(stillVisible).toBeVisible()
+  return disclosure
 }
 function cohortCopy(lang: string) {
   return copyFor(lang).activation.cohorts
@@ -724,6 +746,13 @@ test.describe('activation cohorts', () => {
       await expect(disclosure.locator(`time[dateTime="${COHORT_WEEK}"]`)).toHaveText(await formatWeek(page, lang, COHORT_WEEK))
       await expect(disclosure.locator(`time[dateTime="${COHORT_UNKNOWN_WEEK}"]`)).toHaveText(await formatWeek(page, lang, COHORT_UNKNOWN_WEEK))
       await expect(disclosure.locator(`time[dateTime="${COHORT_ZERO_WEEK}"]`)).toHaveText(await formatWeek(page, lang, COHORT_ZERO_WEEK))
+      await expect(disclosure.locator(`time[dateTime="${COHORT_STATUS_WEEK}"]`)).toHaveText(await formatWeek(page, lang, COHORT_STATUS_WEEK))
+      const weekItem = (week: string) => disclosure.locator('li').filter({ has: page.locator(`time[dateTime="${week}"]`) })
+      await expect(weekItem(COHORT_WEEK).locator('p').filter({ has: page.getByText(cohorts.allAbsent, { exact: true }) })).toHaveText(`${cohorts.allAbsent} 1`)
+      await expect(weekItem(COHORT_STATUS_WEEK).locator('div').filter({ has: page.getByText(cohorts.pending, { exact: true }) }).locator('dd')).toHaveText('1')
+      await expect(weekItem(COHORT_STATUS_WEEK).locator('div').filter({ has: page.getByText(cohorts.partial, { exact: true }) }).locator('dd')).toHaveText('1')
+      await expect(weekItem(COHORT_STATUS_WEEK).locator('div').filter({ has: page.getByText(cohorts.failed, { exact: true }) }).locator('dd')).toHaveText('1')
+      await expect(weekItem(COHORT_STATUS_WEEK).locator('div').filter({ has: page.getByText(cohorts.blocked, { exact: true }) }).locator('dd')).toHaveText('1')
       await expect(disclosure.getByText('2 / 4 (50%)', { exact: true })).toBeVisible()
       await expect(disclosure.getByText('0 / 4 (0%)', { exact: true })).toHaveCount(2)
       await expect(disclosure.locator('dd').filter({ hasText: '1 / 2 (50%)' })).toHaveCount(1)
@@ -788,55 +817,85 @@ test.describe('activation cohorts', () => {
       const ready = await openCohortDisclosure(page, lang)
       await expect(ready.locator(`time[dateTime="${COHORT_WEEK}"]`)).toBeVisible()
       const readsAfterA = net.cohortReads.length
+      const harbourHeading = page.getByRole('heading', { name: 'Harbour', exact: true })
+
+      await setCohortsEnabled(page, false)
+      await expect(page.getByText(cohorts.title, { exact: true })).toHaveCount(0)
+      await expect(harbourHeading).toBeVisible()
+      expect(net.cohortReads.length).toBe(readsAfterA)
+      net.holdCohort(ACCOUNT_A)
+      await setCohortsEnabled(page, true)
+      await expect.poll(() => net.cohortReads.length).toBe(readsAfterA + 1)
+      const flagHeld = await expectHeldCohortFlight(page, lang, harbourHeading)
+      net.releaseCohort(ACCOUNT_A)
+      await expect(flagHeld.locator(`time[dateTime="${COHORT_WEEK}"]`)).toBeVisible()
+      const readsAfterFlag = net.cohortReads.length
 
       await setDirectoryQuery(page, activationQuery(ACCOUNT_A, 2))
       await expect(page.getByRole('heading', { name: PAGE2_MARKER })).toBeVisible()
       await expect(page.getByText(cohorts.title, { exact: true })).toHaveCount(0)
-      expect(net.cohortReads.length).toBe(readsAfterA)
+      expect(net.cohortReads.length).toBe(readsAfterFlag)
+      net.holdCohort(ACCOUNT_A)
+      await setDirectoryQuery(page, activationQuery(ACCOUNT_A))
+      await expect(harbourHeading).toBeVisible()
+      await expect.poll(() => net.cohortReads.length).toBe(readsAfterFlag + 1)
+      const reuseHeld = await expectHeldCohortFlight(page, lang, harbourHeading)
+      net.releaseCohort(ACCOUNT_A)
+      await expect(reuseHeld.locator(`time[dateTime="${COHORT_WEEK}"]`)).toBeVisible()
+      const readsAfterReuse = net.cohortReads.length
 
       await setDirectoryQuery(page, activationQuery(ACCOUNT_A, 1, 'Harbour'))
       await expect(page.getByRole('heading', { name: 'Harbour', exact: true })).toBeVisible()
       await expect(page.getByText(A_MARKER)).toHaveCount(0)
       await expect(page.getByText(cohorts.title, { exact: true })).toHaveCount(0)
-      expect(net.cohortReads.length).toBe(readsAfterA)
+      expect(net.cohortReads.length).toBe(readsAfterReuse)
 
       await setDirectoryQuery(page, activationQuery(ACCOUNT_A, 1, '', 'brands'))
       await expect(page.getByText(cohorts.title, { exact: true })).toHaveCount(0)
-      expect(net.cohortReads.length).toBe(readsAfterA)
+      expect(net.cohortReads.length).toBe(readsAfterReuse)
 
       net.activationMode = 'unavailable'
       await setDirectoryQuery(page, activationQuery(ACCOUNT_A))
       await expect(page.getByRole('alert')).toContainText(copy.unavailable)
       await expect(page.getByText(cohorts.title, { exact: true })).toHaveCount(0)
-      expect(net.cohortReads.length).toBe(readsAfterA)
+      expect(net.cohortReads.length).toBe(readsAfterReuse)
 
       net.activationMode = 'empty'
       await setDirectoryQuery(page, activationQuery(ACCOUNT_A, 1, '', 'users'))
+      await expect(page.getByText(cohorts.title, { exact: true })).toHaveCount(0)
+      net.holdCohort(ACCOUNT_A)
+      const beforeEmpty = net.cohortReads.length
       await setDirectoryQuery(page, activationQuery(ACCOUNT_A))
       await expect(page.getByText(copy.empty, { exact: true })).toBeVisible()
       await expect(page.getByText(A_MARKER)).toHaveCount(0)
-      const emptyRows = await openCohortDisclosure(page, lang)
-      await expect(emptyRows.locator(`time[dateTime="${COHORT_WEEK}"]`)).toBeVisible()
-      expect(net.cohortReads.length).toBeGreaterThan(readsAfterA)
+      await expect.poll(() => net.cohortReads.length).toBe(beforeEmpty + 1)
+      const emptyHeld = await expectHeldCohortFlight(page, lang, page.getByText(copy.empty, { exact: true }))
+      net.releaseCohort(ACCOUNT_A)
+      await expect(emptyHeld.locator(`time[dateTime="${COHORT_WEEK}"]`)).toBeVisible()
+      await expect(page.getByText(copy.empty, { exact: true })).toBeVisible()
 
       net.activationMode = 'ok'
       await setDirectoryQuery(page, activationQuery(ACCOUNT_A, 1, '', 'users'))
       await setDirectoryQuery(page, activationQuery(ACCOUNT_A))
-      await expect(page.getByRole('heading', { name: 'Harbour', exact: true })).toBeVisible()
+      await expect(harbourHeading).toBeVisible()
+      const restored = await openCohortDisclosure(page, lang)
+      await expect(restored.locator(`time[dateTime="${COHORT_WEEK}"]`)).toBeVisible()
 
       for (const mode of ['unauthorized', 'denied', 'unknown', 'unavailable', 'malformed', 'extra'] as const) {
         net.cohortMode = mode
         await setCohortsEnabled(page, false)
         await expect(page.getByText(cohorts.title, { exact: true })).toHaveCount(0)
-        await expect(page.getByRole('heading', { name: 'Harbour', exact: true })).toBeVisible()
+        await expect(harbourHeading).toBeVisible()
+        net.holdCohort(ACCOUNT_A)
         const before = net.cohortReads.length
         await setCohortsEnabled(page, true)
         await expect.poll(() => net.cohortReads.length).toBe(before + 1)
-        await expect(page.getByRole('heading', { name: 'Harbour', exact: true })).toBeVisible()
-        const failed = await openCohortDisclosure(page, lang)
+        const failed = await expectHeldCohortFlight(page, lang, harbourHeading)
+        net.releaseCohort(ACCOUNT_A)
         await expect(failed.getByRole('alert')).toContainText(cohorts.unavailable)
         await expect(failed.getByRole('button', { name: cohorts.retry, exact: true })).toBeVisible()
-        await expect(failed.locator(`time[dateTime="${COHORT_WEEK}"]`)).toHaveCount(0)
+        await expectNoCohortWeek(page)
+        await expect(harbourHeading).toBeVisible()
         await expect(page.getByText(SECRET)).toHaveCount(0)
         await expect(page.getByText('Unauthorized')).toHaveCount(0)
         await expect(page.getByText('DIRECTORY_UNAVAILABLE')).toHaveCount(0)
@@ -866,6 +925,23 @@ test.describe('activation cohorts', () => {
       await setCohortsEnabled(page, true)
       await expect(page.getByText(cohorts.title, { exact: true })).toBeVisible()
       expect(net.cohortReads.length).toBe(readsOn + 1)
+      const localeReady = await openCohortDisclosure(page, lang)
+      await expect(localeReady.locator(`time[dateTime="${COHORT_WEEK}"]`)).toBeVisible()
+      const other = lang === 'en' ? 'zh-HK' : 'en'
+      const beforeLocale = net.cohortReads.length
+      net.holdCohort(ACCOUNT_A)
+      await setAdminLang(page, other)
+      await expect(page.getByRole('heading', { name: copyFor(other).title })).toBeVisible()
+      await expect(harbourHeading).toBeVisible()
+      await expect.poll(() => net.cohortReads.length).toBe(beforeLocale + 1)
+      await expect(page.getByText(cohorts.title, { exact: true })).toHaveCount(0)
+      const switched = await expectHeldCohortFlight(page, other, harbourHeading)
+      net.releaseCohort(ACCOUNT_A)
+      await expect(switched.locator(`time[dateTime="${COHORT_WEEK}"]`)).toBeVisible()
+      await expect(switched.getByText(cohortCopy(other).title, { exact: true })).toBeVisible()
+      await setAdminLang(page, lang)
+      await expect(page.getByRole('heading', { name: copy.title })).toBeVisible()
+      await expect(harbourHeading).toBeVisible()
       await setCohortsEnabled(page, false)
       await setActivationEnabled(page, false)
       await expect(page.getByRole('alert')).toContainText(copy.activation.unknownSelection)
@@ -876,7 +952,6 @@ test.describe('activation cohorts', () => {
       await expect(page.getByRole('alert')).toContainText(copy.activation.unknownSelection)
       expect(net.cohortReads.length).toBe(readsDisabled)
 
-      const other = lang === 'en' ? 'zh-HK' : 'en'
       await page.goto(`https://admin.fixture/${other}`)
       await expect(page.getByRole('heading', { name: copyFor(other).title })).toBeVisible()
       await expect(page.getByText(cohorts.title, { exact: true })).toHaveCount(0)
@@ -919,7 +994,17 @@ test.describe('activation cohorts', () => {
           await expectVisibleTargets(page)
           await expectNoOverflow(page)
           await expectAxeClean(page)
-          expect(net.cohortReads).toEqual([ACCOUNT_A])
+          net.cohortMode = 'unavailable'
+          await setCohortsEnabled(page, false)
+          await setCohortsEnabled(page, true)
+          const failed = await openCohortDisclosure(page, lang)
+          const retry = failed.getByRole('button', { name: cohorts.retry, exact: true })
+          await expect(retry).toBeVisible()
+          await tabToFocus(page, retry)
+          await expectVisibleTargets(page)
+          await expectNoOverflow(page)
+          await expectAxeClean(page)
+          expect(net.cohortReads).toEqual([ACCOUNT_A, ACCOUNT_A])
           expect(net.activationReads.every(id => id === ACCOUNT_A)).toBe(true)
           assertCleanNetwork(net)
         })
