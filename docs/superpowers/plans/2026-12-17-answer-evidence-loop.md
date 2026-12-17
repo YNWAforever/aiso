@@ -202,7 +202,9 @@ Start from the Phase 2C branch containing this spec (`codex/answer-evidence-loop
   export function buildRecheckPlan(input: {
     snapshots: readonly PulseSnapshotEvidence[]
     facts: readonly RecheckBaselineFact[]
-    allowedPlatforms: readonly string[]
+    deliveryAt: string | null
+    webSearchEnabled: boolean
+    allowedModels: readonly ModelVariant[]
   }): RecheckPlan
   ```
 

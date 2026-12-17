@@ -226,13 +226,13 @@ For each frozen Pulse snapshot, the baseline fact must prove:
 - It is a canonical, run-backed, succeeded item with a matching accepted attempt, nonblank raw answer, `collection_outcome = 'answered'`, `classification_status = 'classified'`, a definite baseline brand-mention verdict, and no unresolved `pulse_mention_conflicts` visible-name marker.
 - The SHA-256 answer digest of the accepted raw answer matches the frozen `answerDigest`. Do not substitute a later answer or reconstructed prompt text.
 - The baseline run item supplies a nonblank question snapshot, platform, model ID, prompt snapshot ID and language/market context. Copy the full baseline item snapshot into the recheck item; current `prompt_bank` content is never consulted.
-- The baseline accepted attempt supplies an actual model, finish time, and classification identity `{ name, aliases, revision }` when the comparison is to be scheduled. Copy that identity into the subject. If identity/model/provenance is missing, exclude the subject as not comparable. A missing baseline actual model uses `baseline_model_unknown`; otherwise an unreproducible baseline uses `baseline_not_reproducible`.
+- The accepted attempt supplies the actual model and collection time. Use the scoped classification history for that attempt at version submission time to establish the saved verdict, classifier policy and identity `{ name, aliases, revision }`. This includes a completed identity review within that scope. Exclude a baseline whose original assessment cannot be established. A missing actual model uses `baseline_model_unknown`. Missing assessment provenance uses `baseline_not_reproducible`.
 - The baseline finish time must precede the active delivery time. The collector, requested model and classifier policy must be reproducible using the current build. Replay recorded grounding. Web-grounded rechecks also require the Pulse grounding flag and use the bounded recheck allowance. Exclude a platform or model unavailable to the account before collection.
 - The baseline run manifest supplies the frozen brand snapshot (including competitor references/aliases in its saved shape). Copy it into the recheck subject. Do not use post-delivery brand name, aliases, competitors or domain edits to reframe the baseline comparison.
 
 Deduplicate exact repeated snapshot references by observation ID; one observation produces one subject. If two different baseline observation IDs resolve to the same `(promptSnapshotId, modelId)` target, exclude every such subject as `conflicting_baseline` and do not collect the target, even if their facts appear to agree. One follow-up answer cannot belong to two different baseline times/provenances, and choosing one would be a hidden preference. Never infer a new identity mapping, fuzzy alias, translation or domain match.
 
-The baseline accepted attempt's classification identity (`name`, `aliases`, `revision`) is authoritative for the self brand identity because it is the identity that actually assessed that saved answer. The baseline run manifest brand snapshot is authoritative for competitor references, aliases and industry. Copy both; do not rewrite either from current `client_entities`, and do not reject a subject merely because a historical self display name and a run snapshot name differ. Both sources must be present and structurally valid at creation or the subject is `baseline_not_reproducible`.
+The historical classification's identity is authoritative for the self brand. The baseline run manifest supplies the competitor configuration and optional industry. Both are required for a new comparison. They can carry different brand display names. Later edits to the current brand, a later identity reassessment or a classifier upgrade leave completed comparisons pinned to their accepted baseline and policy.
 
 The baseline `mentioned` value in the view is the frozen baseline verdict (`snapshot.evidence.brandMentioned`); existing `pulse-brand-absent.v1` items are `false`. The view shows the baseline recorded time/week from the retained observation for orientation, but comparison uses the frozen verdict and exact baseline identity/model, not a later reclassification of an old row.
 
@@ -262,7 +262,7 @@ Each `pulse_run_items` row copies the baseline `prompt_snapshot_id` and item sna
 
 Classification for a recheck uses the baseline identity and brand snapshot stored on that subject, not `client_entities` at classification time. This makes an owner's later brand-name/alias edit unable to rewrite the meaning of the recheck. The recheck item's manifest snapshot, subject identity/brand and attempt classification identity are checked for equality before a verdict is emitted.
 
-The existing durable Pulse worker claims recheck items through the same lease/fence/attempt/classification machinery. Collection, retry intervals and classification retry caps remain unchanged. Recheck items never project into `pulse_metrics`; raw answers and classifications remain in the run item/attempt ledger, so canonical observations, weekly summaries, competitor numbers, brand-month records, outcomes, reports and regular monitoring are untouched.
+The existing durable Pulse worker claims recheck items through the same lease, attempt and classification machinery. Collection, retry intervals and classification retry caps remain unchanged. Both the scoped header and its matching reservation must exist before the worker can advance a recheck. Recheck answers and classifications remain in their run ledger and stay outside `pulse_metrics`, regular monitoring, weekly summaries, competitor numbers, brand-month records, outcomes and reports.
 
 ### No automatic second check
 
@@ -354,7 +354,9 @@ export type RecheckPlan = {
 export function buildRecheckPlan(input: {
   snapshots: readonly PulseSnapshotEvidence[]
   facts: readonly RecheckBaselineFact[]
-  allowedPlatforms: readonly string[]
+  deliveryAt: string | null
+  webSearchEnabled: boolean
+  allowedModels: readonly ModelVariant[]
 }): RecheckPlan
 ```
 
