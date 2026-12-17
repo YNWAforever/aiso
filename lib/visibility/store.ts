@@ -69,7 +69,7 @@ export async function saveVisibilityReview(scope:OutcomeScope,actor:string,input
   const [saved]=await sql`insert into visibility_reviews(account_id,client_id,observation_id,item_id,created_by,recommendation,accuracy,risk,notes)
     select o.account_id,o.client_id,o.id,o.item_id,p.id,${input.recommendation},${input.accuracy},${input.risk},${input.notes}
     from ai_observations o join profiles p on p.account_id=o.account_id where o.account_id=${scope.accountId}::uuid and o.client_id=${scope.clientId}::uuid
-    and o.id=${input.observationId}::uuid and p.id=${actor}::uuid and p.deactivated_at is null returning id`
+    and o.id=${input.observationId}::uuid and o.purpose<>'recheck' and p.id=${actor}::uuid and p.deactivated_at is null returning id`
   if(!saved)missing()
   return{id:String(saved.id)}
 }
@@ -84,7 +84,7 @@ export async function createVisibilityDraft(scope:OutcomeScope,actor:string,inpu
   const [saved]=await sql`insert into visibility_drafts(account_id,client_id,observation_id,item_id,created_by,kind,locale,evidence_hash,evidence,artifact)
     select o.account_id,o.client_id,o.id,o.item_id,p.id,${input.kind},${input.locale},${hash},${JSON.stringify(evidence)}::jsonb,${artifact}
     from ai_observations o join profiles p on p.account_id=o.account_id where o.account_id=${scope.accountId}::uuid and o.client_id=${scope.clientId}::uuid and o.id=${input.observationId}::uuid
-    and p.id=${actor}::uuid and p.deactivated_at is null
+    and o.purpose<>'recheck' and p.id=${actor}::uuid and p.deactivated_at is null
     on conflict(account_id,client_id,observation_id,kind,locale,evidence_hash) do nothing returning id,state,artifact`
   if(saved)return saved
   const [old]=await sql`select id,state,artifact from visibility_drafts where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid

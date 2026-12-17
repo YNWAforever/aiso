@@ -154,4 +154,22 @@ describe('actual SQL visibility boundaries',()=>{
   expect(draft.artifact).toContain('Frozen question')
   expect((await h.pg!.query('select id from visibility_drafts')).rows).toHaveLength(1)
  })
+ it('fences recheck observations from visibility review and draft mutations while preserving outreach review behavior',async()=>{
+  const seed=async(purpose:'recheck'|'outreach',runId:string,itemId:string,attemptId:string)=>{
+   await h.pg!.query("insert into pulse_runs(id,account_id,client_id,manifest,purpose) values($1,$2,$3,$4,$5)",[runId,account,client,JSON.stringify({brand:{domain:'example.com',competitorRefs:[]}}),purpose])
+   await h.pg!.query("insert into pulse_run_items(id,account_id,client_id,run_id,prompt_snapshot_id,platform,snapshot,classification_status,status,accepted_attempt_id) values($1,$2,$3,$4,$5,'gpt-4o',$6,'classified','succeeded',$7)",[itemId,account,client,runId,prompt,JSON.stringify({question:'Frozen question',language:'en',market:'HK'}),attemptId])
+   await h.pg!.query("insert into pulse_item_attempts(id,item_id,account_id,client_id,requested_model,actual_model,finished_at,raw_answer,provider_citations,classification,collection_status,accepted,grounding,search_evidence) values($1,$2,$3,$4,'model','model',now(),'A purpose answer',$5,$6,'succeeded',true,default,default)",[attemptId,itemId,account,client,JSON.stringify([{url:'https://source.example/a'}]),JSON.stringify({brandMentioned:false,sentiment:'unknown',competitorsMentioned:[]})])
+  }
+  const recheckRun='55000000-0000-4000-8000-000000000002',recheckItem='66000000-0000-4000-8000-000000000002',recheckObservation='77000000-0000-4000-8000-000000000002'
+  const outreachRun='55000000-0000-4000-8000-000000000003',outreachItem='66000000-0000-4000-8000-000000000003',outreachObservation='77000000-0000-4000-8000-000000000003'
+  await seed('recheck',recheckRun,recheckItem,recheckObservation);await seed('outreach',outreachRun,outreachItem,outreachObservation)
+  const review=(observationId:string)=>({observationId,recommendation:'excluded' as const,accuracy:'inaccurate' as const,risk:'high' as const,notes:'Checked first-party source'})
+  await expect(saveVisibilityReview(scope,actor,review(recheckObservation))).rejects.toThrow('VISIBILITY_NOT_FOUND')
+  await expect(createVisibilityDraft(scope,actor,{observationId:recheckObservation,kind:'brief',locale:'en'})).rejects.toThrow('VISIBILITY_NOT_FOUND')
+  expect((await h.pg!.query('select count(*)::int as n from visibility_reviews')).rows).toEqual([{n:0}])
+  expect((await h.pg!.query('select count(*)::int as n from visibility_drafts')).rows).toEqual([{n:0}])
+  await saveVisibilityReview(scope,actor,review(outreachObservation))
+  expect((await h.pg!.query('select count(*)::int as n from visibility_reviews')).rows).toEqual([{n:1}])
+  await expect(createVisibilityDraft(scope,actor,{observationId:outreachObservation,kind:'brief',locale:'en'})).rejects.toThrow('VISIBILITY_NOT_FOUND')
+ })
 })
