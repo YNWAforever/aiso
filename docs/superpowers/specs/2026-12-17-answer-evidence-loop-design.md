@@ -19,7 +19,7 @@ The customer journey now reaches **Approved → Delivered → Confirmed on the l
 Rechecking in this phase means one explicit, bounded owner action:
 
 - reuse the exact frozen baseline questions, platforms, model requests and brand identity;
-- make at most one answer collection attempt per selected baseline subject in a run;
+- schedule one collection item per selected baseline subject, subject to existing per-item attempt limits;
 - use the existing durable Pulse collection, classification, retries, leases and budgets;
 - explain missing, incomplete and non-comparable evidence without claiming a change where it cannot be proved.
 
@@ -123,7 +123,7 @@ export type RecheckState =
 export type RecheckReason =
   | 'baseline_not_reproducible' | 'conflicting_baseline' | 'platform_unavailable'
   | 'baseline_model_unknown' | 'recheck_model_unknown' | 'actual_model_changed'
-  | 'identity_changed' | 'question_scope_changed' | 'no_overview'
+  | 'identity_changed' | 'question_scope_changed' | 'collection_context_changed' | 'no_overview'
   | 'collection_failed' | 'collection_blocked' | 'classification_pending'
   | 'classification_unknown' | 'mention_needs_review' | 'evidence_missing'
 
@@ -157,6 +157,7 @@ export type RecheckSubjectView = {
 export type AnswerRecheckView = {
   versionId: string
   contentHash: string
+  planFingerprint: string | null
   block: RecheckBlock | null
   canStart: boolean
   status: RecheckRunStatus
@@ -191,7 +192,8 @@ export function decodeAnswerRecheckView(
 6. Item succeeded but classification not settled: attempts still available or pending → `awaiting` reason `classification_pending`; exhausted/failed → `incomplete` reason `classification_unknown`.
 7. Classified follow-up has no definite brand-mention boolean → `incomplete` reason `classification_unknown`; literal-absence false with a visible frozen baseline identity name → `incomplete` reason `mention_needs_review`.
 8. Baseline actual model is unknown → `not_comparable` reason `baseline_model_unknown`; follow-up actual model unknown → `not_comparable` reason `recheck_model_unknown`; both known but different → `not_comparable` reason `actual_model_changed`.
-9. Follow-up verdict equals the baseline verdict → `matched`; otherwise → `changed`.
+9. Require the baseline to precede delivery and the new accepted attempt to follow the confirming check. Require matching collector version, grounding and compatible classifier policy and version. Use `baseline_not_reproducible` for a baseline chronology failure and `collection_context_changed` when follow-up chronology or collection context cannot be verified. The same classifier policy can use different methods for a confirmed mention and confirmed non-mention.
+10. A timed follow-up verdict equal to the baseline yields `matched`. The opposite verdict yields `changed`.
 
 Steps 2–3 are structural integrity checks: they take priority over pending/terminal collection state so a corrupted or cross-scope link is never reported as an ordinary failure or a verdict. `evidence_missing` is for missing persisted evidence, not for an expected pending item.
 
@@ -206,7 +208,7 @@ The server derives eligibility; the browser sends no account, client, baseline o
 3. `no_pulse_baseline` — the frozen version content has no Pulse evidence subject.
 4. `scope_too_large` — the version references more than `ANSWER_RECHECK_SUBJECT_LIMIT` unique Pulse baseline subjects. Never silently truncate a paid recheck: return the blocker with no subjects/plan counts and no run.
 5. `no_comparable_baseline` — no subject has reproducible baseline context. If all subjects are excluded only because their platforms are not on the current plan, use `no_platforms` instead.
-6. `not_live_confirmed` — there is no active delivery and current confirming live check for this exact version/content hash. A latest `fetch_failed`, non-match, pending or absent check is not confirmation. A self-reported delivery with a matching live check is eligible; do not rewrite it as `verified_live`.
+6. `not_live_confirmed` — there is no active delivery and current confirming live check for this exact version and hash. The confirming check must be at or after the active delivery time. A latest `fetch_failed`, non-match, pending or absent check cannot establish confirmation. A self-reported delivery with a matching live check is eligible and retains its provenance.
 7. `no_platforms` — current commercial entitlement platforms do not include any runnable subject platform. Resolve through `resolveCommercialEntitlement`.
 8. `quota_exceeded` — adding the scheduled subjects would exceed the account's weekly answer-recheck operational cap.
 
@@ -225,6 +227,7 @@ For each frozen Pulse snapshot, the baseline fact must prove:
 - The SHA-256 answer digest of the accepted raw answer matches the frozen `answerDigest`. Do not substitute a later answer or reconstructed prompt text.
 - The baseline run item supplies a nonblank question snapshot, platform, model ID, prompt snapshot ID and language/market context. Copy the full baseline item snapshot into the recheck item; current `prompt_bank` content is never consulted.
 - The baseline accepted attempt supplies an actual model, finish time, and classification identity `{ name, aliases, revision }` when the comparison is to be scheduled. Copy that identity into the subject. If identity/model/provenance is missing, exclude the subject as not comparable. A missing baseline actual model uses `baseline_model_unknown`; otherwise an unreproducible baseline uses `baseline_not_reproducible`.
+- The baseline finish time must precede the active delivery time. The collector, requested model and classifier policy must be reproducible using the current build. Replay recorded grounding. Web-grounded rechecks also require the Pulse grounding flag and use the bounded recheck allowance. Exclude a platform or model unavailable to the account before collection.
 - The baseline run manifest supplies the frozen brand snapshot (including competitor references/aliases in its saved shape). Copy it into the recheck subject. Do not use post-delivery brand name, aliases, competitors or domain edits to reframe the baseline comparison.
 
 Deduplicate exact repeated snapshot references by observation ID; one observation produces one subject. If two different baseline observation IDs resolve to the same `(promptSnapshotId, modelId)` target, exclude every such subject as `conflicting_baseline` and do not collect the target, even if their facts appear to agree. One follow-up answer cannot belong to two different baseline times/provenances, and choosing one would be a hidden preference. Never infer a new identity mapping, fuzzy alias, translation or domain match.
@@ -267,7 +270,7 @@ There is at most one recheck row per `(account, client, work item, version, cont
 
 ## Spend, confirmation and concurrency
 
-The browser must show an explicit confirmation before POST. Confirmation copy includes the scheduled subject count, that provider allowance may be consumed, and that no automatic/scheduled recheck is started. `recheckConfirmationSignature(view)` is a client-only JSON signature of version/hash, confirming live check ID/time, status, expected count and platforms; if the view changes while confirmation is open, the confirm button is disabled and the owner must re-review. The server never trusts this client signature as authority; it independently resolves the current plan and eligibility in the create transaction.
+The browser shows an explicit confirmation before POST, with the scheduled subject count and a provider allowance notice. If eligibility changes while confirmation is open, the owner reviews the details again. The ready view includes an opaque `planFingerprint` for the exact reviewed workload, delivery and confirmation. The browser echoes it in the POST. The server recomputes it from owned data and revalidates exact evidence and eligibility under the create transaction locks. A same-count change to the reviewed workload returns a conflict.
 
 - `ANSWER_RECHECK_SUBJECT_LIMIT = 50`
 - `ANSWER_RECHECK_ANSWERS_PER_BRAND_PER_WEEK = 100`
@@ -293,7 +296,7 @@ One immutable header per approved version/hash:
 
 - `id uuid primary key default gen_random_uuid()`
 - `account_id uuid`, `client_id uuid`, `work_item_id uuid`, `version_id uuid`, `content_hash text` (64 lowercase hex)
-- `live_check_id uuid`, `actor_id uuid`, `run_id uuid`, `request_id uuid`, `scan_week date` (Monday ISO week), `reserved_units integer` (1..50), `created_at timestamptz not null default now()`
+- `live_check_id uuid`, `delivery_event_id uuid`, `plan_fingerprint text` (64 lowercase hex), `actor_id uuid`, `run_id uuid`, `request_id uuid`, `scan_week date` (Monday ISO week), `reserved_units integer` (1..50), `created_at timestamptz not null default now()`
 - Composite foreign keys bind header to the owned version `(account_id, client_id, work_item_id, version_id, content_hash)`, the confirming live check `(live_check_id, account_id, version_id, content_hash)`, the owned run `(run_id, client_id, account_id)` and tenant rows. `run_id` is unique.
 - Unique one recheck per version target `(account_id, client_id, work_item_id, version_id, content_hash)`; unique replay key `(account_id, request_id)`.
 - Index `(account_id, scan_week)` for weekly budget sums.
@@ -307,6 +310,7 @@ One immutable row for every baseline subject in that recheck, including excluded
 - `recheck_id uuid`, `account_id uuid`, `client_id uuid`, `ordinal smallint` (1..50), `question text`, `platform text`
 - `baseline_observation_id uuid`, `baseline_run_id uuid null`, `baseline_run_item_id uuid null`, `baseline_attempt_id uuid null`, `baseline_mentioned boolean not null`, `baseline_recorded_at timestamptz null`, `baseline_scan_week date null`
 - `prompt_snapshot_id uuid null`, `model_id text null`, `baseline_actual_model text null`, `baseline_identity jsonb null`, `baseline_brand jsonb null`
+- `baseline_snapshot jsonb null`, `baseline_finished_at timestamptz null` and `baseline_provenance jsonb null` retain the frozen scheduled input and collection and classifier evidence.
 - `scheduled boolean not null`, `exclusion_reason text null` (allowed reason vocabulary), `run_item_id uuid null`
 - Constraints: `scheduled = true` requires baseline run/item/attempt, prompt snapshot, model, identity/brand and non-null `run_item_id`; `scheduled = false` requires a non-null exclusion reason and null `run_item_id`; `run_item_id` unique when not null. Tenant/scope composite foreign keys bind subject to its header, client/account, baseline/run items where present, and the unique Pulse run item identity. No raw answer is duplicated into this table.
 - Unique `(recheck_id, ordinal)` and `(recheck_id, prompt_snapshot_id, model_id)` where scheduled; append-only grants/RLS like the header.
@@ -362,12 +366,11 @@ export function buildRecheckPlan(input: {
 export type RecheckScope = { accountId: string; actorId: string; clientId: string; itemId: string; versionId: string }
 export async function readAnswerRecheck(
   scope: RecheckScope,
-  options: { allowedPlatforms: readonly string[]; budgetCap: number },
   now?: Date,
 ): Promise<{ kind: 'ok'; value: AnswerRecheckView } | { kind: 'denied' | 'not_found' }>
 export async function createAnswerRecheck(
   scope: RecheckScope,
-  input: { contentHash: string; liveCheckId: string; requestId: string; allowedPlatforms: readonly string[]; budgetCap: number },
+  input: { contentHash: string; liveCheckId: string; planFingerprint: string; requestId: string },
   now?: Date,
 ): Promise<
   | { kind: 'created' | 'replayed'; value: AnswerRecheckView; runId: string }
@@ -377,7 +380,7 @@ export async function createAnswerRecheck(
 
 `readAnswerRecheck` performs one bounded account-scoped read path (related queries may run in one transaction) for membership/ownership, frozen version snapshots, baseline facts, latest live confirmation, current recheck/subjects/run items/attempts and weekly reserved units. Build plan and view with pure functions. Failed reads throw as unavailable; they never become empty states or zero counts. Never read raw answers into the view.
 
-`createAnswerRecheck` opens one transaction under the account budget lock and version/item locks, re-establishes active membership/ownership/latest approved version/exact content hash, checks the supplied liveCheckId is the current confirming check and active delivery remains valid, builds the plan against current allowed platforms, enforces scope/budget, and inserts (in order) the unique header, recheck run/items, reservation and all subjects. It then returns the read view from the same committed state. No provider call occurs inside the transaction or request.
+`createAnswerRecheck` compiles a candidate plan, then takes the account budget and version and item locks in a Neon transaction. The write re-establishes membership, ownership, latest approval, content hash, active delivery and current confirmation. It verifies that exact candidate facts and the reviewed fingerprint still match and that allowance remains. A single dependent write inserts the run, items, reservation, header and subjects. The committed receipt remains available if a later view refresh fails.
 
 ### `lib/pulse/recheck/service.ts` and route
 
@@ -388,7 +391,7 @@ export async function getAuthenticatedAnswerRecheck(clientId: string, itemId: st
 export async function startAuthenticatedAnswerRecheck(clientId: string, itemId: string, versionId: string, request: Request): Promise<Response>
 ```
 
-GET returns `{ answerRecheck: AnswerRecheckView }`. POST accepts exactly `{ contentHash, liveCheckId, requestId }` (64 lowercase hex hash, UUID live check, UUID request; bounded 1 KiB body; reject duplicate/missing/extra keys otherwise). Resolve session profile, active membership, entitlement/platform access and budget with existing project helpers. Schedule `wakeAcceptedPulse` via Next `after` after a successful create/replay; do not await provider collection in the request.
+GET returns `{ answerRecheck: AnswerRecheckView }`. POST accepts exactly `{ contentHash, liveCheckId, planFingerprint, requestId }` with lowercase 64-character hex values for the hash and fingerprint and UUIDs for both IDs. Limit the body to 1 KiB and reject duplicate, missing and extra keys. Resolve session membership, entitlement and allowance with existing helpers. Schedule `wakeAcceptedPulse` via Next `after` for a newly accepted start. Replay reads the existing run. The durable worker can recover an accepted run when the initial wake fails.
 
 Error codes and statuses: `ANSWER_RECHECK_UNAUTHENTICATED` 401, `ANSWER_RECHECK_INVALID_INPUT` 400, `ANSWER_RECHECK_DENIED` 403, `ANSWER_RECHECK_NOT_FOUND` 404, `ANSWER_RECHECK_NOT_OPEN` 409, `ANSWER_RECHECK_CONFLICT` 409 (stale/foreign live check or changed version), `ANSWER_RECHECK_QUOTA_EXCEEDED` 429, `ANSWER_RECHECK_UNAVAILABLE` 503. All responses use `Cache-Control: no-store`. When `FEATURE_PULSE_ANSWER_RECHECK` (or its `pulse_attempts` dependency) is not enabled, both handlers return the same non-enumerating 404 before database, auth or provider work.
 
@@ -416,7 +419,7 @@ Client lifecycle:
 
 - Load `GET .../answer-recheck` on mount/refresh; abort and ignore stale responses when version/hash/scope changes; never display another version's state.
 - Never auto-POST. The **Run answer recheck** button opens an in-component confirmation; **Confirm and run recheck** POSTs only after explicit owner action and is disabled while busy or when the confirmation signature changes. Cancel/Escape closes confirmation and restores focus to the trigger.
-- Send only `{ contentHash, liveCheckId, requestId }`; create a fresh requestId per browser confirmation, retain it for ambiguous retry until a definitive response, and decode responses against expected version/hash.
+- Send only `{ contentHash, liveCheckId, planFingerprint, requestId }`. Create a fresh request ID per confirmation, retain the exact request for ambiguous retry, and decode responses against expected version and hash.
 - Keep at most one POST in flight; ignore stale completions on scope change/unmount. No polling, tile, or refresh loop POSTs. `Refresh` is explicit GET only; the owner can refresh to see worker progress.
 - Render heading, explanatory copy, blocker copy when blocked, confirmation copy, status/counts and a semantic list of subjects. Each subject shows question, platform, state, reason if any, and baseline/follow-up times when available; do not rely on colour alone. Show a loading status until the first valid read; show an alert on read/action errors while retaining known confirmed content separately.
 - No raw answers, provider responses, prompt snapshots or emails in the API payload, DOM attributes or status announcements. Question labels appear only as authorized view data, never as log messages.
@@ -472,6 +475,7 @@ Use new namespace `answerRecheck` in `messages/en.json` and `messages/zh-HK.json
 | `reason.actual_model_changed` | `The recheck used a different model from the baseline.` | `複查使用了與基線不同的模型。` |
 | `reason.identity_changed` | `The recheck's brand identity does not match the saved baseline.` | `複查使用的品牌身分與儲存的基線不一致。` |
 | `reason.question_scope_changed` | `The recheck question context does not match the saved baseline.` | `複查的問題內容與儲存的基線不一致。` |
+| `reason.collection_context_changed` | `The recheck used a different collection context from the baseline.` | `複查使用了與基線不同的收集設定。` |
 | `reason.no_overview` | `The platform returned no AI overview.` | `平台沒有傳回 AI 摘要。` |
 | `reason.collection_failed` | `The recheck could not collect this answer.` | `複查未能收集此答案。` |
 | `reason.collection_blocked` | `This platform could not run the recheck.` | `此平台無法執行複查。` |
@@ -508,7 +512,7 @@ Deploy database migration 126 before deploying the code that can create recheck 
 
 Acceptance criteria:
 
-1. A ready version with an approved frozen Pulse baseline and a current confirming live check lets the owner see the expected subject count/platforms and explicitly confirm once. POST sends only `{ contentHash, liveCheckId, requestId }`; replay/second click/another live check for the same version never creates a second recheck or run.
+1. A ready version with an approved frozen Pulse baseline and a current confirming live check lets the owner see the expected subject count and platforms and explicitly confirm once. POST sends only `{ contentHash, liveCheckId, planFingerprint, requestId }`. A replay, second click or newer check for the same version creates zero additional runs.
 2. Every 409/429/non-ready path creates no recheck header, run, item, reservation or subject and makes no provider call: not approved, superseded, no baseline, no reproducible baseline, too large, live not confirmed, no platform, quota, stale/foreign live check.
 3. Recheck item manifests are exact copies of baseline question/context/platform/model and per-subject baseline identity/brand; current prompt-bank/identity edits after start do not alter them. Recheck attempts, raw answers and classifications stay in the run ledger and never appear in `pulse_metrics`, weekly summaries, competitor/SOV numbers, outcomes, monthly records, reports or regular monitoring reserves.
 4. Subject states follow the truth table exactly: queued/running/retry → awaiting; succeeded+classified same verdict → matched; opposite verdict → changed; failed/blocked/no overview/classification exhausted/visible-name mention → incomplete; baseline provenance/model/identity/scope/platform mismatch or actual model difference → not comparable. Missing evidence is never a zero or fabricated match.

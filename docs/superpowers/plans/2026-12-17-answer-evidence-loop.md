@@ -86,7 +86,7 @@ Start from the Phase 2C branch containing this spec (`codex/answer-evidence-loop
   ```
 
 - `recheckSubjectState` follows spec precedence: unscheduled → declared exclusion; missing linkage or succeeded unreadable raw evidence → `incomplete/evidence_missing`; stored scope mismatch → `not_comparable/question_scope_changed`; stored/attempt identity mismatch → `not_comparable/identity_changed`; not-started → `awaiting`; queued/running/retry-wait → `awaiting`; absent/failed/blocked → `incomplete` reason `no_overview`/`collection_failed`/`collection_blocked`; pending classification → `awaiting/classification_pending`; exhausted/failed/unknown classification → `incomplete/classification_unknown`; visible conflict → `incomplete/mention_needs_review`; baseline/follow-up model missing/changed → `not_comparable` reasons; equal verdicts → `matched`, opposite → `changed`.
-- `recheckConfirmationSignature(view)` is `JSON.stringify([view.versionId, view.contentHash, view.confirmed?.liveCheckId ?? null, view.confirmed?.checkedAt ?? null, view.status, view.expectedAnswers, view.platforms])`. It is UI-only, never authority.
+- `recheckConfirmationSignature(view)` covers version, hash, confirmation, status, count, platforms and `planFingerprint`. It drives the UI. Only server-side recomputation and revalidation authorize the start.
 - `decodeAnswerRecheckView(value, expected)` validates exact shape, expected version/hash, nonnegative safe-integer counts summing to `subjects.length`, contiguous ordinals from 1, valid timestamps/UUIDs, valid state/reason pairs, `canStart === (block === null && recheck === null)`, `recheck === null` iff `status === 'none'`, `confirmed` shape, unique subjects and no unexpected keys; invalid data throws `INVALID_ANSWER_RECHECK`.
 
 - [ ] **Step 1: Write failing contract tests.**
@@ -305,17 +305,15 @@ Start from the Phase 2C branch containing this spec (`codex/answer-evidence-loop
 
   ```ts
   export type RecheckScope = { accountId: string; actorId: string; clientId: string; itemId: string; versionId: string }
-  export type RecheckReadOptions = { allowedPlatforms: readonly string[]; budgetCap: number; now?: Date }
   export type RecheckCreateInput = {
     contentHash: string
     liveCheckId: string
+    planFingerprint: string
     requestId: string
-    allowedPlatforms: readonly string[]
-    budgetCap: number
   }
   export async function readAnswerRecheck(
     scope: RecheckScope,
-    options: RecheckReadOptions,
+    now?: Date,
   ): Promise<{ kind: 'ok'; value: AnswerRecheckView } | { kind: 'denied' | 'not_found' }>
   export async function createAnswerRecheck(
     scope: RecheckScope,
@@ -329,7 +327,7 @@ Start from the Phase 2C branch containing this spec (`codex/answer-evidence-loop
 
 - `readAnswerRecheck` validates ids, reads active member/owned version/content/latest version, frozen Pulse snapshots, scoped baseline facts, current active delivery + newest live check, existing recheck + subjects + run items + accepted attempts + classification identities, and account-week reserved units. Build the plan with `buildRecheckPlan`, then view/block/preview with `contract.ts` functions. A failed DB read throws; only a successful owned read can return `denied`/`not_found`/ok.
 - Preview for `scope_too_large` has block set, `expectedAnswers: 0`, empty `platforms`/`subjects` and zero counts; `no_pulse_baseline` likewise has no subject rows. For other blockers, compute the preview subjects with `awaiting` for scheduled and `not_comparable` for excluded so Get/Block explains what would be checked without creating rows. For persisted subjects, set `storedScopeMatches` by comparing the recheck item snapshot/platform/model/prompt to the baseline item/subject facts and set `identityMatches` by comparing the stored baseline identity/brand and any classified follow-up attempt identity to the frozen baseline identity; any mismatch maps to `question_scope_changed`/`identity_changed` before a verdict.
-- `createAnswerRecheck` uses a transaction with `versionLocks` and an account-row lock in a consistent account→actor/item order. It rechecks active membership/ownership/latest-approved/hash; existing version recheck returns `replayed`; requestId reused for a different version returns `conflict`; liveCheckId must equal the current confirming live check and active delivery must still exist (no current confirmation → `not_open`, stale/foreign supplied id → `conflict`); plan/scope/platform/budget failures map `not_open`/`quota_exceeded`; inserts pulse run/purpose recheck, run items, reservation, header and all subjects atomically. No provider call.
+- `createAnswerRecheck` uses the account lock before `versionLocks`, then compares exact candidate facts in the write statement. Scope membership, ownership, latest approval and hash. Return existing scoped rechecks on replay and reject request-ID reuse for a different target. Require an active delivery, the current confirming check and an exact server-recomputed `planFingerprint`. Reject stale same-count workloads. Derive entitlement and allowance from the owned account and revalidate them under the lock. Insert the run, items, reservation, header and subjects atomically. Return the committed receipt even if a subsequent refresh fails.
 - Existing recheck is returned even if the version later becomes historical or delivery changes. Preview subjects use `followUp: {kind:'not_started'}` for scheduled and `{kind:'missing'}` only for a broken persisted linkage. `status` is `none` or derived with `coverageFromCounts` (`queued` becomes `running` when any item is running); counts/subjects come from the same `recheckSubjectState` rules.
 - The run manifest is `{ version: 'answer-recheck.v1', brand: <first scheduled baseline brand>, items: scheduled seeds with snapshot + platform + model }`; `pulse_run_items` receives exact `promptSnapshotId`, snapshot, platform, model; header `scan_week` is the UTC Monday of `now`, `reserved_units = expectedAnswers`; `pulse_run_reservations` receives same units. Subjects persist baseline identity/brand for Task 6.
 
@@ -471,7 +469,7 @@ Start from the Phase 2C branch containing this spec (`codex/answer-evidence-loop
 - Create: `__tests__/api/answer-recheck.test.ts`
 
 **Interfaces:**
-- Consumes `readAnswerRecheck`/`createAnswerRecheck`, `getProfile`/session auth, `isFeatureEnabled('pulse_answer_recheck')`, `resolveCommercialEntitlement`, `pulsePlatformsFor`, `answerRecheckBudget`, `after`/`wakeAcceptedPulse`.
+- Consumes `readAnswerRecheck`/`createAnswerRecheck`, `getProfile`/session auth, `isFeatureEnabled('pulse_answer_recheck')` and `after`/`wakeAcceptedPulse`. The scoped store owns commercial authority.
 - Produces:
 
   ```ts
@@ -496,7 +494,7 @@ Start from the Phase 2C branch containing this spec (`codex/answer-evidence-loop
 
   - flag off returns 404 `ANSWER_RECHECK_NOT_FOUND` before auth/store/entitlement/wake; exact flag plus pulse_attempts off is same.
   - 401 unauthenticated, 403 inactive/denied member, 400 malformed ids/JSON/missing/extra/duplicate keys/wrong hash/uuid, 404 foreign/missing version, 409 `NOT_OPEN`/`CONFLICT`, 429 `QUOTA_EXCEEDED`, 503 store/read failure; no target/brand/question/raw answer/token in logs; no raw answer/provider body in response.
-  - POST accepts exactly `{contentHash, liveCheckId, requestId}`, uses current entitlement's `allowedPlatforms` and `answerRecheckBudget(features.max_brands)`, calls `after` wake only after created/replayed, and never calls a provider inside request. GET never writes/wakes/fetches; validation happens before store calls.
+  - POST accepts exactly `{ contentHash, liveCheckId, planFingerprint, requestId }` and passes them to the owned store. Schedule a wake only on creation. GET and replay do not create or wake work. The HTTP handler makes no provider call.
   - replay/existing returns 200; created returns 201; no-store on all responses.
 
 - [ ] **Step 2: Run RED.**
@@ -507,7 +505,7 @@ Start from the Phase 2C branch containing this spec (`codex/answer-evidence-loop
 
 - [ ] **Step 3: Implement the thin route and service.**
 
-  Use the existing verification-service auth/error pattern (including distinguishing active/inactive session), a bounded strict JSON reader (1 KiB, exact three keys, duplicate-decoded-key rejection), and fixed logs. Resolve allowed platforms/entitlement through commercial resolver; pass budget cap into store. Schedule `wakeAcceptedPulse` with `after` only for created/replayed run; if store returns conflict/quota/not-open, return mapped error without wake.
+  Use the existing verification-service auth and error pattern, a bounded strict JSON reader (1 KiB, four exact keys, duplicate-decoded-key rejection) and fixed logs. The store resolves entitlement and quota. Schedule `wakeAcceptedPulse` with `after` only for a created run. Map store rejections and replay without a wake.
 
 - [ ] **Step 4: Run GREEN and typecheck.**
 
@@ -563,7 +561,7 @@ Start from the Phase 2C branch containing this spec (`codex/answer-evidence-loop
 
   Add exact `answerRecheck` namespaces in both catalogue test asserts against the spec’s copy table, every key used (no raw `answerRecheck.*` text), and parity allowlist entry. In `answer-recheck.test.tsx` render `AnswerRecheckPanelView` in both locales for loading, unavailable/error, blocked (all eight block reasons), ready, confirmation open, confirmation changed, waiting, matched, changed, incomplete (each reason), not-comparable (each reason), completed/partial and failed/blocked run statuses. Assert roles (`status`/`alert`), `min-h-11`/44px targets, focus classes, semantic heading/list/time, exact localized copy, no raw keys, no colour-only state, and no confirmation/pay copy when blocked. Assert button disabled/enabled per state.
 
-  Interaction tests mock fetch and assert: GET only on mount/refresh; no POST before confirmation; click Start opens confirmation and focuses panel; Cancel/Escape restores trigger focus; view changes disable confirm and show changed copy; Confirm sends exact `{contentHash, liveCheckId, requestId}`, disables while busy, decodes POST response, keeps one POST for double click, reuses same requestId after ambiguous failure, clears/replaces on scope change, aborts unmount/stale responses, and never shows another version's data.
+  Interaction tests mock fetch. GET runs on mount or refresh. Start opens and focuses confirmation. Cancel and Escape restore the trigger. A changed view disables confirmation. Confirm sends exactly `{ contentHash, liveCheckId, planFingerprint, requestId }`. A double click creates a single POST. Ambiguous retry keeps the original request ID and body, and stale responses cannot change another version's view.
 
   Render tests assert `VersionWorkspace` omits `AnswerRecheck` when prop omitted/false and includes exactly one for an approved edit-spec version when true; versions page passes server `isFeatureEnabled('pulse_answer_recheck')`; existing `deliveryVerificationEnabled` and `smeCopilot` combinations remain independent.
 
@@ -607,7 +605,7 @@ Start from the Phase 2C branch containing this spec (`codex/answer-evidence-loop
   Extend `hydratedVariants` with `smeAnswerRecheck: { ...smeWebsiteProps, answerRecheckEnabled: true }`. In `tests/e2e/answer-recheck.spec.ts`, load the generated C9E fixture HTML/JS with a closed catch-all route and scoped interception for existing delivery/handoff/outcome reads plus `/answer-recheck` GET/POST. Never call a live service. For each locale/width/theme/project, walk the real UI through:
 
   - blocked `not_live_confirmed` and `no_pulse_baseline`: copy visible, Start disabled/absent, no POST, no verification request;
-  - ready preview with expected count/platforms, click Start, verify confirmation (copy, count, provider-allowance notice), cancel/Escape focus restore, then confirm; assert exactly one `POST` with `{contentHash, liveCheckId, requestId}` and no automatic POST on mount/re-render;
+  - ready preview with expected count and platforms, confirmation copy and allowance notice, focus restoration on Cancel and Escape, and exactly one `POST` with `{ contentHash, liveCheckId, planFingerprint, requestId }` after explicit confirmation;
   - queued/running response, completed matched + changed response, incomplete (failed/no overview/classification), not-comparable (model mismatch) response, and error response: exact localized states/reasons, status/alert semantics, Refresh only, no raw answer text in page, no extra writes;
   - keyboard Tab/Enter, visible focus, 44px targets, no horizontal overflow, no page errors, no serious/critical axe findings; run axe for every rendered verification state (not only terminal);
   - flag-off `legacyWebsite`/`smeWebsite` fixtures render no Answer recheck heading/controls and make no `/answer-recheck` request.
