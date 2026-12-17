@@ -49,6 +49,19 @@ describe('delivery rendering', () => {
     expect(html.match(new RegExp(`<button[^>]*>${messages.deliveryVerification.check}</button>`, 'g'))).toHaveLength(1)
   })
 
+  it.each(['en', 'zh-HK'] as const)('hydrates the opt-in answer recheck fixture without changing the website version %s', lang => {
+    const messages = lang === 'en' ? en : zh
+    const props = hydratedVariants.smeAnswerRecheck
+    expect(props.answerRecheckEnabled).toBe(true)
+    expect(props.smeCopilot).toBe(true)
+    expect(props.initialVersion).toEqual(hydratedVariants.smeWebsite.initialVersion)
+    const html = render(<C9EVersionWorkspaceFixture {...props} />, lang)
+    expect(html).toBe(render(<VersionWorkspace {...props} />, lang))
+    expect(html).toContain(messages.answerRecheck.title)
+    expect(html).toContain(messages.answerRecheck.intro)
+    expect(html).toContain(messages.answerRecheck.limitations)
+  })
+
   it('passes the delivery verification server flag from the versions page', () => {
     const page = readFileSync('app/[lang]/dashboard/[clientId]/work-items/[workItemId]/versions/page.tsx', 'utf8')
     expect(page).toMatch(/deliveryVerificationEnabled=\{isFeatureEnabled\('delivery_verification'\)\}/)
