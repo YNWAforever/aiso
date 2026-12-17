@@ -196,6 +196,9 @@ describe('activation cohorts model', () => {
       clonedRow({ medianHours: Number.POSITIVE_INFINITY }),
       clonedRow({ medianHours: Number.NaN }),
       clonedRow({ medianHours: '2' }),
+      clonedRow({ usefulWithin7d: 0, medianHours: 2 }),
+      clonedRow({ medianHours: null }),
+      page([emptyBrands]),
     ]
     for (const payload of bad) {
       expect(decodeActivationCohorts(payload)).toBeNull()

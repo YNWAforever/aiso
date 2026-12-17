@@ -81,10 +81,12 @@ function decodeRow(value: unknown): ActivationCohort | null {
   if (!isCount(value.matureRuns) || !isCount(value.maturingRuns) || !isCount(value.completed)) return null
   if (!isCount(value.allAbsent) || !isCount(value.pending) || !isCount(value.partial)) return null
   if (!isCount(value.failed) || !isCount(value.blocked) || !isCount(value.unknown)) return null
+  if (value.brands === 0) return null
   if (value.usefulWithin7d > value.brands || value.noStart > value.brands) return null
   if (value.brands !== value.noStart + value.matureRuns + value.maturingRuns) return null
   if (value.completed + value.pending + value.partial + value.failed + value.blocked + value.unknown !== value.matureRuns) return null
   if (value.allAbsent > value.completed) return null
+  if ((value.usefulWithin7d === 0) !== (medianHours === null)) return null
   return {
     week: value.week,
     brands: value.brands,
