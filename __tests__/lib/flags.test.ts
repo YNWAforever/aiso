@@ -205,3 +205,50 @@ describe('admin_activation_health flag', () => {
     expect(readFileSync('.env.example', 'utf8')).toMatch(/^FEATURE_ADMIN_ACTIVATION_HEALTH=0$/m)
   })
 })
+
+describe('admin_activation_cohorts flag', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('requires exact cohort opt-in and Activation Health dependency', () => {
+    vi.stubEnv('FEATURE_SME_COPILOT_UI', '0')
+    vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '0')
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '0')
+    vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', '0')
+    vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', '0')
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_HEALTH', '1')
+    const enabled = [undefined, '', '0', 'true', ' 1', '1 ', '1'].map(value => {
+      vi.stubEnv('FEATURE_ADMIN_ACTIVATION_COHORTS', value)
+      return isFeatureEnabled('admin_activation_cohorts')
+    })
+    expect(enabled).toEqual([false, false, false, false, false, false, true])
+
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_COHORTS', '1')
+    for (const value of [undefined, '', '0', 'true', ' 1', '1 ']) {
+      vi.stubEnv('FEATURE_ADMIN_ACTIVATION_HEALTH', value)
+      expect(isFeatureEnabled('admin_activation_cohorts'), String(value)).toBe(false)
+    }
+
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_HEALTH', '1')
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_COHORTS', '0')
+    expect(isFeatureEnabled('admin_activation_health')).toBe(true)
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_COHORTS', '1')
+    expect(isFeatureEnabled('admin_activation_health')).toBe(true)
+
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '1')
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
+    expect(isFeatureEnabled('pulse_answer_recheck')).toBe(true)
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '0')
+    expect(isFeatureEnabled('pulse_answer_recheck')).toBe(false)
+
+    vi.stubEnv('FEATURE_STUDIO_STREAMING', '1')
+    vi.stubEnv('FEATURE_CONVERSATION_STUDIO_LIVE', '1')
+    vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '1')
+    expect(isFeatureEnabled('studio_streaming')).toBe(true)
+    vi.stubEnv('FEATURE_CONVERSATION_STUDIO_LIVE', '0')
+    expect(isFeatureEnabled('studio_streaming')).toBe(false)
+
+    const envExample = readFileSync('.env.example', 'utf8')
+    expect(envExample).toMatch(/^FEATURE_ADMIN_ACTIVATION_COHORTS=0$/m)
+    expect(envExample).toMatch(/^FEATURE_ADMIN_ACTIVATION_HEALTH=0$/m)
+  })
+})
