@@ -2,7 +2,7 @@
 
 December 18, 2026 · Task 5 · `codex/activation-health`
 
-The verified Task 5 browser evidence is `71b7046a1bc3ca43be41f1c32c3bd8a4cae66778` on `codex/activation-health`. The lint and EOF cleanup that the browser bundle used is `f38065521ce334da68b9e074cc1b6a15556a5c2b`. Base is Task 4 `b1787d68` plus inherited type-fix `a11e15fa`. The [design](../superpowers/specs/2026-12-18-activation-cohorts-design.md) and [implementation plan](../superpowers/plans/2026-12-18-activation-cohorts.md) define the release scope.
+The verified Task 5 review-fix evidence is `a85b63037ec7f2d184968b65e339e6f22785986c` on `codex/activation-health`. That commit discards leftover ready cohort state and adds exclusive held-flight browser proof. The original Task 5 browser suite is `71b7046a1bc3ca43be41f1c32c3bd8a4cae66778`. The lint-only effect cleanup `f38065521ce334da68b9e074cc1b6a15556a5c2b` is **not** equivalent discard: it stopped `react-hooks/set-state-in-effect`, but same-instance hide then show could still paint cached ready weeks. Base is Task 4 `b1787d68` plus inherited type-fix `a11e15fa`. The [design](../superpowers/specs/2026-12-18-activation-cohorts-design.md) and [implementation plan](../superpowers/plans/2026-12-18-activation-cohorts.md) define the release scope.
 
 Checks ran locally on Windows in Singapore on 18 December 2026 with Node `v24.24.0` (Codex runtime WindowsApps binary; `package.json` engines ask for `24.x`). Next.js `16.3.8`, Vitest `4.1.11`, Playwright `1.60.0`, and axe via `@axe-core/playwright` `4.12.1`. Playwright retries are `0`. Browsers came from `PLAYWRIGHT_BROWSERS_PATH=C:\\Users\\laich\\AppData\\Local\\ms-playwright`. The browser API is mocked in memory; no live service, provider, database, or hosted environment was contacted.
 
@@ -16,7 +16,7 @@ This document makes **no retention, causal, attribution, or customer-return clai
 | `FEATURE_ADMIN_ACTIVATION_HEALTH=1` and `FEATURE_ADMIN_ACTIVATION_COHORTS` not exact `1` | Scoped Activation rows work. No cohort disclosure and no `/api/admin/activation-cohorts` request. |
 | Both flags exact `1` | First unfiltered Activation page for a valid account fetches cohorts after the row request succeeds. Page 2, search, other views, failed rows, and missing account send no cohort request. |
 
-Only the literal value `1` enables either flag. The cohort flag is false unless Health is enabled. The browser fixture never reads the env var. The test bundle exposes `window.aisoAdminCohorts(enabled)` so the in-memory server prop can change without a production toggle. `window.aisoAdminQuery`, `window.aisoAdminHealth`, and `window.aisoAdminActivation` stay available. Default fixture state is off for both Activation and cohorts.
+Only the literal value `1` enables either flag. The cohort flag is false unless Health is enabled. The browser fixture never reads the env var. The test bundle exposes `window.aisoAdminCohorts(enabled)` so the in-memory server prop can change without a production toggle. `window.aisoAdminQuery`, `window.aisoAdminHealth`, `window.aisoAdminActivation`, and `window.aisoAdminLang` stay available. Default fixture state is off for both Activation and cohorts.
 
 ## Local evidence
 
@@ -43,6 +43,23 @@ $env:PATH = "$node24;" + $env:PATH
 | Full `tests/e2e/admin-directory.spec.ts` after prepare | 144 passed (6.8m), chromium + mobile, `--workers=2`, retries 0. Node `v24.24.0`. |
 | `git diff --check 3b7e4e5f...HEAD` after the EOF cleanup commit | clean once `f3806552` is on HEAD. The extra blank line at EOF in `__tests__/lib/activation-cohorts-model.test.ts` was inherited from Task 1 and removed there. |
 
+### Review-fix evidence (`a85b6303`)
+
+Covering checks again used Node `v24.24.0` first on `PATH`. The fixture surface does not remount `AdminDirectory`; production `app/admin/page.tsx` remounts on params/flags/lang, so hosted navigation can hide leftover ready state that the fixture still shows.
+
+| Check | Result |
+| --- | --- |
+| Focused AdminDirectory / cohort unit after leftover-state discard | 19 passed / 0 failed. Exclusive loading asserts: flag off→on, page 2→1 reuse, and empty-row re-entry show loading and never contain `2026-11-30` until the new fetch settles. |
+| `npm run typecheck` | exit 0. Node `v24.24.0`. |
+| `npm run lint` | exit 0. Same two existing unused-var warnings in `__tests__/components/admin-directory.test.tsx`. No `react-hooks/set-state-in-effect`. The hide path resets leftover ready state during render, not inside an effect. |
+| `npm run audit:text` | `text audit: clean`. |
+| `npm run build` | exit 0. Next.js 16.3.8. `/api/admin/activation-cohorts` present. `ƒ Proxy` (no `middleware.ts`). |
+| `node scripts/ci/prepare-component-fixtures.mjs` | 31 files / 422 tests. Regenerated AISO_ADMIN from the real `AdminDirectory` plus production CSS. Fixture also exposes `aisoAdminLang`. |
+| Focused `--grep "activation cohorts"` after prepare | 40 passed (1.3m), chromium + mobile, `--workers=2`, retries 0. Node `v24.24.0`. |
+| Full `tests/e2e/admin-directory.spec.ts` after prepare | 144 passed (2.2m), chromium + mobile, `--workers=2`, retries 0. Node `v24.24.0`. |
+| `CI=1 npm run test:unit -- --maxWorkers=4` | 12,117 passed, 19 skipped, 0 failed. 809 files passed, 2 skipped (811 files). Duration 226.06s. Node `v24.24.0`. |
+| `git diff --check 3b7e4e5f...HEAD` after `a85b6303` | clean. Diff-check base remains `3b7e4e5f`. |
+
 Unit skips (19), unchanged from prior Windows runs:
 
 - 4 opt-in Studio buyer-section browser tests in `__tests__/conversation-studio/buyer-section-browser.test.tsx`
@@ -65,8 +82,8 @@ node node_modules/@playwright/test/cli.js test tests/e2e/admin-directory.spec.ts
 | Widths | 320, 390, 768, 1440 |
 | Themes | light, dark |
 | Projects | chromium, mobile (Pixel 5) |
-| Interactive targets | visible `a[href]`, `button`, `summary`, `input`, `select`, `textarea` at least 44 × 44 px |
-| Keyboard | Tab reaches the cohort summary; visible focus; Enter opens and Space closes native `<details>` |
+| Interactive targets | visible `a[href]`, `button`, `summary`, `input`, `select`, `textarea` at least 44 × 44 px, including cohort Retry after an unavailable response |
+| Keyboard | Tab reaches the cohort summary; visible focus; Enter opens and Space closes native `<details>`; Tab also reaches Retry |
 | Status | loading uses `role="status"`; failures use `role="alert"`; Retry is a visible native button |
 | Overflow | `documentElement.scrollWidth <= clientWidth` |
 | Axe | zero serious or critical findings |
@@ -77,11 +94,11 @@ node node_modules/@playwright/test/cli.js test tests/e2e/admin-directory.spec.ts
 Browser payloads pass `decodeActivationPage` and `decodeActivationCohorts`. Extra keys fail closed.
 
 - Observed at: `2026-12-18T01:30:00.000Z`
-- Account A weeks, newest first: `2026-11-30` (`2 / 4 (50%)` first useful, `1 / 2 (50%)` completed, all-absent 1), `2026-11-23` (unknown 1 suppresses `3 / 4 (75%)`), `2026-11-16` (measured `0 / 4 (0%)`, missing median em dash), `2026-11-09` (pending/partial/failed/blocked counts)
+- Account A weeks, newest first: `2026-11-30` (`2 / 4 (50%)` first useful, `1 / 2 (50%)` completed, all-absent 1), `2026-11-23` (unknown 1 suppresses `3 / 4 (75%)`), `2026-11-16` (measured `0 / 4 (0%)`, missing median em dash), `2026-11-09` (pending 1, partial 1, failed 1, blocked 1)
 - Account B: successful empty `rows: []` still shows the disclosure and empty copy
 - Activation row markers remain Acme (`UNIQUE-A-MARKER`), Harbour, Orchid, Northstar (`UNIQUE-B-MARKER`), and page-2 `UNIQUE-A-PAGE2`
 
-Fractions precede percentages. Unknown completion rates keep raw counts and the localized rate-unavailable note. Missing median uses an accessible em dash. All-absent is labelled as a subset of completed.
+Fractions precede percentages. Unknown completion rates keep raw counts and the localized rate-unavailable note. Missing median uses an accessible em dash. All-absent is labelled as a subset of completed. Truthful-row tests assert the `2026-11-30` all-absent subset count and the `2026-11-09` status counts.
 
 ## Scope, recovery and flag rollback in the fixture
 
@@ -90,7 +107,9 @@ Fractions precede percentages. Unknown completion rates keep raw counts and the 
 - Delayed account A switched to B never paints A weeks under B. Successful empty B rows still show the disclosure.
 - Page 2, Harbour search, Brands view, and a failed Activation row send no further cohort request and hide the disclosure.
 - Successful empty Activation rows still disclose cohorts.
-- Cohort 401/403/404/503, malformed JSON, and extra-field payloads leave Harbour/Acme rows visible and the disclosure unavailable. Retry is visible. No auto-retry. Clearing the flag and turning it on again requests once more.
+- Hide then show with the same account and unfiltered page discards leftover ready state. While the new request is held, the disclosure is loading, Harbour or empty-row copy remains, and `time[dateTime="2026-11-30"]` count is 0. This is proven for flag off→on, page 2 then page 1 reuse, and empty-row re-entry. Production remounting is not the fixture proof.
+- Cohort 401/403/404/503, malformed JSON, and extra-field payloads are held in flight after hide then show. During the hold, prior `2026-11-30` weeks do not appear and Harbour remains. After release the disclosure is unavailable with Retry, current rows remain, and the week still does not render. These failure checks are exclusive, not only eventual.
+- In-place locale switch through `window.aisoAdminLang` discards the old locale disclosure while a held request is in flight, then renders the other locale. `page.goto` remains a second locale path, not the only one.
 - Locale switch and clearing scope to Accounts discard the old disclosure.
 - Cohorts on→off restores the 2E-1 Activation view with no extra cohort read. Health off hides both Activation and cohorts; enabling cohorts while Health is off does not fetch.
 - Non-GET requests remain `[]`.
@@ -99,9 +118,11 @@ Fractions precede percentages. Unknown completion rates keep raw counts and the 
 
 Task 2 `b6399ceb` recorded `statementCount() === 1` per account cohort read. The captured `db()` statement is parameterized `account_id`, includes owned clients, and has no `INSERT`/`UPDATE`/`DELETE`. A PGlite `EXPLAIN (ANALYZE, FORMAT JSON)` of that statement returned a non-empty plan with at least one node whose `Actual Rows` was greater than 0. This Task 5 browser fixture does not execute SQL. PGlite EXPLAIN is not a hosted `aeo_app` plan.
 
-## Owning-component fix uncovered by verification
+## Owning-component cache behavior
 
-`npm run lint` failed on Task 4 `components/admin/AdminDirectory.tsx` (`react-hooks/set-state-in-effect`) because the cohort effect called `setCohortState` synchronously when hidden and again to mark loading. Browser assertions had already passed. `f3806552` removes those two synchronous updates. Derived `cohortsView` already renders `null` when `!showCohorts` and loading when `cohortState.key !== cohortRequestKey`. Success and failure still set state asynchronously after fetch. No production fixture toggle was added.
+`npm run lint` failed on Task 4 `components/admin/AdminDirectory.tsx` (`react-hooks/set-state-in-effect`) because the cohort effect called `setCohortState` synchronously when hidden and again to mark loading. `f3806552` removed those two synchronous updates so lint is clean. Derived `cohortsView` already renders `null` when `!showCohorts` and loading when `cohortState.key !== cohortRequestKey`. That is **not** leftover-state discard. After `f3806552`, hide then early-return left `cohortState` ready; flag off→on, empty-row re-entry, and same unfiltered page reuse reused the last ready key and could flash prior weeks on the fixture, which does not remount.
+
+`a85b6303` resets leftover ready state during render when `!showCohorts && cohortState.key !== ''`. Hide then show with the same key/account shows loading and never paints `2026-11-30` while the new request is held. Success and failure still set state asynchronously after fetch. Lint stays clean without `react-hooks/set-state-in-effect`. No production fixture toggle was added.
 
 ## Unverified hosted and human gates
 
