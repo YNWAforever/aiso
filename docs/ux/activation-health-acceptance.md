@@ -2,7 +2,7 @@
 
 December 17, 2026 · Task 6 · `codex/answer-evidence-loop`
 
-The verified Task 6 commit is `2f5c708c0d88435047db5fead6fb25e46f31544d` on `codex/answer-evidence-loop`, based on Task 5 `b617c9009b549efaca332528807ed0d9affc3a52`. It adds the in-memory fixture toggle, browser verification, a dark-theme contrast fix in the owning components, and this record. The [design](../superpowers/specs/2026-12-17-activation-health-design.md) and [implementation plan](../superpowers/plans/2026-12-17-activation-health.md) define the release scope.
+The verified Task 6 implementation is `97577f74b8d40d5dac0ab069d5a47bbbaef2bdd7` on `codex/answer-evidence-loop`, based on Task 5 `b617c9009b549efaca332528807ed0d9affc3a52`. Browser evidence landed in `2f5c708c0d88435047db5fead6fb25e46f31544d`; `97577f74` restores slate unknown cells on the light directory table. The [design](../superpowers/specs/2026-12-17-activation-health-design.md) and [implementation plan](../superpowers/plans/2026-12-17-activation-health.md) define the release scope.
 
 Checks ran locally on Windows in Singapore on 17 December 2026 with Node `v24.24.0` (Codex runtime WindowsApps binary; `package.json` engines ask for `24.x`). Next.js `16.3.8`, Vitest `4.1.11`, Playwright `1.60.0`, and axe via `@axe-core/playwright`. Playwright retries are `0`. Browsers came from `PLAYWRIGHT_BROWSERS_PATH=C:\\Users\\laich\\AppData\\Local\\ms-playwright`. The browser API is mocked in memory; no live service, provider, database, or hosted environment was contacted.
 
@@ -106,7 +106,7 @@ Task 3 recorded one parameterized `db()` statement per Activation read. The read
 
 ## Owning-component fix uncovered by the browser
 
-Dark-theme axe `color-contrast` failed while Activation cards sat on `.dark` body background `#050510` with inherited `text-slate-900`. `AdminDirectory` now uses `text-foreground` on the wrapper, muted intro/page summary, and `dark:text-blue-300` for the eyebrow. Light surfaces (`bg-white`, `bg-blue-50`, `bg-red-50`, search, table, empty, alerts) keep `text-slate-900`. Shared links are `bg-white text-slate-900`. `ActivationHealth` cards and links match. No production fixture toggle was added.
+Dark-theme axe `color-contrast` failed while Activation cards sat on `.dark` body background `#050510` with inherited `text-slate-900`. `AdminDirectory` uses `text-foreground` on the wrapper, muted intro/page summary, and `dark:text-blue-300` for the eyebrow. Light surfaces (`bg-white`, `bg-blue-50`, `bg-red-50`, search, table, empty, alerts) keep `text-slate-900`. Unknown cells on the white table keep `text-slate-500`, not `--muted-foreground` (`#88889a` on white is ~3.5:1 under `.dark`). Dataset chips apply current `bg-blue-50 text-blue-800` or inactive `bg-white text-slate-900` without combining both. Shared links remain `bg-white text-slate-900`. `ActivationHealth` cards and links match. No production fixture toggle was added.
 
 ## Unverified hosted and human gates
 
