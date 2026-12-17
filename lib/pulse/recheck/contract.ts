@@ -1,3 +1,5 @@
+import { deliveryHash, deliveryId, deliveryTime } from '@/lib/delivery/input'
+
 export const ANSWER_RECHECK_SUBJECT_LIMIT = 50
 export const ANSWER_RECHECK_ANSWERS_PER_BRAND_PER_WEEK = 100
 
@@ -18,26 +20,41 @@ const RECHECK_STATES = ['matched', 'changed', 'awaiting', 'incomplete', 'not_com
 
 export type RecheckState = (typeof RECHECK_STATES)[number]
 
-const RECHECK_REASONS = [
+const VALID_REASONS_BY_STATE = {
+  matched: [null],
+  changed: [null],
+  awaiting: [null, 'classification_pending'],
+  incomplete: [
+    'evidence_missing',
+    'no_overview',
+    'collection_failed',
+    'collection_blocked',
+    'classification_unknown',
+    'mention_needs_review',
+  ],
+  not_comparable: [
+    'baseline_not_reproducible',
+    'conflicting_baseline',
+    'platform_unavailable',
+    'baseline_model_unknown',
+    'recheck_model_unknown',
+    'actual_model_changed',
+    'identity_changed',
+    'question_scope_changed',
+    'collection_context_changed',
+  ],
+} as const satisfies Record<RecheckState, readonly (string | null)[]>
+
+export type RecheckReason = Exclude<(typeof VALID_REASONS_BY_STATE)[RecheckState][number], null>
+
+const RECHECK_EXCLUSION_REASONS = [
   'baseline_not_reproducible',
   'conflicting_baseline',
   'platform_unavailable',
   'baseline_model_unknown',
-  'recheck_model_unknown',
-  'actual_model_changed',
-  'identity_changed',
-  'question_scope_changed',
-  'collection_context_changed',
-  'no_overview',
-  'collection_failed',
-  'collection_blocked',
-  'classification_pending',
-  'classification_unknown',
-  'mention_needs_review',
-  'evidence_missing',
 ] as const
 
-export type RecheckReason = (typeof RECHECK_REASONS)[number]
+export type RecheckExclusionReason = (typeof RECHECK_EXCLUSION_REASONS)[number]
 
 const RECHECK_RUN_STATUSES = [
   'none',
@@ -122,8 +139,6 @@ export type RecheckSubjectInput = {
   integrity: RecheckComparisonIntegrity
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-const HASH = /^[0-9a-f]{64}$/
 const VIEW_KEYS = [
   'versionId',
   'contentHash',
@@ -154,7 +169,10 @@ export function recheckSubjectState(input: RecheckSubjectInput): {
   reason: RecheckReason | null
 } {
   if (!input.scheduled) {
-    return { state: 'not_comparable', reason: input.exclusionReason ?? 'baseline_not_reproducible' }
+    return {
+      state: 'not_comparable',
+      reason: isExclusionReason(input.exclusionReason) ? input.exclusionReason : 'baseline_not_reproducible',
+    }
   }
 
   const { followUp } = input
@@ -212,6 +230,9 @@ export function recheckSubjectState(input: RecheckSubjectInput): {
   }
   if (followUp.visibleNameConflict) {
     return { state: 'incomplete', reason: 'mention_needs_review' }
+  }
+  if (followUp.recordedAt === null || followUp.recordedAt.trim().length === 0) {
+    return { state: 'incomplete', reason: 'evidence_missing' }
   }
 
   const baselineModel = knownModel(input.baselineActualModel)
@@ -311,25 +332,46 @@ export function decodeAnswerRecheckView(
     invalid()
   }
 
-  count(view.expectedAnswers)
-  validatePlatforms(view.platforms)
+  const expectedAnswers = count(view.expectedAnswers)
+  const platforms = decodePlatforms(view.platforms)
 
+  let hasConfirmation = false
   if (view.confirmed !== null) {
     const confirmed = record(view.confirmed)
     exactKeys(confirmed, CONFIRMED_KEYS)
     uuid(confirmed.liveCheckId)
     timestamp(confirmed.checkedAt)
+    hasConfirmation = true
   }
+  if (view.canStart && !hasConfirmation) invalid()
 
   const counts = decodeCounts(view.counts)
   if (!Array.isArray(view.subjects) || view.subjects.length > ANSWER_RECHECK_SUBJECT_LIMIT) invalid()
+  if (expectedAnswers > view.subjects.length) invalid()
   const seenObservations = new Set<string>()
+  const previewPlatforms = new Set<string>()
   const subjects: RecheckSubjectView[] = []
+  let previewScheduled = 0
   for (let index = 0; index < view.subjects.length; index += 1) {
-    const decoded = decodeSubject(view.subjects[index], index + 1)
+    const decoded = decodeSubject(view.subjects[index], index + 1, hasRecheck)
     if (seenObservations.has(decoded.observationId)) invalid()
     seenObservations.add(decoded.observationId)
     subjects.push(decoded.subject)
+    if (!hasRecheck && decoded.subject.state === 'awaiting') {
+      previewScheduled += 1
+      previewPlatforms.add(decoded.subject.platform)
+    }
+  }
+  if (view.canStart) {
+    if (expectedAnswers === 0 || platforms.length === 0) invalid()
+    if (expectedAnswers !== previewScheduled) invalid()
+    const scheduledPlatforms = Array.from(previewPlatforms).sort()
+    if (
+      platforms.length !== scheduledPlatforms.length ||
+      platforms.some((platform, index) => platform !== scheduledPlatforms[index])
+    ) {
+      invalid()
+    }
   }
 
   const total = counts.matched + counts.changed + counts.awaiting + counts.incomplete + counts.notComparable
@@ -383,13 +425,19 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T {
 }
 
 function uuid(value: unknown): string {
-  if (typeof value !== 'string' || !UUID.test(value)) invalid()
-  return value.toLowerCase()
+  try {
+    return deliveryId(value)
+  } catch {
+    invalid()
+  }
 }
 
 function lowerHex64(value: unknown): string {
-  if (typeof value !== 'string' || !HASH.test(value)) invalid()
-  return value
+  try {
+    return deliveryHash(value)
+  } catch {
+    invalid()
+  }
 }
 
 function count(value: unknown): number {
@@ -402,14 +450,15 @@ function nonEmptyText(value: unknown): string {
   return value
 }
 
-function validatePlatforms(value: unknown): void {
+function decodePlatforms(value: unknown): string[] {
   if (!Array.isArray(value)) invalid()
-  const seen = new Set<string>()
-  for (const entry of value) {
-    const platform = nonEmptyText(entry)
-    if (seen.has(platform)) invalid()
-    seen.add(platform)
+  const platforms: string[] = []
+  for (let index = 0; index < value.length; index += 1) {
+    const platform = nonEmptyText(value[index])
+    if (index > 0 && platforms[index - 1] >= platform) invalid()
+    platforms.push(platform)
   }
+  return platforms
 }
 
 function decodeCounts(value: unknown): RecheckCounts {
@@ -424,7 +473,7 @@ function decodeCounts(value: unknown): RecheckCounts {
   }
 }
 
-function decodeSubject(value: unknown, ordinal: number): {
+function decodeSubject(value: unknown, ordinal: number, hasRecheck: boolean): {
   subject: RecheckSubjectView
   observationId: string
 } {
@@ -434,7 +483,8 @@ function decodeSubject(value: unknown, ordinal: number): {
   nonEmptyText(subject.question)
   nonEmptyText(subject.platform)
   const state = oneOf(subject.state, RECHECK_STATES)
-  const reason = subject.reason === null ? null : oneOf(subject.reason, RECHECK_REASONS)
+  if (subject.reason !== null && typeof subject.reason !== 'string') invalid()
+  const reason = subject.reason as RecheckReason | null
   validateStateReason(state, reason)
 
   const baseline = record(subject.baseline)
@@ -444,84 +494,60 @@ function decodeSubject(value: unknown, ordinal: number): {
   if (baseline.week !== null) dateOnly(baseline.week)
   if (baseline.recordedAt !== null) timestamp(baseline.recordedAt)
   if (typeof baseline.mentioned !== 'boolean') invalid()
+  const baselineMentioned = baseline.mentioned
 
+  let followUp: { mentioned: boolean | null; recordedAt: string | null } | null = null
   if (subject.followUp !== null) {
-    const followUp = record(subject.followUp)
-    exactKeys(followUp, FOLLOW_UP_KEYS)
-    if (followUp.mentioned !== null && typeof followUp.mentioned !== 'boolean') invalid()
-    if (followUp.recordedAt !== null) timestamp(followUp.recordedAt)
+    const raw = record(subject.followUp)
+    exactKeys(raw, FOLLOW_UP_KEYS)
+    if (raw.mentioned !== null && typeof raw.mentioned !== 'boolean') invalid()
+    if (raw.recordedAt !== null) timestamp(raw.recordedAt)
+    followUp = {
+      mentioned: raw.mentioned as boolean | null,
+      recordedAt: raw.recordedAt as string | null,
+    }
+  }
+
+  if (!hasRecheck) {
+    if (state === 'awaiting') {
+      if (reason !== null) invalid()
+    } else if (state === 'not_comparable') {
+      if (!isExclusionReason(reason)) invalid()
+    } else {
+      invalid()
+    }
+  }
+
+  if (state === 'matched' || state === 'changed') {
+    if (followUp === null || followUp.mentioned === null || followUp.recordedAt === null) invalid()
+    if (state === 'matched' ? followUp.mentioned !== baselineMentioned : followUp.mentioned === baselineMentioned) invalid()
   }
 
   return { subject: subject as unknown as RecheckSubjectView, observationId }
 }
 
 function validateStateReason(state: RecheckState, reason: RecheckReason | null): void {
-  switch (state) {
-    case 'matched':
-    case 'changed':
-      if (reason !== null) invalid()
-      return
-    case 'awaiting':
-      if (reason !== null && reason !== 'classification_pending') invalid()
-      return
-    case 'incomplete':
-      if (
-        reason !== 'evidence_missing' &&
-        reason !== 'no_overview' &&
-        reason !== 'collection_failed' &&
-        reason !== 'collection_blocked' &&
-        reason !== 'classification_unknown' &&
-        reason !== 'mention_needs_review'
-      ) {
-        invalid()
-      }
-      return
-    case 'not_comparable':
-      if (
-        reason !== 'baseline_not_reproducible' &&
-        reason !== 'conflicting_baseline' &&
-        reason !== 'platform_unavailable' &&
-        reason !== 'baseline_model_unknown' &&
-        reason !== 'recheck_model_unknown' &&
-        reason !== 'actual_model_changed' &&
-        reason !== 'identity_changed' &&
-        reason !== 'question_scope_changed' &&
-        reason !== 'collection_context_changed'
-      ) {
-        invalid()
-      }
-      return
-    default:
-      return exhaustion(state)
-  }
+  if (!(VALID_REASONS_BY_STATE[state] as readonly unknown[]).includes(reason)) invalid()
 }
 
-function validCalendarDate(year: number, month: number, day: number): boolean {
-  if (year < 1 || month < 1 || month > 12) return false
-  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
-  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-  return day >= 1 && day <= days[month - 1]
+function isExclusionReason(value: RecheckReason | null): value is RecheckExclusionReason {
+  return value !== null && (RECHECK_EXCLUSION_REASONS as readonly string[]).includes(value)
 }
 
 function dateOnly(value: unknown): void {
-  if (typeof value !== 'string') invalid()
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
-  if (!match) invalid()
-  const [year, month, day] = match.slice(1, 4).map(Number)
-  if (!validCalendarDate(year, month, day)) invalid()
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) invalid()
+  try {
+    deliveryTime(value + 'T00:00:00Z')
+  } catch {
+    invalid()
+  }
 }
 
 function timestamp(value: unknown): void {
   if (typeof value !== 'string') invalid()
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$/.exec(value)
-  if (!match) invalid()
-  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number)
-  if (!validCalendarDate(year, month, day) || hour > 23 || minute > 59 || second > 59) invalid()
-  const zone = match[8]
-  if (zone !== 'Z') {
-    const offsetHour = Number(zone.slice(1, 3))
-    const offsetMinute = Number(zone.slice(4, 6))
-    if (offsetHour > 23 || offsetMinute > 59) invalid()
+  try {
+    deliveryTime(value, 6)
+  } catch {
+    invalid()
   }
-  if (!Number.isFinite(Date.parse(value))) invalid()
 }

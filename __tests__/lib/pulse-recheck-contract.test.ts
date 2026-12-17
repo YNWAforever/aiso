@@ -129,6 +129,22 @@ function blockedView(): AnswerRecheckView {
   }
 }
 
+function resultView(
+  state: 'matched' | 'changed',
+  baselineMentioned: boolean,
+  followUpMentioned: boolean | null,
+  recordedAt: string | null = CHECKED_AT,
+): AnswerRecheckView {
+  const view = persistedView()
+  view.subjects[0].state = state
+  view.subjects[0].baseline.mentioned = baselineMentioned
+  view.subjects[0].followUp = { mentioned: followUpMentioned, recordedAt }
+  view.counts = state === 'matched'
+    ? { matched: 1, changed: 0, awaiting: 0, incomplete: 0, notComparable: 0 }
+    : { matched: 0, changed: 1, awaiting: 0, incomplete: 0, notComparable: 0 }
+  return view
+}
+
 function mutate(value: unknown, path: readonly string[], next: unknown): unknown {
   const copy = structuredClone(value) as Record<string, unknown>
   let cursor = copy
@@ -209,13 +225,11 @@ describe('recheckSubjectState', () => {
 
   it.each([
     ['unscheduled baseline exclusion', { ...baseInput, scheduled: false, exclusionReason: 'baseline_not_reproducible' }, { state: 'not_comparable', reason: 'baseline_not_reproducible' }],
-    ['missing linkage', { ...baseInput, followUp: { kind: 'missing' } }, { state: 'incomplete', reason: 'evidence_missing' }],
     ['unreadable succeeded item', withItem({ evidenceReadable: false }), { state: 'incomplete', reason: 'evidence_missing' }],
     ['unreadable queued item stays pending', withItem({ status: 'queued', evidenceReadable: false }), { state: 'awaiting', reason: null }],
     ['unreadable failed item keeps collection failure', withItem({ status: 'failed', evidenceReadable: false }), { state: 'incomplete', reason: 'collection_failed' }],
     ['scope mismatch before pending', { ...withItem({ status: 'queued' }), storedScopeMatches: false }, { state: 'not_comparable', reason: 'question_scope_changed' }],
     ['identity mismatch', { ...baseInput, identityMatches: false }, { state: 'not_comparable', reason: 'identity_changed' }],
-    ['not started', { ...baseInput, followUp: { kind: 'not_started' } }, { state: 'awaiting', reason: null }],
     ['queued item', withItem({ status: 'queued' }), { state: 'awaiting', reason: null }],
     ['running item', withItem({ status: 'running' }), { state: 'awaiting', reason: null }],
     ['retry wait item', withItem({ status: 'retry_wait' }), { state: 'awaiting', reason: null }],
@@ -248,22 +262,77 @@ describe('recheckSubjectState', () => {
     },
   )
 
-  it('allows the same classifier policy to yield changed across verdict-dependent methods', () => {
+  it.each([
+    ['matched', true, true],
+    ['changed', false, true],
+  ] as const)('requires recordedAt before a %s verdict', (_name, baselineMentioned, followUpMentioned) => {
+    for (const recordedAt of [null, '', '   ']) {
+      expect(
+        recheckSubjectState({
+          ...baseInput,
+          baselineMentioned,
+          followUp: { ...baseItem, brandMentioned: followUpMentioned, recordedAt },
+        }),
+      ).toEqual({ state: 'incomplete', reason: 'evidence_missing' })
+    }
+  })
+
+  it('treats not_started as a preview unaffected by stored structure or integrity flags', () => {
     expect(
       recheckSubjectState({
         ...baseInput,
-        baselineMentioned: false,
+        storedScopeMatches: false,
+        identityMatches: false,
         integrity: {
-          baselineBeforeDelivery: true,
-          followUpAfterConfirmation: true,
-          contextMatches: true,
+          baselineBeforeDelivery: false,
+          followUpAfterConfirmation: false,
+          contextMatches: false,
         },
-        followUp: baseItem,
+        followUp: { kind: 'not_started' },
       }),
-    ).toEqual({ state: 'changed', reason: null })
+    ).toEqual({ state: 'awaiting', reason: null })
   })
 
-  it('keeps earlier states independent of comparison integrity proof', () => {
+  it('keeps a missing persisted item incomplete regardless of integrity flags', () => {
+    expect(
+      recheckSubjectState({
+        ...baseInput,
+        storedScopeMatches: false,
+        identityMatches: false,
+        integrity: {
+          baselineBeforeDelivery: false,
+          followUpAfterConfirmation: false,
+          contextMatches: false,
+        },
+        followUp: { kind: 'missing' },
+      }),
+    ).toEqual({ state: 'incomplete', reason: 'evidence_missing' })
+  })
+
+  it.each(['baseline_not_reproducible', 'conflicting_baseline', 'platform_unavailable', 'baseline_model_unknown'] as const)(
+    'preserves valid exclusion reason %s',
+    (exclusionReason) => {
+      expect(
+        recheckSubjectState({ ...baseInput, scheduled: false, exclusionReason }),
+      ).toEqual({ state: 'not_comparable', reason: exclusionReason })
+    },
+  )
+
+  it.each([
+    'collection_failed',
+    'classification_pending',
+    'collection_context_changed',
+    'actual_model_changed',
+    'evidence_missing',
+    'mention_needs_review',
+    null,
+  ] as Array<RecheckReason | null>)('normalizes impossible exclusion reason %s', (exclusionReason) => {
+    expect(
+      recheckSubjectState({ ...baseInput, scheduled: false, exclusionReason }),
+    ).toEqual({ state: 'not_comparable', reason: 'baseline_not_reproducible' })
+  })
+
+  it('keeps pending and collection-failure states independent of comparison integrity proof', () => {
     expect(
       recheckSubjectState({
         ...baseInput,
@@ -273,17 +342,6 @@ describe('recheckSubjectState', () => {
           contextMatches: false,
         },
         followUp: { ...baseItem, status: 'queued' },
-      }),
-    ).toEqual({ state: 'awaiting', reason: null })
-    expect(
-      recheckSubjectState({
-        ...baseInput,
-        integrity: {
-          baselineBeforeDelivery: false,
-          followUpAfterConfirmation: false,
-          contextMatches: false,
-        },
-        followUp: { kind: 'not_started' },
       }),
     ).toEqual({ state: 'awaiting', reason: null })
     expect(
@@ -386,10 +444,57 @@ describe('decodeAnswerRecheckView', () => {
   const subjectsWithFollowUp = readyView()
   subjectsWithFollowUp.subjects[0].followUp = { mentioned: true, recordedAt: CHECKED_AT }
 
+  const previewMatched = readyView()
+  previewMatched.subjects[0] = { ...subjectView(1, 'matched'), followUp: { mentioned: false, recordedAt: CHECKED_AT } }
+  previewMatched.counts = { matched: 1, changed: 0, awaiting: 0, incomplete: 0, notComparable: 0 }
+
+  const previewChanged = readyView()
+  previewChanged.subjects[0] = { ...subjectView(1, 'changed'), followUp: { mentioned: true, recordedAt: CHECKED_AT } }
+  previewChanged.counts = { matched: 0, changed: 1, awaiting: 0, incomplete: 0, notComparable: 0 }
+
+  const previewIncomplete = readyView()
+  previewIncomplete.subjects[0] = subjectView(1, 'incomplete', 'no_overview')
+  previewIncomplete.counts = { matched: 0, changed: 0, awaiting: 0, incomplete: 1, notComparable: 0 }
+
+  const previewPendingClassification = readyView()
+  previewPendingClassification.subjects[0] = subjectView(1, 'awaiting', 'classification_pending')
+
+  const previewImpossibleExclusion = readyView()
+  previewImpossibleExclusion.subjects[0] = subjectView(1, 'not_comparable', 'collection_context_changed')
+  previewImpossibleExclusion.counts = { matched: 0, changed: 0, awaiting: 0, incomplete: 0, notComparable: 1 }
+
   it('accepts complete ready, persisted, and blocked fixtures by reference', () => {
     for (const view of [readyView(), persistedView(), blockedView()]) {
       expect(decodeAnswerRecheckView(view, expected)).toBe(view)
     }
+  })
+
+  it('accepts matched and changed results with definite verdicts and timestamps', () => {
+    for (const view of [
+      resultView('matched', true, true),
+      resultView('matched', false, false),
+      resultView('changed', false, true),
+      resultView('changed', true, false),
+    ]) {
+      expect(decodeAnswerRecheckView(view, expected)).toBe(view)
+    }
+  })
+
+  it('accepts a ready preview with an excluded baseline subject', () => {
+    const view = readyView()
+    const excluded = subjectView(2, 'not_comparable', 'platform_unavailable')
+    excluded.platform = 'gpt-4o'
+    view.subjects = [subjectView(1, 'awaiting'), excluded]
+    view.expectedAnswers = 1
+    view.platforms = ['gemini-flash']
+    view.counts = { matched: 0, changed: 0, awaiting: 1, incomplete: 0, notComparable: 1 }
+    expect(decodeAnswerRecheckView(view, expected)).toBe(view)
+  })
+
+  it('accepts a persisted view without a current confirmation', () => {
+    const view = persistedView()
+    view.confirmed = null
+    expect(decodeAnswerRecheckView(view, expected)).toBe(view)
   })
 
   it('accepts nullable optional baseline and follow-up fields', () => {
@@ -420,6 +525,7 @@ describe('decodeAnswerRecheckView', () => {
     ['ready non-hex plan fingerprint', mutate(readyView(), ['planFingerprint'], 'g'.repeat(64))],
     ['blocked non-null plan fingerprint', mutate(blockedView(), ['planFingerprint'], PLAN_FINGERPRINT)],
     ['persisted non-null plan fingerprint', mutate(persistedView(), ['planFingerprint'], PLAN_FINGERPRINT)],
+    ['ready without confirming check', mutate(readyView(), ['confirmed'], null)],
     ['canStart false on ready view', mutate(readyView(), ['canStart'], false)],
     ['canStart true on blocked view', mutate(blockedView(), ['canStart'], true)],
     ['canStart true on persisted view', mutate(persistedView(), ['canStart'], true)],
@@ -431,6 +537,12 @@ describe('decodeAnswerRecheckView', () => {
     ['fractional expected answers', mutate(readyView(), ['expectedAnswers'], 1.5)],
     ['unsafe expected answers', mutate(readyView(), ['expectedAnswers'], Number.MAX_SAFE_INTEGER + 1)],
     ['string expected answers', mutate(readyView(), ['expectedAnswers'], '1')],
+    ['expected answers exceeding subjects', mutate(readyView(), ['expectedAnswers'], 2)],
+    ['ready without expected answers', mutate(readyView(), ['expectedAnswers'], 0)],
+    ['ready without platforms', mutate(readyView(), ['platforms'], [])],
+    ['ready with mismatched platforms', mutate(readyView(), ['platforms'], ['gpt-4o'])],
+    ['duplicate platforms', mutate(persistedView(), ['platforms'], ['gemini-flash', 'gemini-flash'])],
+    ['unsorted platforms', mutate(persistedView(), ['platforms'], ['gpt-4o', 'gemini-flash'])],
     ['counts sum mismatch', mutate(readyView(), ['counts', 'awaiting'], 2)],
     ['counts state mismatch with equal sum', mutate(readyView(), ['counts'], { matched: 1, changed: 0, awaiting: 0, incomplete: 0, notComparable: 0 })],
     ['negative counts', mutate(readyView(), ['counts', 'matched'], -1)],
@@ -447,6 +559,19 @@ describe('decodeAnswerRecheckView', () => {
     ['extra follow-up key', addKey(subjectsWithFollowUp, ['subjects', '0', 'followUp'], 'extra')],
     ['malformed subject state', mutate(readyView(), ['subjects', '0', 'state'], 'pending')],
     ['malformed subject reason', mutate(readyView(), ['subjects', '0', 'reason'], 'mystery')],
+    ['preview matched state', previewMatched],
+    ['preview changed state', previewChanged],
+    ['preview incomplete state', previewIncomplete],
+    ['preview classification pending state', previewPendingClassification],
+    ['preview impossible exclusion reason', previewImpossibleExclusion],
+    ['matched without follow-up', mutate(resultView('matched', true, true), ['subjects', '0', 'followUp'], null)],
+    ['changed without follow-up', mutate(resultView('changed', false, true), ['subjects', '0', 'followUp'], null)],
+    ['matched with null follow-up verdict', mutate(resultView('matched', true, true), ['subjects', '0', 'followUp', 'mentioned'], null)],
+    ['changed with null follow-up verdict', mutate(resultView('changed', false, true), ['subjects', '0', 'followUp', 'mentioned'], null)],
+    ['matched with null follow-up timestamp', mutate(resultView('matched', true, true), ['subjects', '0', 'followUp', 'recordedAt'], null)],
+    ['changed with null follow-up timestamp', mutate(resultView('changed', false, true), ['subjects', '0', 'followUp', 'recordedAt'], null)],
+    ['matched with unequal verdicts', resultView('matched', false, true)],
+    ['changed with equal verdicts', resultView('changed', false, false)],
     ['matched with reason', mutate(readyView(), ['subjects', '0'], { ...subjectView(1, 'matched'), reason: 'evidence_missing' })],
     ['awaiting with incomplete reason', mutate(readyView(), ['subjects', '0', 'reason'], 'collection_failed')],
     ['incomplete without reason', mutate(readyView(), ['subjects', '0'], { ...subjectView(1, 'incomplete'), reason: null })],
