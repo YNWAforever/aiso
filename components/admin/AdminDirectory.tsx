@@ -53,7 +53,8 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
     const next = { ...query, ...changes }
     return '/admin?' + new URLSearchParams({ lang, view: next.view, page: String(next.page), ...(next.q ? { q: next.q } : {}), ...(next.accountId ? { accountId: next.accountId } : {}) })
   }
-  const link = 'inline-flex min-h-11 min-w-11 items-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-blue-600'
+  const control = 'inline-flex min-h-11 min-w-11 items-center rounded-lg border px-3 py-2 text-sm font-semibold hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-blue-600'
+  const link = `${control} border-slate-300 bg-white text-slate-900`
   const allAccountsHref = view === 'activation' ? '/admin?' + new URLSearchParams({ lang, view: 'accounts', page: '1' }) : href({ accountId: null, page: 1 })
   const runsHref = accountId ? '/admin?' + new URLSearchParams({ lang, view: 'runs', page: '1', accountId }) : href({ view: 'runs', page: 1, q: '' })
   const accountsHome = '/admin?' + new URLSearchParams({ lang, view: 'accounts', page: '1' })
@@ -65,7 +66,7 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
   const showRuns = activationAllowed && (!result || result.rows.length === 0)
   function cell(row: DirectoryRow, key: string) {
     const value = row[key]
-    if (value === null || value === undefined || value === '') return <span className="text-muted-foreground">{t('unknown')}</span>
+    if (value === null || value === undefined || value === '') return <span className="text-slate-500">{t('unknown')}</span>
     if (key === 'excerpt') return <details className="min-w-56 max-w-lg"><summary className="cursor-pointer py-3 font-medium">{t('readExcerpt')}</summary><p className="whitespace-pre-wrap break-words">{String(value)}</p><p className="mt-2 text-xs text-slate-500">{t('excerptLimit')}</p></details>
     if (typeof value === 'boolean') return t(value ? 'yes' : 'no')
     if (['status', 'role'].includes(key) && t.has(`states.${value}`)) return t(`states.${value}`)
@@ -82,7 +83,7 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
     </nav>
     <p aria-live="polite" className="break-all text-sm">{t('currentScope')}: {accountId ?? t('allAccounts')}</p>
     {accountId && <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-slate-900"><strong>{t('accountScope')}</strong><p className="break-all font-mono">{accountId}</p><Link href={`/admin/accounts/${encodeURIComponent(accountId)}/approvers?lang=${lang}`} className={`${link} mt-2`}>{t('approvers')}</Link></div>}
-    <nav aria-label={t('datasets')} className="flex flex-wrap gap-2">{views.map(v => <Link key={v} href={href({ view: v, page: 1, q: '' })} aria-current={v === view ? 'page' : undefined} className={`${link} ${v === view ? 'border-blue-700 bg-blue-50 text-blue-800' : ''}`}>{t(`views.${v}`)}</Link>)}</nav>
+    <nav aria-label={t('datasets')} className="flex flex-wrap gap-2">{views.map(v => <Link key={v} href={href({ view: v, page: 1, q: '' })} aria-current={v === view ? 'page' : undefined} className={`${control} ${v === view ? 'border-blue-700 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-900'}`}>{t(`views.${v}`)}</Link>)}</nav>
     <form action="/admin" method="get" className="flex flex-wrap items-end gap-3">
       <input type="hidden" name="view" value={blockedActivation ? 'accounts' : view} /><input type="hidden" name="lang" value={lang} />{accountId && <input type="hidden" name="accountId" value={accountId} />}
       <label className="flex-1 text-sm font-medium" htmlFor="admin-search">{t('search')}<input key={params} id="admin-search" name="q" defaultValue={q} maxLength={120} className="mt-1 block min-h-11 w-full min-w-44 rounded-lg border border-slate-300 bg-white px-3 text-slate-900" /></label>
