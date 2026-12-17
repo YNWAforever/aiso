@@ -131,8 +131,8 @@ async function hasDueRecheckItems(run:DueRun){
       join pulse_runs r on r.id=i.run_id and r.account_id=i.account_id and r.client_id=i.client_id and r.purpose='recheck'
     where i.account_id=${run.accountId} and i.client_id=${run.clientId}::uuid and i.run_id=${run.id}::uuid
       and (
-        (i.attempt_count<3 and ((i.status in ('queued','retry_wait') and i.next_attempt_at<=now())
-          or (i.status='running' and i.lease_until<now())))
+        (i.status='running' and i.lease_until<now())
+        or (i.attempt_count<3 and i.status in ('queued','retry_wait') and i.next_attempt_at<=now())
         or (${canClassify}::boolean and i.status='succeeded' and i.classification_status<>'classified'
           and ((i.classification_attempt_count<3 and i.classification_next_at<=now()
               and i.classification_lease_until is null)

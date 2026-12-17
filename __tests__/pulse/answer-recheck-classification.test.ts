@@ -1096,4 +1096,30 @@ describe('answer recheck classification', () => {
     expect(await q(`select count(*)::int as count from pulse_metrics where run_item_id=$1`, [run.itemId]))
       .toEqual([{ count: 0 }])
   })
+
+  it('releases acquired recheck leases without classifier egress when the flag turns off after claim', async () => {
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '1')
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
+    const run = await seedSingleItemRecheckRun()
+    state.afterClaim = async () => { vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '0') }
+    const classifier = vi.fn<typeof analyseAnswer>()
+    expect(await classifySavedAnswers(scope, run.runId, Date.now() + 45_000, classifier)).toBe(0)
+    expect(classifier).not.toHaveBeenCalled()
+    expect(await q(`select classification_status, classification_attempt_count,
+        classification_lease_token, classification_lease_until
+      from pulse_run_items where id=$1`, [run.itemId])).toEqual([{
+      classification_status: 'unknown', classification_attempt_count: 1,
+      classification_lease_token: null, classification_lease_until: null,
+    }])
+    const attempts = await q(`select attempt_number, status, finished_at, analysis
+      from pulse_classification_attempts where item_id=$1`, [run.itemId])
+    expect(attempts).toHaveLength(1)
+    expect(attempts[0]).toMatchObject({ attempt_number: 1, status: 'interrupted', analysis: null })
+    expect(attempts[0]?.finished_at).not.toBeNull()
+    expect(await q(`select raw_answer, accepted, collection_status from pulse_item_attempts where id=$1`, [run.attemptId])).toEqual([{
+      raw_answer: run.answer, accepted: true, collection_status: 'succeeded',
+    }])
+    expect(await q('select count(*)::int as count from pulse_metrics where run_item_id=$1', [run.itemId]))
+      .toEqual([{ count: 0 }])
+  })
 })

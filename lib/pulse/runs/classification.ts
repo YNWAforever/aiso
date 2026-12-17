@@ -278,7 +278,7 @@ export async function commitClassification(item:ClassificationLease,result:Answe
 export async function classifySavedAnswers(scope:PulseScope,runId:string,deadlineAt:number,classifier:typeof analyseAnswer=analyseAnswer){
   if(Date.now()+16_000>=deadlineAt||(!process.env.OPENROUTER_API_KEY&&classifier===analyseAnswer))return 0
   const {items,recheck}=await claimClassificationRows(scope,runId,deadlineAt,isFeatureEnabled('pulse_answer_recheck'))
-  if(recheck&&!isFeatureEnabled('pulse_answer_recheck'))return 0
+  if(recheck&&!isFeatureEnabled('pulse_answer_recheck')){await releaseClassificationLeases(items);return 0}
   let classifiable:ClaimedClassificationLease[]=items
   if(recheck&&items.length){
     const allowed=new Set((await recheckAllowedPairs(scope)).map(pair=>pairKey(pair.platform,pair.model)))
@@ -291,7 +291,7 @@ export async function classifySavedAnswers(scope:PulseScope,runId:string,deadlin
     if(ineligible.length)await releaseClassificationLeases(ineligible)
     classifiable=eligible
   }
-  if(recheck&&!isFeatureEnabled('pulse_answer_recheck'))return 0
+  if(recheck&&!isFeatureEnabled('pulse_answer_recheck')){await releaseClassificationLeases(classifiable);return 0}
   const results=await Promise.allSettled(classifiable.map(async item=>{
     let result:AnswerAnalysisV2
     let timer:ReturnType<typeof setTimeout>|undefined

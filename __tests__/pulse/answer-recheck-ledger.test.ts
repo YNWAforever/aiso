@@ -635,3 +635,23 @@ describe('recheck header and reservation authorization', () => {
     expect(await q('select count(*)::int as n from pulse_weekly_summary')).toEqual([{ n: 0 }])
   })
 })
+
+describe('recheck collection recovery', () => {
+  it('reports an expired final running attempt as due and settles it blocked with outcome unknown without egress', async () => {
+    const run = await seedRecheck()
+    const token = randomUUID()
+    await q("update pulse_run_items set status='running',attempt_count=3,lease_token=$1,lease_until=now()-interval '5 minutes',fence=3 where id=$2", [token, run.itemId])
+    await q(`insert into pulse_item_attempts(id,item_id,account_id,client_id,attempt_number,lease_token,fence,requested_model,collection_status,accepted)
+      values($1,$2,$3,$4,3,$5,3,$6,'started',false)`, [randomUUID(), run.itemId, ACCOUNT, CLIENT, token, MODEL])
+    expect(await hasDueItems(dueRun(run.runId, ['gemini-flash']))).toBe(true)
+    state.provider.mockClear()
+    const result = await consumeDuePulseWork({ mode: 'repair', owner: 'fixture', deadlineAt: Date.now() + 45_000 })
+    expect(state.provider).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ blocked: 1, outcome: 'blocked' })
+    expect(await q('select status,attempt_count,lease_token from pulse_run_items where id=$1', [run.itemId]))
+      .toEqual([{ status: 'blocked', attempt_count: 3, lease_token: null }])
+    expect(await q('select attempt_number,collection_status,error_code from pulse_item_attempts where item_id=$1', [run.itemId]))
+      .toEqual([{ attempt_number: 3, collection_status: 'interrupted', error_code: 'LEASE_EXPIRED_OUTCOME_UNKNOWN' }])
+    expect(await q('select status from pulse_runs where id=$1', [run.runId])).toEqual([{ status: 'blocked' }])
+  })
+})

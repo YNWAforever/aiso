@@ -87,6 +87,12 @@ That is 15 x 32 = 480 axe analyses with zero serious or critical findings. Each 
 - Both real API handlers were exercised on loopback with a local anonymous-auth stub. Unset, padded, disabled and dependency-off settings returned `404` with zero auth calls. Exact opt-in with the dependency enabled returned `401`. All ten responses used `Cache-Control: no-store`.
 - The fixture proves that existing delivery, handoff and outcome reads continue while the hidden panel makes no request. Migration, store and worker tests cover persistence and retained history during rollback. A valid in-flight lease can settle without provider egress. The existing per-item attempt cap still applies.
 
+### Deployment overlap and rollback guidance
+
+- Apply migration 126 first, before deploying any code that can create or process `recheck` runs.
+- Deploy all app and queue/cron consumers of durable Pulse runs with `FEATURE_PULSE_ANSWER_RECHECK` off: the app routes, the durable worker, `/api/queues/pulse-run`, `/api/pulse/run` and `/api/cron/pulse`. Switch and verify the schedule and signed continuations are all running the new build before enabling the flag; a pre-2D worker is unaware of the `recheck` purpose and must not receive such rows.
+- While any recheck rows exist, roll back only via a Phase 2D-aware build with the flags off, keeping migration 126 in place. Never roll back to a base/pre-2D worker or app build unaware of `recheck`. Turning the flag off stops new recheck claims/continuation without deleting or rewriting recorded recheck evidence.
+
 ## Commands and results
 
 All Node commands used the Node 24 binary selected first:
