@@ -24,16 +24,17 @@ export async function GET(request: NextRequest) {
     throw error
   }
   if (!access.ok) {
-    if (activation) access.response.headers.set('Cache-Control', 'no-store')
-    return access.response
+    if (!activation) return access.response
+    return activationResponse(await access.response.json(), access.response.status)
   }
 
   if (activation) {
     if (!isFeatureEnabled('admin_activation_health')) return activationResponse({ error: 'NOT_FOUND' }, 404)
-    let query: ReturnType<typeof parseDirectoryQuery>
-    try { query = parseDirectoryQuery(params, true) }
+    let parsed: ReturnType<typeof parseDirectoryQuery>
+    try { parsed = parseDirectoryQuery(params, true) }
     catch { return activationResponse({ error: 'INVALID_DIRECTORY_QUERY' }, 400) }
-    if (query.view !== 'activation' || !query.accountId) return activationResponse({ error: 'INVALID_DIRECTORY_QUERY' }, 400)
+    if (parsed.view !== 'activation' || !parsed.accountId) return activationResponse({ error: 'INVALID_DIRECTORY_QUERY' }, 400)
+    const query = { ...parsed, accountId: parsed.accountId }
     try {
       const result = await readActivationHealth(query, new Date())
       if (!result) return activationResponse({ error: 'NOT_FOUND' }, 404)
