@@ -2,7 +2,7 @@
 
 December 17, 2026 · Task 6 · `codex/answer-evidence-loop`
 
-The verified Task 6 implementation is `97577f74b8d40d5dac0ab069d5a47bbbaef2bdd7` on `codex/answer-evidence-loop`, based on Task 5 `b617c9009b549efaca332528807ed0d9affc3a52`. Browser evidence landed in `2f5c708c0d88435047db5fead6fb25e46f31544d`; `97577f74` restores slate unknown cells on the light directory table. The [design](../superpowers/specs/2026-12-17-activation-health-design.md) and [implementation plan](../superpowers/plans/2026-12-17-activation-health.md) define the release scope.
+The verified Task 6 implementation is `97577f74b8d40d5dac0ab069d5a47bbbaef2bdd7` on `codex/answer-evidence-loop`, based on Task 5 `b617c9009b549efaca332528807ed0d9affc3a52`. Browser evidence landed in `2f5c708c0d88435047db5fead6fb25e46f31544d`; `97577f74` restores slate unknown cells on the light directory table. Final-review fix wave 1 landed in `6f2e94d92d64bd7326872519a3ff039e4c173caa` (page-bounded evidence expansion, fail-closed brand payload, Activation toolbar search and Account runs). The [design](../superpowers/specs/2026-12-17-activation-health-design.md) and [implementation plan](../superpowers/plans/2026-12-17-activation-health.md) define the release scope.
 
 Checks ran locally on Windows in Singapore on 17 December 2026 with Node `v24.24.0` (Codex runtime WindowsApps binary; `package.json` engines ask for `24.x`). Next.js `16.3.8`, Vitest `4.1.11`, Playwright `1.60.0`, and axe via `@axe-core/playwright`. Playwright retries are `0`. Browsers came from `PLAYWRIGHT_BROWSERS_PATH=C:\\Users\\laich\\AppData\\Local\\ms-playwright`. The browser API is mocked in memory; no live service, provider, database, or hosted environment was contacted.
 
@@ -36,6 +36,14 @@ $env:PATH = "$node24;" + $env:PATH
 | `CI=1 npm run test:unit -- --maxWorkers=4` | 12,098 passed, 19 skipped, 0 failed. 805 files passed, 2 skipped (807 files). Duration 528.63s. Node `v24.24.0`. |
 | `npm run build` | exit 0. Next.js 16.3.8 Turbopack. Schema gate skipped (not a Vercel build). |
 | `git diff --check` | exit 0. |
+| Final-review fix `6f2e94d` focused unit | 49 passed, 0 failed. Suites: `__tests__/lib/admin-activation-health.test.ts`, `__tests__/lib/activation-health-model.test.ts`, `__tests__/api/admin-directory.test.ts`, `__tests__/components/admin-directory.test.tsx`, `__tests__/lib/message-catalogue-parity.test.ts`. `--maxWorkers=2`. Node `v24.24.0`. |
+| Final-review TDD red | Page-bounded EXPLAIN failed `expected 10000 to be less than or equal to 100`. Fail-closed mock payload resolved an empty success instead of `DIRECTORY_UNAVAILABLE`. Activation search copy and card-header Account runs assertions failed before the UI change. |
+| Final-review `npm run typecheck` | exit 0. Node `v24.24.0`. |
+| Final-review `npm run lint` | exit 0. Same existing warning in `__tests__/components/admin-directory.test.tsx` (`nodes` unused). |
+| Final-review `npm run audit:text` | `text audit: clean`. |
+| Final-review `npm run build` | exit 0. Next.js 16.3.8 Turbopack. Schema gate skipped (not a Vercel build). |
+| Final-review AISO_ADMIN regen | `npx vitest run __tests__/components/admin-directory.test.tsx` with `AISO_ADMIN_HTML_DIR` after the production CSS copy. 11/11. |
+| Final-review focused `--grep "activation health"` | 44 passed (1.4m), chromium + mobile, `--workers=2`, retries 0. Node `v24.24.0`. |
 
 Unit skips (19), unchanged from prior Windows runs:
 
@@ -102,7 +110,7 @@ Browser payloads pass `decodeActivationPage` (Task 2 strict allowlist). Extra ke
 
 ## Statement counts (Task 3, not re-hosted here)
 
-Task 3 recorded one parameterized `db()` statement per Activation read. The reader pages 26 active brand keys and returns the first 25 plus `hasMore`. This Task 6 browser fixture does not execute SQL.
+Task 3 recorded one parameterized `db()` statement per Activation read. The reader pages 26 active brand keys and returns the first 25 plus `hasMore`. Final-review fix `6f2e94d` keeps that one statement and materializes the 25-row page before correlated `CROSS JOIN LATERAL` first/latest/current lookups. A PGlite `EXPLAIN ANALYZE` of the production reader, with migration 032 indexes plus 119/123 and 100 brands × 100 usable answers, ranked `WindowAgg` 100 rows × 25 loops three times (first, latest, current). The pre-fix plan ranked 10,000 rows once. This Task 6 browser fixture does not execute SQL.
 
 ## Owning-component fix uncovered by the browser
 
