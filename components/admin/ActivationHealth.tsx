@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import type { ActivationHealthRow, ActivationPage } from '@/lib/admin/activation-health-model'
 
-const link = 'inline-flex min-h-11 min-w-11 items-center rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-blue-600'
+const link = 'inline-flex min-h-11 min-w-11 items-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-blue-600'
 
 function weekDate(week: string, locale: string) {
   return new Intl.DateTimeFormat(locale, { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${week}T00:00:00.000Z`))
@@ -35,7 +35,7 @@ export function ActivationHealth({ result, runsHref }: { result: ActivationPage;
       {week && <p className="min-w-0 break-words font-medium">{t('week', { date: weekDate(week, locale) })}</p>}
       <Link href={runsHref} className={link}>{t('accountRuns')}</Link>
     </header>
-    <ul className="grid min-w-0 gap-3">{result.rows.map(row => <li key={row.id} className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
+    <ul className="grid min-w-0 gap-3">{result.rows.map(row => <li key={row.id} className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 text-slate-900">
       <article className="min-w-0">
         <h3 className="break-words text-base font-semibold">{row.brand}</h3>
         <dl className="mt-3 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
