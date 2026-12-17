@@ -81,13 +81,12 @@ export async function readAnswerRecheck(scope: RecheckScope, now?: Date): Promis
   const version = versionDTO(loaded.version)
   if (loaded.target_header) {
     if (!loaded.receipt) throw new Error('ANSWER_RECHECK_UNAVAILABLE')
-    const currentPlanning = resolvePlanning(loaded.witness, loaded.anchor_at)
     return {
       kind: 'ok',
       value: buildPersistedView(
         loaded.receipt,
         { versionId: version.id, contentHash: version.contentHash },
-        { allowedModels: currentPlanning.allowedModels },
+        { allowedModels: persistedAllowedModels(loaded.witness, loaded.anchor_at) },
       ),
     }
   }
@@ -121,26 +120,26 @@ export async function createAnswerRecheck(
   if (!loaded.member) return { kind: 'denied' }
   if (!loaded.owned || !loaded.version) return { kind: 'not_found' }
   const version = versionDTO(loaded.version)
+  if (version.contentHash !== normalizedInput.contentHash) return { kind: 'not_found' }
 
   const requestMatches = loaded.request_header
     ? headerMatchesTarget(loaded.request_header, normalized, normalizedInput.contentHash)
     : false
   if (loaded.request_header && !requestMatches) return { kind: 'conflict' }
-  const replayHeader = loaded.target_header ?? (requestMatches ? loaded.request_header : null)
+  const replayHeader = loaded.target_header
   if (replayHeader) {
     if (!loaded.receipt) throw new Error('ANSWER_RECHECK_UNAVAILABLE')
-    const currentPlanning = resolvePlanning(loaded.witness, loaded.anchor_at)
     return {
       kind: 'replayed',
       value: buildPersistedView(
         loaded.receipt,
         { versionId: version.id, contentHash: version.contentHash },
-        { allowedModels: currentPlanning.allowedModels },
+        { allowedModels: persistedAllowedModels(loaded.witness, loaded.anchor_at) },
       ),
       runId: String(replayHeader.run_id),
     }
   }
-  if (version.contentHash !== normalizedInput.contentHash) return { kind: 'conflict' }
+  if (loaded.request_header) return { kind: 'conflict' }
   if (loaded.client_status !== 'active') return { kind: 'not_found' }
 
   const planned = planLoaded(loaded, version)
@@ -218,11 +217,13 @@ function mapWriteResult(
       }
     }
     case 'replayed': {
-      if (!row.receipt) throw new Error('ANSWER_RECHECK_UNAVAILABLE')
+      if (!row.receipt || !row.witness || row.anchor_at === null || row.anchor_at === undefined) {
+        throw new Error('ANSWER_RECHECK_UNAVAILABLE')
+      }
       const value = buildPersistedView(
         row.receipt,
         { versionId: version.id, contentHash: version.contentHash },
-        { allowedModels: planned.planning.allowedModels },
+        { allowedModels: persistedAllowedModels(row.witness as Witness, row.anchor_at) },
       )
       return { kind: 'replayed', value, runId: value.recheck?.runId ?? '' }
     }
@@ -270,30 +271,51 @@ function planLoaded(loaded: LoadedRecheckState, version: VersionDetail): Planned
     reservedUnits: Number(loaded.reserved_units),
     budgetCap: planning.budgetCap,
   })
-  const planFingerprint = block === null
-    ? buildPlanFingerprint(witness, planning)
+  const planFingerprint = block === null && plan !== null
+    ? buildPlanFingerprint(witness, planning, plan)
     : null
   return { planning, snapshots, plan, tooLarge, confirmed, block, planFingerprint }
 }
 
 function resolvePlanning(witness: Witness, anchorAt: Date | string): Planning {
   const account = witness.account
+  const anchor = parseAnchor(anchorAt)
+  const boundary = witness.entitlementBoundary
+  let trialEndsAt = account?.trialEndsAt ?? null
+  let overrideExpiresAt = account?.overrideExpiresAt ?? null
+  if (account && boundary) {
+    if (overrideExpiresAt !== null && overrideExpiresAt !== 'infinity') {
+      overrideExpiresAt = boundary.overrideLive
+        ? null
+        : new Date(anchor.getTime() - 60_000).toISOString()
+    }
+    if (trialEndsAt !== null && trialEndsAt !== 'infinity') {
+      trialEndsAt = boundary.trialLive
+        ? new Date(anchor.getTime() + 86_400_000).toISOString()
+        : new Date(anchor.getTime() - 60_000).toISOString()
+    }
+  }
   const commercial: CommercialAccount = account
     ? {
       plan: account.plan,
       status: account.status,
       stripe_subscription_id: account.stripeSubscriptionId,
-      trial_ends_at: account.trialEndsAt,
+      trial_ends_at: trialEndsAt,
       override_plan: account.overridePlan,
-      override_expires_at: account.overrideExpiresAt,
+      override_expires_at: overrideExpiresAt,
     }
     : null
-  const entitlement = resolveCommercialEntitlement(commercial, parseAnchor(anchorAt))
+  const entitlement = resolveCommercialEntitlement(commercial, anchor)
   return {
     webSearchEnabled: isFeatureEnabled('pulse_grounding'),
     allowedModels: pulseManifestFor(pulsePlatformsFor(entitlement.features.platform_access)),
     budgetCap: answerRecheckBudget(entitlement.features.max_brands),
   }
+}
+
+function persistedAllowedModels(witness: Witness, anchorAt: Date | string) {
+  if (!witness.client || witness.client.status !== 'active') return []
+  return resolvePlanning(witness, anchorAt).allowedModels
 }
 
 function confirmedFrom(witness: Witness, version: VersionDetail): { liveCheckId: string; checkedAt: string } | null {

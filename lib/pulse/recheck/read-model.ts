@@ -1,6 +1,5 @@
 import { deliveryTime } from '@/lib/delivery/input'
 import { fingerprintEvidence } from '@/lib/opportunities/fingerprint'
-import { ANALYSIS_VERSION } from '@/lib/pulse/analysis-fallback'
 import { isSupportedAioContext, type AioContext } from '@/lib/pulse/aio-keys'
 import { type Grounding, type SearchEvidence } from '@/lib/pulse/grounding'
 import { coverageFromCounts, type ModelVariant } from '@/lib/pulse/runs/schema'
@@ -30,6 +29,9 @@ export type WitnessFact = RecheckBaselineFact & {
   attemptNumber: number | null
   attemptFence: number | null
   attemptLeaseToken: string | null
+  classificationHistoryId: string | null
+  classificationHistorySource: string | null
+  classificationHistoryFinishedAt: string | null
 }
 
 export type Witness = {
@@ -111,7 +113,7 @@ export type PersistedReceiptSubject = {
   baseline_actual_model: string | null
   baseline_identity: Record<string, unknown> | null
   baseline_brand: Record<string, unknown> | null
-  baseline_finished_at_iso: string | null
+  frozen_baseline_identity: Record<string, unknown> | null
   scheduled: boolean
   exclusion_reason: RecheckReason | null
   run_item_id: string | null
@@ -139,6 +141,7 @@ export type PersistedReceiptSubject = {
   fa_fence: number | null
   fa_has_answer: boolean | null
   fa_actual_model: string | null
+  fa_requested_model: string | null
   fa_finished_at_iso: string | null
   fa_class_status: string | null
   fa_brand_mentioned: boolean | null
@@ -156,30 +159,6 @@ export type PersistedReceiptSubject = {
   baseline_before_delivery: boolean
   follow_up_after_confirmation: boolean
   visible_name_conflict: boolean
-  bi_id: string | null
-  bi_run_id: string | null
-  bi_prompt_snapshot_id: string | null
-  bi_model_id: string | null
-  bi_platform: string | null
-  bi_snapshot: Record<string, unknown> | null
-  bi_attempt_count: number | null
-  bi_fence: number | null
-  ba_id: string | null
-  ba_accepted: boolean | null
-  ba_collection_status: string | null
-  ba_attempt_number: number | null
-  ba_fence: number | null
-  ba_finished_at_iso: string | null
-  ba_collector: string | null
-  ba_collector_version: string | null
-  ba_classifier_version: string | null
-  ba_grounding: string | null
-  ba_search_evidence: Record<string, unknown> | null
-  ba_identity: Record<string, unknown> | null
-  ba_classifier_method: string | null
-  ba_classification_method: string | null
-  ba_classification_version: string | null
-  br_brand: Record<string, unknown> | null
 }
 
 export type PersistedReceipt = {
@@ -205,7 +184,7 @@ export function canonicalTimestampMicros(value: unknown): string | null {
   }
 }
 
-export function buildPlanFingerprint(witness: Witness, planning: PlanningInput): string {
+export function buildPlanFingerprint(witness: Witness, planning: PlanningInput, plan: RecheckPlan): string {
   const models = [...planning.allowedModels]
     .map(variant => ({ platform: variant.platform, model: variant.model }))
     .sort((left, right) => {
@@ -221,6 +200,7 @@ export function buildPlanFingerprint(witness: Witness, planning: PlanningInput):
       allowedModels: models,
       budgetCap: planning.budgetCap,
     },
+    workload: plan,
   })
 }
 
@@ -555,9 +535,7 @@ function subjectViewFromRow(row: PersistedReceiptSubject, allowedModels: Readonl
   let state = recheckSubjectState(input)
   if (
     allowedModels !== null
-    && row.item_status === 'succeeded'
     && row.item_classification_status !== 'classified'
-    && row.evidence_readable === true
     && input.storedScopeMatches
     && input.identityMatches
     && (state.state === 'awaiting' || (state.state === 'incomplete' && state.reason === 'classification_unknown'))
@@ -629,8 +607,7 @@ function storedScopeMatches(row: PersistedReceiptSubject): boolean {
   if (row.item_run_id !== row.header_run_id || row.item_account_id !== row.header_account_id || row.item_client_id !== row.header_client_id) return false
   const snapshot = row.baseline_snapshot
   const itemSnapshot = row.item_snapshot
-  const originalSnapshot = row.bi_snapshot
-  if (!isRecord(snapshot) || !isRecord(itemSnapshot) || !isRecord(originalSnapshot)) return false
+  if (!isRecord(snapshot) || !isRecord(itemSnapshot)) return false
   if (typeof snapshot.question !== 'string' || !snapshot.question.trim()) return false
   if (normalizeDisplay(snapshot.question) !== normalizeDisplay(row.question)) return false
   if (typeof row.platform !== 'string' || !row.platform.trim()) return false
@@ -642,14 +619,6 @@ function storedScopeMatches(row: PersistedReceiptSubject): boolean {
   if (itemModel !== row.baseline_model_id) return false
   if (row.item_prompt_snapshot_id !== row.baseline_prompt_snapshot_id) return false
   if (!jsonEqual(itemSnapshot, snapshot)) return false
-  if (
-    row.bi_id === null
-    || row.bi_run_id !== row.baseline_run_id
-    || row.bi_prompt_snapshot_id !== row.baseline_prompt_snapshot_id
-    || row.bi_model_id !== row.baseline_model_id
-    || row.bi_platform !== itemPlatform
-    || !jsonEqual(originalSnapshot, snapshot)
-  ) return false
   return true
 }
 
@@ -657,9 +626,9 @@ function identityMatches(row: PersistedReceiptSubject): boolean {
   const identity = row.baseline_identity
   const brand = row.baseline_brand
   if (!validIdentity(identity) || !validBrand(brand)) return false
-  if (row.bi_id === null || row.ba_id === null || row.br_brand === null) return false
-  if (!validIdentity(row.ba_identity) || !jsonEqual(identity, row.ba_identity)) return false
-  if (!validBrand(row.br_brand) || !jsonEqual(brand, row.br_brand)) return false
+  if (row.frozen_baseline_identity !== null) {
+    if (!validIdentity(row.frozen_baseline_identity) || !jsonEqual(identity, row.frozen_baseline_identity)) return false
+  }
   const classifiedAttempt = row.fa_id !== null
     && (row.item_classification_status === 'classified' || row.fa_class_status === 'classified')
   if (classifiedAttempt) {
@@ -672,6 +641,7 @@ function contextMatches(row: PersistedReceiptSubject): boolean {
   const provenance = parseProvenance(row.baseline_provenance)
   if (!provenance) return false
   if (row.fa_id === null) return false
+  if (row.fa_requested_model === null || row.fa_requested_model !== row.baseline_model_id || row.fa_requested_model !== row.item_model_id) return false
   if (row.fa_collector !== provenance.collector) return false
   if (row.fa_collector_version !== provenance.collectorVersion) return false
   if (row.fa_grounding !== provenance.grounding) return false
@@ -713,7 +683,6 @@ function parseProvenance(value: unknown): ParsedProvenance | null {
   const classifierVersion = nonEmpty(value.classifierVersion)
   const grounding = parseGrounding(value.grounding)
   if (!collector || !collectorVersion || !classifierVersion || !grounding) return null
-  if (classifierVersion !== ANALYSIS_VERSION) return null
   const searchEvidence = parseSearchEvidence(value.searchEvidence, grounding)
   if (!searchEvidence) return null
   return { collector, collectorVersion, classifierVersion, grounding, searchEvidence }

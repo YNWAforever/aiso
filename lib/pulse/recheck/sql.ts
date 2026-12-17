@@ -53,6 +53,8 @@ export type RecheckWriteRow = {
   created_at_iso: string | null
   updated_at_iso: string | null
   receipt: unknown | null
+  witness: unknown | null
+  anchor_at: Date | string | null
 }
 
 type BaselineLockIds = {
@@ -69,9 +71,23 @@ function coreCtes(
   hashFilter: string | null = null,
   requestId: string | null = null,
 ) {
+  const requestHeaderCte = requestId === null
+    ? sql`request_header AS MATERIALIZED (
+        SELECT NULL::uuid AS id, NULL::uuid AS request_id, NULL::uuid AS client_id,
+          NULL::uuid AS work_item_id, NULL::uuid AS version_id, NULL::text AS content_hash,
+          NULL::uuid AS run_id
+        WHERE false
+      )`
+    : sql`request_header AS MATERIALIZED (
+        SELECT h.id, h.request_id, h.client_id, h.work_item_id, h.version_id, h.content_hash, h.run_id
+        FROM work_item_answer_rechecks h CROSS JOIN version v
+        WHERE h.account_id = ${scope.accountId}::uuid AND h.request_id = ${requestId}::uuid
+          AND EXISTS (SELECT 1 FROM member)
+          AND v.content_hash = ${hashFilter}::text
+      )`
   return sql`
     anchor AS MATERIALIZED (
-      SELECT date_trunc('milliseconds', COALESCE(${anchorIso}::timestamptz, clock_timestamp())) AS at
+      SELECT COALESCE(${anchorIso}::timestamptz, clock_timestamp()) AS at
     ),
     member AS MATERIALIZED (
       SELECT p.id FROM profiles p
@@ -85,14 +101,18 @@ function coreCtes(
       JOIN accounts a ON a.id = d.account_id
       WHERE d.account_id = ${scope.accountId}::uuid AND d.client_id = ${scope.clientId}::uuid
         AND d.id = ${scope.itemId}::uuid AND d.source_kind IN ('pulse-metric', 'scan-check')
+        AND EXISTS (SELECT 1 FROM member)
     ),
     version AS MATERIALIZED (
-      SELECT v.* FROM work_item_versions v
+      SELECT v.* FROM work_item_versions v JOIN scope s
+        ON v.account_id = s.account_id AND v.client_id = s.client_id AND v.work_item_id = s.work_item_id
       WHERE v.account_id = ${scope.accountId}::uuid AND v.client_id = ${scope.clientId}::uuid
         AND v.work_item_id = ${scope.itemId}::uuid AND v.id = ${scope.versionId}::uuid
+        AND EXISTS (SELECT 1 FROM member)
     ),
     latest AS MATERIALIZED (
-      SELECT v.id FROM work_item_versions v
+      SELECT v.id FROM work_item_versions v JOIN scope s
+        ON v.account_id = s.account_id AND v.client_id = s.client_id AND v.work_item_id = s.work_item_id
       WHERE v.account_id = ${scope.accountId}::uuid AND v.client_id = ${scope.clientId}::uuid
         AND v.work_item_id = ${scope.itemId}::uuid
       ORDER BY v.version_number DESC LIMIT 1
@@ -116,7 +136,7 @@ function coreCtes(
         END AS override_expires_at,
         a.trial_ends_at AS trial_ends_at_raw,
         a.override_expires_at AS override_expires_at_raw
-      FROM accounts a WHERE a.id = ${scope.accountId}::uuid
+      FROM accounts a WHERE a.id = ${scope.accountId}::uuid AND EXISTS (SELECT 1 FROM member)
     ),
     entitlement_boundary AS MATERIALIZED (
       SELECT a.id,
@@ -124,12 +144,12 @@ function coreCtes(
           a.override_plan IN ('free', 'basic', 'pro', 'enterprise', 'partner')
           AND (
             a.override_expires_at IS NULL
-            OR (isfinite(a.override_expires_at_raw) AND date_trunc('milliseconds', a.override_expires_at_raw) > clock.at)
+            OR (isfinite(a.override_expires_at_raw) AND a.override_expires_at_raw > clock.at)
           )
         ) AS override_live,
         (
           a.trial_ends_at_raw IS NOT NULL AND isfinite(a.trial_ends_at_raw)
-          AND date_trunc('milliseconds', a.trial_ends_at_raw) > clock.at
+          AND a.trial_ends_at_raw > clock.at
         ) AS trial_live,
         (a.stripe_subscription_id IS NOT NULL AND length(a.stripe_subscription_id) > 0) AS has_subscription
       FROM account a CROSS JOIN anchor clock
@@ -141,6 +161,7 @@ function coreCtes(
       SELECT COALESCE((
         SELECT sum(h.reserved_units) FROM work_item_answer_rechecks h
         WHERE h.account_id = ${scope.accountId}::uuid AND h.scan_week = w.start
+          AND EXISTS (SELECT 1 FROM member)
       ), 0)::int AS units
       FROM evaluation_week w
     ),
@@ -194,9 +215,77 @@ function coreCtes(
       WHERE jsonb_typeof(evidence) = 'object' AND evidence->>'kind' = 'pulse-metric'
         AND lower(evidence->>'id') ~* ${UUID_REGEX}
     ),
+    classification_history_candidates AS MATERIALIZED (
+      SELECT
+        ca.item_id,
+        ca.provider_attempt_id::text AS attempt_id_text,
+        NULL::uuid AS observation_id,
+        ca.id AS history_id,
+        'native'::text AS history_source,
+        0 AS source_priority,
+        ca.analysis,
+        ca.analysis->>'method' AS method,
+        ca.analysis->>'version' AS policy_version,
+        ca.finished_at,
+        ca.started_at AS created_at
+      FROM pulse_classification_attempts ca
+      CROSS JOIN version ver
+      WHERE ca.account_id = ${scope.accountId}::uuid AND ca.client_id = ${scope.clientId}::uuid
+        AND ca.status = 'classified' AND ca.finished_at IS NOT NULL
+        AND ca.finished_at <= ver.submitted_at
+        AND jsonb_typeof(ca.analysis) = 'object'
+        AND ca.analysis->>'classificationStatus' = 'classified'
+        AND jsonb_typeof(ca.analysis->'brandMentioned') = 'boolean'
+        AND jsonb_typeof(ca.analysis->'identity') = 'object'
+        AND NULLIF(btrim(ca.analysis->>'method'), '') IS NOT NULL
+        AND NULLIF(btrim(ca.analysis->>'version'), '') IS NOT NULL
+      UNION ALL
+      SELECT
+        m.run_item_id AS item_id,
+        CASE
+          WHEN NULLIF(btrim(la.context->>'attemptId'), '') IS NULL THEN NULL
+          ELSE lower(la.context->>'attemptId')
+        END AS attempt_id_text,
+        la.observation_id,
+        la.id AS history_id,
+        'legacy_identity_review'::text AS history_source,
+        1 AS source_priority,
+        la.analysis,
+        la.analysis->>'method' AS method,
+        la.analysis->>'version' AS policy_version,
+        la.finished_at,
+        la.created_at
+      FROM pulse_legacy_classification_attempts la
+      JOIN pulse_metrics m ON m.id = la.observation_id AND m.client_id = la.client_id
+      CROSS JOIN version ver
+      WHERE la.account_id = ${scope.accountId}::uuid AND la.client_id = ${scope.clientId}::uuid
+        AND la.status = 'classified' AND la.finished_at IS NOT NULL
+        AND la.finished_at <= ver.submitted_at
+        AND la.context->>'basis' = 'identity-review'
+        AND (
+          NULLIF(btrim(la.context->>'attemptId'), '') IS NULL
+          OR lower(la.context->>'attemptId') ~* ${UUID_REGEX}
+        )
+        AND (NOT (la.context ? 'version') OR la.context->>'version' = la.analysis->>'version')
+        AND (NOT (la.context ? 'identity') OR la.context->'identity' = la.analysis->'identity')
+        AND jsonb_typeof(la.analysis) = 'object'
+        AND la.analysis->>'classificationStatus' = 'classified'
+        AND jsonb_typeof(la.analysis->'brandMentioned') = 'boolean'
+        AND jsonb_typeof(la.analysis->'identity') = 'object'
+        AND NULLIF(btrim(la.analysis->>'method'), '') IS NOT NULL
+        AND NULLIF(btrim(la.analysis->>'version'), '') IS NOT NULL
+    ),
     baseline_facts AS MATERIALIZED (
       SELECT m.id AS observation_id, m.question, m.platform, m.prompt_id, m.scan_week,
-        m.created_at AS recorded_at, m.brand_mentioned, m.collection_outcome, m.classification_status,
+        m.created_at AS recorded_at,
+        CASE WHEN jsonb_typeof(hist.analysis->'brandMentioned') = 'boolean'
+          THEN (hist.analysis->>'brandMentioned')::boolean ELSE NULL END AS brand_mentioned,
+        m.collection_outcome,
+        CASE WHEN i.classification_status = 'classified' THEN m.classification_status
+          ELSE i.classification_status END AS classification_status,
+        hist.history_id AS classification_history_id,
+        hist.history_source AS classification_history_source,
+        hist.finished_at AS classification_history_finished_at,
         conflict.matched_name AS conflict_matched_name,
         r.id AS run_id, r.purpose AS run_purpose,
         i.id AS item_id, i.status AS item_status, i.model_id AS item_model_id, i.platform AS item_platform,
@@ -204,15 +293,15 @@ function coreCtes(
         i.classification_status AS item_classification_status, i.attempt_count AS item_attempt_count,
         i.fence AS item_fence,
         a.id AS attempt_id, a.raw_answer AS attempt_raw_answer, a.actual_model AS attempt_actual_model,
-        a.finished_at AS attempt_finished_at, a.classifier_method AS attempt_classification_method,
-        a.classification, r.manifest->'brand' AS manifest_brand,
+        a.finished_at AS attempt_finished_at, hist.method AS attempt_classification_method,
+        hist.analysis AS classification, r.manifest->'brand' AS manifest_brand,
         (
           a.id IS NOT NULL AND a.accepted IS TRUE AND a.collection_status = 'succeeded'
           AND a.attempt_number = i.attempt_count AND a.fence = i.fence
         ) AS accepted_attempt,
         a.collection_status AS attempt_collection_status, a.requested_model AS attempt_requested_model,
         a.collector AS attempt_collector, a.collector_version AS attempt_collector_version,
-        a.classifier_version AS attempt_classifier_version, a.grounding AS attempt_grounding,
+        hist.policy_version AS attempt_classifier_version, a.grounding AS attempt_grounding,
         a.search_evidence AS attempt_search_evidence,
         a.attempt_number AS attempt_number, a.fence AS attempt_fence, a.lease_token AS attempt_lease_token
       FROM pulse_metrics m
@@ -224,9 +313,17 @@ function coreCtes(
         ON r.id = i.run_id AND r.account_id = i.account_id AND r.client_id = i.client_id
       LEFT JOIN pulse_item_attempts a
         ON a.id = i.accepted_attempt_id AND a.item_id = i.id AND a.account_id = i.account_id AND a.client_id = i.client_id
+      LEFT JOIN LATERAL (
+        SELECT h.* FROM classification_history_candidates h
+        WHERE h.item_id = i.id AND (h.attempt_id_text IS NULL OR h.attempt_id_text = a.id::text)
+          AND (h.observation_id IS NULL OR h.observation_id = m.id)
+        ORDER BY h.finished_at DESC, h.created_at DESC, h.source_priority DESC, h.history_id DESC
+        LIMIT 1
+      ) hist ON true
       LEFT JOIN pulse_mention_conflicts conflict
         ON conflict.id = m.id AND conflict.client_id = m.client_id AND conflict.account_id = cl.account_id
       WHERE cl.id = ${scope.clientId}::uuid
+        AND EXISTS (SELECT 1 FROM member) AND EXISTS (SELECT 1 FROM version)
       ORDER BY m.id
     ),
     witness AS MATERIALIZED (
@@ -298,6 +395,9 @@ function coreCtes(
             'brandMentioned', f.brand_mentioned,
             'collectionOutcome', f.collection_outcome,
             'classificationStatus', f.classification_status,
+            'classificationHistoryId', f.classification_history_id,
+            'classificationHistorySource', f.classification_history_source,
+            'classificationHistoryFinishedAt', to_char(f.classification_history_finished_at AT TIME ZONE 'UTC', ${ISO}),
             'conflictMatchedName', f.conflict_matched_name,
             'runId', f.run_id,
             'runPurpose', f.run_purpose,
@@ -340,14 +440,9 @@ function coreCtes(
         AND h.work_item_id = ${scope.itemId}::uuid AND h.version_id = ${scope.versionId}::uuid
         AND (${hashFilter}::text IS NULL OR v.content_hash = ${hashFilter}::text)
     ),
-    request_header AS MATERIALIZED (
-      SELECT h.* FROM work_item_answer_rechecks h
-      WHERE h.account_id = ${scope.accountId}::uuid AND h.request_id = ${requestId}::uuid
-    ),
+    ${requestHeaderCte},
     receipt_raw AS MATERIALIZED (
       SELECT * FROM target_header
-      UNION ALL
-      SELECT * FROM request_header r WHERE NOT EXISTS (SELECT 1 FROM target_header)
     ),
     receipt_header AS MATERIALIZED (
       SELECT h.*, r.status AS run_status, r.updated_at AS run_updated_at,
@@ -377,7 +472,7 @@ function coreCtes(
         s.prompt_snapshot_id AS baseline_prompt_snapshot_id,
         s.model_id AS baseline_model_id, s.baseline_actual_model,
         s.baseline_identity, s.baseline_brand,
-        to_char(s.baseline_finished_at AT TIME ZONE 'UTC', ${ISO}) AS baseline_finished_at_iso,
+        frozen_history.analysis->'identity' AS frozen_baseline_identity,
         s.scheduled, s.exclusion_reason, s.run_item_id,
         i.id AS item_id, i.run_id AS item_run_id, i.account_id AS item_account_id, i.client_id AS item_client_id,
         i.prompt_snapshot_id AS item_prompt_snapshot_id, i.snapshot AS item_snapshot,
@@ -389,7 +484,7 @@ function coreCtes(
         fa.id AS fa_id, fa.accepted AS fa_accepted, fa.collection_status AS fa_collection_status,
         fa.attempt_number AS fa_attempt_number, fa.fence AS fa_fence,
         (fa.raw_answer IS NOT NULL AND fa.raw_answer ~ '[^[:space:]]') AS fa_has_answer,
-        fa.actual_model AS fa_actual_model,
+        fa.actual_model AS fa_actual_model, fa.requested_model AS fa_requested_model,
         to_char(fa.finished_at AT TIME ZONE 'UTC', ${ISO}) AS fa_finished_at_iso,
         CASE WHEN jsonb_typeof(fa.classification) = 'object' THEN fa.classification->>'classificationStatus' END AS fa_class_status,
         CASE WHEN jsonb_typeof(fa.classification->'brandMentioned') = 'boolean' THEN (fa.classification->>'brandMentioned')::boolean END AS fa_brand_mentioned,
@@ -426,21 +521,7 @@ function coreCtes(
           AND fa.classifier_method = 'literal-absence' AND fa.classification->>'method' = 'literal-absence'
           AND jsonb_typeof(s.baseline_identity) = 'object'
           AND public.pulse_visible_name(fa.raw_answer, s.baseline_identity->>'name', s.baseline_identity->'aliases') IS NOT NULL
-        ) AS visible_name_conflict,
-        bi.id AS bi_id, bi.run_id AS bi_run_id, bi.prompt_snapshot_id AS bi_prompt_snapshot_id,
-        bi.model_id AS bi_model_id, bi.platform AS bi_platform, bi.snapshot AS bi_snapshot,
-        bi.attempt_count AS bi_attempt_count, bi.fence AS bi_fence,
-        ba.id AS ba_id, ba.accepted AS ba_accepted, ba.collection_status AS ba_collection_status,
-        ba.attempt_number AS ba_attempt_number, ba.fence AS ba_fence,
-        to_char(ba.finished_at AT TIME ZONE 'UTC', ${ISO}) AS ba_finished_at_iso,
-        ba.collector AS ba_collector, ba.collector_version AS ba_collector_version,
-        ba.classifier_version AS ba_classifier_version, ba.grounding AS ba_grounding,
-        ba.search_evidence AS ba_search_evidence,
-        CASE WHEN jsonb_typeof(ba.classification) = 'object' THEN ba.classification->'identity' END AS ba_identity,
-        ba.classifier_method AS ba_classifier_method,
-        CASE WHEN jsonb_typeof(ba.classification) = 'object' THEN ba.classification->>'method' END AS ba_classification_method,
-        CASE WHEN jsonb_typeof(ba.classification) = 'object' THEN ba.classification->>'version' END AS ba_classification_version,
-        br.manifest->'brand' AS br_brand
+        ) AS visible_name_conflict
       FROM receipt_header h
       JOIN work_item_answer_recheck_subjects s
         ON s.recheck_id = h.id AND s.run_id = h.run_id AND s.client_id = h.client_id AND s.account_id = h.account_id
@@ -448,13 +529,14 @@ function coreCtes(
         ON i.id = s.run_item_id AND i.run_id = s.run_id AND i.client_id = s.client_id AND i.account_id = s.account_id
       LEFT JOIN pulse_item_attempts fa
         ON fa.id = i.accepted_attempt_id AND fa.item_id = i.id AND fa.account_id = i.account_id AND fa.client_id = i.client_id
-      LEFT JOIN pulse_run_items bi
-        ON bi.id = s.baseline_run_item_id AND bi.run_id = s.baseline_run_id AND bi.client_id = s.client_id AND bi.account_id = s.account_id
-      LEFT JOIN pulse_item_attempts ba
-        ON ba.id = s.baseline_attempt_id AND ba.item_id = s.baseline_run_item_id
-        AND ba.client_id = s.client_id AND ba.account_id = s.account_id
-      LEFT JOIN pulse_runs br
-        ON br.id = s.baseline_run_id AND br.client_id = s.client_id AND br.account_id = s.account_id
+      LEFT JOIN LATERAL (
+        SELECT h.analysis FROM classification_history_candidates h
+        WHERE h.item_id = s.baseline_run_item_id
+          AND (h.attempt_id_text IS NULL OR h.attempt_id_text = s.baseline_attempt_id::text)
+          AND (h.observation_id IS NULL OR h.observation_id = s.baseline_observation_id)
+        ORDER BY h.finished_at DESC, h.created_at DESC, h.source_priority DESC, h.history_id DESC
+        LIMIT 1
+      ) frozen_history ON true
       CROSS JOIN anchor
       ORDER BY s.ordinal
     ),
@@ -545,6 +627,7 @@ export function writeRecheckStatement(sql: Sql, params: RecheckWriteParams) {
       SELECT CASE
         WHEN NOT EXISTS (SELECT 1 FROM member) THEN 'denied'
         WHEN NOT EXISTS (SELECT 1 FROM scope) OR NOT EXISTS (SELECT 1 FROM version) THEN 'not_found'
+        WHEN (SELECT content_hash FROM version) <> ${params.contentHash} THEN 'not_found'
         WHEN EXISTS (
           SELECT 1 FROM request_header h
           WHERE NOT (
@@ -552,9 +635,9 @@ export function writeRecheckStatement(sql: Sql, params: RecheckWriteParams) {
             AND h.version_id = ${scope.versionId}::uuid AND h.content_hash = ${params.contentHash}
           )
         ) THEN 'conflict'
-        WHEN EXISTS (SELECT 1 FROM target_header) OR EXISTS (SELECT 1 FROM request_header) THEN 'replayed'
+        WHEN EXISTS (SELECT 1 FROM target_header) THEN 'replayed'
+        WHEN EXISTS (SELECT 1 FROM request_header) THEN 'conflict'
         WHEN NOT EXISTS (SELECT 1 FROM scope WHERE client_status = 'active') THEN 'not_found'
-        WHEN (SELECT content_hash FROM version) <> ${params.contentHash} THEN 'conflict'
         WHEN (SELECT value FROM witness) <> ${expectedWitness}::jsonb THEN 'conflict'
         WHEN NOT EXISTS (SELECT 1 FROM latest WHERE id = ${scope.versionId}::uuid) THEN 'conflict'
         WHEN NOT EXISTS (SELECT 1 FROM decision WHERE decision = 'approved') THEN 'conflict'
@@ -674,6 +757,8 @@ export function writeRecheckStatement(sql: Sql, params: RecheckWriteParams) {
       to_char(ch.created_at AT TIME ZONE 'UTC', ${ISO}) AS created_at_iso,
       to_char(GREATEST(ch.created_at, cr.updated_at) AT TIME ZONE 'UTC', ${ISO}) AS updated_at_iso,
       (SELECT receipt FROM receipt_result) AS receipt,
+      (SELECT value FROM witness) AS witness,
+      (SELECT at FROM anchor) AS anchor_at,
       1 / (SELECT ok FROM cardinality_guard) AS cardinality_ok
     FROM gate g
     LEFT JOIN created_header ch ON g.kind = 'created'
