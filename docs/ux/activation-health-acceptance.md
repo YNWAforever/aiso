@@ -2,7 +2,7 @@
 
 December 17, 2026 · Task 6 · `codex/answer-evidence-loop`
 
-The Task 5 application revision is `b617c9009b549efaca332528807ed0d9affc3a52`. This Task 6 commit adds the in-memory fixture toggle, browser verification, a dark-theme contrast fix in the owning components, and this record. The [design](../superpowers/specs/2026-12-17-activation-health-design.md) and [implementation plan](../superpowers/plans/2026-12-17-activation-health.md) define the release scope.
+The verified Task 6 commit is `2f5c708c0d88435047db5fead6fb25e46f31544d` on `codex/answer-evidence-loop`, based on Task 5 `b617c9009b549efaca332528807ed0d9affc3a52`. It adds the in-memory fixture toggle, browser verification, a dark-theme contrast fix in the owning components, and this record. The [design](../superpowers/specs/2026-12-17-activation-health-design.md) and [implementation plan](../superpowers/plans/2026-12-17-activation-health.md) define the release scope.
 
 Checks ran locally on Windows in Singapore on 17 December 2026 with Node `v24.24.0` (Codex runtime WindowsApps binary; `package.json` engines ask for `24.x`). Next.js `16.3.8`, Vitest `4.1.11`, Playwright `1.60.0`, and axe via `@axe-core/playwright`. Playwright retries are `0`. Browsers came from `PLAYWRIGHT_BROWSERS_PATH=C:\\Users\\laich\\AppData\\Local\\ms-playwright`. The browser API is mocked in memory; no live service, provider, database, or hosted environment was contacted.
 
