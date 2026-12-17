@@ -4,6 +4,7 @@ import {
   DIRECTORY_COLUMNS,
   DIRECTORY_VIEWS,
   directoryViewsFor,
+  parseActivationCohortsQuery,
   parseDirectoryQuery,
   requestsActivation,
 } from '@/lib/admin/directory-schema'
@@ -80,5 +81,37 @@ describe('activation directory access', () => {
 
     await expect(readAdminDirectory({ view: 'activation', page: 1, q: '', accountId })).rejects.toThrow('Invalid directory query')
     expect(db).not.toHaveBeenCalled()
+  })
+
+  it('requires one exact account scope for cohorts', () => {
+    expect(parseActivationCohortsQuery(new URLSearchParams({ accountId }))).toEqual({ accountId })
+    expect(parseActivationCohortsQuery(new URLSearchParams({ accountId: uppercaseId }))).toEqual({
+      accountId: uppercaseId.toLowerCase(),
+    })
+    expect(parseActivationCohortsQuery(new URLSearchParams({
+      accountId: uppercaseId, page: '2', q: 'acme', view: 'activation',
+    }))).toEqual({ accountId: uppercaseId.toLowerCase() })
+    expect(parseActivationCohortsQuery(new URLSearchParams({
+      accountId, page: '0', q: 'x'.repeat(121), view: 'secrets',
+    }))).toEqual({ accountId })
+
+    const ignoredDuplicates = new URLSearchParams({ accountId, page: '1', q: 'acme', view: 'users' })
+    ignoredDuplicates.append('page', '2')
+    ignoredDuplicates.append('q', 'other')
+    ignoredDuplicates.append('view', 'activation')
+    expect(parseActivationCohortsQuery(ignoredDuplicates)).toEqual({ accountId })
+
+    expect(() => parseActivationCohortsQuery(new URLSearchParams())).toThrow('Invalid directory query')
+    expect(() => parseActivationCohortsQuery(new URLSearchParams({ accountId: '' }))).toThrow('Invalid directory query')
+    expect(() => parseActivationCohortsQuery(new URLSearchParams({ accountId: 'not-a-uuid' }))).toThrow('Invalid directory query')
+    expect(() => parseActivationCohortsQuery(new URLSearchParams('accountId='))).toThrow('Invalid directory query')
+
+    const duplicate = new URLSearchParams({ accountId })
+    duplicate.append('accountId', accountId)
+    expect(() => parseActivationCohortsQuery(duplicate)).toThrow('Invalid directory query')
+
+    const repeated = new URLSearchParams({ accountId })
+    repeated.append('accountId', uppercaseId)
+    expect(() => parseActivationCohortsQuery(repeated)).toThrow('Invalid directory query')
   })
 })

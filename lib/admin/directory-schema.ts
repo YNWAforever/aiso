@@ -40,3 +40,9 @@ export function parseDirectoryQuery(query: URLSearchParams, activationEnabled = 
     || (accountId && !ACCOUNT_ID.test(accountId))) throw new Error('Invalid directory query')
   return { view: view as typeof DIRECTORY_VIEWS[number], q, page: Number(rawPage), accountId }
 }
+
+export function parseActivationCohortsQuery(query: URLSearchParams): { accountId: string } {
+  const accountId = unique(query, 'accountId')
+  if (!accountId || !ACCOUNT_ID.test(accountId)) throw new Error('Invalid directory query')
+  return { accountId: accountId.toLowerCase() }
+}
