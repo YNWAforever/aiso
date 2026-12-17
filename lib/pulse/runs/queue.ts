@@ -79,7 +79,73 @@ export async function balanceRepairReady(scope:PulseScope,runId:string,models:re
   return (await remainingSearches(config) ?? 0) > 0
 }
 
+/**
+ * Recheck classifier work is due only while its live flag is on, the exact
+ * baseline platform/model pair is still in this run's allowed manifest, and
+ * the frozen subject lineage is valid. Ineligible items are left untouched for
+ * the read model to project; collection due-ness and ordinary runs are unchanged.
+ */
+async function hasDueRecheckItems(run:DueRun){
+  if(!isFeatureEnabled('pulse_answer_recheck'))return false
+  const canClassify=!!process.env.OPENROUTER_API_KEY&&run.allowedPlatforms.length>0
+  const allowedPairs=canClassify?pulseManifestFor(run.allowedPlatforms):[]
+  const [row]=await db()`select exists(
+    select 1 from pulse_run_items i
+      join pulse_runs r on r.id=i.run_id and r.account_id=i.account_id and r.client_id=i.client_id and r.purpose='recheck'
+    where i.account_id=${run.accountId} and i.client_id=${run.clientId}::uuid and i.run_id=${run.id}::uuid
+      and (
+        (i.attempt_count<3 and ((i.status in ('queued','retry_wait') and i.next_attempt_at<=now())
+          or (i.status='running' and i.lease_until<now())))
+        or (${canClassify}::boolean and i.status='succeeded' and i.classification_status<>'classified'
+          and ((i.classification_attempt_count<3 and i.classification_next_at<=now()
+              and i.classification_lease_until is null)
+            or i.classification_lease_until<now())
+          and exists(select 1 from jsonb_array_elements(${JSON.stringify(allowedPairs)}::jsonb) pair
+            where pair->>'platform'=i.platform and pair->>'model'=i.model_id)
+          and exists(select 1 from pulse_item_attempts a
+            where a.id=i.accepted_attempt_id and a.item_id=i.id and a.account_id=i.account_id and a.client_id=i.client_id)
+          and exists(select 1 from work_item_answer_recheck_subjects s
+            join work_item_answer_rechecks h on h.id=s.recheck_id and h.run_id=s.run_id
+              and h.client_id=s.client_id and h.account_id=s.account_id
+            where s.run_item_id=i.id and s.run_id=i.run_id and s.client_id=i.client_id and s.account_id=i.account_id
+              and s.scheduled=true
+              and jsonb_typeof(s.baseline_identity)='object'
+              and case when jsonb_typeof(s.baseline_identity->'name')='string' then btrim(s.baseline_identity->>'name')<>'' else false end
+              and case when jsonb_typeof(s.baseline_identity->'aliases')='array' then not exists (
+                select 1 from jsonb_array_elements(s.baseline_identity->'aliases') ident_alias
+                where jsonb_typeof(ident_alias)<>'string' or btrim(ident_alias #>> '{}')=''
+              ) else false end
+              and case when jsonb_typeof(s.baseline_identity->'revision')='number' then
+                (s.baseline_identity->>'revision')::numeric between 0 and 9007199254740991
+                and (s.baseline_identity->>'revision')::numeric=trunc((s.baseline_identity->>'revision')::numeric)
+              else false end
+              and jsonb_typeof(s.baseline_brand)='object'
+              and case when jsonb_typeof(s.baseline_brand->'name')='string' then btrim(s.baseline_brand->>'name')<>'' else false end
+              and case when jsonb_typeof(s.baseline_brand->'competitors')='array' then not exists (
+                select 1 from jsonb_array_elements(s.baseline_brand->'competitors') comp
+                where jsonb_typeof(comp)<>'string' or btrim(comp #>> '{}')=''
+              ) else false end
+              and s.baseline_brand ? 'industry'
+              and jsonb_typeof(s.baseline_brand->'industry') in ('null','string')
+              and case when not (s.baseline_brand ? 'competitorRefs') then true
+                when jsonb_typeof(s.baseline_brand->'competitorRefs')='array' then not exists (
+                  select 1 from jsonb_array_elements(s.baseline_brand->'competitorRefs') ref
+                  where jsonb_typeof(ref)<>'object'
+                    or case when jsonb_typeof(ref->'name')='string' then btrim(ref->>'name')='' else true end
+                    or case when ref ? 'aliases' then
+                      case when jsonb_typeof(ref->'aliases')='array' then exists (
+                        select 1 from jsonb_array_elements(ref->'aliases') ref_alias where jsonb_typeof(ref_alias)<>'string'
+                      ) else true end
+                    else false end
+                ) else false end
+          )
+        )
+      )) as due`
+  return row?.due===true
+}
+
 export async function hasDueItems(run:DueRun){
+  if(run.purpose==='recheck')return hasDueRecheckItems(run)
   const canClassify=!!process.env.OPENROUTER_API_KEY&&run.allowedPlatforms.length>0
   const [row]=await db()`select exists(select 1 from pulse_run_items where account_id=${run.accountId} and client_id=${run.clientId}::uuid
     and run_id=${run.id}::uuid and ((attempt_count<3 and ((status in ('queued','retry_wait') and next_attempt_at<=now())

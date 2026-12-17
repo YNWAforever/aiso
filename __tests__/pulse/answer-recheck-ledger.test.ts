@@ -34,7 +34,7 @@ vi.mock('@/lib/pulse/analysis', () => ({
 import { ANALYSIS_VERSION } from '@/lib/pulse/analysis-fallback'
 import { db } from '@/lib/db'
 import { claimDueItems, commitAttempt, createOrResumeRun } from '@/lib/pulse/runs/store'
-import { listPendingRunPage } from '@/lib/pulse/runs/queue'
+import { hasDueItems, listPendingRunPage } from '@/lib/pulse/runs/queue'
 import { consumeDuePulseWork } from '@/lib/pulse/runs/worker'
 import { advanceAcceptedPulse } from '@/lib/pulse/runs/continuation'
 import { processLeasedItem, runPulseChunk } from '@/lib/pulse/runs/service'
@@ -146,6 +146,8 @@ async function seedRecheck(options: {
   subject?: boolean
   reservationUnits?: number
   grounding?: 'none' | 'native' | 'web'
+  identity?: unknown
+  baselineBrand?: unknown
 } = {}) {
   const platform = options.platform ?? 'gemini-flash'
   const model = options.model ?? MODEL
@@ -194,10 +196,26 @@ async function seedRecheck(options: {
         $12::jsonb,$13::jsonb,$14,$15,$16,$17::jsonb,$18::jsonb,true,$19)`,
     [recheckId, runId, ACCOUNT, CLIENT, snapshot.question, platform, randomUUID(), baselineRunId, baselineItemId,
       baselineAttemptId, BASELINE_WEEK, JSON.stringify(snapshot), JSON.stringify(provenance), PROMPT, model, model,
-      JSON.stringify({ name: 'Baseline Brand', aliases: ['Baseline'], revision: 1 }), JSON.stringify(brand), itemId])
+      JSON.stringify(options.identity ?? { name: 'Baseline Brand', aliases: ['Baseline'], revision: 1 }),
+      JSON.stringify(options.baselineBrand ?? brand), itemId])
   }
   return { runId, itemId, recheckId, baselineRunId, baselineItemId, baselineAttemptId }
 }
+
+async function markSucceeded(itemId: string, model: string) {
+  const attemptId = randomUUID()
+  await q(`insert into pulse_item_attempts(id,item_id,account_id,client_id,attempt_number,lease_token,fence,requested_model,actual_model,
+      collection_status,accepted,finished_at,raw_answer,grounding)
+    values($1,$2,$3,$4,1,gen_random_uuid(),1,$5,$5,'succeeded',true,now(),'Recheck answer',$6)`,
+  [attemptId, itemId, ACCOUNT, CLIENT, model, 'none'])
+  await q(`update pulse_run_items set status='succeeded',attempt_count=1,accepted_attempt_id=$1,classification_status='unknown',
+      classification_attempt_count=0,classification_next_at=now()-interval '1 minute',classification_lease_token=null,classification_lease_until=null
+    where id=$2`, [attemptId, itemId])
+}
+
+const dueRun = (runId: string, allowedPlatforms: string[]) => ({
+  accountId: ACCOUNT, clientId: CLIENT, id: runId, scanWeek: WEEK, allowedPlatforms, purpose: 'recheck' as const,
+})
 
 describe('recheck purpose isolation', () => {
   it('lists and processes a recheck run only with its live flag, with no mutation while off', async () => {
@@ -361,5 +379,43 @@ describe('recheck purpose isolation', () => {
     expect(state.provider).not.toHaveBeenCalled()
     expect(await q('select i.status,a.error_code from pulse_run_items i join pulse_item_attempts a on a.item_id=i.id where i.id=$1', [downgraded.itemId]))
       .toEqual([{ status: 'blocked', error_code: 'PLAN_HAS_NO_PLATFORMS' }])
+  })
+})
+
+describe('recheck classifier due predicate', () => {
+  it('reports a succeeded recheck item due only for an exact currently allowed pair under the live flag', async () => {
+    const eligible = await seedRecheck()
+    await markSucceeded(eligible.itemId, MODEL)
+    expect(await hasDueItems(dueRun(eligible.runId, ['gemini-flash']))).toBe(true)
+    expect(await hasDueItems(dueRun(eligible.runId, ['gpt-4o']))).toBe(false)
+    expect(await hasDueItems(dueRun(eligible.runId, []))).toBe(false)
+
+    const wrongModel = await seedRecheck({ model: 'google/gemini-2.0-legacy' })
+    await markSucceeded(wrongModel.itemId, 'google/gemini-2.0-legacy')
+    expect(await hasDueItems(dueRun(wrongModel.runId, ['gemini-flash']))).toBe(false)
+
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '0')
+    expect(await hasDueItems(dueRun(eligible.runId, ['gemini-flash']))).toBe(false)
+  })
+
+  it('excludes malformed lineage from recheck classifier work while preserving collection and ordinary runs', async () => {
+    const missingLineage = await seedRecheck({ subject: false })
+    await markSucceeded(missingLineage.itemId, MODEL)
+    expect(await hasDueItems(dueRun(missingLineage.runId, ['gemini-flash']))).toBe(false)
+
+    const malformed = await seedRecheck({
+      identity: { name: 'Baseline Brand', aliases: ['ok', 42], revision: 1 },
+      baselineBrand: { name: 'Fixture Brand', competitors: [], industry: null, competitorRefs: 'not-an-array' },
+    })
+    await markSucceeded(malformed.itemId, MODEL)
+    expect(await hasDueItems(dueRun(malformed.runId, ['gemini-flash']))).toBe(false)
+
+    const queued = await seedRecheck()
+    expect(await hasDueItems(dueRun(queued.runId, ['gemini-flash']))).toBe(true)
+
+    const canonical = await createOrResumeRun(scope, { scanWeek: WEEK, manifest: pulseManifestFor(['gemini-flash']) })
+    await markSucceeded((await q('select id from pulse_run_items where run_id=$1', [canonical!.id]))[0]!.id as string, MODEL)
+    await q("update pulse_run_items set platform='gpt-4o',model_id='openai/gpt-4o' where run_id=$1", [canonical!.id])
+    expect(await hasDueItems({ ...scope, id: canonical!.id, scanWeek: WEEK, allowedPlatforms: ['gemini-flash'], purpose: 'canonical' })).toBe(true)
   })
 })
