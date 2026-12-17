@@ -106,7 +106,7 @@ const valid: ActivationCohortsResponse = {
 }
 
 function page(
-  rows: ActivationCohort[],
+  rows: readonly unknown[],
   patch: Record<string, unknown> = {},
 ): Record<string, unknown> {
   return { view: 'activation-cohorts', observedAt: valid.observedAt, rows, ...patch }
@@ -147,7 +147,8 @@ describe('activation cohorts model', () => {
       ...validRow,
     } as Record<string, unknown>
     Object.defineProperty(protoRow, '__proto__', { value: { polluted: true }, enumerable: true, configurable: true, writable: true })
-    const { medianHours: _medianHours, ...missingMedian } = validRow
+    const missingMedian: Record<string, unknown> = { ...validRow }
+    delete missingMedian.medianHours
     const bad: unknown[] = [
       page([validRow], { view: 'activation' }),
       page([validRow], { view: 'activation-health' }),

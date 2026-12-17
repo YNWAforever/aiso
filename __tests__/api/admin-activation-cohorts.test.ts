@@ -123,7 +123,7 @@ describe('activation cohort endpoint', () => {
 
     const route = await import('@/app/api/admin/activation-cohorts/route')
     expect(route.dynamic).toBe('force-dynamic')
-    expect(route.POST).toBeUndefined()
+    expect(Object.keys(route)).not.toContain('POST')
   })
 
   it('returns one scoped response with metadata-only logs', async () => {
