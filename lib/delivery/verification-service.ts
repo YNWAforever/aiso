@@ -2,6 +2,7 @@ import 'server-only'
 import { getProfile } from '@/lib/auth'
 import { isFeatureEnabled } from '@/lib/flags'
 import { getServerSession } from '@/lib/neon-auth'
+import { readStrictJsonObject } from '@/lib/security/strict-json'
 import { checkEditSpecDomainPinned } from '@/lib/site-edit/domain'
 import { fetchLivePage } from '@/lib/site-edit/live-check'
 import { deliveryHash, deliveryId } from './input'
@@ -46,57 +47,9 @@ function failure(code: keyof typeof statuses): Response {
   return json({ error: `DELIVERY_VERIFICATION_${code}` }, statuses[code])
 }
 
-function parseStrictJson(text: string): unknown {
-  const value: unknown = JSON.parse(text)
-  const objectKeys: Set<string>[] = []
-  // JSON.parse validates the grammar. Scan the original tokens to catch duplicate
-  // decoded keys before using its result. Whole string tokens hide braces in values.
-  for (const [token, string, colon] of text.matchAll(/("(?:[^"\\]|\\[\s\S])*")([ \t\r\n]*:)?|[{}]/gu)) {
-    if (token === '{') {
-      objectKeys.push(new Set())
-    } else if (token === '}') {
-      objectKeys.pop()
-    } else if (colon) {
-      const key = JSON.parse(string) as string
-      const keys = objectKeys.at(-1)
-      if (!keys || keys.has(key)) throw new Error('DELIVERY_VERIFICATION_INVALID_INPUT')
-      keys.add(key)
-    }
-  }
-  return value
-}
-
 async function readContentHash(request: Request): Promise<string> {
-  if (!request.body || request.signal.aborted) throw new Error('DELIVERY_VERIFICATION_INVALID_INPUT')
-  const reader = request.body.getReader()
-  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-  let bytes = 0
-  let text = ''
-  const cancel = () => reader.cancel().catch(() => {})
-  request.signal.addEventListener('abort', cancel, { once: true })
-  try {
-    for (;;) {
-      const chunk = await reader.read()
-      if (request.signal.aborted) throw new Error('DELIVERY_VERIFICATION_INVALID_INPUT')
-      if (chunk.done) break
-      bytes += chunk.value.byteLength
-      if (bytes > 1024) {
-        await cancel()
-        throw new Error('DELIVERY_VERIFICATION_INVALID_INPUT')
-      }
-      text += decoder.decode(chunk.value, { stream: true })
-    }
-    text += decoder.decode()
-    const body = parseStrictJson(text)
-    if (!body || typeof body !== 'object' || Object.getPrototypeOf(body) !== Object.prototype ||
-      Object.keys(body).length !== 1 || !Object.hasOwn(body, 'contentHash')) {
-      throw new Error('DELIVERY_VERIFICATION_INVALID_INPUT')
-    }
-    return deliveryHash((body as { contentHash: unknown }).contentHash)
-  } finally {
-    request.signal.removeEventListener('abort', cancel)
-    reader.releaseLock()
-  }
+  const body = await readStrictJsonObject(request, { limit: 1024, keys: ['contentHash'] })
+  return deliveryHash(body.contentHash)
 }
 
 async function currentView(scope: DeliveryScope, facts: VerificationFacts) {
