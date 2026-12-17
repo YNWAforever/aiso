@@ -82,6 +82,7 @@ it('processes a recheck run without weekly summary or outreach checks',async()=>
   vi.stubEnv('FEATURE_PULSE_ATTEMPTS','1');vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK','1')
   const {p}=ports();const recheckRun={...run(),purpose:'recheck' as const},recheckItem={...item(),runPurpose:'recheck' as const}
   p.page=vi.fn(async()=>({runs:[recheckRun],cursor:null,exhausted:true}))
+  p.due=vi.fn(async()=>true)
   p.claim=vi.fn().mockResolvedValueOnce([recheckItem]).mockResolvedValue([])
   p.coverage=vi.fn(async()=>coverageFromCounts({expected:1,succeeded:1,failed:0,pending:0,blocked:0,classified:1,mentioned:0}))
   p.checkOutreachPages=vi.fn()
@@ -102,6 +103,7 @@ it('never remaps the legacy Google model for a recheck while canonical can still
   vi.stubEnv('FEATURE_PULSE_ATTEMPTS','1');vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK','1')
   const aio={platform:'google-aio',model:'dataforseo-google-aio'},base={...run(),id:'aio-run',allowedPlatforms:['google-aio']}
   const recheckPorts=ports();recheckPorts.p.page=vi.fn(async()=>({runs:[{...base,purpose:'recheck' as const}],cursor:null,exhausted:true}))
+  recheckPorts.p.due=vi.fn(async()=>true)
   recheckPorts.p.claim=vi.fn().mockResolvedValueOnce([{...item('recheck-item'),...aio,runId:'aio-run',runPurpose:'recheck' as const}]).mockResolvedValue([])
   await consumeDuePulseWork({mode:'repair',owner:'repair',deadlineAt:45_000},recheckPorts.p)
   expect(recheckPorts.p.block).toHaveBeenCalledTimes(1);expect(recheckPorts.p.process).not.toHaveBeenCalled()
@@ -109,4 +111,39 @@ it('never remaps the legacy Google model for a recheck while canonical can still
   canonicalPorts.p.claim=vi.fn().mockResolvedValueOnce([{...item('canonical-item'),...aio,runId:'aio-run'}]).mockResolvedValue([])
   await consumeDuePulseWork({mode:'repair',owner:'repair',deadlineAt:45_000},canonicalPorts.p)
   expect(canonicalPorts.p.process).toHaveBeenCalledTimes(1);expect(canonicalPorts.p.block).not.toHaveBeenCalled()
+})
+
+it('gives an authorized recheck unblock a chance before skipping when no exact eligible work remains',async()=>{
+  vi.stubEnv('FEATURE_PULSE_ATTEMPTS','1');vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK','1')
+  const {p}=ports();p.page=vi.fn(async()=>({runs:[{...run(),purpose:'recheck' as const}],cursor:null,exhausted:true}))
+  p.due=vi.fn(async()=>false)
+  expect(await consumeDuePulseWork({mode:'repair',owner:'repair',deadlineAt:45_000},p)).toMatchObject({outcome:'complete',processed:0,unclassified:0,remaining:0})
+  expect(p.unblock).toHaveBeenCalledTimes(1)
+  for(const port of [p.claim,p.process,p.block,p.coverage,p.summarize])expect(port).not.toHaveBeenCalled()
+})
+
+it('skips an unreserved recheck before unblock, claim or coverage',async()=>{
+  vi.stubEnv('FEATURE_PULSE_ATTEMPTS','1');vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK','1')
+  const {p}=ports();p.authorized=vi.fn(async()=>false)
+  p.page=vi.fn(async()=>({runs:[{...run(),purpose:'recheck' as const}],cursor:null,exhausted:true}))
+  expect(await consumeDuePulseWork({mode:'repair',owner:'repair',deadlineAt:45_000},p)).toMatchObject({outcome:'complete',runIds:[]})
+  expect(p.authorized).toHaveBeenCalledTimes(1)
+  for(const port of [p.unblock,p.claim,p.process,p.block,p.coverage,p.summarize,p.due])expect(port).not.toHaveBeenCalled()
+})
+
+it('does not block claimed recheck items when the live flag turns off after claim',async()=>{
+  vi.stubEnv('FEATURE_PULSE_ATTEMPTS','1');vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK','1')
+  const {p}=ports();p.due=vi.fn(async()=>true)
+  p.page=vi.fn(async()=>({runs:[{...run(),purpose:'recheck' as const}],cursor:null,exhausted:true}))
+  p.claim=vi.fn(async()=>{vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK','0');return [{...item(),runPurpose:'recheck' as const}]})
+  expect(await consumeDuePulseWork({mode:'repair',owner:'repair',deadlineAt:45_000},p)).toMatchObject({outcome:'complete',processed:0})
+  for(const port of [p.process,p.block,p.coverage,p.summarize])expect(port).not.toHaveBeenCalled()
+})
+
+it('leaves a disabled recheck lease untouched when processed directly',async()=>{
+  vi.stubEnv('FEATURE_PULSE_ATTEMPTS','1');vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK','0')
+  persistence.commit.mockClear()
+  const collector=vi.fn(async()=>({answer:'must not collect',actualModel:null,requestId:null,promptTokens:null,completionTokens:null,costUsd:null,httpStatus:200}))
+  expect(await processLeasedItem({...item('recheck-lease'),runPurpose:'recheck'},45_000,collector)).toBe('skipped')
+  expect(collector).not.toHaveBeenCalled();expect(persistence.commit).not.toHaveBeenCalled()
 })

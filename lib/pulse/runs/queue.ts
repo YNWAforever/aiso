@@ -9,6 +9,7 @@ import { pulseManifestFor } from '@/lib/pulse/manifest'
 import { isoDate } from '@/lib/iso-date'
 import { isOutreachEntitled } from '@/lib/outreach/allowance'
 import { isFeatureEnabled } from '@/lib/flags'
+import { hasReservedRecheckRun } from './recheck-guard'
 import type { PulseRunPurpose, PulseScope } from './schema'
 export type DueRun=PulseScope & {id:string;scanWeek:string;allowedPlatforms:string[];purpose?:PulseRunPurpose}
 
@@ -26,11 +27,42 @@ export async function readPulseTarget(clientId:string){
 /** Machine-only inventory; saved answers and their derived rollup can need independent repair. */
 export async function listPendingRunPage(after:string|null){
   const recheckEnabled=isFeatureEnabled('pulse_answer_recheck')
-  const rows=await db()`select r.id,r.account_id,r.client_id,r.scan_week,r.purpose,a.plan,a.status,a.stripe_subscription_id,
+  const rows=recheckEnabled
+    ? await db()`select r.id,r.account_id,r.client_id,r.scan_week,r.purpose,a.plan,a.status,a.stripe_subscription_id,
       a.trial_ends_at,a.override_plan,a.override_expires_at
     from pulse_runs r join accounts a on a.id=r.account_id join clients c on c.id=r.client_id and c.account_id=r.account_id
     where c.status='active' and (${after}::uuid is null or r.id>${after}::uuid)
-      and (r.purpose in ('canonical','retest','outreach') or (${recheckEnabled}::boolean and r.purpose='recheck'))
+      and (
+        r.purpose in ('canonical','retest','outreach')
+        or (r.purpose='recheck' and exists(
+          select 1 from work_item_answer_rechecks h
+          join pulse_run_reservations z on z.run_id=h.run_id and z.account_id=h.account_id and z.client_id=h.client_id
+            and z.scan_week=h.scan_week and z.reserved_units=h.reserved_units
+          where h.run_id=r.id and h.account_id=r.account_id and h.client_id=r.client_id and h.scan_week=r.scan_week
+            and h.reserved_units>0 and z.reserved_units>0
+            and case when jsonb_typeof(r.manifest->'items')='array'
+              then jsonb_array_length(r.manifest->'items')<=h.reserved_units else false end
+            and (select count(*) from pulse_run_items ci where ci.run_id=r.id and ci.account_id=r.account_id and ci.client_id=r.client_id)
+              between 1 and h.reserved_units
+        ))
+      )
+      and (exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id and i.client_id=r.client_id
+      and (i.status in ('queued','running','retry_wait')
+         or (i.status='blocked' and i.attempt_count<3 and case when i.platform=${AIO_PLATFORM} then ${!!aiOverviewCollectorConfig()}::boolean else ${!!process.env.OPENROUTER_API_KEY?.trim()}::boolean end
+           and exists(select 1 from pulse_item_attempts a where a.item_id=i.id and a.account_id=i.account_id and a.client_id=i.client_id
+             and a.attempt_number=i.attempt_count and a.error_code in ('PROVIDER_NOT_CONFIGURED','PLAN_HAS_NO_PLATFORMS')))
+        or (i.status='succeeded' and i.classification_status<>'classified'
+          and (i.classification_attempt_count<3 or i.classification_lease_until is not null))))
+        or (r.purpose='canonical' and r.status='completed' and exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id and i.client_id=r.client_id and i.status='succeeded') and not exists(
+          select 1 from pulse_weekly_summary s where s.client_id=r.client_id and s.scan_week=r.scan_week and s.platform is null
+            and s.created_at >= (select max(latest.updated_at) from pulse_run_items latest
+              where latest.run_id=r.id and latest.account_id=r.account_id and latest.client_id=r.client_id)
+        ))) order by r.id limit 50`
+    : await db()`select r.id,r.account_id,r.client_id,r.scan_week,r.purpose,a.plan,a.status,a.stripe_subscription_id,
+      a.trial_ends_at,a.override_plan,a.override_expires_at
+    from pulse_runs r join accounts a on a.id=r.account_id join clients c on c.id=r.client_id and c.account_id=r.account_id
+    where c.status='active' and (${after}::uuid is null or r.id>${after}::uuid)
+      and r.purpose in ('canonical','retest','outreach')
       and (exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id and i.client_id=r.client_id
       and (i.status in ('queued','running','retry_wait')
          or (i.status='blocked' and i.attempt_count<3 and case when i.platform=${AIO_PLATFORM} then ${!!aiOverviewCollectorConfig()}::boolean else ${!!process.env.OPENROUTER_API_KEY?.trim()}::boolean end
@@ -53,6 +85,10 @@ export async function listPendingRunPage(after:string|null){
 }
 
 export async function unblockConfiguredItems(run:DueRun){
+  if(run.purpose==='recheck'){
+    if(!isFeatureEnabled('pulse_answer_recheck'))return
+    if(!(await hasReservedRecheckRun(run,run.id)))return
+  }
   const allowed=pulseManifestFor(run.allowedPlatforms).map(v=>v.model)
     .filter(model=>model===AIO_MODEL ? !!aiOverviewCollectorConfig() : !!process.env.OPENROUTER_API_KEY?.trim())
   // Rechecks replay the exact baseline requested model: never requeue through
@@ -87,6 +123,7 @@ export async function balanceRepairReady(scope:PulseScope,runId:string,models:re
  */
 async function hasDueRecheckItems(run:DueRun){
   if(!isFeatureEnabled('pulse_answer_recheck'))return false
+  if(!(await hasReservedRecheckRun(run,run.id)))return false
   const canClassify=!!process.env.OPENROUTER_API_KEY&&run.allowedPlatforms.length>0
   const allowedPairs=canClassify?pulseManifestFor(run.allowedPlatforms):[]
   const [row]=await db()`select exists(
@@ -125,8 +162,7 @@ async function hasDueRecheckItems(run:DueRun){
                 select 1 from jsonb_array_elements(s.baseline_brand->'competitors') comp
                 where jsonb_typeof(comp)<>'string' or btrim(comp #>> '{}')=''
               ) else false end
-              and s.baseline_brand ? 'industry'
-              and jsonb_typeof(s.baseline_brand->'industry') in ('null','string')
+              and case when s.baseline_brand ? 'industry' then jsonb_typeof(s.baseline_brand->'industry') in ('null','string') else true end
               and case when not (s.baseline_brand ? 'competitorRefs') then true
                 when jsonb_typeof(s.baseline_brand->'competitorRefs')='array' then not exists (
                   select 1 from jsonb_array_elements(s.baseline_brand->'competitorRefs') ref

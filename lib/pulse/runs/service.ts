@@ -6,6 +6,7 @@ import { db } from '@/lib/db'
 import { claimDueItems, commitAttempt, createOrResumeRun, readRunCoverage } from './store'
 import {classifySavedAnswers} from './classification'
 import { readPulseTarget } from './queue'
+import { hasReservedRecheckRun } from './recheck-guard'
 import type { LeasedItem, ProviderEvidence, PulseScope } from './schema'
 import { promptCollectionMessages,isPromptLanguage,isPromptMarket } from '@/lib/prompts/context'
 import { groundingFor, webSearchAllowance } from '@/lib/pulse/grounding'
@@ -119,8 +120,11 @@ export async function processLeasedItem(item: LeasedItem, deadlineAt: number, co
   const recheck = item.runPurpose === 'recheck'
   // The flag gates every outreach spend; blocked this way, the item is re-queued if it returns.
   if (outreach && !isFeatureEnabled('citation_outreach')) return commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})
-  // The live recheck flag gates every recheck spend, including a direct entry point.
-  if (recheck && !isFeatureEnabled('pulse_answer_recheck')) return commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})
+  // Disabled or unreserved recheck direct entries neither spend nor mutate a lease.
+  if (recheck) {
+    if (!isFeatureEnabled('pulse_answer_recheck')) return 'skipped'
+    if (!(await hasReservedRecheckRun(item, item.runId))) return 'skipped'
+  }
   let recheckGrounding: 'none' | 'native' | 'web' | null = null
   if (recheck) {
     const provenance = readRecheckProvenance(item.recheck?.baselineProvenance, item)
@@ -175,6 +179,7 @@ export async function runPulseChunk(scope: PulseScope, options: { scanWeek:strin
   if (!run) throw new Error('Run scope unavailable')
   const purpose = run.purpose ?? 'canonical'
   if (purpose === 'recheck' && !isFeatureEnabled('pulse_answer_recheck')) throw new Error('Run scope unavailable')
+  if (purpose === 'recheck' && !(await hasReservedRecheckRun(scope, run.id))) throw new Error('Run scope unavailable')
   // Decided once per chunk against this week's grounded-answer cap; an injected
   // collector (tests) is used as given. Recheck web requests use their own
   // reserved work, never the generic monitoring web-search allowance.

@@ -7,6 +7,7 @@ import { hasDueItems, readPulseTarget, unblockConfiguredItems } from './queue'
 import { runPulseChunk } from './service'
 import { send } from '@vercel/queue'
 import { CONTINUATION_TOPIC, MAX_CONTINUATION_BATCHES, signPulseBatch, type AcceptedPulse } from './continuation-message'
+import { hasReservedRecheckRun } from './recheck-guard'
 import type { PulseRunPurpose } from './schema'
 
 export { MAX_CONTINUATION_BATCHES }
@@ -22,6 +23,7 @@ export async function advanceAcceptedPulse(work: AcceptedPulse, batchNumber: num
   if (!reservation) return
   // Rollback stops future recheck continuation without deleting its evidence.
   if (reservation.purpose === 'recheck' && !isFeatureEnabled('pulse_answer_recheck')) return
+  if (reservation.purpose === 'recheck' && !(await hasReservedRecheckRun(work, work.runId))) return
   const target = await readPulseTarget(work.clientId)
   if (!target || target.accountId !== work.accountId || !target.allowedPlatforms.length) return
   const run = { ...target, id: work.runId, scanWeek: isoDate(reservation.scan_week, ''), purpose: reservation.purpose as PulseRunPurpose }

@@ -34,10 +34,11 @@ vi.mock('@/lib/pulse/analysis', () => ({
 import { ANALYSIS_VERSION } from '@/lib/pulse/analysis-fallback'
 import { db } from '@/lib/db'
 import { claimDueItems, commitAttempt, createOrResumeRun } from '@/lib/pulse/runs/store'
-import { hasDueItems, listPendingRunPage } from '@/lib/pulse/runs/queue'
+import { hasDueItems, listPendingRunPage, unblockConfiguredItems } from '@/lib/pulse/runs/queue'
 import { consumeDuePulseWork } from '@/lib/pulse/runs/worker'
 import { advanceAcceptedPulse } from '@/lib/pulse/runs/continuation'
 import { processLeasedItem, runPulseChunk } from '@/lib/pulse/runs/service'
+import { claimClassifications } from '@/lib/pulse/runs/classification'
 import { readUserPulseOptions, readUserPulseRun } from '@/lib/pulse/runs/user-dispatch'
 import { webSearchAllowance } from '@/lib/pulse/grounding'
 import { pulseManifestFor } from '@/lib/pulse/manifest'
@@ -417,5 +418,143 @@ describe('recheck classifier due predicate', () => {
     await markSucceeded((await q('select id from pulse_run_items where run_id=$1', [canonical!.id]))[0]!.id as string, MODEL)
     await q("update pulse_run_items set platform='gpt-4o',model_id='openai/gpt-4o' where run_id=$1", [canonical!.id])
     expect(await hasDueItems({ ...scope, id: canonical!.id, scanWeek: WEEK, allowedPlatforms: ['gemini-flash'], purpose: 'canonical' })).toBe(true)
+  })
+})
+
+describe('recheck header and reservation authorization', () => {
+  it('keeps optional baseline industry aligned and admits an eligible persisted recheck attempt', async () => {
+    const eligible = await seedRecheck({
+      baselineBrand: { name: 'Fixture Brand', competitors: [], competitorRefs: [], domain: 'fixture.example' },
+    })
+    await markSucceeded(eligible.itemId, MODEL)
+    expect(await hasDueItems(dueRun(eligible.runId, ['gemini-flash']))).toBe(true)
+    expect((await listPendingRunPage(null)).runs.map(run => run.id)).toContain(eligible.runId)
+    const leases = await claimClassifications(scope, eligible.runId, Date.now() + 45_000)
+    expect(leases).toHaveLength(1)
+    expect(leases[0]).toMatchObject({
+      id: eligible.itemId, answer: 'Recheck answer', brandName: 'Baseline Brand',
+      brandAliases: ['Baseline'], identityRevision: 1, competitors: [],
+    })
+    expect(await q('select classification_attempt_count, classification_status from pulse_run_items where id=$1', [eligible.itemId]))
+      .toEqual([{ classification_attempt_count: 1, classification_status: 'unknown' }])
+  })
+
+  it('refuses missing, mismatched and over-committed reservations from inventory, claim, classification, continuation and chunk', async () => {
+    const missingReservation = await seedRecheck()
+    await q('delete from pulse_run_reservations where run_id=$1', [missingReservation.runId])
+    const mismatchedUnits = await seedRecheck()
+    await markSucceeded(mismatchedUnits.itemId, MODEL)
+    await q('update pulse_run_reservations set reserved_units=reserved_units+1 where run_id=$1', [mismatchedUnits.runId])
+    const mismatchedWeek = await seedRecheck()
+    await markSucceeded(mismatchedWeek.itemId, MODEL)
+    await q('update pulse_run_reservations set scan_week=scan_week+7 where run_id=$1', [mismatchedWeek.runId])
+    const mismatchedHeaderWeek = await seedRecheck()
+    await markSucceeded(mismatchedHeaderWeek.itemId, MODEL)
+    await q('update work_item_answer_rechecks set scan_week=scan_week+7 where run_id=$1', [mismatchedHeaderWeek.runId])
+    const overReserved = await seedRecheck()
+    await q(`insert into pulse_run_items(id,run_id,account_id,client_id,prompt_snapshot_id,snapshot,platform,model_id)
+      values($1,$2,$3,$4,$5,$6::jsonb,$7,$8)`,
+    [randomUUID(), overReserved.runId, ACCOUNT, CLIENT, randomUUID(), JSON.stringify(snapshot), 'gemini-flash', MODEL])
+
+    const invalid = [missingReservation, mismatchedUnits, mismatchedWeek, mismatchedHeaderWeek, overReserved]
+    const listed = (await listPendingRunPage(null)).runs.map(run => run.id)
+    for (const run of invalid) expect(listed).not.toContain(run.runId)
+
+    expect(await claimDueItems(scope, missingReservation.runId, { owner: 'fixture', leaseUntil: new Date(Date.now() + 60_000), limit: 1 })).toEqual([])
+    expect(await q('select status,attempt_count from pulse_run_items where id=$1', [missingReservation.itemId]))
+      .toEqual([{ status: 'queued', attempt_count: 0 }])
+    expect(await q('select count(*)::int as n from pulse_item_attempts where item_id=$1', [missingReservation.itemId])).toEqual([{ n: 0 }])
+
+    for (const run of [mismatchedUnits, mismatchedWeek, mismatchedHeaderWeek, overReserved]) {
+      expect(await hasDueItems(dueRun(run.runId, ['gemini-flash']))).toBe(false)
+      expect(await claimClassifications(scope, run.runId, Date.now() + 45_000)).toEqual([])
+      expect(await q('select classification_attempt_count,classification_status,classification_lease_token from pulse_run_items where id=$1', [run.itemId]))
+        .toEqual([{ classification_attempt_count: 0, classification_status: 'unknown', classification_lease_token: null }])
+      expect(await q('select count(*)::int as n from pulse_classification_attempts where item_id=$1', [run.itemId])).toEqual([{ n: 0 }])
+      const direct = await processLeasedItem({
+        ...scope, id: run.itemId, runId: run.runId, scanWeek: WEEK, token: randomUUID(), fence: 1, attempt: 1,
+        attemptId: randomUUID(), platform: 'gemini-flash', model: MODEL, runPurpose: 'recheck',
+        recheck: { baselineProvenance: noneProvenance }, snapshot, brand: { name: 'Fixture Brand', competitors: [], industry: null },
+      }, Date.now() + 45_000, async () => { throw new Error('provider must not be called') })
+      expect(direct).toBe('skipped')
+    }
+
+    state.provider.mockClear()
+    await advanceAcceptedPulse({ accountId: ACCOUNT, clientId: CLIENT, runId: mismatchedUnits.runId }, 1)
+    await advanceAcceptedPulse({ accountId: ACCOUNT, clientId: CLIENT, runId: missingReservation.runId }, 1)
+    await expect(runPulseChunk(scope, { runId: mismatchedUnits.runId, scanWeek: WEEK, platforms: ['gemini-flash'], limit: 5, deadlineAt: Date.now() + 45_000 }))
+      .rejects.toThrow('Run scope unavailable')
+    expect(state.provider).not.toHaveBeenCalled()
+    expect(await q('select classification_attempt_count,classification_status from pulse_run_items where id=$1', [mismatchedUnits.itemId]))
+      .toEqual([{ classification_attempt_count: 0, classification_status: 'unknown' }])
+  })
+
+  it('keeps disabled or unreserved unblock and direct leased processing mutation-free', async () => {
+    const blocked = await seedRecheck()
+    await q("update pulse_run_items set status='blocked',attempt_count=1 where id=$1", [blocked.itemId])
+    const blockedAttempt = randomUUID()
+    await q(`insert into pulse_item_attempts(id,item_id,account_id,client_id,attempt_number,lease_token,fence,requested_model,
+        collection_status,accepted,error_code)
+      values($1,$2,$3,$4,1,gen_random_uuid(),1,$5,'blocked',false,'PLAN_HAS_NO_PLATFORMS')`,
+    [blockedAttempt, blocked.itemId, ACCOUNT, CLIENT, MODEL])
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '0')
+    await unblockConfiguredItems(dueRun(blocked.runId, ['gemini-flash']))
+    expect(await q('select status,attempt_count from pulse_run_items where id=$1', [blocked.itemId])).toEqual([{ status: 'blocked', attempt_count: 1 }])
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
+    await q('delete from pulse_run_reservations where run_id=$1', [blocked.runId])
+    await unblockConfiguredItems(dueRun(blocked.runId, ['gemini-flash']))
+    expect(await q('select status,attempt_count from pulse_run_items where id=$1', [blocked.itemId])).toEqual([{ status: 'blocked', attempt_count: 1 }])
+
+    const recover = await seedRecheck()
+    await q("update pulse_run_items set status='blocked',attempt_count=1 where id=$1", [recover.itemId])
+    await q(`insert into pulse_item_attempts(id,item_id,account_id,client_id,attempt_number,lease_token,fence,requested_model,
+        collection_status,accepted,error_code)
+      values($1,$2,$3,$4,1,gen_random_uuid(),1,$5,'blocked',false,'PLAN_HAS_NO_PLATFORMS')`,
+    [randomUUID(), recover.itemId, ACCOUNT, CLIENT, MODEL])
+    await unblockConfiguredItems(dueRun(recover.runId, ['gemini-flash']))
+    expect(await q('select status from pulse_run_items where id=$1', [recover.itemId])).toEqual([{ status: 'queued' }])
+
+    const leased = await seedRecheck()
+    const [lease] = await claimDueItems(scope, leased.runId, { owner: 'fixture', leaseUntil: new Date(Date.now() + 60_000), limit: 1 })
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '0')
+    const collector = vi.fn(async () => { throw new Error('provider must not be called') })
+    expect(await processLeasedItem(lease, Date.now() + 45_000, collector)).toBe('skipped')
+    expect(collector).not.toHaveBeenCalled()
+    expect(await q('select status,attempt_count,lease_token from pulse_run_items where id=$1', [leased.itemId]))
+      .toEqual([{ status: 'running', attempt_count: 1, lease_token: lease.token }])
+    expect(await q('select collection_status,accepted from pulse_item_attempts where id=$1', [lease.attemptId]))
+      .toEqual([{ collection_status: 'started', accepted: false }])
+  })
+
+  it('skips disallowed classification-only recheck repair without partial coverage while authorized unblock resumes the run', async () => {
+    const disallowed = await seedRecheck({ model: 'google/gemini-2.0-legacy' })
+    await markSucceeded(disallowed.itemId, 'google/gemini-2.0-legacy')
+    expect((await listPendingRunPage(null)).runs.map(run => run.id)).toContain(disallowed.runId)
+    state.provider.mockClear()
+    const skipped = await consumeDuePulseWork({ mode: 'repair', owner: 'fixture', deadlineAt: Date.now() + 45_000 })
+    expect(state.provider).not.toHaveBeenCalled()
+    expect(skipped).toMatchObject({ outcome: 'complete', unclassified: 0, remaining: 0, hasDue: false })
+    expect(skipped.coverage[disallowed.runId]).toBeUndefined()
+    expect(await q('select status from pulse_runs where id=$1', [disallowed.runId])).toEqual([{ status: 'queued' }])
+    expect(await q('select classification_attempt_count,classification_status,classification_lease_token from pulse_run_items where id=$1', [disallowed.itemId]))
+      .toEqual([{ classification_attempt_count: 0, classification_status: 'unknown', classification_lease_token: null }])
+    expect(await q('select count(*)::int as n from pulse_classification_attempts where item_id=$1', [disallowed.itemId])).toEqual([{ n: 0 }])
+
+    const recover = await seedRecheck()
+    await q("update pulse_run_items set status='blocked',attempt_count=1 where id=$1", [recover.itemId])
+    await q(`insert into pulse_item_attempts(id,item_id,account_id,client_id,attempt_number,lease_token,fence,requested_model,
+        collection_status,accepted,error_code)
+      values($1,$2,$3,$4,1,gen_random_uuid(),1,$5,'blocked',false,'PLAN_HAS_NO_PLATFORMS')`,
+    [randomUUID(), recover.itemId, ACCOUNT, CLIENT, MODEL])
+    state.provider.mockClear()
+    const resumed = await consumeDuePulseWork({ mode: 'repair', owner: 'fixture', deadlineAt: Date.now() + 45_000 })
+    expect(state.provider).toHaveBeenCalledTimes(1)
+    expect(resumed.processed).toBeGreaterThanOrEqual(1)
+    expect(await q('select status,classification_status from pulse_run_items where id=$1', [recover.itemId]))
+      .toEqual([{ status: 'succeeded', classification_status: 'classified' }])
+    expect(await q('select count(*)::int as n from pulse_metrics')).toEqual([{ n: 0 }])
+    expect(await q('select count(*)::int as n from pulse_weekly_summary')).toEqual([{ n: 0 }])
+    expect(await q('select classification_attempt_count from pulse_run_items where id=$1', [disallowed.itemId]))
+      .toEqual([{ classification_attempt_count: 0 }])
   })
 })

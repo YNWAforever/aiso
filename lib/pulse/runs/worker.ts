@@ -13,6 +13,7 @@ import { claimDueItems,commitAttempt,createOrResumeRun,readRunCoverage } from '.
 import { processLeasedItem } from './service'
 import {classifySavedAnswers} from './classification'
 import { hasDueItems,listPendingRunPage,readPulseTarget,unblockConfiguredItems,type DueRun } from './queue'
+import { hasReservedRecheckRun } from './recheck-guard'
 import type { LeasedItem,RunCoverage } from './schema'
 import type { WeeklyEnqueue } from './dispatch'
 
@@ -31,6 +32,8 @@ export type PulseWorkerPorts={
   due:(run:DueRun)=>Promise<boolean>
   /** Called once when an outreach run is terminal (instead of summarize), with the worker's deadline. Absent: nothing to do. */
   checkOutreachPages?:(run:DueRun,deadlineAt:number)=>Promise<unknown>
+  /** Recheck runs only: whether the run has a valid immutable header and reservation. */
+  authorized?:(run:DueRun)=>Promise<boolean>
 }
 /**
  * How far past the worker's deadline the after() page check may still read. The cron
@@ -88,7 +91,7 @@ async function initializeWeekly(deadlineAt:number,enqueue?:WeeklyEnqueue){
 const defaultPorts:PulseWorkerPorts={refresh:async run=>{if(run.purpose==='recheck'&&!isFeatureEnabled('pulse_answer_recheck'))return [];const target=await readPulseTarget(run.clientId);return target?.accountId===run.accountId&&(run.purpose!=='outreach'||isOutreachEntitled(target))?target.allowedPlatforms:[]},now:()=>Date.now(),initialize:initializeWeekly,page:listPendingRunPage,unblock:unblockConfiguredItems,
   claim:(run,owner,deadlineAt)=>claimDueItems(run,run.id,{owner,leaseUntil:new Date(deadlineAt),limit:5}),
   process:processLeasedItem,classify:(run,deadlineAt)=>classifySavedAnswers(run,run.id,deadlineAt),block:item=>commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'}),
-  coverage:run=>readRunCoverage(run,run.id),summarize:run=>computeWeeklySummary(db(),{accountId:run.accountId,clientId:run.clientId,scanWeek:run.scanWeek}),due:hasDueItems,
+  coverage:run=>readRunCoverage(run,run.id),summarize:run=>computeWeeklySummary(db(),{accountId:run.accountId,clientId:run.clientId,scanWeek:run.scanWeek}),due:hasDueItems,authorized:run=>hasReservedRecheckRun(run,run.id),
   checkOutreachPages:async (run,workerDeadlineAt)=>{
     if(run.purpose!=='outreach')return
     const scope={accountId:run.accountId,clientId:run.clientId},runId=run.id
@@ -117,10 +120,14 @@ export async function consumeDuePulseWork(options:{deadlineAt:number;owner:strin
     const purpose=run.purpose??'canonical'
     // Rollback stops future recheck claims/continuation without touching evidence.
     if(purpose==='recheck'&&!isFeatureEnabled('pulse_answer_recheck'))return
+    if(purpose==='recheck'&&ports.authorized&&!(await ports.authorized(run)))return
     if(seen.has(run.id))return
     seen.add(run.id)
     try{
       await ports.unblock(run)
+      // Authorized unblock runs first so restored provider config can resume
+      // the original run; skip only when no exact eligible work remains.
+      if(purpose==='recheck'&&!(await ports.due(run)))return
       while(ports.now()+10_000<options.deadlineAt){
         if(purpose==='recheck'&&!isFeatureEnabled('pulse_answer_recheck'))break
         const items=await ports.claim(run,options.owner,options.deadlineAt)
@@ -133,7 +140,10 @@ export async function consumeDuePulseWork(options:{deadlineAt:number;owner:strin
         const canProcess=(item:LeasedItem)=>purpose==='recheck'
           ? isFeatureEnabled('pulse_answer_recheck')&&manifest.some(v=>v.platform===item.platform&&v.model===item.model)
           : allowed.has(currentPulseModel(item.model))
-        const outcomes=await Promise.allSettled(items.map(item=>canProcess(item)?ports.process(item,options.deadlineAt):ports.block(item)))
+        const outcomes=await Promise.allSettled(items.map(async item=>{
+          if(purpose==='recheck'&&!isFeatureEnabled('pulse_answer_recheck'))return 'skipped'
+          return canProcess(item)?ports.process(item,options.deadlineAt):ports.block(item)
+        }))
         processed+=outcomes.filter(r=>r.status==='fulfilled' && r.value==='committed').length
         if(outcomes.some(r=>r.status==='rejected')){errors++;break}
       }

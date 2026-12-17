@@ -78,10 +78,16 @@ function buildClaimQuery(input:{
       select s.run_item_id,s.baseline_identity,s.baseline_brand
       from work_item_answer_recheck_subjects s
       join work_item_answer_rechecks h on h.id=s.recheck_id and h.run_id=s.run_id and h.client_id=s.client_id and h.account_id=s.account_id
+      join pulse_run_reservations z on z.run_id=h.run_id and z.account_id=h.account_id and z.client_id=h.client_id
+        and z.scan_week=h.scan_week and z.reserved_units=h.reserved_units
       join pulse_runs r on r.id=s.run_id and r.client_id=s.client_id and r.account_id=s.account_id
       join pulse_run_items i on i.id=s.run_item_id and i.run_id=s.run_id and i.client_id=s.client_id and i.account_id=s.account_id
       where s.run_id=`).param(runId).sql(`::uuid and s.account_id=`).param(accountId).sql(` and s.client_id=`).param(clientId).sql(`::uuid
-        and r.purpose='recheck' and s.scheduled=true
+        and r.purpose='recheck' and s.scheduled=true and h.scan_week=r.scan_week
+        and h.reserved_units>0 and z.reserved_units>0
+        and case when jsonb_typeof(r.manifest->'items')='array' then jsonb_array_length(r.manifest->'items')<=h.reserved_units else false end
+        and (select count(*) from pulse_run_items ci where ci.run_id=r.id and ci.account_id=r.account_id and ci.client_id=r.client_id)
+          between 1 and h.reserved_units
         and jsonb_typeof(s.baseline_identity)='object'
         and case when jsonb_typeof(s.baseline_identity->'name')='string' then btrim(s.baseline_identity->>'name')<>'' else false end
         and case when jsonb_typeof(s.baseline_identity->'aliases')='array' then not exists (

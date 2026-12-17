@@ -214,6 +214,8 @@ async function seedRecheckHeader(runId: string, reservedUnits = 1): Promise<stri
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::date,$14)`,
   [recheckId, accountId, clientId, workItemId, versionId, contentHash, deliveryEventId, liveCheckId, actorId, runId,
     requestId, 'b'.repeat(64), week, reservedUnits])
+  await q(`insert into pulse_run_reservations(run_id, account_id, client_id, scan_week, reserved_units)
+    values($1,$2,$3,$4::date,$5)`, [runId, accountId, clientId, week, reservedUnits])
   return recheckId
 }
 
@@ -484,6 +486,7 @@ beforeAll(async () => {
     '057_pulse_run_ledger.sql',
     '058_pulse_classification_repair.sql',
     '065_pulse_run_identity_and_repair.sql',
+    '067_user_pulse_intents.sql',
     '110_pulse_ai_overview_absent.sql',
     '111_pulse_collection_outcome.sql',
     '126_answer_evidence_rechecks.sql',

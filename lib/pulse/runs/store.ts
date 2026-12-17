@@ -8,6 +8,7 @@ import { isoDate } from '@/lib/iso-date'
 import { MAX_PROMPTS, PULSE_ANSWER_MAX_TOKENS, pulseAnswerMaxTokens } from '@/lib/pulse/limits'
 import { isOutreachManifest } from '@/lib/outreach/manifest'
 import { coverageFromCounts, type AttemptOutput, type LeasedItem, type ModelVariant, type PulseRun, type PulseRunPurpose, type PulseScope, type PulseIntent } from './schema'
+import { hasReservedRecheckRun } from './recheck-guard'
 
 /**
  * Noninteractive HTTP batch: lock first, then read a fresh snapshot.
@@ -140,6 +141,7 @@ export async function claimDueItems(scope: PulseScope, runId: string, options: {
   if (!run) return []
   const recheckClaim = run.purpose === 'recheck' && isFeatureEnabled('pulse_answer_recheck')
   if (run.purpose === 'recheck' && !recheckClaim) return []
+  if (recheckClaim && !(await hasReservedRecheckRun(scope, runId))) return []
   // Ordinary and disabled claims never reference the recheck subject ledger, so
   // pre-migration harnesses and legacy classifiers stay unaffected. Only an
   // enabled recheck projects the frozen baseline provenance pinned to its item.
