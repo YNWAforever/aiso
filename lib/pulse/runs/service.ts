@@ -120,10 +120,12 @@ export async function processLeasedItem(item: LeasedItem, deadlineAt: number, co
   const recheck = item.runPurpose === 'recheck'
   // The flag gates every outreach spend; blocked this way, the item is re-queued if it returns.
   if (outreach && !isFeatureEnabled('citation_outreach')) return commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})
-  // Disabled or unreserved recheck direct entries neither spend nor mutate a lease.
+  // An unreserved recheck direct entry is left untouched. A valid acquired
+  // lease for a reserved run may settle recoverably when the live flag turns
+  // off: no provider egress, and unblock can requeue it after re-enable.
   if (recheck) {
-    if (!isFeatureEnabled('pulse_answer_recheck')) return 'skipped'
     if (!(await hasReservedRecheckRun(item, item.runId))) return 'skipped'
+    if (!isFeatureEnabled('pulse_answer_recheck')) return commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})
   }
   let recheckGrounding: 'none' | 'native' | 'web' | null = null
   if (recheck) {

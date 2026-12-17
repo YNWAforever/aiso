@@ -4,7 +4,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Purpose isolation against local PostgreSQL with the real ledger migrations.
-const state = vi.hoisted(() => ({ pg: null as PGlite | null, provider: vi.fn() }))
+const state = vi.hoisted(() => ({ pg: null as PGlite | null, provider: vi.fn(), afterClaim: null as (() => void) | null }))
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/db', () => {
   type Query = { text: string; values: unknown[] }
@@ -30,6 +30,17 @@ vi.mock('@/lib/pulse/analysis', () => ({
     brandMentioned: false, sentiment: 'unknown', mentionPosition: null, competitorsMentioned: [], matchedText: [],
   }),
 }))
+vi.mock('@/lib/pulse/runs/store', async original => {
+  const actual = await original<typeof import('@/lib/pulse/runs/store')>()
+  return {
+    ...actual,
+    claimDueItems: async (...args: Parameters<typeof actual.claimDueItems>) => {
+      const result = await actual.claimDueItems(...args)
+      state.afterClaim?.()
+      return result
+    },
+  }
+})
 
 import { ANALYSIS_VERSION } from '@/lib/pulse/analysis-fallback'
 import { db } from '@/lib/db'
@@ -125,6 +136,7 @@ afterAll(async () => { await state.pg?.close() })
 afterEach(() => vi.unstubAllEnvs())
 
 beforeEach(async () => {
+  state.afterClaim = null
   vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '1')
   vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
   vi.stubEnv('FEATURE_PULSE_GROUNDING', '0')
@@ -489,7 +501,7 @@ describe('recheck header and reservation authorization', () => {
       .toEqual([{ classification_attempt_count: 0, classification_status: 'unknown' }])
   })
 
-  it('keeps disabled or unreserved unblock and direct leased processing mutation-free', async () => {
+  it('keeps unreserved lease handling mutation-free while valid disabled leases settle recoverably', async () => {
     const blocked = await seedRecheck()
     await q("update pulse_run_items set status='blocked',attempt_count=1 where id=$1", [blocked.itemId])
     const blockedAttempt = randomUUID()
@@ -514,16 +526,34 @@ describe('recheck header and reservation authorization', () => {
     await unblockConfiguredItems(dueRun(recover.runId, ['gemini-flash']))
     expect(await q('select status from pulse_run_items where id=$1', [recover.itemId])).toEqual([{ status: 'queued' }])
 
+    const invalidLease = await seedRecheck()
+    const [unreservedLease] = await claimDueItems(scope, invalidLease.runId, { owner: 'fixture', leaseUntil: new Date(Date.now() + 60_000), limit: 1 })
+    await q('delete from pulse_run_reservations where run_id=$1', [invalidLease.runId])
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '0')
+    const collector = vi.fn(async () => { throw new Error('provider must not be called') })
+    expect(await processLeasedItem(unreservedLease, Date.now() + 45_000, collector)).toBe('skipped')
+    expect(collector).not.toHaveBeenCalled()
+    expect(await q('select status,attempt_count,lease_token from pulse_run_items where id=$1', [invalidLease.itemId]))
+      .toEqual([{ status: 'running', attempt_count: 1, lease_token: unreservedLease.token }])
+    expect(await q('select collection_status,accepted from pulse_item_attempts where id=$1', [unreservedLease.attemptId]))
+      .toEqual([{ collection_status: 'started', accepted: false }])
+
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
     const leased = await seedRecheck()
     const [lease] = await claimDueItems(scope, leased.runId, { owner: 'fixture', leaseUntil: new Date(Date.now() + 60_000), limit: 1 })
     vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '0')
-    const collector = vi.fn(async () => { throw new Error('provider must not be called') })
-    expect(await processLeasedItem(lease, Date.now() + 45_000, collector)).toBe('skipped')
+    state.provider.mockClear()
+    expect(await processLeasedItem(lease, Date.now() + 45_000, collector)).toBe('committed')
     expect(collector).not.toHaveBeenCalled()
     expect(await q('select status,attempt_count,lease_token from pulse_run_items where id=$1', [leased.itemId]))
-      .toEqual([{ status: 'running', attempt_count: 1, lease_token: lease.token }])
-    expect(await q('select collection_status,accepted from pulse_item_attempts where id=$1', [lease.attemptId]))
-      .toEqual([{ collection_status: 'started', accepted: false }])
+      .toEqual([{ status: 'blocked', attempt_count: 1, lease_token: null }])
+    expect(await q('select collection_status,accepted,error_code from pulse_item_attempts where id=$1', [lease.attemptId]))
+      .toEqual([{ collection_status: 'blocked', accepted: true, error_code: 'PLAN_HAS_NO_PLATFORMS' }])
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
+    await advanceAcceptedPulse({ accountId: ACCOUNT, clientId: CLIENT, runId: leased.runId }, 1)
+    expect(state.provider).toHaveBeenCalledTimes(1)
+    expect(await q('select status,classification_status from pulse_run_items where id=$1', [leased.itemId]))
+      .toEqual([{ status: 'succeeded', classification_status: 'classified' }])
   })
 
   it('skips disallowed classification-only recheck repair without partial coverage while authorized unblock resumes the run', async () => {
@@ -556,5 +586,52 @@ describe('recheck header and reservation authorization', () => {
     expect(await q('select count(*)::int as n from pulse_weekly_summary')).toEqual([{ n: 0 }])
     expect(await q('select classification_attempt_count from pulse_run_items where id=$1', [disallowed.itemId]))
       .toEqual([{ classification_attempt_count: 0 }])
+  })
+
+  it('settles a worker-claimed recheck lease on a post-claim flag flip and resumes after re-enable', async () => {
+    const workerRun = await seedRecheck()
+    state.afterClaim = () => vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '0')
+    state.provider.mockClear()
+    const first = await consumeDuePulseWork({ mode: 'repair', owner: 'fixture', deadlineAt: Date.now() + 45_000 })
+    state.afterClaim = null
+    expect(state.provider).not.toHaveBeenCalled()
+    expect(first).toMatchObject({ outcome: 'complete' })
+    expect(await q('select status,attempt_count,lease_token from pulse_run_items where id=$1', [workerRun.itemId]))
+      .toEqual([{ status: 'blocked', attempt_count: 1, lease_token: null }])
+    expect(await q('select attempt_number,collection_status,error_code from pulse_item_attempts where item_id=$1', [workerRun.itemId]))
+      .toEqual([{ attempt_number: 1, collection_status: 'blocked', error_code: 'PLAN_HAS_NO_PLATFORMS' }])
+    expect(await q('select count(*)::int as n from pulse_classification_attempts')).toEqual([{ n: 0 }])
+
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
+    const resumed = await consumeDuePulseWork({ mode: 'repair', owner: 'fixture', deadlineAt: Date.now() + 45_000 })
+    expect(state.provider).toHaveBeenCalledTimes(1)
+    expect(resumed.processed).toBe(1)
+    expect(await q('select status,classification_status from pulse_run_items where id=$1', [workerRun.itemId]))
+      .toEqual([{ status: 'succeeded', classification_status: 'classified' }])
+    expect(await q('select count(*)::int as n from pulse_metrics')).toEqual([{ n: 0 }])
+    expect(await q('select count(*)::int as n from pulse_weekly_summary')).toEqual([{ n: 0 }])
+  })
+
+  it('settles a runPulseChunk-claimed recheck lease on a post-claim flag flip and resumes via continuation', async () => {
+    const chunkRun = await seedRecheck()
+    state.afterClaim = () => vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '0')
+    state.provider.mockClear()
+    const chunk = await runPulseChunk(scope, { runId: chunkRun.runId, scanWeek: WEEK, platforms: ['gemini-flash'], limit: 5, deadlineAt: Date.now() + 45_000 })
+    state.afterClaim = null
+    expect(state.provider).not.toHaveBeenCalled()
+    expect(chunk.processed).toBe(1)
+    expect(chunk.coverage.status).toBe('blocked')
+    expect(await q('select status,attempt_count,lease_token from pulse_run_items where id=$1', [chunkRun.itemId]))
+      .toEqual([{ status: 'blocked', attempt_count: 1, lease_token: null }])
+    expect(await q('select attempt_number,collection_status,error_code from pulse_item_attempts where item_id=$1', [chunkRun.itemId]))
+      .toEqual([{ attempt_number: 1, collection_status: 'blocked', error_code: 'PLAN_HAS_NO_PLATFORMS' }])
+
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
+    await advanceAcceptedPulse({ accountId: ACCOUNT, clientId: CLIENT, runId: chunkRun.runId }, 1)
+    expect(state.provider).toHaveBeenCalledTimes(1)
+    expect(await q('select status,classification_status from pulse_run_items where id=$1', [chunkRun.itemId]))
+      .toEqual([{ status: 'succeeded', classification_status: 'classified' }])
+    expect(await q('select count(*)::int as n from pulse_metrics')).toEqual([{ n: 0 }])
+    expect(await q('select count(*)::int as n from pulse_weekly_summary')).toEqual([{ n: 0 }])
   })
 })

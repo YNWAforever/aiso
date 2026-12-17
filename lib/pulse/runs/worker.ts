@@ -140,10 +140,7 @@ export async function consumeDuePulseWork(options:{deadlineAt:number;owner:strin
         const canProcess=(item:LeasedItem)=>purpose==='recheck'
           ? isFeatureEnabled('pulse_answer_recheck')&&manifest.some(v=>v.platform===item.platform&&v.model===item.model)
           : allowed.has(currentPulseModel(item.model))
-        const outcomes=await Promise.allSettled(items.map(async item=>{
-          if(purpose==='recheck'&&!isFeatureEnabled('pulse_answer_recheck'))return 'skipped'
-          return canProcess(item)?ports.process(item,options.deadlineAt):ports.block(item)
-        }))
+        const outcomes=await Promise.allSettled(items.map(item=>canProcess(item)?ports.process(item,options.deadlineAt):ports.block(item)))
         processed+=outcomes.filter(r=>r.status==='fulfilled' && r.value==='committed').length
         if(outcomes.some(r=>r.status==='rejected')){errors++;break}
       }

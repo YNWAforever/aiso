@@ -2,6 +2,8 @@ import {describe,it,expect,vi,afterEach} from 'vitest'
 vi.mock('server-only',()=>({}))
 const persistence=vi.hoisted(()=>({commit:vi.fn(async()=> 'committed' as const),classification:vi.fn()}))
 vi.mock('@/lib/pulse/runs/store',async original=>({...await original<typeof import('@/lib/pulse/runs/store')>(),commitAttempt:persistence.commit,recordClassification:persistence.classification}))
+const guard=vi.hoisted(()=>({reserved:vi.fn(async()=>true)}))
+vi.mock('@/lib/pulse/runs/recheck-guard',()=>({hasReservedRecheckRun:guard.reserved}))
 import {consumeDuePulseWork,type PulseWorkerPorts} from '@/lib/pulse/runs/worker'
 import {processLeasedItem} from '@/lib/pulse/runs/service'
 import {coverageFromCounts,type LeasedItem} from '@/lib/pulse/runs/schema'
@@ -131,17 +133,32 @@ it('skips an unreserved recheck before unblock, claim or coverage',async()=>{
   for(const port of [p.unblock,p.claim,p.process,p.block,p.coverage,p.summarize,p.due])expect(port).not.toHaveBeenCalled()
 })
 
-it('does not block claimed recheck items when the live flag turns off after claim',async()=>{
+it('settles a claimed recheck item recoverably when the live flag turns off after claim',async()=>{
   vi.stubEnv('FEATURE_PULSE_ATTEMPTS','1');vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK','1')
   const {p}=ports();p.due=vi.fn(async()=>true)
   p.page=vi.fn(async()=>({runs:[{...run(),purpose:'recheck' as const}],cursor:null,exhausted:true}))
   p.claim=vi.fn(async()=>{vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK','0');return [{...item(),runPurpose:'recheck' as const}]})
-  expect(await consumeDuePulseWork({mode:'repair',owner:'repair',deadlineAt:45_000},p)).toMatchObject({outcome:'complete',processed:0})
-  for(const port of [p.process,p.block,p.coverage,p.summarize])expect(port).not.toHaveBeenCalled()
+  const block=vi.fn(async(_item:LeasedItem)=>'committed');p.block=block
+  expect(await consumeDuePulseWork({mode:'repair',owner:'repair',deadlineAt:45_000},p)).toMatchObject({outcome:'complete'})
+  expect(block).toHaveBeenCalledTimes(1)
+  expect(block.mock.calls[0][0]).toMatchObject({id:'item',runPurpose:'recheck'})
+  for(const port of [p.process,p.coverage,p.summarize])expect(port).not.toHaveBeenCalled()
 })
 
-it('leaves a disabled recheck lease untouched when processed directly',async()=>{
+it('settles a valid disabled recheck lease recoverably without provider egress',async()=>{
   vi.stubEnv('FEATURE_PULSE_ATTEMPTS','1');vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK','0')
+  guard.reserved.mockResolvedValueOnce(true)
+  persistence.commit.mockClear()
+  const collector=vi.fn(async()=>({answer:'must not collect',actualModel:null,requestId:null,promptTokens:null,completionTokens:null,costUsd:null,httpStatus:200}))
+  const recheckItem={...item('recheck-lease'),runPurpose:'recheck' as const}
+  expect(await processLeasedItem(recheckItem,45_000,collector)).toBe('committed')
+  expect(collector).not.toHaveBeenCalled()
+  expect(persistence.commit).toHaveBeenCalledExactlyOnceWith(recheckItem,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})
+})
+
+it('leaves an unreserved disabled recheck lease untouched without provider egress',async()=>{
+  vi.stubEnv('FEATURE_PULSE_ATTEMPTS','1');vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK','0')
+  guard.reserved.mockResolvedValueOnce(false)
   persistence.commit.mockClear()
   const collector=vi.fn(async()=>({answer:'must not collect',actualModel:null,requestId:null,promptTokens:null,completionTokens:null,costUsd:null,httpStatus:200}))
   expect(await processLeasedItem({...item('recheck-lease'),runPurpose:'recheck'},45_000,collector)).toBe('skipped')
