@@ -16,11 +16,14 @@ $env:PATH = (Split-Path -Parent $node24) + ';' + $env:PATH
 ## Data, safety and access
 
 - `supabase/migrations/125_delivery_verification.sql` remains the single additive migration; migrations 001–124 are unchanged. Both live-check and delivery-event ledgers remain insert-only for `aeo_app`.
+- **Deploy order:** migration 125 MUST be applied before this application is deployed, even with the feature flag disabled; the handoff store references columns introduced by 125. The flag-off Tasks/queue query remains independent of migration-125 objects.
 - The opt-in live-page reader performs one guarded GET with the 2 MiB cap. It rejects non-identity `Content-Encoding`, unsupported or conflicting charsets, invalid UTF-8, UTF-16/binary content and NUL bytes as `fetch_failed` with a null hash, so encoded or binary responses can never verify removal. Flag-off transport behavior is unchanged.
+- A built real-handler loopback check with a local anonymous auth stub confirmed both GET and POST return `Cache-Control: no-store`. With `FEATURE_DELIVERY_VERIFICATION` set to `''` or `'1 '`, both verbs returned 404 with zero auth-stub calls; exact `'1'` returned 401 with one stub call per verb; after rollback to `'0'`, both returned 404 with zero auth-stub calls. No external requests were made.
 - Direct verification writes require `decided_at <= checkedAt <= database clock` before either insert and store recording times from the same database clock. A jobless handoff read omits the shared check from its wire view while retaining it for the verification panel.
-- The cross-brand queue counts a standing verified event linked either to the job or, only with the flag on, to a matching direct live check for the same account, client, work item, version and content hash. Flag-off SQL does not reference migration-125 columns or tables.
+- The cross-brand queue counts a standing verified event linked either to the job or, only with the flag on, to a matching direct live check for the same account, client, work item, version and content hash. Flag-off Tasks/queue SQL does not reference migration-125 columns or tables.
 - With the flag on, claim and receipt serialization uses the shared owned work-item lock. `claimHandoff` uses the lock already taken by `versionLocks`; `recordReceipt` takes that item lock with `FOR UPDATE OF d` and then inserts in a fresh Read Committed statement. The legacy flag-off job-row lock is preserved.
 - The flag-off legacy `site_edit_jobs ... FOR UPDATE` role limitation was reproduced on PGlite: because jobs are insert-only, the lock can fail with `42501` for `aeo_app`. The opt-in path avoids it. Approved-preview rollout checks must cover the approved flag-off/legacy role behavior and real multi-session claim/receipt contention before enabling the feature.
+- Concurrency is bounded, not single-flight: two requests that both pass eligibility before either records may each perform one guarded GET, but the shared version/item lock and write-time cooldown allow at most one new check within 60 seconds; the other request receives `429`. No real multi-session contention proof has been run locally.
 
 ## Browser fixture and matrix
 
@@ -28,16 +31,20 @@ The C9E fixture adds `smeVerification` through the existing hydrated-component w
 
 The matrix is 32 verification cases: two locales (`en`, `zh-HK`) × four widths (`320`, `390`, `768`, `1440`) × two themes (`light`, `dark`) × two browser projects (`chromium`, `mobile`). Combined with the 288 existing flag-off `c9e-delivery.spec.ts` cases, the final run passed 320/320 in 7.3 minutes.
 
-Each verification case renders 12 states with the actual axe engine: no route, ready/exported, checking, confirmed, manual self-reported, fetch failure, non-match, unknown handoff, completed handoff, domain lost, superseded and terminal cooldown. This is 384 axe checks with zero serious or critical findings. Together the cases also verify:
+Each verification case checks the visible rendering of 12 states with the actual axe engine: no route, ready/exported, checking, confirmed, manual self-reported, fetch failure, non-match, unknown handoff, completed handoff, domain lost, superseded and terminal cooldown. This is 384 axe checks with zero serious or critical findings. Together the cases also verify:
 
 - the progress list, shared check control, status announcements, refresh flows and expected delivery/live copy;
-- that removal is never confirmed from a failed fetch, and that manual delivery stays `self_reported`;
+- that a failed fetch displays the unavailable copy without a confirmed or not-matched label, and that manual delivery stays `self_reported`;
 - that the harder `unknownHandoff` shape (`canSend: true`, `block: null`) shows no resend control and triggers no write;
 - semantic delivery `<time dateTime>` values preserving precision and staying separate from a different check time, with no time element when absent;
 - keyboard Tab/Enter operation, visible focus, 44px targets, no horizontal overflow and no page errors;
 - flag-off `legacyWebsite`/`smeWebsite` fixtures render no verification panel and make no verification request.
 
 The 30/30 legacy fixture rendered roots remain identical to the prior checkout. Updated screenshots are in `artifacts/ux/delivery-verification-en-1440-light.png` and `artifacts/ux/delivery-verification-zh-HK-390-dark.png`.
+
+## Unit and SQL coverage
+
+Actual matching and removal proof lives in the unit and SQL suites, not the browser rendering matrix. `__tests__/site-edit/live-check-response.test.ts` uses real byte bodies with the approved JSON-LD present and verifies that gzip, Brotli, unsupported or conflicting charsets, invalid UTF-8, UTF-16, NUL and control bytes are `fetch_failed` with a null hash, so removal never verifies them; valid UTF-8/BOM matching and valid absence on an ordinary page remain covered. Verification SQL, queue and panel suites cover timestamp bounds, direct/job links, withdrawal, tenant scope, bilingual status rendering and the handoff wire contract.
 
 ## Commands and results
 
@@ -79,7 +86,7 @@ git diff --check 054b43f9 HEAD
 
 All passed. Full lint reported zero errors and zero warnings; `audit:text` reported `text audit: clean`.
 
-Focused page test (35 pages):
+Focused change-set-page test (35 tests):
 
 ```powershell
 & $node24 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run test:unit -- __tests__/components/change-set-pages.test.tsx
@@ -98,7 +105,7 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Join-Path $HOME 'AppData/Local/ms-playwright')
 
 Result: 793 files passed and 1 skipped (794 total); 11,425 tests passed and 15 skipped (11,440 total); 178.07s. The skipped file is the POSIX-gated n8n deployment suite.
 
-The six delivery-verification evidence suites total 179 tests: 8 migration, 48 API, 82 library, 32 live-check-response, 4 verification interaction and 5 export interaction. Separate focused counts are: verification SQL 54, queue 12, bilingual panel 30 and change-set pages 35.
+The six delivery-verification evidence suites total 179 tests: 8 migration, 48 API, 82 library, 32 live-check-response, 4 verification interaction and 5 export interaction. Separate focused counts are: verification SQL 54, queue 12, bilingual panel 30 and change-set page suite 35.
 
 Local logs: `artifacts/task7/final-build.log`, `final-fixtures.log`, `final-browser.log`, `final-typecheck.log`, `final-lint.log`, `final-audit-text.log`, `final-unit.log` and `artifacts/unit-contract/vitest.json`.
 
@@ -124,4 +131,4 @@ Do not roll forward to customers if any release check shows any of the following
 - any false confirmation on a fetch failure
 - any missing locale, keyboard/focus, target-size, overflow or accessibility behavior
 - any changed outcome, report snapshot, monthly record or historical delivery/check data
-- any flag-off dependency on migration-125 SQL or app-role lock failure on an opt-in claim or receipt
+- any migration-125 dependency in the flag-off Tasks/queue SQL, or any app-role lock failure on an opt-in claim or receipt
