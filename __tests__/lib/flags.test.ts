@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { conversationStudioNavEnabled, conversationStudioRolloutClients, isConversationStudioEnabled, isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
 
@@ -184,5 +185,23 @@ describe('studio_streaming flag', () => {
       vi.stubEnv('FEATURE_STUDIO_STREAMING', value)
       expect(isFeatureEnabled('studio_streaming'), value).toBe(false)
     }
+  })
+})
+
+describe('admin_activation_health flag', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('requires exact server opt-in and one selected account', () => {
+    vi.stubEnv('FEATURE_SME_COPILOT_UI', '0')
+    vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '0')
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '0')
+    vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', '0')
+    vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', '0')
+    const enabled = [undefined, '', '0', 'true', ' 1', '1 ', '1'].map(value => {
+      vi.stubEnv('FEATURE_ADMIN_ACTIVATION_HEALTH', value)
+      return isFeatureEnabled('admin_activation_health')
+    })
+    expect(enabled).toEqual([false, false, false, false, false, false, true])
+    expect(readFileSync('.env.example', 'utf8')).toMatch(/^FEATURE_ADMIN_ACTIVATION_HEALTH=0$/m)
   })
 })
