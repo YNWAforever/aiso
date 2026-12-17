@@ -56,14 +56,10 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
     return () => controller.abort()
   }, [params, view, page, requestKey, activationAllowed, accountId])
   useEffect(() => {
-    if (!showCohorts || !accountId) {
-      setCohortState(current => current.key === '' && current.status === 'loading' ? current : { key: '', status: 'loading' })
-      return
-    }
+    if (!showCohorts || !accountId) return
     const controller = new AbortController()
     const key = cohortRequestKey
     const scopedAccountId = accountId
-    setCohortState({ key, status: 'loading' })
     async function load() {
       try {
         const response = await fetch('/api/admin/activation-cohorts?accountId=' + encodeURIComponent(scopedAccountId), { cache: 'no-store', signal: controller.signal })

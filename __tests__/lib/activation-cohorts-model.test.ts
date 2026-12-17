@@ -213,4 +213,3 @@ describe('activation cohorts model', () => {
     expect(source).not.toMatch(/\bfetch\s*\(/)
   })
 })
-
