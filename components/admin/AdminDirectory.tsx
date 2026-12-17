@@ -5,8 +5,10 @@ import { useTranslations } from 'next-intl'
 import { DIRECTORY_COLUMNS, directoryViewsFor, type DirectoryQuery, type DirectoryResult, type DirectoryRow } from '@/lib/admin/directory-schema'
 import { decodeActivationPage } from '@/lib/admin/activation-health-model'
 import { ActivationHealth } from '@/components/admin/ActivationHealth'
+import { decodeActivationCohorts, type ActivationCohortsResponse } from '@/lib/admin/activation-cohorts-model'
+import { ActivationCohorts, type ActivationCohortsState } from '@/components/admin/ActivationCohorts'
 
-export function AdminDirectory({ lang, query, children, activationEnabled = false }: { lang: string; query: DirectoryQuery; children?: React.ReactNode; activationEnabled?: boolean }) {
+export function AdminDirectory({ lang, query, children, activationEnabled = false, cohortsEnabled = false }: { lang: string; query: DirectoryQuery; children?: React.ReactNode; activationEnabled?: boolean; cohortsEnabled?: boolean }) {
   const t = useTranslations('adminDirectory')
   const [revision, setRevision] = useState(0)
   const { view, q, accountId, page } = query
@@ -15,7 +17,11 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
   const params = new URLSearchParams({ view, q, page: String(page), ...(accountId ? { accountId } : {}) }).toString()
   const requestKey = [params, lang, activationEnabled ? '1' : '0', String(revision)].join(':')
   const [loadState, setLoadState] = useState<{ key: string; result: DirectoryResult | null; error: string }>({ key: requestKey, result: null, error: '' })
+  const [cohortRetry, setCohortRetry] = useState(0)
+  const [cohortState, setCohortState] = useState<{ key: string; status: 'loading' | 'ready' | 'unavailable'; result?: ActivationCohortsResponse }>({ key: '', status: 'loading' })
   const { result, error } = loadState.key === requestKey ? loadState : { result: null, error: '' }
+  const cohortRequestKey = [requestKey, cohortsEnabled ? '1' : '0', String(cohortRetry)].join(':')
+  const showCohorts = Boolean(activationAllowed && cohortsEnabled && page === 1 && q === '' && result && !error && accountId)
   useEffect(() => {
     if (view === 'activation' && !activationAllowed) return
     const controller = new AbortController()
@@ -49,6 +55,32 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
     void load()
     return () => controller.abort()
   }, [params, view, page, requestKey, activationAllowed, accountId])
+  useEffect(() => {
+    if (!showCohorts || !accountId) {
+      setCohortState(current => current.key === '' && current.status === 'loading' ? current : { key: '', status: 'loading' })
+      return
+    }
+    const controller = new AbortController()
+    const key = cohortRequestKey
+    const scopedAccountId = accountId
+    setCohortState({ key, status: 'loading' })
+    async function load() {
+      try {
+        const response = await fetch('/api/admin/activation-cohorts?accountId=' + encodeURIComponent(scopedAccountId), { cache: 'no-store', signal: controller.signal })
+        if (controller.signal.aborted) return
+        if (!response.ok) throw new Error('unavailable')
+        const data = await response.json()
+        if (controller.signal.aborted) return
+        const decoded = decodeActivationCohorts(data)
+        if (!decoded) throw new Error('unavailable')
+        if (!controller.signal.aborted) setCohortState({ key, status: 'ready', result: decoded })
+      } catch {
+        if (!controller.signal.aborted) setCohortState({ key, status: 'unavailable' })
+      }
+    }
+    void load()
+    return () => controller.abort()
+  }, [showCohorts, accountId, cohortRequestKey])
   const href = (changes: Partial<DirectoryQuery> = {}) => {
     const next = { ...query, ...changes }
     return '/admin?' + new URLSearchParams({ lang, view: next.view, page: String(next.page), ...(next.q ? { q: next.q } : {}), ...(next.accountId ? { accountId: next.accountId } : {}) })
@@ -64,6 +96,10 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
   const blockedActivation = view === 'activation' && !activationAllowed
   const activationPage = view === 'activation' && result && accountId ? decodeActivationPage(result, accountId, result.page) : null
   const showRuns = activationAllowed
+  const cohortsView: ActivationCohortsState | null = !showCohorts ? null
+    : cohortState.key !== cohortRequestKey ? { status: 'loading' }
+    : cohortState.status === 'ready' && cohortState.result ? { status: 'ready', result: cohortState.result }
+    : { status: cohortState.status === 'unavailable' ? 'unavailable' : 'loading' }
   function cell(row: DirectoryRow, key: string) {
     const value = row[key]
     if (value === null || value === undefined || value === '') return <span className="text-slate-500">{t('unknown')}</span>
@@ -96,6 +132,7 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
       : !result ? <p role="status">{t('loading')}</p>
       : <section aria-label={t(`views.${view}`)}>
         <p role="status" className="mb-3 text-sm text-muted-foreground">{t('pageSummary', { page: result.page, count: result.rows.length })}</p>
+        {cohortsView && <ActivationCohorts state={cohortsView} onRetry={() => setCohortRetry(n => n + 1)} />}
         {result.rows.length === 0 ? <p className="rounded-xl border border-slate-200 bg-white p-6 text-slate-900">{t('empty')}</p>
           : view === 'activation' ? (activationPage ? <ActivationHealth result={activationPage} /> : <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-slate-900"><p>{t('activation.invalid')}</p>{retry}</div>)
           : <div className="max-w-full overflow-x-auto rounded-xl border border-slate-200 bg-white text-slate-900" tabIndex={0} role="region" aria-label={t('table')}>

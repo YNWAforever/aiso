@@ -25,6 +25,7 @@ function searchParamsFrom(raw: Record<string, string | string[] | undefined>, pr
 export default async function AdminPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   await requireAdmin()
   const activationEnabled = isFeatureEnabled('admin_activation_health')
+  const cohortsEnabled = activationEnabled && isFeatureEnabled('admin_activation_cohorts')
   const raw = await searchParams, lang = raw.lang === 'zh-HK' ? 'zh-HK' : 'en'
   const activationRequested = requestsActivation(searchParamsFrom(raw, true))
   const params = searchParamsFrom(raw, activationRequested)
@@ -32,7 +33,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   try { query = parseDirectoryQuery(params, activationEnabled) } catch { notFound() }
   const messages = await getMessages({ locale: lang })
   const t = await getTranslations({ locale: lang, namespace: 'adminDirectory.schemaHealth' })
-  return <NextIntlClientProvider locale={lang} messages={messages} timeZone="UTC"><AdminDirectory key={`${params.toString()}:${lang}:${activationEnabled ? '1' : '0'}`} lang={lang} query={query} activationEnabled={activationEnabled}>
+  return <NextIntlClientProvider locale={lang} messages={messages} timeZone="UTC"><AdminDirectory key={`${params.toString()}:${lang}:${activationEnabled ? '1' : '0'}:${cohortsEnabled ? '1' : '0'}`} lang={lang} query={query} activationEnabled={activationEnabled} cohortsEnabled={cohortsEnabled}>
     <Suspense fallback={<p role="status">{t('loading')}</p>}><SchemaStatus /></Suspense>
   </AdminDirectory></NextIntlClientProvider>
 }

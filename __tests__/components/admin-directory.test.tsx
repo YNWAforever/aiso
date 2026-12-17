@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { writeAdminFixture } from './admin-fixture-writer'
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react'
@@ -6,6 +8,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import { AdminDirectory } from '@/components/admin/AdminDirectory'
 import { SchemaHealthPanel } from '@/components/admin/SchemaHealthPanel'
 import { decodeActivationPage, type ActivationHealthRow, type ActivationPage } from '@/lib/admin/activation-health-model'
+import { decodeActivationCohorts, type ActivationCohort, type ActivationCohortsResponse } from '@/lib/admin/activation-cohorts-model'
 import type { DirectoryQuery } from '@/lib/admin/directory-schema'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
@@ -33,6 +36,7 @@ vi.mock('react', async original => {
           const cleanup = fn()
           hooks.slots[index] = { deps, cleanup: typeof cleanup === 'function' ? cleanup : undefined }
         })
+        hooks.slots[index] = { deps, cleanup: previous?.cleanup }
       }
     },
   }
@@ -61,9 +65,9 @@ function provider(lang: string, node: ReactNode) {
   return <NextIntlClientProvider locale={lang} messages={lang === 'en' ? en : zh} timeZone="UTC">{node}</NextIntlClientProvider>
 }
 
-function directoryTree(lang: string, query: DirectoryQuery, activationEnabled?: boolean, children?: ReactNode) {
+function directoryTree(lang: string, query: DirectoryQuery, activationEnabled?: boolean, children?: ReactNode, cohortsEnabled?: boolean) {
   hooks.cursor = 0
-  return provider(lang, <AdminDirectory lang={lang} query={query} activationEnabled={activationEnabled}>{children}</AdminDirectory>)
+  return provider(lang, <AdminDirectory lang={lang} query={query} activationEnabled={activationEnabled} cohortsEnabled={cohortsEnabled}>{children}</AdminDirectory>)
 }
 
 function html(lang: string, query: DirectoryQuery, activationEnabled?: boolean, children?: ReactNode) {
@@ -78,14 +82,18 @@ function nodes(node: ReactNode): Array<ReactElement<Host['props']>> {
     : [])
 }
 
-function mount(lang: string, query: DirectoryQuery, activationEnabled = true) {
+function mount(lang: string, query: DirectoryQuery, activationEnabled = true, cohortsEnabled = false) {
   let currentQuery = query
   let enabled = activationEnabled
+  let cohorts = cohortsEnabled
+  let currentLang = lang
   resetHooks()
-  const render = () => directoryTree(lang, currentQuery, enabled)
+  const render = () => directoryTree(currentLang, currentQuery, enabled, undefined, cohorts)
   return {
     setQuery(next: DirectoryQuery) { currentQuery = next },
     setEnabled(next: boolean) { enabled = next },
+    setCohortsEnabled(next: boolean) { cohorts = next },
+    setLang(next: string) { currentLang = next },
     html() { return renderToStaticMarkup(render()) },
     async settle() {
       renderToStaticMarkup(render())
@@ -97,6 +105,14 @@ function mount(lang: string, query: DirectoryQuery, activationEnabled = true) {
       renderToStaticMarkup(render())
       const revision = hooks.slots[0]
       if (typeof revision === 'number') hooks.slots[0] = revision + 1
+    },
+    retryCohorts() {
+      renderToStaticMarkup(render())
+      const numeric = hooks.slots
+        .map((value, index) => typeof value === 'number' ? index : -1)
+        .filter(index => index >= 0)
+      const slot = numeric.find(index => index !== 0)
+      if (slot !== undefined && typeof hooks.slots[slot] === 'number') hooks.slots[slot] = (hooks.slots[slot] as number) + 1
     },
   }
 }
@@ -340,4 +356,222 @@ describe('platform administration UI', () => {
     expect((markup.match(new RegExp(lang === 'en' ? 'Account runs' : '帳戶監測工作', 'g')) ?? []).length).toBe(1)
     expect(markup).toContain(`href="/admin?lang=${lang}&amp;view=runs&amp;page=1&amp;accountId=${ACCOUNT}"`)
   })
+
+  it('fetches cohorts only on the first unfiltered Activation success', async () => {
+    const fetchMock = vi.mocked(fetch)
+    const OBSERVED = '2026-12-14T00:00:00.000Z'
+    const OTHER = '33333333-3333-4333-8333-333333333333'
+    const copy = en.adminDirectory.activation.cohorts
+    const zhCopy = zh.adminDirectory.activation.cohorts
+    const cohort = (week: string, patch: Partial<ActivationCohort> = {}): ActivationCohort => ({
+      week, brands: 4, usefulWithin7d: 2, medianHours: 2, noStart: 1, matureRuns: 2, maturingRuns: 1,
+      completed: 1, allAbsent: 1, pending: 0, partial: 1, failed: 0, blocked: 0, unknown: 0, ...patch,
+    })
+    const cohortsFor = (week: string): ActivationCohortsResponse => ({
+      view: 'activation-cohorts', observedAt: OBSERVED, rows: [cohort(week)],
+    })
+    const valid = cohortsFor('2026-11-30')
+    expect(decodeActivationCohorts(valid)).toEqual(valid)
+    const emptyActivation = { view: 'activation' as const, page: 1, hasMore: false, rows: [] }
+    const scopedPage = (accountId: string): ActivationPage => ({
+      view: 'activation', page: 1, hasMore: false,
+      rows: [{ ...samplePage().rows[5], id: clientId(30), account_id: accountId, brand: 'Scoped Co' }],
+    })
+    const urls = () => fetchMock.mock.calls.map(call => String(call[0]))
+    const cohortUrls = () => urls().filter(url => url.includes('/api/admin/activation-cohorts'))
+    const optionsOf = (urlPart: string) => fetchMock.mock.calls.find(call => String(call[0]).includes(urlPart))?.[1] as { cache?: string; signal?: AbortSignal } | undefined
+    const encodedAccount = encodeURIComponent(ACCOUNT)
+    const directoryOk = (body: unknown = samplePage()) => jsonResponse(200, body)
+    async function settleBoth(view: ReturnType<typeof mount>) {
+      await view.settle()
+      await view.settle()
+    }
+
+    fetchMock.mockImplementation(async url => String(url).includes('activation-cohorts') ? jsonResponse(200, valid) : directoryOk())
+    const happy = mount('en', { view: 'activation', page: 1, q: '', accountId: ACCOUNT }, true, true)
+    await happy.settle()
+    expect(urls().filter(url => url.includes('/api/admin/directory'))).toHaveLength(1)
+    expect(cohortUrls()).toEqual([])
+    expect(happy.html()).toContain('Harbour')
+    expect(happy.html()).toContain(copy.loading)
+    expect(happy.html()).not.toContain('2026-11-30')
+    await happy.settle()
+    expect(cohortUrls()).toEqual([`/api/admin/activation-cohorts?accountId=${encodedAccount}`])
+    expect(optionsOf('activation-cohorts')).toEqual(expect.objectContaining({ cache: 'no-store', signal: expect.any(AbortSignal) }))
+    expect(happy.html()).toContain('Harbour')
+    expect(happy.html()).toContain(copy.title)
+    expect(happy.html()).toContain('2026-11-30')
+    expect(happy.html()).toContain('2 / 4 (50%)')
+    expect(happy.html()).not.toContain(copy.loading)
+    expect(urls().every(url => !url.includes('/api/admin/activation-cohorts') || url.includes('accountId='))).toBe(true)
+    expect(urls().some(url => url === '/api/admin/activation-cohorts' || url.endsWith('activation-cohorts?'))).toBe(false)
+
+    const zhView = mount('zh-HK', { view: 'activation', page: 1, q: '', accountId: ACCOUNT }, true, true)
+    await settleBoth(zhView)
+    expect(zhView.html()).toContain(zhCopy.title)
+    expect(zhView.html()).toContain('Harbour')
+
+    fetchMock.mockClear()
+    fetchMock.mockImplementation(async url => String(url).includes('activation-cohorts')
+      ? jsonResponse(200, { view: 'activation-cohorts', observedAt: OBSERVED, rows: [] })
+      : directoryOk(emptyActivation))
+    const emptyRows = mount('en', { view: 'activation', page: 1, q: '', accountId: ACCOUNT }, true, true)
+    await settleBoth(emptyRows)
+    expect(emptyRows.html()).toContain(en.adminDirectory.empty)
+    expect(emptyRows.html()).toContain(copy.title)
+    expect(emptyRows.html()).toContain(copy.empty)
+    expect(cohortUrls()).toEqual([`/api/admin/activation-cohorts?accountId=${encodedAccount}`])
+
+    async function expectNoCohort(query: DirectoryQuery, activationEnabled = true, cohortsEnabled = true, directoryBody: unknown = samplePage()) {
+      fetchMock.mockClear()
+      fetchMock.mockImplementation(async url => {
+        if (String(url).includes('activation-cohorts')) return jsonResponse(200, valid)
+        if (query.view === 'activation') return directoryOk(directoryBody)
+        return jsonResponse(200, { view: query.view, page: query.page, hasMore: false, rows: [] })
+      })
+      const view = mount('en', query, activationEnabled, cohortsEnabled)
+      await settleBoth(view)
+      expect(cohortUrls()).toEqual([])
+      expect(view.html()).not.toContain(copy.title)
+      return view
+    }
+    await expectNoCohort({ view: 'activation', page: 2, q: '', accountId: ACCOUNT })
+    await expectNoCohort({ view: 'activation', page: 1, q: 'Harbour', accountId: ACCOUNT })
+    await expectNoCohort({ view: 'brands', page: 1, q: '', accountId: ACCOUNT })
+    await expectNoCohort({ view: 'activation', page: 1, q: '', accountId: ACCOUNT }, true, false)
+    await expectNoCohort({ view: 'activation', page: 1, q: '', accountId: ACCOUNT }, false, true)
+
+    fetchMock.mockClear()
+    fetchMock.mockResolvedValueOnce(jsonResponse(503, { error: 'DIRECTORY_UNAVAILABLE' }))
+    const failedStatus = mount('en', { view: 'activation', page: 1, q: '', accountId: ACCOUNT }, true, true)
+    await settleBoth(failedStatus)
+    expect(cohortUrls()).toEqual([])
+    expect(failedStatus.html()).toContain(en.adminDirectory.unavailable)
+    expect(failedStatus.html()).not.toContain(copy.title)
+
+    for (const status of [401, 403, 404, 503]) {
+      fetchMock.mockClear()
+      fetchMock.mockImplementation(async url => String(url).includes('activation-cohorts') ? jsonResponse(status, { error: 'NOPE', stack: 'trace' }) : directoryOk())
+      const view = mount('en', { view: 'activation', page: 1, q: '', accountId: ACCOUNT }, true, true)
+      await settleBoth(view)
+      expect(view.html()).toContain('Harbour')
+      expect(view.html()).toContain(copy.unavailable)
+      expect(view.html()).toContain(copy.retry)
+      expect(view.html()).toContain('<button')
+      expect(view.html()).not.toContain('NOPE')
+      expect(view.html()).not.toContain('trace')
+    }
+
+    fetchMock.mockClear()
+    fetchMock.mockImplementation(async url => String(url).includes('activation-cohorts')
+      ? { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token') } } as unknown as Response
+      : directoryOk())
+    const malformed = mount('en', { view: 'activation', page: 1, q: '', accountId: ACCOUNT }, true, true)
+    await settleBoth(malformed)
+    expect(malformed.html()).toContain('Harbour')
+    expect(malformed.html()).toContain(copy.unavailable)
+
+    fetchMock.mockClear()
+    fetchMock.mockImplementation(async url => String(url).includes('activation-cohorts')
+      ? directoryOk({ ...valid, extra: true, secret: 'COHORT_SECRET' })
+      : directoryOk())
+    const extra = mount('en', { view: 'activation', page: 1, q: '', accountId: ACCOUNT }, true, true)
+    await settleBoth(extra)
+    expect(extra.html()).toContain('Harbour')
+    expect(extra.html()).toContain(copy.unavailable)
+    expect(extra.html()).not.toContain('COHORT_SECRET')
+
+    fetchMock.mockClear()
+    fetchMock.mockImplementation(async url => String(url).includes('activation-cohorts')
+      ? directoryOk({ view: 'activation', observedAt: OBSERVED, rows: [] })
+      : directoryOk())
+    const invalid = mount('en', { view: 'activation', page: 1, q: '', accountId: ACCOUNT }, true, true)
+    await settleBoth(invalid)
+    expect(invalid.html()).toContain('Harbour')
+    expect(invalid.html()).toContain(copy.unavailable)
+
+    let attempts = 0
+    fetchMock.mockClear()
+    fetchMock.mockImplementation(async url => {
+      if (String(url).includes('activation-cohorts')) {
+        attempts += 1
+        return attempts === 1 ? jsonResponse(503, { error: 'DIRECTORY_UNAVAILABLE' }) : jsonResponse(200, valid)
+      }
+      return directoryOk()
+    })
+    const retrying = mount('en', { view: 'activation', page: 1, q: '', accountId: ACCOUNT }, true, true)
+    await settleBoth(retrying)
+    expect(retrying.html()).toContain(copy.unavailable)
+    expect(retrying.html()).toContain(copy.retry)
+    const before = fetchMock.mock.calls.length
+    await settleBoth(retrying)
+    expect(fetchMock.mock.calls.length).toBe(before)
+    retrying.retryCohorts()
+    await retrying.settle()
+    expect(cohortUrls()).toHaveLength(2)
+    expect(retrying.html()).toContain('2026-11-30')
+    expect(retrying.html()).toContain('Harbour')
+    expect(retrying.html()).not.toContain(copy.unavailable)
+
+    let resolveLate: ((value: Response) => void) | undefined
+    fetchMock.mockClear()
+    fetchMock.mockImplementation((url, init) => {
+      const href = String(url)
+      if (href.includes('activation-cohorts')) {
+        if (href.includes(ACCOUNT) && !resolveLate) return new Promise(resolve => { resolveLate = resolve })
+        return Promise.resolve(jsonResponse(200, cohortsFor('2026-11-23')))
+      }
+      if (href.includes(OTHER)) return Promise.resolve(directoryOk(scopedPage(OTHER)))
+      return Promise.resolve(directoryOk())
+    })
+    const stale = mount('en', { view: 'activation', page: 1, q: '', accountId: ACCOUNT }, true, true)
+    await settleBoth(stale)
+    const lateSignal = optionsOf('/api/admin/activation-cohorts?accountId=' + encodedAccount)?.signal
+    expect(stale.html()).toContain(copy.loading)
+    stale.setQuery({ view: 'activation', page: 1, q: '', accountId: OTHER })
+    expect(stale.html()).not.toContain(copy.title)
+    expect(stale.html()).not.toContain('2026-11-30')
+    await settleBoth(stale)
+    expect(lateSignal?.aborted).toBe(true)
+    expect(stale.html()).toContain('2026-11-23')
+    expect(stale.html()).toContain('Scoped Co')
+    expect(stale.html()).not.toContain('2026-11-30')
+    resolveLate?.(jsonResponse(200, cohortsFor('2026-11-30')))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(stale.html()).not.toContain('2026-11-30')
+    expect(stale.html()).toContain('2026-11-23')
+    expect(cohortUrls().every(url => url.includes('accountId='))).toBe(true)
+
+    fetchMock.mockClear()
+    fetchMock.mockImplementation(async url => String(url).includes('activation-cohorts') ? jsonResponse(200, valid) : directoryOk())
+    const scoped = mount('en', { view: 'activation', page: 1, q: '', accountId: ACCOUNT }, true, true)
+    await settleBoth(scoped)
+    expect(scoped.html()).toContain(copy.title)
+    scoped.setQuery({ view: 'activation', page: 2, q: '', accountId: ACCOUNT })
+    await settleBoth(scoped)
+    expect(scoped.html()).not.toContain(copy.title)
+    scoped.setQuery({ view: 'activation', page: 1, q: 'Harbour', accountId: ACCOUNT })
+    await settleBoth(scoped)
+    expect(scoped.html()).not.toContain(copy.title)
+    scoped.setQuery({ view: 'activation', page: 1, q: '', accountId: ACCOUNT })
+    await settleBoth(scoped)
+    scoped.setLang('zh-HK')
+    expect(scoped.html()).not.toContain('2026-11-30')
+    await settleBoth(scoped)
+    expect(scoped.html()).toContain(zhCopy.title)
+    scoped.setCohortsEnabled(false)
+    await settleBoth(scoped)
+    expect(scoped.html()).not.toContain(zhCopy.title)
+    expect(scoped.html()).toContain('Harbour')
+    scoped.setCohortsEnabled(true)
+    scoped.setEnabled(false)
+    await settleBoth(scoped)
+    expect(scoped.html()).not.toContain(zhCopy.title)
+
+    const directorySrc = readFileSync(resolve(process.cwd(), 'components/admin/AdminDirectory.tsx'), 'utf8')
+    expect(directorySrc).not.toMatch(/isFeatureEnabled|FEATURE_ADMIN_ACTIVATION_COHORTS|process\.env/)
+    const componentSrc = readFileSync(resolve(process.cwd(), 'components/admin/ActivationCohorts.tsx'), 'utf8')
+    expect(componentSrc).not.toMatch(/isFeatureEnabled|FEATURE_|process\.env/)
+  })
+
 })

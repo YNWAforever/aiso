@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { isValidElement, type ReactElement } from 'react'
-const mocks = vi.hoisted(() => ({ requireAdmin: vi.fn(), readHealth: vi.fn(), isFeatureEnabled: vi.fn(() => false) }))
+const mocks = vi.hoisted(() => ({ requireAdmin: vi.fn(), readHealth: vi.fn(), isFeatureEnabled: vi.fn((_flag?: string) => false) }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }))
 vi.mock('@/lib/admin/schema-health', () => ({ readAdminSchemaHealth: mocks.readHealth }))
 vi.mock('@/lib/flags', () => ({ isFeatureEnabled: mocks.isFeatureEnabled }))
@@ -21,6 +23,7 @@ function directory(node: unknown) {
     lang: string
     query: { view: string; q: string; page: number; accountId: string | null }
     activationEnabled?: boolean
+    cohortsEnabled?: boolean
   }>
 }
 
@@ -85,4 +88,58 @@ describe('admin page diagnostic boundary', () => {
     }))
     expect(droppedScope.props.query).toEqual({ view: 'brands', q: '', page: 1, accountId: null })
   })
+
+  it('passes the server cohort flag to the directory', async () => {
+    mocks.requireAdmin.mockRejectedValueOnce(new Error('redirect:dashboard'))
+    await expect(AdminPage({ searchParams: Promise.resolve({ view: 'activation', accountId }) })).rejects.toThrow('redirect:dashboard')
+    expect(mocks.readHealth).not.toHaveBeenCalled()
+    expect(mocks.isFeatureEnabled).not.toHaveBeenCalled()
+
+    mocks.requireAdmin.mockResolvedValue({ is_admin: true })
+    const setFlags = (health: boolean, cohorts: boolean) => {
+      mocks.isFeatureEnabled.mockImplementation((flag?: string) => {
+        if (flag === 'admin_activation_health') return health
+        if (flag === 'admin_activation_cohorts') return cohorts
+        return false
+      })
+    }
+
+    setFlags(true, true)
+    const both = directory(await AdminPage({ searchParams: Promise.resolve({ view: 'activation', accountId: uppercaseId, lang: 'zh-HK' }) }))
+    expect(both.props.activationEnabled).toBe(true)
+    expect(both.props.cohortsEnabled).toBe(true)
+    expect(String(both.key)).toMatch(/:zh-HK:1:1$/)
+    expect(mocks.isFeatureEnabled).toHaveBeenCalledWith('admin_activation_health')
+    expect(mocks.isFeatureEnabled).toHaveBeenCalledWith('admin_activation_cohorts')
+
+    setFlags(true, false)
+    const healthOnly = directory(await AdminPage({ searchParams: Promise.resolve({ view: 'activation', accountId }) }))
+    expect(healthOnly.props.activationEnabled).toBe(true)
+    expect(healthOnly.props.cohortsEnabled).toBe(false)
+    expect(String(healthOnly.key)).toMatch(/:1:0$/)
+
+    setFlags(false, true)
+    await expect(AdminPage({ searchParams: Promise.resolve({ view: 'activation', accountId }) })).rejects.toThrow('not found')
+    expect(mocks.readHealth).not.toHaveBeenCalled()
+    const users = directory(await AdminPage({ searchParams: Promise.resolve({ view: 'users' }) }))
+    expect(users.props.activationEnabled).toBe(false)
+    expect(users.props.cohortsEnabled).toBe(false)
+    expect(String(users.key)).toMatch(/:0:0$/)
+
+    setFlags(true, true)
+    await expect(AdminPage({ searchParams: Promise.resolve({ view: 'activation', accountId: 'not-a-uuid' }) })).rejects.toThrow('not found')
+    expect(mocks.readHealth).not.toHaveBeenCalled()
+    const repeated = directory(await AdminPage({ searchParams: Promise.resolve({ view: ['users', 'brands'] }) }))
+    expect(repeated.props.query).toEqual({ view: 'users', q: '', page: 1, accountId: null })
+    expect(repeated.props.activationEnabled).toBe(true)
+    expect(repeated.props.cohortsEnabled).toBe(true)
+
+    const directorySrc = readFileSync(resolve(process.cwd(), 'components/admin/AdminDirectory.tsx'), 'utf8')
+    expect(directorySrc).not.toMatch(/isFeatureEnabled|FEATURE_ADMIN_ACTIVATION_COHORTS|process\.env/)
+    const pageSrc = readFileSync(resolve(process.cwd(), 'app/admin/page.tsx'), 'utf8')
+    expect(pageSrc.indexOf('requireAdmin()')).toBeGreaterThanOrEqual(0)
+    expect(pageSrc.indexOf('requireAdmin()')).toBeLessThan(pageSrc.indexOf("isFeatureEnabled('admin_activation_health')"))
+    expect(pageSrc).toMatch(/isFeatureEnabled\('admin_activation_cohorts'\)/)
+  })
+
 })
