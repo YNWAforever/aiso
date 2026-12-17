@@ -2,75 +2,46 @@
 
 ## Candidate and scope
 
-The verified candidate revision is `e4bf5989` on `codex/delivery-verification`, plus the scoped flags-mock correction and this acceptance update. The checks ran locally on 17 December 2026 in Singapore, on Windows, using Node `v24.24.0`, Next.js `16.3.8`, Vitest `4.1.11` and Playwright `1.60.0`. Each PowerShell block below starts in a fresh shell with Node 24 selected and prepended to `PATH`:
+The verified release candidate is `c23b7939` on `codex/delivery-verification` (base `054b43f9`). Checks ran locally on Windows in Singapore on 17 December 2026 using Node `v24.24.0`, Next.js `16.3.8`, Vitest `4.1.11` and Playwright `1.60.0`. This docs-only update does not change code.
+
+Phase 2C verifies an approved website change on the live page after manual, export or developer delivery. The feature is server-flagged by `FEATURE_DELIVERY_VERIFICATION=1` (exact literal `1`, default off) and remains independent of the other product flags.
+
+Each PowerShell block below starts from a fresh shell with Node 24 selected:
 
 ```powershell
 $node24 = (Get-Command node -All | Where-Object { $_.Version -like '24.*' } | Select-Object -First 1).Source
 $env:PATH = (Split-Path -Parent $node24) + ';' + $env:PATH
 ```
 
-This verification scope adds no production code, runtime dependency or environment variable. It consumes the real `VersionWorkspace`, `DeliveryVerification`, `HandoffPanel`, `DeliveryWorkspace` and `OutcomeWorkspace` components through the existing C9E hydrated-component fixture, with a closed offline Playwright route set.
+## Data, safety and access
 
-## Migration 125, response safety and hosted limits
-
-`supabase/migrations/125_delivery_verification.sql` remains the single additive migration. Migrations 001–124 were not changed. The migration generalized live checks, preserves legacy job-check identity through the insert trigger, constrains a `verified_live` delivery to exactly one job-or-check link, and keeps both ledgers append-only.
-
-Independent offline verification at `0df9a4e1` and the current candidate's full unit run both passed 168 tests across the six delivery-verification evidence files:
-
-```powershell
-& $node24 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run test:unit -- __tests__/migrations/delivery-verification-migration.test.ts __tests__/api/delivery-verification.test.ts __tests__/lib/delivery-verification.test.ts __tests__/site-edit/live-check-response.test.ts __tests__/components/delivery-verification-interaction.test.tsx __tests__/components/delivery-export-interaction.test.tsx --maxWorkers=2 --reporter=default --silent=passed-only
-```
-
-- All 8 PGlite migration tests in `__tests__/migrations/delivery-verification-migration.test.ts` passed, along with the other 160 tests in the six files.
-- The migration tests cover old job-check backfill without rewriting values or links, trigger `EXECUTE` revocation, old-style app-role job inserts, authoritative job identity, required direct-check identity, exactly-one verified link uniqueness, and insert-only grants with RLS and no policies on both ledgers.
-- The opt-in response checks reject 204/205/206, unexpected `Content-Range`, blank or whitespace bodies, redirects and unanchored media types as `fetch_failed`, while keeping legitimate `XHTML`/`llms.txt` and confirmed absence checks. Existing flag-off redirect budget, transport limits, 206 behavior and loose media-type handling remain covered by the same 21-test file.
-
-A built API check on loopback with a local anonymous auth stub confirmed both GET and POST returned `Cache-Control: no-store`; before opt-in and after rollback both verbs returned 404 with no auth calls, while `FEATURE_DELIVERY_VERIFICATION` set to the exact string `1` returned 401. No external requests were made.
-
-No hosted Neon migration was applied, no hosted `schema_migrations` ledger row was written, and no hosted grant check ran. No approved disposable Neon target was available. PGlite proves the local SQL behavior, not a hosted migration or production adoption. Cross-connection Neon lock contention remains unverified; in the accepted bounded race, two requests that both pass eligibility before either records may each perform one guarded GET, but the version lock and write-time cooldown allow at most one check write and at most one linked `verified_live` event, with the other request refused as `429`.
+- `supabase/migrations/125_delivery_verification.sql` remains the single additive migration; migrations 001–124 are unchanged. Both live-check and delivery-event ledgers remain insert-only for `aeo_app`.
+- The opt-in live-page reader performs one guarded GET with the 2 MiB cap. It rejects non-identity `Content-Encoding`, unsupported or conflicting charsets, invalid UTF-8, UTF-16/binary content and NUL bytes as `fetch_failed` with a null hash, so encoded or binary responses can never verify removal. Flag-off transport behavior is unchanged.
+- Direct verification writes require `decided_at <= checkedAt <= database clock` before either insert and store recording times from the same database clock. A jobless handoff read omits the shared check from its wire view while retaining it for the verification panel.
+- The cross-brand queue counts a standing verified event linked either to the job or, only with the flag on, to a matching direct live check for the same account, client, work item, version and content hash. Flag-off SQL does not reference migration-125 columns or tables.
+- With the flag on, claim and receipt serialization uses the shared owned work-item lock. `claimHandoff` uses the lock already taken by `versionLocks`; `recordReceipt` takes that item lock with `FOR UPDATE OF d` and then inserts in a fresh Read Committed statement. The legacy flag-off job-row lock is preserved.
+- The flag-off legacy `site_edit_jobs ... FOR UPDATE` role limitation was reproduced on PGlite: because jobs are insert-only, the lock can fail with `42501` for `aeo_app`. The opt-in path avoids it. Approved-preview rollout checks must cover the approved flag-off/legacy role behavior and real multi-session claim/receipt contention before enabling the feature.
 
 ## Browser fixture and matrix
 
-The C9E fixture extends `hydratedVariants` with `smeVerification: { ...smeWebsiteProps, deliveryVerificationEnabled: true }`. `writeC9cFixture` writes the English and Traditional Chinese data and HTML through the existing `prepare-component-fixtures.mjs` path. The browser spec loads `fixture.js` and the generated HTML with `page.route('**/*', route => route.abort())`, intercepts only `/api/clients/**` and the fixture document in memory, and validates responses with the shared `decodeDeliveryVerificationView`/`decodeDeliveryVerificationResult` and `decodeHandoff` decoders. All expected copy comes from `messages/en.json` and `messages/zh-HK.json`.
+The C9E fixture adds `smeVerification` through the existing hydrated-component writer. The browser spec runs with all network requests blocked and only the fixture document and `/api/clients/**` responses intercepted in memory. Responses are validated by the shared verification and handoff decoders.
 
-The focused matrix has 32 cases: two locales (`en`, `zh-HK`) × four widths (`320`, `390`, `768`, `1440`) × two themes (`light`, `dark`) × two browser projects (`chromium`, `mobile`). The combined run adds the 288 existing `tests/e2e/c9e-delivery.spec.ts` cases (flag-off), for 320 cases total.
+The matrix is 32 verification cases: two locales (`en`, `zh-HK`) × four widths (`320`, `390`, `768`, `1440`) × two themes (`light`, `dark`) × two browser projects (`chromium`, `mobile`). Combined with the 288 existing flag-off `c9e-delivery.spec.ts` cases, the final run passed 320/320 in 7.3 minutes.
 
-Each `smeVerification` case proves:
+Each verification case renders 12 states with the actual axe engine: no route, ready/exported, checking, confirmed, manual self-reported, fetch failure, non-match, unknown handoff, completed handoff, domain lost, superseded and terminal cooldown. This is 384 axe checks with zero serious or critical findings. Together the cases also verify:
 
-- Initial `no_delivery`: the three-step progress list and `block.no_delivery` copy render; **Check live page** is disabled and no POST occurs.
-- After an export route is offered: **Refresh** works by Tab/Enter, then **Check live page** works by Tab/Enter, sends exactly `{"contentHash":"…"}` as one POST, shows the busy label and status, then shows `checkState.confirmed` in a `role="status"` region. The delivery and outcome reads refresh, the new `verified_live` history contains one event, and re-rendering creates no duplicate POST.
-- Manual `self_reported` with a confirmed check keeps the delivery label `self_reported`, shows the confirmed live status and keeps the history row self-reported rather than rewriting it as `verified_live`. A separate self-reported not-matched transition shows the exact not-matched copy, never a confirmed label, and remains refreshable.
-- Handoff evidence renders the visible `handoff_sent` + fetch-failed state, `handoff_unknown` and `handoff_completed` states with the real handoff status/receipt copy. The handoff region has zero live-check buttons and one shared verification **Check live page** control; no `/handoff/live-check` POST occurs.
-- `fetch_failed` shows the exact unavailable copy and never a confirmed or not-matched label. The page remains usable.
-- `too_soon` disables the check button, shows the next-check time with the exact block copy, and produces no POST, including an attempted disabled click.
-- Blocked `domain_unverified` and `superseded` states show their exact block copy, disable the check button and produce no POST.
-- The check and refresh controls meet the 44px target, keyboard Tab reaches them with a visible focus outline, Enter operates them, and there is no horizontal overflow, page error, unexpected write or serious/critical axe finding at every locale/width/theme combination.
-- The existing flag-off `legacyWebsite` and `smeWebsite` fixtures render no verification region (including hidden DOM) and make no `/delivery/verification` request.
+- the progress list, shared check control, status announcements, refresh flows and expected delivery/live copy;
+- that removal is never confirmed from a failed fetch, and that manual delivery stays `self_reported`;
+- that the harder `unknownHandoff` shape (`canSend: true`, `block: null`) shows no resend control and triggers no write;
+- semantic delivery `<time dateTime>` values preserving precision and staying separate from a different check time, with no time element when absent;
+- keyboard Tab/Enter operation, visible focus, 44px targets, no horizontal overflow and no page errors;
+- flag-off `legacyWebsite`/`smeWebsite` fixtures render no verification panel and make no verification request.
 
-Delivery-state assertions are scoped to the delivery progress step with containment checks, so a future adjacent UTC `<time>` element does not break the label assertion.
-
-Representative local panel screenshots were saved under the gitignored `artifacts/ux/` directory:
-
-- `artifacts/ux/delivery-verification-en-1440-light.png`
-- `artifacts/ux/delivery-verification-zh-HK-390-dark.png`
+The 30/30 legacy fixture rendered roots remain identical to the prior checkout. Updated screenshots are in `artifacts/ux/delivery-verification-en-1440-light.png` and `artifacts/ux/delivery-verification-zh-HK-390-dark.png`.
 
 ## Commands and results
 
-### Baseline fixture RED
-
-The baseline fixture at `a0c6e221` was built with the isolated fixture environment below: `npm run build` passed with 22/22 static pages and `node scripts/ci/prepare-component-fixtures.mjs` passed 408 tests in 31 files. Those prepared `.next/component-fixtures/C9E` artifacts were used for the focused RED run before the `smeVerification` variant existed:
-
-```powershell
-$env:PLAYWRIGHT_BROWSERS_PATH = (Join-Path $HOME 'AppData/Local/ms-playwright')
-$env:E2E_FIXTURE_MODE = '1'
-$env:C9E_HTML_DIR = '.next/component-fixtures/C9E'
-$env:C9E_CSS_PATH = '.next/component-fixtures/build.css'
-& $node24 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run e2e -- --project=chromium --project=mobile --workers=3 --timeout=90000 --reporter=line tests/e2e/delivery-verification.spec.ts
-```
-
-Result: exit 1 — 32 failed across `chromium` and `mobile`, each on the expected missing `en-smeVerification-data.json` or `zh-HK-smeVerification-data.json`. No production code was changed to make the fixture pass.
-
-### Full fixture build and preparation
+Isolated build and fixture environment:
 
 ```powershell
 $env:E2E_FIXTURE_MODE = '1'
@@ -83,9 +54,9 @@ $env:DATABASE_URL = 'postgresql://fixture:fixture@127.0.0.1:5432/fixture'
 & $node24 scripts/ci/prepare-component-fixtures.mjs
 ```
 
-The first build attempt caught a TypeScript narrowing error in the new spec (`event.deliveredAt` on the `DeliveryEvent` union); narrowing the fixture event to `Extract<DeliveryEvent, { kind: 'attest' }>` fixed it. The rerun passed with 22/22 static pages and TypeScript finished. Component preparation passed 31 files and 411 tests (the prior 408 plus the new `smeVerification` variant validation and two localized assertions).
+Production build: 22/22 static pages. Component fixtures: 31 files, 411 tests passed.
 
-### Full combined browser matrix
+Full browser matrix:
 
 ```powershell
 $env:PLAYWRIGHT_BROWSERS_PATH = (Join-Path $HOME 'AppData/Local/ms-playwright')
@@ -95,24 +66,28 @@ $env:C9E_CSS_PATH = '.next/component-fixtures/build.css'
 & $node24 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run e2e -- --project=chromium --project=mobile --workers=3 --timeout=90000 --reporter=line tests/e2e/delivery-verification.spec.ts tests/e2e/c9e-delivery.spec.ts
 ```
 
-Result: exit 0 — 320 passed in 6.2 minutes. The 32 verification cases and all 288 existing flag-off delivery/handoff cases passed under both browser projects. The log is saved at `artifacts/task7/combined-e2e.log`.
+Result: 320 passed in 7.3 minutes.
 
-### Rollback and compatibility
-
-The flag-off `legacyWebsite`/`smeWebsite` fixture assertions passed with zero verification reads or writes, and the existing `c9e-delivery.spec.ts` handoff behavior passed in full (288 cases across both projects). A default-off comparison also confirmed 30/30 default-off C9E rendered roots matched the previous Phase 2B-2 checkout, and the task-label layout spot check passed in offline Chromium. Turning the server flag off therefore continues to hide the verification panel and returns the legacy response/UI behavior without rewriting checks or delivery history.
-
-### Static checks
+Static checks, including full lint:
 
 ```powershell
 & $node24 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run typecheck
-& $node24 'node_modules/eslint/bin/eslint.js' __tests__/components/change-set-pages.test.tsx
+& $node24 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run lint
 & $node24 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run audit:text
-git diff --check
+git diff --check 054b43f9 HEAD
 ```
 
-Typecheck exited 0 with `Types generated successfully` and no `tsc` diagnostics. The scoped ESLint run exited 0 with no findings. The text audit printed `text audit: clean`, and `git diff --check` exited 0.
+All passed. Full lint reported zero errors and zero warnings; `audit:text` reported `text audit: clean`.
 
-### Full unit suite
+Focused page test (35 pages):
+
+```powershell
+& $node24 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run test:unit -- __tests__/components/change-set-pages.test.tsx
+```
+
+Result: 35 passed (35).
+
+Full unit suite:
 
 ```powershell
 $env:CI = '1'
@@ -121,11 +96,21 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Join-Path $HOME 'AppData/Local/ms-playwright')
 & $node24 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run test:unit -- --exclude=__tests__/integration/** --maxWorkers=4 --reporter=dot --reporter=json --silent=passed-only
 ```
 
-Result: exit 0 — 793 test files passed and 1 skipped (794 total); 11,399 tests passed and 15 skipped (11,414 total); duration 306.10s. The only skipped file is the POSIX-gated n8n deployment suite (15 tests). The six delivery-verification/PGlite files passed 168/168 inside this run.
+Result: 793 files passed and 1 skipped (794 total); 11,425 tests passed and 15 skipped (11,440 total); 178.07s. The skipped file is the POSIX-gated n8n deployment suite.
 
-The scoped flags-mock correction in `__tests__/components/change-set-pages.test.tsx` uses `importOriginal` and delegates `isFeatureEnabled` to the real resolver while preserving the existing SME test stub. Four behavioral cases assert `deliveryVerificationEnabled` true/false independently of SME through `FEATURE_DELIVERY_VERIFICATION` values `1`/`0`. The focused file rerun passed 35/35 after a title-only correction that uses all three fields.
+The six delivery-verification evidence suites total 179 tests: 8 migration, 48 API, 82 library, 32 live-check-response, 4 verification interaction and 5 export interaction. Separate focused counts are: verification SQL 54, queue 12, bilingual panel 30 and change-set pages 35.
 
-Historical pre-review failure: an earlier `e4bf5989` run failed 22 assertions in `__tests__/components/change-set-pages.test.tsx` because its partial `@/lib/flags` mock lacked `isFeatureEnabled`; that failure is resolved by the scoped correction above.
+Local logs: `artifacts/task7/final-build.log`, `final-fixtures.log`, `final-browser.log`, `final-typecheck.log`, `final-lint.log`, `final-audit-text.log`, `final-unit.log` and `artifacts/unit-contract/vitest.json`.
+
+## Rollback and compatibility
+
+Turning the server flag off hides the verification panel and returns the legacy UI and 404 responses without fetching the page or rewriting checks, delivery events or monthly records. The flag-off queue query does not require migration-125 objects, and the 288 existing flag-off delivery/handoff cases plus the 30/30 rendered-root comparison passed.
+
+## Pre-rollout checks and local limits
+
+Local PGlite and offline browser fixtures do not establish hosted migration, hosted grants/RLS posture, real multi-session contention, live persistence, real sign-in, scheduled behavior, production adoption or business impact. No hosted Neon migration, ledger entry, production fetch, deployment or customer contact was performed for this acceptance.
+
+Before enabling on an approved preview, apply migration 125 there, verify schema/ledger privileges and old job-check reads, exercise opt-in claim/receipt/replay as `aeo_app`, check the intended flag-off legacy role behavior, and run real concurrent claim/receipt and verification requests.
 
 ## Stop conditions
 
@@ -133,13 +118,10 @@ Do not roll forward to customers if any release check shows any of the following
 
 - any cross-account read or write
 - any page fetch on GET, a blocked request or a flag-off path
-- any false `verified_live` delivery
+- any false `verified_live` delivery, including removal confirmed from an encoded, binary or invalid response
 - any duplicate active delivery
-- any rewritten delivery or check history
+- any rewritten delivery or check history, or a delivery predating approval
 - any false confirmation on a fetch failure
-- any missing locale, keyboard/focus, target-size or accessibility behavior
+- any missing locale, keyboard/focus, target-size, overflow or accessibility behavior
 - any changed outcome, report snapshot, monthly record or historical delivery/check data
-
-## Limits
-
-Local PGlite and offline browser fixtures do not establish production adoption, hosted migration, live persistence, real sign-in, or business impact. No hosted Neon migration, hosted ledger entry, hosted grant verification, cross-connection lock-contention proof, deployment or customer contact was performed. The browser proof uses in-memory intercepted API responses and does not prove a live server round trip.
+- any flag-off dependency on migration-125 SQL or app-role lock failure on an opt-in claim or receipt
