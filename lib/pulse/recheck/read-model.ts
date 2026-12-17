@@ -114,6 +114,8 @@ export type PersistedReceiptSubject = {
   baseline_identity: Record<string, unknown> | null
   baseline_brand: Record<string, unknown> | null
   frozen_baseline_identity: Record<string, unknown> | null
+  frozen_history_present: boolean
+  frozen_history_valid: boolean | null
   scheduled: boolean
   exclusion_reason: RecheckReason | null
   run_item_id: string | null
@@ -626,8 +628,9 @@ function identityMatches(row: PersistedReceiptSubject): boolean {
   const identity = row.baseline_identity
   const brand = row.baseline_brand
   if (!validIdentity(identity) || !validBrand(brand)) return false
-  if (row.frozen_baseline_identity !== null) {
-    if (!validIdentity(row.frozen_baseline_identity) || !jsonEqual(identity, row.frozen_baseline_identity)) return false
+  if (row.frozen_history_present) {
+    if (row.frozen_history_valid !== true || !validIdentity(row.frozen_baseline_identity)
+      || !jsonEqual(identity, row.frozen_baseline_identity)) return false
   }
   const classifiedAttempt = row.fa_id !== null
     && (row.item_classification_status === 'classified' || row.fa_class_status === 'classified')

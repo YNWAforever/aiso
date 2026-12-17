@@ -110,6 +110,10 @@ function coreCtes(
         AND v.work_item_id = ${scope.itemId}::uuid AND v.id = ${scope.versionId}::uuid
         AND EXISTS (SELECT 1 FROM member)
     ),
+    baseline_version AS MATERIALIZED (
+      SELECT v.* FROM version v
+      WHERE ${hashFilter}::text IS NULL OR v.content_hash = ${hashFilter}::text
+    ),
     latest AS MATERIALIZED (
       SELECT v.id FROM work_item_versions v JOIN scope s
         ON v.account_id = s.account_id AND v.client_id = s.client_id AND v.work_item_id = s.work_item_id
@@ -168,7 +172,7 @@ function coreCtes(
     active_deliveries AS MATERIALIZED (
       SELECT e.id, e.delivered_at, e.recorded_at, e.provenance
       FROM work_item_delivery_events e
-      JOIN version v
+      JOIN baseline_version v
         ON e.account_id = v.account_id AND e.client_id = v.client_id AND e.work_item_id = v.work_item_id
         AND e.version_id = v.id AND e.content_hash = v.content_hash
       CROSS JOIN anchor clock
@@ -186,7 +190,7 @@ function coreCtes(
     latest_check AS MATERIALIZED (
       SELECT c.id, c.outcome, c.checked_at, c.recorded_at
       FROM site_edit_live_checks c
-      JOIN version v
+      JOIN baseline_version v
         ON c.account_id = v.account_id AND c.client_id = v.client_id AND c.work_item_id = v.work_item_id
         AND c.version_id = v.id AND c.content_hash = v.content_hash
       CROSS JOIN anchor clock
@@ -197,10 +201,10 @@ function coreCtes(
     ),
     snapshot_evidence AS MATERIALIZED (
       SELECT 1 AS position, v.content->'evidenceSnapshot'->'evidence' AS evidence
-      FROM version v WHERE v.content->>'schemaVersion' = '1'
+      FROM baseline_version v WHERE v.content->>'schemaVersion' = '1'
       UNION ALL
       SELECT elem.ordinality::int AS position, elem.value->'evidence' AS evidence
-      FROM version v
+      FROM baseline_version v
       CROSS JOIN LATERAL jsonb_array_elements(
         CASE
           WHEN v.content->>'schemaVersion' = '2' AND jsonb_typeof(v.content->'evidenceSnapshots') = 'array'
@@ -215,93 +219,157 @@ function coreCtes(
       WHERE jsonb_typeof(evidence) = 'object' AND evidence->>'kind' = 'pulse-metric'
         AND lower(evidence->>'id') ~* ${UUID_REGEX}
     ),
-    classification_history_candidates AS MATERIALIZED (
+    frozen_baseline_targets AS MATERIALIZED (
+      SELECT m.id AS observation_id, m.run_item_id AS item_id,
+        i.accepted_attempt_id AS accepted_attempt_id, a.raw_answer AS accepted_raw_answer
+      FROM pulse_metrics m
+      JOIN clients cl ON cl.id = m.client_id AND cl.account_id = ${scope.accountId}::uuid
+      JOIN observation_ids o ON o.observation_id = m.id::text
+      LEFT JOIN pulse_run_items i
+        ON i.id = m.run_item_id AND i.account_id = cl.account_id AND i.client_id = cl.id
+      LEFT JOIN pulse_item_attempts a
+        ON a.id = i.accepted_attempt_id AND a.item_id = i.id AND a.account_id = i.account_id AND a.client_id = i.client_id
+      WHERE cl.id = ${scope.clientId}::uuid
+        AND EXISTS (SELECT 1 FROM member) AND EXISTS (SELECT 1 FROM baseline_version)
+    ),
+    classification_history_applicable AS MATERIALIZED (
       SELECT
-        ca.item_id,
-        ca.provider_attempt_id::text AS attempt_id_text,
-        NULL::uuid AS observation_id,
-        ca.id AS history_id,
         'native'::text AS history_source,
-        0 AS source_priority,
+        ca.id AS history_id,
+        f.item_id,
+        f.observation_id,
+        ca.provider_attempt_id::text AS attempt_id_text,
+        NULL::text AS answer_hash,
         ca.analysis,
         ca.analysis->>'method' AS method,
         ca.analysis->>'version' AS policy_version,
+        NULL::jsonb AS context,
+        ca.started_at AS created_at,
         ca.finished_at,
-        ca.started_at AS created_at
+        0 AS source_priority,
+        f.accepted_attempt_id,
+        f.accepted_raw_answer
       FROM pulse_classification_attempts ca
-      CROSS JOIN version ver
+      JOIN frozen_baseline_targets f ON f.item_id = ca.item_id
+      CROSS JOIN baseline_version ver
       WHERE ca.account_id = ${scope.accountId}::uuid AND ca.client_id = ${scope.clientId}::uuid
         AND ca.status = 'classified' AND ca.finished_at IS NOT NULL
         AND ca.finished_at <= ver.submitted_at
-        AND jsonb_typeof(ca.analysis) = 'object'
-        AND ca.analysis->>'classificationStatus' = 'classified'
-        AND jsonb_typeof(ca.analysis->'brandMentioned') = 'boolean'
-        AND jsonb_typeof(ca.analysis->'identity') = 'object'
-        AND NULLIF(btrim(ca.analysis->>'method'), '') IS NOT NULL
-        AND NULLIF(btrim(ca.analysis->>'version'), '') IS NOT NULL
       UNION ALL
       SELECT
-        m.run_item_id AS item_id,
-        CASE
-          WHEN NULLIF(btrim(la.context->>'attemptId'), '') IS NULL THEN NULL
-          ELSE lower(la.context->>'attemptId')
-        END AS attempt_id_text,
-        la.observation_id,
-        la.id AS history_id,
         'legacy_identity_review'::text AS history_source,
-        1 AS source_priority,
+        la.id AS history_id,
+        f.item_id,
+        f.observation_id,
+        la.context->>'attemptId' AS attempt_id_text,
+        la.answer_hash,
         la.analysis,
         la.analysis->>'method' AS method,
         la.analysis->>'version' AS policy_version,
+        la.context,
+        la.created_at,
         la.finished_at,
-        la.created_at
+        1 AS source_priority,
+        f.accepted_attempt_id,
+        f.accepted_raw_answer
       FROM pulse_legacy_classification_attempts la
       JOIN pulse_metrics m ON m.id = la.observation_id AND m.client_id = la.client_id
-      CROSS JOIN version ver
+      JOIN frozen_baseline_targets f
+        ON f.observation_id = la.observation_id AND f.item_id = m.run_item_id
+      CROSS JOIN baseline_version ver
       WHERE la.account_id = ${scope.accountId}::uuid AND la.client_id = ${scope.clientId}::uuid
-        AND la.status = 'classified' AND la.finished_at IS NOT NULL
+        AND (
+          la.status = 'classified'
+          OR (la.status = 'fallback' AND la.analysis->>'diagnosticReason' = 'brand_identity_uncertain')
+        )
+        AND la.finished_at IS NOT NULL
         AND la.finished_at <= ver.submitted_at
         AND la.context->>'basis' = 'identity-review'
-        AND (
-          NULLIF(btrim(la.context->>'attemptId'), '') IS NULL
-          OR lower(la.context->>'attemptId') ~* ${UUID_REGEX}
-        )
-        AND (NOT (la.context ? 'version') OR la.context->>'version' = la.analysis->>'version')
-        AND (NOT (la.context ? 'identity') OR la.context->'identity' = la.analysis->'identity')
-        AND jsonb_typeof(la.analysis) = 'object'
-        AND la.analysis->>'classificationStatus' = 'classified'
-        AND jsonb_typeof(la.analysis->'brandMentioned') = 'boolean'
-        AND jsonb_typeof(la.analysis->'identity') = 'object'
-        AND NULLIF(btrim(la.analysis->>'method'), '') IS NOT NULL
-        AND NULLIF(btrim(la.analysis->>'version'), '') IS NOT NULL
+    ),
+    classification_history_ranked AS MATERIALIZED (
+      SELECT *, row_number() OVER (
+        PARTITION BY item_id, observation_id
+        ORDER BY finished_at DESC, created_at DESC, source_priority DESC, history_id DESC
+      ) AS history_rank
+      FROM classification_history_applicable
+    ),
+    classification_history_latest AS MATERIALIZED (
+      SELECT *,
+        CASE
+          WHEN jsonb_typeof(analysis) = 'object'
+            AND analysis->>'classificationStatus' = 'classified'
+            AND jsonb_typeof(analysis->'brandMentioned') = 'boolean'
+            AND jsonb_typeof(analysis->'identity') = 'object'
+            AND NULLIF(btrim(analysis->>'method'), '') IS NOT NULL
+            AND NULLIF(btrim(analysis->>'version'), '') IS NOT NULL
+            AND (
+              (
+                history_source = 'native'
+                AND accepted_attempt_id IS NOT NULL
+                AND attempt_id_text = accepted_attempt_id::text
+              )
+              OR (
+                history_source = 'legacy_identity_review'
+                AND accepted_attempt_id IS NOT NULL
+                AND NULLIF(btrim(attempt_id_text), '') IS NOT NULL
+                AND lower(attempt_id_text) = accepted_attempt_id::text
+                AND accepted_raw_answer IS NOT NULL
+                AND answer_hash = encode(sha256(convert_to(accepted_raw_answer, 'UTF8')), 'hex')
+                AND jsonb_typeof(context) = 'object'
+                AND NULLIF(btrim(context->>'version'), '') IS NOT NULL
+                AND context->>'version' = analysis->>'version'
+                AND jsonb_typeof(context->'identity') = 'object'
+                AND context->'identity' = analysis->'identity'
+              )
+            )
+          THEN true
+          ELSE false
+        END AS history_valid
+      FROM classification_history_ranked
+      WHERE history_rank = 1
     ),
     baseline_facts AS MATERIALIZED (
       SELECT m.id AS observation_id, m.question, m.platform, m.prompt_id, m.scan_week,
         m.created_at AS recorded_at,
-        CASE WHEN jsonb_typeof(hist.analysis->'brandMentioned') = 'boolean'
-          THEN (hist.analysis->>'brandMentioned')::boolean ELSE NULL END AS brand_mentioned,
+        CASE WHEN hist.history_valid THEN (hist.analysis->>'brandMentioned')::boolean ELSE NULL END AS brand_mentioned,
         m.collection_outcome,
-        CASE WHEN i.classification_status = 'classified' THEN m.classification_status
-          ELSE i.classification_status END AS classification_status,
+        CASE WHEN hist.history_valid AND i.classification_status = 'classified'
+          THEN m.classification_status ELSE NULL END AS classification_status,
         hist.history_id AS classification_history_id,
         hist.history_source AS classification_history_source,
         hist.finished_at AS classification_history_finished_at,
-        conflict.matched_name AS conflict_matched_name,
+        COALESCE(
+          conflict.matched_name,
+          CASE
+            WHEN hist.history_valid
+              AND hist.analysis->>'method' = 'literal-absence'
+              AND hist.analysis->>'brandMentioned' = 'false'
+              AND a.raw_answer IS NOT NULL
+            THEN public.pulse_visible_name(
+              a.raw_answer,
+              hist.analysis->'identity'->>'name',
+              hist.analysis->'identity'->'aliases'
+            )
+          END
+        ) AS conflict_matched_name,
         r.id AS run_id, r.purpose AS run_purpose,
         i.id AS item_id, i.status AS item_status, i.model_id AS item_model_id, i.platform AS item_platform,
         i.prompt_snapshot_id, i.snapshot AS item_snapshot,
         i.classification_status AS item_classification_status, i.attempt_count AS item_attempt_count,
         i.fence AS item_fence,
         a.id AS attempt_id, a.raw_answer AS attempt_raw_answer, a.actual_model AS attempt_actual_model,
-        a.finished_at AS attempt_finished_at, hist.method AS attempt_classification_method,
-        hist.analysis AS classification, r.manifest->'brand' AS manifest_brand,
+        a.finished_at AS attempt_finished_at,
+        CASE WHEN hist.history_valid THEN hist.method ELSE NULL END AS attempt_classification_method,
+        CASE WHEN hist.history_valid THEN hist.analysis ELSE NULL END AS classification,
+        r.manifest->'brand' AS manifest_brand,
         (
           a.id IS NOT NULL AND a.accepted IS TRUE AND a.collection_status = 'succeeded'
           AND a.attempt_number = i.attempt_count AND a.fence = i.fence
         ) AS accepted_attempt,
         a.collection_status AS attempt_collection_status, a.requested_model AS attempt_requested_model,
         a.collector AS attempt_collector, a.collector_version AS attempt_collector_version,
-        hist.policy_version AS attempt_classifier_version, a.grounding AS attempt_grounding,
+        CASE WHEN hist.history_valid THEN hist.policy_version ELSE NULL END AS attempt_classifier_version,
+        a.grounding AS attempt_grounding,
         a.search_evidence AS attempt_search_evidence,
         a.attempt_number AS attempt_number, a.fence AS attempt_fence, a.lease_token AS attempt_lease_token
       FROM pulse_metrics m
@@ -313,17 +381,12 @@ function coreCtes(
         ON r.id = i.run_id AND r.account_id = i.account_id AND r.client_id = i.client_id
       LEFT JOIN pulse_item_attempts a
         ON a.id = i.accepted_attempt_id AND a.item_id = i.id AND a.account_id = i.account_id AND a.client_id = i.client_id
-      LEFT JOIN LATERAL (
-        SELECT h.* FROM classification_history_candidates h
-        WHERE h.item_id = i.id AND (h.attempt_id_text IS NULL OR h.attempt_id_text = a.id::text)
-          AND (h.observation_id IS NULL OR h.observation_id = m.id)
-        ORDER BY h.finished_at DESC, h.created_at DESC, h.source_priority DESC, h.history_id DESC
-        LIMIT 1
-      ) hist ON true
+      LEFT JOIN classification_history_latest hist
+        ON hist.item_id = i.id AND hist.observation_id = m.id
       LEFT JOIN pulse_mention_conflicts conflict
         ON conflict.id = m.id AND conflict.client_id = m.client_id AND conflict.account_id = cl.account_id
       WHERE cl.id = ${scope.clientId}::uuid
-        AND EXISTS (SELECT 1 FROM member) AND EXISTS (SELECT 1 FROM version)
+        AND EXISTS (SELECT 1 FROM member) AND EXISTS (SELECT 1 FROM baseline_version)
       ORDER BY m.id
     ),
     witness AS MATERIALIZED (
@@ -473,6 +536,8 @@ function coreCtes(
         s.model_id AS baseline_model_id, s.baseline_actual_model,
         s.baseline_identity, s.baseline_brand,
         frozen_history.analysis->'identity' AS frozen_baseline_identity,
+        (frozen_history.history_valid IS NOT NULL) AS frozen_history_present,
+        frozen_history.history_valid AS frozen_history_valid,
         s.scheduled, s.exclusion_reason, s.run_item_id,
         i.id AS item_id, i.run_id AS item_run_id, i.account_id AS item_account_id, i.client_id AS item_client_id,
         i.prompt_snapshot_id AS item_prompt_snapshot_id, i.snapshot AS item_snapshot,
@@ -530,11 +595,9 @@ function coreCtes(
       LEFT JOIN pulse_item_attempts fa
         ON fa.id = i.accepted_attempt_id AND fa.item_id = i.id AND fa.account_id = i.account_id AND fa.client_id = i.client_id
       LEFT JOIN LATERAL (
-        SELECT h.analysis FROM classification_history_candidates h
-        WHERE h.item_id = s.baseline_run_item_id
-          AND (h.attempt_id_text IS NULL OR h.attempt_id_text = s.baseline_attempt_id::text)
-          AND (h.observation_id IS NULL OR h.observation_id = s.baseline_observation_id)
-        ORDER BY h.finished_at DESC, h.created_at DESC, h.source_priority DESC, h.history_id DESC
+        SELECT h.analysis, h.history_valid
+        FROM classification_history_latest h
+        WHERE h.item_id = s.baseline_run_item_id AND h.observation_id = s.baseline_observation_id
         LIMIT 1
       ) frozen_history ON true
       CROSS JOIN anchor

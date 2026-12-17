@@ -119,8 +119,9 @@ export async function createAnswerRecheck(
   const loaded = await loadState(sql, normalized, anchorIso, normalizedInput.contentHash, normalizedInput.requestId)
   if (!loaded.member) return { kind: 'denied' }
   if (!loaded.owned || !loaded.version) return { kind: 'not_found' }
+  const rawVersionHash = loaded.version.content_hash
+  if (typeof rawVersionHash !== 'string' || rawVersionHash !== normalizedInput.contentHash) return { kind: 'not_found' }
   const version = versionDTO(loaded.version)
-  if (version.contentHash !== normalizedInput.contentHash) return { kind: 'not_found' }
 
   const requestMatches = loaded.request_header
     ? headerMatchesTarget(loaded.request_header, normalized, normalizedInput.contentHash)

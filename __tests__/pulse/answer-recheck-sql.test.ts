@@ -325,14 +325,20 @@ async function insertLegacyIdentityHistory(input: {
   version?: string
   method?: string
   finishedAt?: string
-  attemptIdInContext?: string
+  attemptIdInContext?: string | null
   basis?: string
+  answer?: string
+  answerHash?: string
+  contextVersion?: string | null
+  contextIdentity?: Record<string, unknown> | null
+  analysisOverride?: Record<string, unknown> | null
+  status?: string
 }) {
-  const rawAnswer = 'No matching provider appears in this answer.'
-  const answerHash = createHash('sha256').update(rawAnswer).digest('hex')
+  const rawAnswer = input.answer ?? 'No matching provider appears in this answer.'
+  const answerHash = input.answerHash ?? createHash('sha256').update(rawAnswer).digest('hex')
   const version = input.version ?? ANALYSIS_VERSION
   const method = input.method ?? 'literal-absence'
-  const analysis = {
+  const analysis = input.analysisOverride === undefined ? {
     classificationStatus: 'classified',
     method,
     version,
@@ -342,19 +348,20 @@ async function insertLegacyIdentityHistory(input: {
     mentionPosition: null,
     competitorsMentioned: [],
     identity: input.identity,
+  } : input.analysisOverride
+  const context = {
+    basis: input.basis ?? 'identity-review',
+    ...(input.contextVersion === null ? {} : { version: input.contextVersion ?? version }),
+    ...(input.contextIdentity === null ? {} : { identity: input.contextIdentity ?? input.identity }),
+    ...(input.attemptIdInContext === null ? {} : { attemptId: input.attemptIdInContext ?? input.attemptId }),
   }
   await q(`insert into pulse_legacy_classification_attempts
     (id, account_id, client_id, observation_id, intent_key, answer_hash, context, status,
       lease_token, lease_until, analysis, created_at, finished_at)
-    values ($1, $2, $3, $4, $5, $6, $7::jsonb, 'classified', $8, '2026-12-10T02:00:00Z', $9::jsonb,
-      '2026-12-10T01:00:00Z', $10::timestamptz)`,
+    values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, '2026-12-10T02:00:00Z', $10::jsonb,
+      '2026-12-10T01:00:00Z', $11::timestamptz)`,
   [randomUUID(), ACCOUNT_ID, CLIENT_ID, input.observationId, `legacy-history:${randomUUID()}`, answerHash,
-    JSON.stringify({
-      basis: input.basis ?? 'identity-review',
-      version,
-      identity: input.identity,
-      attemptId: input.attemptIdInContext ?? input.attemptId,
-    }),
+    JSON.stringify(context), input.status ?? 'classified',
     randomUUID(), JSON.stringify(analysis), input.finishedAt ?? FINISHED_AT])
 }
 
@@ -1106,6 +1113,94 @@ describe('answer recheck SQL store', () => {
     expect(await count('work_item_answer_rechecks')).toBe(0)
   })
 
+  it('preserves the frozen literal-absence alias conflict after the mutable conflict clears', async () => {
+    const historicIdentity = { name: 'Historical Brand', aliases: ['Frozen Alias'], revision: 1 }
+    const ready = await seedReady({
+      baselines: [{
+        rawAnswer: 'The answer recommends Frozen Alias.',
+        historyIdentity: historicIdentity,
+      }],
+    })
+    const baseline = ready.baselines[0]!
+    const laterIdentity = { name: 'Later Brand', aliases: [], revision: 2 }
+    await q(`update pulse_item_attempts
+      set classification = $1::jsonb, classifier_method = 'openrouter-json-literal-guard'
+      where id = $2`, [JSON.stringify({
+      classificationStatus: 'classified',
+      method: 'openrouter-json-literal-guard',
+      version: ANALYSIS_VERSION,
+      brandMentioned: false,
+      identity: laterIdentity,
+    }), baseline.attemptId])
+    await q(`update pulse_metrics set classifier_method = 'openrouter-json-literal-guard' where id = $1`,
+      [baseline.observationId])
+    await insertLegacyIdentityHistory({
+      observationId: baseline.observationId,
+      attemptId: baseline.attemptId,
+      identity: laterIdentity,
+      method: 'openrouter-json-literal-guard',
+      answer: baseline.rawAnswer!,
+      finishedAt: '2026-12-17T02:30:00Z',
+    })
+    expect(await q('select matched_name from pulse_mention_conflicts where id = $1', [baseline.observationId])).toEqual([])
+    expect(await readAnswerRecheck(scope, NOW)).toMatchObject({
+      kind: 'ok',
+      value: {
+        block: 'no_comparable_baseline',
+        subjects: [{ state: 'not_comparable', reason: 'conflicting_baseline' }],
+      },
+    })
+  })
+
+  it.each([
+    ['missing attemptId', { attemptIdInContext: null }],
+    ['wrong attemptId', { attemptIdInContext: OTHER_VERSION_ID }],
+    ['wrong answer hash', { answerHash: 'a'.repeat(64) }],
+    ['missing answer hash value', { answerHash: '' }],
+    ['missing version metadata', { contextVersion: null }],
+    ['contradictory version metadata', { contextVersion: 'other-policy' }],
+    ['missing identity metadata', { contextIdentity: null }],
+    ['contradictory identity metadata', { contextIdentity: { ...IDENTITY, revision: 2 } }],
+    ['malformed classified assessment', { analysisOverride: { classificationStatus: 'classified', brandMentioned: 'false' } }],
+  ] satisfies Array<[string, Partial<Parameters<typeof insertLegacyIdentityHistory>[0]>]>)
+  ('excludes the latest legacy assessment with %s even when earlier native evidence is valid', async (_case, overrides) => {
+    const ready = await seedReady()
+    const baseline = ready.baselines[0]!
+    await insertLegacyIdentityHistory({
+      observationId: baseline.observationId,
+      attemptId: baseline.attemptId,
+      identity: IDENTITY,
+      finishedAt: '2026-12-10T01:03:00Z',
+      ...overrides,
+    })
+    expect(await readAnswerRecheck(scope, NOW)).toMatchObject({
+      kind: 'ok',
+      value: {
+        block: 'no_comparable_baseline',
+        subjects: [{ state: 'not_comparable', reason: 'baseline_not_reproducible' }],
+      },
+    })
+  })
+
+  it('accepts an exact UTF-8 legacy review digest and rejects the JSON-stringified snapshot digest', async () => {
+    const answer = '保留 é 😀\nA quoted "answer".'
+    const ready = await seedReady({ baselines: [{ rawAnswer: answer, history: 'missing' }] })
+    const baseline = ready.baselines[0]!
+    await insertLegacyIdentityHistory({
+      observationId: baseline.observationId, attemptId: baseline.attemptId, identity: IDENTITY, answer,
+    })
+    expect(await readAnswerRecheck(scope, NOW)).toMatchObject({ kind: 'ok', value: { canStart: true } })
+    await q('update pulse_legacy_classification_attempts set answer_hash = $1 where observation_id = $2',
+      [baseline.answerDigest, baseline.observationId])
+    expect(await readAnswerRecheck(scope, NOW)).toMatchObject({
+      kind: 'ok',
+      value: {
+        block: 'no_comparable_baseline',
+        subjects: [{ state: 'not_comparable', reason: 'baseline_not_reproducible' }],
+      },
+    })
+  })
+
   it('enforces weekly quota with header reservations and leaves no rows on quota refusal', async () => {
     const ready = await seedReady({ versionNumber: 4 })
     await q(`update accounts set plan = 'basic' where id = $1`, [ACCOUNT_ID]) // cap = 100
@@ -1512,6 +1607,67 @@ describe('answer recheck SQL store', () => {
       kind: 'ok',
       value: { subjects: [{ state: 'changed', reason: null }] },
     })
+  })
+
+  it('does not fall through when the latest native classified history row is malformed', async () => {
+    const ready = await seedReady()
+    const baseline = ready.baselines[0]!
+    await q(`insert into pulse_classification_attempts
+      (id, item_id, provider_attempt_id, account_id, client_id, attempt_number, lease_token, fence,
+        started_at, finished_at, status, analysis)
+      values ($1, $2, $3, $4, $5, 2, $6, 1, '2026-12-10T01:02:00Z',
+        '2026-12-10T01:03:00Z', 'classified', '{"classificationStatus":"classified"}'::jsonb)`,
+    [randomUUID(), baseline.itemId, baseline.attemptId, ACCOUNT_ID, CLIENT_ID, randomUUID()])
+    expect(await readAnswerRecheck(scope, NOW)).toMatchObject({
+      kind: 'ok',
+      value: {
+        block: 'no_comparable_baseline',
+        subjects: [{ state: 'not_comparable', reason: 'baseline_not_reproducible' }],
+      },
+    })
+  })
+
+  it('blocks older evidence for a completed applied identity-review fallback but not a failed repair', async () => {
+    const fallback = {
+      classificationStatus: 'fallback',
+      diagnosticReason: 'brand_identity_uncertain',
+      method: 'literal-evidence-abstention',
+      version: ANALYSIS_VERSION,
+      brandMentioned: null,
+      sentiment: 'unknown',
+      matchedText: [],
+      mentionPosition: null,
+      competitorsMentioned: [],
+      identity: IDENTITY,
+    }
+    const ready = await seedReady()
+    await insertLegacyIdentityHistory({
+      observationId: ready.baselines[0]!.observationId,
+      attemptId: ready.baselines[0]!.attemptId,
+      identity: IDENTITY,
+      status: 'fallback',
+      analysisOverride: fallback,
+      finishedAt: '2026-12-10T01:03:00Z',
+    })
+    expect(await readAnswerRecheck(scope, NOW)).toMatchObject({
+      kind: 'ok',
+      value: {
+        block: 'no_comparable_baseline',
+        subjects: [{ state: 'not_comparable', reason: 'baseline_not_reproducible' }],
+      },
+    })
+
+    await resetData()
+    const failedReady = await seedReady()
+    await insertLegacyIdentityHistory({
+      observationId: failedReady.baselines[0]!.observationId,
+      attemptId: failedReady.baselines[0]!.attemptId,
+      identity: IDENTITY,
+      status: 'failed',
+      analysisOverride: fallback,
+      finishedAt: '2026-12-10T01:03:00Z',
+    })
+    expect(await readAnswerRecheck(scope, NOW)).toMatchObject({ kind: 'ok', value: { canStart: true } })
   })
 
   it('requires a classified baseline item and matching follow-up requested model', async () => {
