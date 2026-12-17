@@ -2,6 +2,7 @@ import { collectionReasons } from './collection-reason'
 import { coverageFromCounts } from './schema'
 import { modelStates, type MonitoringQuestion } from './question-progress'
 import type { readUserPulseOptions, UserPulseRun } from './user-dispatch'
+import type { MonitoringRunPurpose } from './schema'
 import { monitoringStates, type MonitoringGuidance } from '@/lib/view-models/monitoring-guidance'
 import type { AnswerRef } from '@/lib/pulse/answer-evidence'
 
@@ -10,6 +11,7 @@ export type MonitoringOptions = Pick<ServerOptions, 'prompts' | 'variants' | 'ex
   & Partial<Pick<ServerOptions, 'currentCanonicalId' | 'models' | 'legacyCurrentWeek' | 'legacyDispatchPending'>>
   & { guidance?: MonitoringGuidance }
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const monitoringPurposes: readonly MonitoringRunPurpose[] = ['canonical', 'retest']
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const week = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -71,7 +73,7 @@ function readQuestions(value: unknown, expected: number): MonitoringQuestion[] |
 /** Validate remote counts before displaying or deriving an executable action. Unknown never becomes zero. */
 export function readMonitoringRun(value: unknown): UserPulseRun {
   if (!record(value) || typeof value.id !== 'string' || !uuid.test(value.id) || !week(value.week)
-    || !['canonical', 'retest'].includes(String(value.purpose)) || typeof value.retryable !== 'boolean'
+    || !monitoringPurposes.includes(String(value.purpose) as MonitoringRunPurpose) || typeof value.retryable !== 'boolean'
     || !record(value.coverage) || !Array.isArray(value.reasons) || value.reasons.some(reason => typeof reason !== 'string')
     || value.sourceRunId != null && (typeof value.sourceRunId !== 'string' || !uuid.test(value.sourceRunId))
     || value.classificationRepairIds !== undefined && !ids(value.classificationRepairIds)) return unavailable()

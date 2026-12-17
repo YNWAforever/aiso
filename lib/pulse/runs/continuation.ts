@@ -7,6 +7,7 @@ import { hasDueItems, readPulseTarget, unblockConfiguredItems } from './queue'
 import { runPulseChunk } from './service'
 import { send } from '@vercel/queue'
 import { CONTINUATION_TOPIC, MAX_CONTINUATION_BATCHES, signPulseBatch, type AcceptedPulse } from './continuation-message'
+import type { PulseRunPurpose } from './schema'
 
 export { MAX_CONTINUATION_BATCHES }
 export type { AcceptedPulse }
@@ -15,13 +16,15 @@ export type { AcceptedPulse }
 export async function advanceAcceptedPulse(work: AcceptedPulse, batchNumber: number) {
   if (!isFeatureEnabled('pulse_attempts')) return
   const deadlineAt = Date.now() + 40_000
-  const [reservation] = await db()`select r.scan_week from pulse_runs r
+  const [reservation] = await db()`select r.scan_week,r.purpose from pulse_runs r
     join pulse_run_reservations z on z.run_id=r.id and z.client_id=r.client_id and z.account_id=r.account_id
     where r.id=${work.runId}::uuid and r.client_id=${work.clientId}::uuid and r.account_id=${work.accountId}::uuid`
   if (!reservation) return
+  // Rollback stops future recheck continuation without deleting its evidence.
+  if (reservation.purpose === 'recheck' && !isFeatureEnabled('pulse_answer_recheck')) return
   const target = await readPulseTarget(work.clientId)
   if (!target || target.accountId !== work.accountId || !target.allowedPlatforms.length) return
-  const run = { ...target, id: work.runId, scanWeek: isoDate(reservation.scan_week, '') }
+  const run = { ...target, id: work.runId, scanWeek: isoDate(reservation.scan_week, ''), purpose: reservation.purpose as PulseRunPurpose }
   if (batchNumber === 1) await unblockConfiguredItems(run)
   if (!await hasDueItems(run) || Date.now() + 10_000 >= deadlineAt) return
   const batch = await runPulseChunk(work, {

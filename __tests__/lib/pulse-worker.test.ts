@@ -17,7 +17,7 @@ function ports(){
     summarize:vi.fn(async()=>{}),due:vi.fn(async()=>false)}
   return {p,setClock:(next:number)=>{clock=next}}
 }
-afterEach(()=>vi.useRealTimers())
+afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs()})
 describe('T07 durable Pulse consumer',()=>{
   it('raw completion with unknown classification remains partial',async()=>{
     const {p}=ports();p.coverage=vi.fn(async()=>coverageFromCounts({expected:1,succeeded:1,failed:0,pending:0,blocked:0,classified:0,mentioned:0}))
@@ -77,3 +77,36 @@ describe('T07 durable Pulse consumer',()=>{
 it('retest completion never rewrites the canonical weekly summary',async()=>{const {p}=ports();p.page=vi.fn(async()=>({runs:[{...run(),purpose:'retest' as const}],cursor:null,exhausted:true}));expect((await consumeDuePulseWork({mode:'repair',owner:'repair',deadlineAt:45000},p)).outcome).toBe('complete');expect(p.summarize).not.toHaveBeenCalled()});
 
 it('rechecks entitlement after claim and prevents newly downgraded collection',async()=>{const {p}=ports();p.refresh=vi.fn(async()=>[]);p.claim=vi.fn().mockResolvedValueOnce([item()]).mockResolvedValue([]);await consumeDuePulseWork({mode:'repair',owner:'repair',deadlineAt:45000},p);expect(p.process).not.toHaveBeenCalled();expect(p.block).toHaveBeenCalledTimes(1)});
+
+it('processes a recheck run without weekly summary or outreach checks',async()=>{
+  vi.stubEnv('FEATURE_PULSE_ATTEMPTS','1');vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK','1')
+  const {p}=ports();const recheckRun={...run(),purpose:'recheck' as const},recheckItem={...item(),runPurpose:'recheck' as const}
+  p.page=vi.fn(async()=>({runs:[recheckRun],cursor:null,exhausted:true}))
+  p.claim=vi.fn().mockResolvedValueOnce([recheckItem]).mockResolvedValue([])
+  p.coverage=vi.fn(async()=>coverageFromCounts({expected:1,succeeded:1,failed:0,pending:0,blocked:0,classified:1,mentioned:0}))
+  p.checkOutreachPages=vi.fn()
+  expect(await consumeDuePulseWork({mode:'repair',owner:'repair',deadlineAt:45_000},p)).toMatchObject({outcome:'complete',processed:1,runIds:['old-run']})
+  expect(p.process).toHaveBeenCalledTimes(1)
+  expect(p.summarize).not.toHaveBeenCalled()
+  expect(p.checkOutreachPages).not.toHaveBeenCalled()
+})
+
+it('makes no recheck claim or block mutation while the recheck flag is off',async()=>{
+  vi.stubEnv('FEATURE_PULSE_ATTEMPTS','1');vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK','0')
+  const {p}=ports();p.page=vi.fn(async()=>({runs:[{...run(),purpose:'recheck' as const}],cursor:null,exhausted:true}))
+  expect(await consumeDuePulseWork({mode:'repair',owner:'repair',deadlineAt:45_000},p)).toMatchObject({outcome:'complete',runIds:[]})
+  for(const port of [p.unblock,p.claim,p.process,p.block,p.coverage,p.summarize,p.due])expect(port).not.toHaveBeenCalled()
+})
+
+it('never remaps the legacy Google model for a recheck while canonical can still resume it',async()=>{
+  vi.stubEnv('FEATURE_PULSE_ATTEMPTS','1');vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK','1')
+  const aio={platform:'google-aio',model:'dataforseo-google-aio'},base={...run(),id:'aio-run',allowedPlatforms:['google-aio']}
+  const recheckPorts=ports();recheckPorts.p.page=vi.fn(async()=>({runs:[{...base,purpose:'recheck' as const}],cursor:null,exhausted:true}))
+  recheckPorts.p.claim=vi.fn().mockResolvedValueOnce([{...item('recheck-item'),...aio,runId:'aio-run',runPurpose:'recheck' as const}]).mockResolvedValue([])
+  await consumeDuePulseWork({mode:'repair',owner:'repair',deadlineAt:45_000},recheckPorts.p)
+  expect(recheckPorts.p.block).toHaveBeenCalledTimes(1);expect(recheckPorts.p.process).not.toHaveBeenCalled()
+  const canonicalPorts=ports();canonicalPorts.p.page=vi.fn(async()=>({runs:[base],cursor:null,exhausted:true}))
+  canonicalPorts.p.claim=vi.fn().mockResolvedValueOnce([{...item('canonical-item'),...aio,runId:'aio-run'}]).mockResolvedValue([])
+  await consumeDuePulseWork({mode:'repair',owner:'repair',deadlineAt:45_000},canonicalPorts.p)
+  expect(canonicalPorts.p.process).toHaveBeenCalledTimes(1);expect(canonicalPorts.p.block).not.toHaveBeenCalled()
+})

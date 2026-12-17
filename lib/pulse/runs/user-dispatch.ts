@@ -14,7 +14,7 @@ import {balanceRepairReady} from './queue'
 import {AIO_PLATFORM} from '../aio-keys'
 import { collectionReason } from './collection-reason'
 import {createOrResumeRun} from './store'
-import {coverageFromCounts,type PulseScope,type PulseIntent,type RunCoverage} from './schema'
+import {coverageFromCounts,type MonitoringRunPurpose,type PulseScope,type PulseIntent,type RunCoverage} from './schema'
 import {wakeAcceptedPulse} from './continuation'
 import {groupQuestionModels,type StoredQuestionModel,type MonitoringQuestion} from './question-progress'
 import {ANALYSIS_VERSION} from '@/lib/pulse/analysis-fallback'
@@ -31,7 +31,7 @@ export function userPulseBudget(maxBrands:number,variants:number):number {
  if(raw!==undefined){if(!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw)))throw new Error('PULSE_BUDGET_UNAVAILABLE');return Number(raw)}
  return Math.max(1,maxBrands)*MAX_PROMPTS*variants*2
 }
-export type UserPulseRun={id:string;week:string;purpose:'canonical'|'retest';sourceRunId:string|null;coverage:RunCoverage;reasons:string[];retryable:boolean;observedAt:string|null;classificationRepairIds?:string[];questions?:MonitoringQuestion[]}
+export type UserPulseRun={id:string;week:string;purpose:MonitoringRunPurpose;sourceRunId:string|null;coverage:RunCoverage;reasons:string[];retryable:boolean;observedAt:string|null;classificationRepairIds?:string[];questions?:MonitoringQuestion[]}
 export type PulseStartResult={run:UserPulseRun;coverage:RunCoverage}
 export async function readUserPulseRun(scope:PulseScope,runId:string):Promise<UserPulseRun|null>{
  const [row]=await db()`select r.id,r.scan_week,r.purpose,r.source_run_id,greatest(r.updated_at,max(i.updated_at)) as updated_at,jsonb_array_length(r.manifest->'items') as manifest_expected,
@@ -53,7 +53,7 @@ export async function readUserPulseRun(scope:PulseScope,runId:string):Promise<Us
   left join pulse_run_items i on i.run_id=r.id and i.account_id=r.account_id and i.client_id=r.client_id
   left join pulse_item_attempts a on a.item_id=i.id and a.account_id=r.account_id and a.client_id=r.client_id and a.attempt_number=i.attempt_count
   left join pulse_metrics m on m.run_item_id=i.id and m.client_id=r.client_id and m.scan_week=r.scan_week
-  where r.id=${runId}::uuid and r.account_id=${scope.accountId} and r.client_id=${scope.clientId}::uuid and r.purpose<>'outreach' group by r.id`
+  where r.id=${runId}::uuid and r.account_id=${scope.accountId} and r.client_id=${scope.clientId}::uuid and r.purpose in ('canonical','retest') group by r.id`
  if(!row)return null
  const repairRows=await db()`select m.id from pulse_metrics m
   join pulse_run_items i on i.id=m.run_item_id and i.client_id=m.client_id
@@ -71,7 +71,7 @@ export async function readUserPulseRun(scope:PulseScope,runId:string):Promise<Us
  const codes=row.errors as string[]
   const reasons: string[] = [...new Set(codes.map(collectionReason))]
  if(coverage.classified<coverage.succeeded)reasons.push('classification_pending')
- return{id:String(row.id),week:isoDate(row.scan_week as string|Date,''),purpose:row.purpose as 'canonical'|'retest',sourceRunId:row.source_run_id as string|null,coverage,reasons,questions:groupQuestionModels(row.question_models as StoredQuestionModel[]),retryable:row.retryable===true,classificationRepairIds:repairRows.map(r=>String(r.id)),observedAt:row.updated_at instanceof Date?row.updated_at.toISOString():typeof row.updated_at==='string'?row.updated_at:null}
+ return{id:String(row.id),week:isoDate(row.scan_week as string|Date,''),purpose:row.purpose as MonitoringRunPurpose,sourceRunId:row.source_run_id as string|null,coverage,reasons,questions:groupQuestionModels(row.question_models as StoredQuestionModel[]),retryable:row.retryable===true,classificationRepairIds:repairRows.map(r=>String(r.id)),observedAt:row.updated_at instanceof Date?row.updated_at.toISOString():typeof row.updated_at==='string'?row.updated_at:null}
 }
 export async function readUserPulseOptions(scope:PulseScope){
  const sql=db();const [client]=await sql`select a.plan,a.status,a.stripe_subscription_id,a.trial_ends_at,a.override_plan,a.override_expires_at from clients c join accounts a on a.id=c.account_id where c.id=${scope.clientId}::uuid and c.account_id=${scope.accountId} and c.status='active'`
@@ -82,8 +82,8 @@ export async function readUserPulseOptions(scope:PulseScope){
  // HTTP driver they held the monitor panel on "loading" for ~4 s.
  const [prompts,[budget],runs,[canonical],[legacy],legacyRows]=await Promise.all([
   sql`select language,market from prompt_bank p join clients c on c.id=p.client_id where c.id=${scope.clientId}::uuid and c.account_id=${scope.accountId} and p.is_active and p.purpose='monitor' order by p.id limit ${MAX_PROMPTS+1}`,
-  sql`select (coalesce((select sum(reserved_units) from pulse_run_reservations where account_id=${scope.accountId} and scan_week=${week}::date),0)+coalesce((select sum(jsonb_array_length(r.manifest->'items')) from pulse_runs r where r.account_id=${scope.accountId} and r.scan_week=${week}::date and r.purpose<>'outreach' and not exists(select 1 from pulse_run_reservations z where z.run_id=r.id and z.account_id=r.account_id)),0))::int as reserved`,
-  sql`select id,scan_week,purpose from pulse_runs where account_id=${scope.accountId} and client_id=${scope.clientId}::uuid and purpose<>'outreach' order by created_at desc,id desc limit 10`,
+  sql`select (coalesce((select sum(z.reserved_units) from pulse_run_reservations z join pulse_runs zr on zr.id=z.run_id and zr.account_id=z.account_id and zr.client_id=z.client_id where z.account_id=${scope.accountId} and z.scan_week=${week}::date and zr.purpose in ('canonical','retest')),0)+coalesce((select sum(jsonb_array_length(r.manifest->'items')) from pulse_runs r where r.account_id=${scope.accountId} and r.scan_week=${week}::date and r.purpose in ('canonical','retest') and not exists(select 1 from pulse_run_reservations z where z.run_id=r.id and z.account_id=r.account_id)),0))::int as reserved`,
+  sql`select id,scan_week,purpose from pulse_runs where account_id=${scope.accountId} and client_id=${scope.clientId}::uuid and purpose in ('canonical','retest') order by created_at desc,id desc limit 10`,
   sql`select id from pulse_runs where account_id=${scope.accountId} and client_id=${scope.clientId}::uuid and purpose='canonical' and scan_week=${week}::date`,
   sql`select exists(select 1 from pulse_metrics m join clients c on c.id=m.client_id where c.id=${scope.clientId}::uuid and c.account_id=${scope.accountId} and m.run_item_id is null and m.scan_week=${week}::date and (m.raw_answer ~ '[^[:space:]]' or m.collection_outcome='declined')) as present,
     exists(select 1 from pulse_legacy_aio_dispatch d where d.account_id=${scope.accountId} and d.client_id=${scope.clientId}::uuid and d.scan_week=${week}::date) as dispatched`,

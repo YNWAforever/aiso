@@ -8,6 +8,7 @@ import { remainingSearches } from '@/lib/integrations/serpapi/ai-overview'
 import { pulseManifestFor } from '@/lib/pulse/manifest'
 import { isoDate } from '@/lib/iso-date'
 import { isOutreachEntitled } from '@/lib/outreach/allowance'
+import { isFeatureEnabled } from '@/lib/flags'
 import type { PulseRunPurpose, PulseScope } from './schema'
 export type DueRun=PulseScope & {id:string;scanWeek:string;allowedPlatforms:string[];purpose?:PulseRunPurpose}
 
@@ -24,10 +25,12 @@ export async function readPulseTarget(clientId:string){
 
 /** Machine-only inventory; saved answers and their derived rollup can need independent repair. */
 export async function listPendingRunPage(after:string|null){
+  const recheckEnabled=isFeatureEnabled('pulse_answer_recheck')
   const rows=await db()`select r.id,r.account_id,r.client_id,r.scan_week,r.purpose,a.plan,a.status,a.stripe_subscription_id,
       a.trial_ends_at,a.override_plan,a.override_expires_at
     from pulse_runs r join accounts a on a.id=r.account_id join clients c on c.id=r.client_id and c.account_id=r.account_id
     where c.status='active' and (${after}::uuid is null or r.id>${after}::uuid)
+      and (r.purpose in ('canonical','retest','outreach') or (${recheckEnabled}::boolean and r.purpose='recheck'))
       and (exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id and i.client_id=r.client_id
       and (i.status in ('queued','running','retry_wait')
          or (i.status='blocked' and i.attempt_count<3 and case when i.platform=${AIO_PLATFORM} then ${!!aiOverviewCollectorConfig()}::boolean else ${!!process.env.OPENROUTER_API_KEY?.trim()}::boolean end
@@ -52,7 +55,9 @@ export async function listPendingRunPage(after:string|null){
 export async function unblockConfiguredItems(run:DueRun){
   const allowed=pulseManifestFor(run.allowedPlatforms).map(v=>v.model)
     .filter(model=>model===AIO_MODEL ? !!aiOverviewCollectorConfig() : !!process.env.OPENROUTER_API_KEY?.trim())
-  if (allowed.includes(AIO_MODEL)) allowed.push(LEGACY_AIO_MODEL)
+  // Rechecks replay the exact baseline requested model: never requeue through
+  // the legacy Google collector alias.
+  if (allowed.includes(AIO_MODEL) && run.purpose !== 'recheck') allowed.push(LEGACY_AIO_MODEL)
   if(!allowed.length)return
   await db()`update pulse_run_items i set status='queued',next_attempt_at=now(),updated_at=now()
     where i.account_id=${run.accountId} and i.client_id=${run.clientId}::uuid and i.run_id=${run.id}::uuid

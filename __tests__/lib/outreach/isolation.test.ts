@@ -39,7 +39,11 @@ import { loadOwnedPulse } from '@/lib/workspace/load-owned-pulse'
 import { loadOwnedPortfolio } from '@/lib/workspace/load-owned-portfolio'
 import { loadOwnedWorkspace } from '@/lib/workspace/load-owned-workspace'
 import { readReviewRun } from '@/lib/entities/review-run'
-import { loadVisibilityWorkspace } from '@/lib/visibility/store'
+import { loadVisibilityWorkspace, readVisibilityRunEvidence } from '@/lib/visibility/store'
+import { loadObservationSnapshot } from '@/lib/observations/store'
+import { parseObservationQuery } from '@/lib/observations/query'
+import { loadRunTroubleshooting } from '@/lib/observations/run-troubleshooting'
+import { webSearchAllowance } from '@/lib/pulse/grounding'
 import { currentScanWeek } from '@/lib/pulse/schedule'
 import { pulseManifestFor } from '@/lib/pulse/manifest'
 import { outreachManifestFor } from '@/lib/outreach/manifest'
@@ -51,6 +55,7 @@ const MONITOR = ['30000000-0000-4000-8000-000000000001', '30000000-0000-4000-800
 const OUTREACH = Array.from({ length: 5 }, (_, i) => `30000000-0000-4000-8000-00000000001${i}`)
 const CANONICAL_RUN = '40000000-0000-4000-8000-000000000001'
 const OUTREACH_RUN = '40000000-0000-4000-8000-000000000002'
+const RECHECK_RUN = '40000000-0000-4000-8000-000000000003'
 const scope = { accountId: ACCOUNT, clientId: CLIENT }
 const profile = { account_id: ACCOUNT, accounts: { plan: 'pro', status: 'active', stripe_subscription_id: 'sub_fixture', trial_ends_at: null, override_plan: null, override_expires_at: null } }
 // gpt-4o + Google AI Overviews for the brand's sample; Perplexity + AI Overviews for buying questions.
@@ -95,12 +100,20 @@ beforeAll(async () => {
       enabled_wow boolean,wow_threshold numeric);
     create table notifications(id uuid primary key default gen_random_uuid(),client_id uuid,account_id uuid,type text,
       title text,body text,is_read boolean default false,scan_week date,created_at timestamptz default now());
+    create table work_item_versions(account_id uuid not null,client_id uuid not null,work_item_id uuid not null,id uuid not null,
+      content_hash text not null,unique(account_id,client_id,work_item_id,id,content_hash));
+    create table work_item_delivery_events(account_id uuid not null,client_id uuid not null,work_item_id uuid not null,
+      version_id uuid not null,content_hash text not null,id uuid not null,kind text not null,
+      unique(account_id,client_id,work_item_id,version_id,content_hash,id,kind));
+    create table site_edit_live_checks(id uuid primary key,account_id uuid not null,version_id uuid not null,content_hash text not null,
+      unique(id,account_id,version_id,content_hash));
   `)
   for (const file of ['057_pulse_run_ledger.sql', '058_pulse_classification_repair.sql', '060_provider_citations.sql', '061_competitors.sql',
     '062_pulse_grounding.sql', '063_search_execution_evidence.sql', '065_pulse_run_identity_and_repair.sql', '066_pulse_attempt_grounding_grant.sql',
     '067_user_pulse_intents.sql', '110_pulse_ai_overview_absent.sql', '111_pulse_collection_outcome.sql', '112_pulse_decline_run_scope.sql',
     '113_pulse_legacy_aio_dispatch.sql', '119_pulse_mention_conflicts.sql', '121_citation_outreach.sql',
-    '071_outcome_integrations.sql', '074_closed_loop_visibility.sql', '075_visibility_revalidation_sources.sql']) {
+    '071_outcome_integrations.sql', '074_closed_loop_visibility.sql', '075_visibility_revalidation_sources.sql',
+    '126_answer_evidence_rechecks.sql']) {
     await state.pg.exec(readFileSync(`supabase/migrations/${file}`, 'utf8'))
   }
 })
@@ -149,6 +162,32 @@ async function removeOutreach() {
 }
 // The outreach run is created after the canonical one, so it is the brand's newest run.
 const addOutreach = () => seedRun(OUTREACH_RUN, 'outreach', OUTREACH, OUTREACH_VARIANTS.slice(0, 2), () => false)
+
+/** A completed recheck run with one accepted attempt and its reserved work in the same brand-week. */
+async function addRecheck(grounding: 'none' | 'web' = 'none', reservedUnits = 10) {
+  const manifest = {
+    version: 'answer-recheck.v1', brand: { name: 'Fixture Brand', competitors: ['Rival'], industry: null, domain: 'fixture.example' },
+    items: [{ promptId: MONITOR[0], question: 'Monitor question 0?', language: 'en', market: 'HK', category: null,
+      contextVersion: '2026-10-03.v1', platform: CANONICAL_VARIANTS[0].platform, model: CANONICAL_VARIANTS[0].model }],
+  }
+  await q(`insert into pulse_runs(id,account_id,client_id,scan_week,manifest,purpose,status)
+    values($1,$2,$3,$4,$5,'recheck','completed')`,
+  [RECHECK_RUN, ACCOUNT, CLIENT, WEEK, JSON.stringify(manifest)])
+  const [{ id: itemId }] = (await q(`insert into pulse_run_items(run_id,account_id,client_id,prompt_snapshot_id,snapshot,platform,model_id,
+      status,attempt_count,classification_status)
+    values($1,$2,$3,$4,$5,$6,$7,'succeeded',1,'classified') returning id`,
+  [RECHECK_RUN, ACCOUNT, CLIENT, MONITOR[0], JSON.stringify({ question: 'Monitor question 0?', language: 'en', market: 'HK', category: null }),
+    CANONICAL_VARIANTS[0].platform, CANONICAL_VARIANTS[0].model])).rows as { id: string }[]
+  const [{ id: attemptId }] = (await q(`insert into pulse_item_attempts(item_id,account_id,client_id,attempt_number,lease_token,fence,
+      requested_model,actual_model,collection_status,accepted,finished_at,raw_answer,classification,classifier_method,classifier_version,grounding)
+    values($1,$2,$3,1,gen_random_uuid(),1,$4,$4,'succeeded',true,now(),'Fixture Brand is a good choice, as is Rival.',
+      '{"brandMentioned":true,"competitorsMentioned":["Rival"],"sentiment":"positive","mentionPosition":1}','fixture','fixture',$5) returning id`,
+  [itemId, ACCOUNT, CLIENT, CANONICAL_VARIANTS[0].model, grounding])).rows as { id: string }[]
+  await q('update pulse_run_items set accepted_attempt_id=$1 where id=$2', [attemptId, itemId])
+  await q(`insert into pulse_run_reservations(run_id,account_id,client_id,scan_week,reserved_units)
+    values($1,$2,$3,$4,$5)`, [RECHECK_RUN, ACCOUNT, CLIENT, WEEK, reservedUnits])
+  return itemId
+}
 
 /** A loader that degrades a failed section to `status: 'error'` must not pass vacuously. */
 function expectSectionsOk(sections: Record<string, unknown>, names: string[]) {
@@ -301,5 +340,47 @@ describe('the ledger writer', () => {
     expect(settled[0].n).toBe(items.length)
     const projected = (await q(`select count(*)::int as n from pulse_metrics m join pulse_run_items i on i.id=m.run_item_id where i.run_id=$1`, [run!.id])).rows as { n: number }[]
     expect(projected[0].n).toBe(0)
+  })
+})
+
+describe('recheck evidence stays out of brand numbers and generic monitor surfaces', () => {
+  it('keeps visibility, mention review and user monitoring options unchanged', async () => {
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
+    const before = {
+      visibility: await loadVisibilityWorkspace(scope),
+      reviewRunId: (await readReviewRun(scope, null)).runId,
+      options: await readUserPulseOptions(scope),
+    }
+    await addRecheck()
+    vi.stubEnv('FEATURE_PULSE_GROUNDING', '1')
+    expect(await webSearchAllowance(db(), ACCOUNT, WEEK)).toMatchObject({ used: 0 })
+    const after = {
+      visibility: await loadVisibilityWorkspace(scope),
+      reviewRunId: (await readReviewRun(scope, null)).runId,
+      options: await readUserPulseOptions(scope),
+    }
+    expect(after.visibility?.observations).toEqual(before.visibility?.observations)
+    expect(after.visibility?.report).toEqual(before.visibility?.report)
+    expect(after.reviewRunId).toBe(CANONICAL_RUN)
+    expect(after.options.latest?.id).toBe(before.options.latest?.id)
+    expect(after.options.remaining).toBe(before.options.remaining)
+  })
+
+  it('refuses recheck run ids from customer run detail, observations, troubleshooting and visibility evidence', async () => {
+    await addRecheck()
+    expect(await readUserPulseRun(scope, RECHECK_RUN)).toBeNull()
+    expect(await loadObservationSnapshot(ACCOUNT, CLIENT, parseObservationQuery(new URLSearchParams({ run: RECHECK_RUN })))).toBeNull()
+    expect(await loadRunTroubleshooting(ACCOUNT, CLIENT, RECHECK_RUN, 'all')).toBeNull()
+    expect(await readVisibilityRunEvidence(scope, RECHECK_RUN)).toBeNull()
+    await addOutreach()
+    expect(await readVisibilityRunEvidence(scope, OUTREACH_RUN)).not.toBeNull()
+  })
+
+  it('does not count a recheck reservation against manual monitoring quota', async () => {
+    await addRecheck('none', 10)
+    const run = await createOrResumeRun(scope, { scanWeek: WEEK, manifest: CANONICAL_VARIANTS,
+      intent: { kind: 'retest', intentKey: 'recheck-isolation-retest', sourceRunId: CANONICAL_RUN },
+      dispatch: { requestHash: 'recheck-isolation-hash', reservationCap: 8 } })
+    expect(run).toMatchObject({ purpose: 'retest' })
   })
 })

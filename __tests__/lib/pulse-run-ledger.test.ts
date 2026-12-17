@@ -2,6 +2,7 @@ import {describe,it,expect} from 'vitest'
 import {coverageFromCounts} from '@/lib/pulse/runs/schema'
 import {modelVariantsFor,PLATFORM_KEYS} from '@/lib/openrouter'
 import {projectObservedSummary} from '@/lib/pulse/observed-summary'
+import {readMonitoringRun} from '@/lib/pulse/runs/read-view'
 const counts = {expected:15,succeeded:0,failed:0,pending:15,blocked:0,classified:0,mentioned:0}
 describe('T05 fixed Pulse denominators',()=>{
   it('freezes five actual API model variants per question',()=>{
@@ -37,3 +38,10 @@ describe('T05 fixed Pulse denominators',()=>{
 })
 
 it('does not complete when collection is done but classification is pending',()=>{expect(coverageFromCounts({expected:2,succeeded:2,failed:0,pending:0,blocked:0,classified:1,mentioned:0}).status).toBe('partial')});
+
+it('rejects a recheck purpose from customer monitoring run views',()=>{
+  const monitoring={id:'22222222-2222-4222-8222-222222222222',week:'2026-12-14',purpose:'canonical',retryable:false,reasons:[],
+    coverage:{expected:1,succeeded:1,failed:0,pending:0,blocked:0,classified:1,mentioned:0,status:'completed'}}
+  expect(readMonitoringRun(monitoring)).toMatchObject({purpose:'canonical'})
+  expect(()=>readMonitoringRun({...monitoring,purpose:'recheck'})).toThrow('PULSE_STATUS_UNAVAILABLE')
+})

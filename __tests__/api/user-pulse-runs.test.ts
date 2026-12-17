@@ -88,4 +88,8 @@ describe('authenticated user Pulse runs',()=>{
  it('GET is read-only and reports storage outage as 503',async()=>{expect((await GET(new Request('http://localhost'),params)).status).toBe(200);expect(mock.start).not.toHaveBeenCalled();expect(mock.after).not.toHaveBeenCalled();mock.owned.mockRejectedValue(new Error('outage'));expect((await GET(new Request('http://localhost'),params)).status).toBe(503)})
  it('flag off fails closed without creating work',async()=>{vi.stubEnv('FEATURE_PULSE_ATTEMPTS','0');expect((await POST(request(),params)).status).toBe(503);expect(mock.start).not.toHaveBeenCalled()})
  it('rejects malformed intent and source IDs',async()=>{expect((await POST(request({kind:'retest',intentKey:'short',sourceRunId:'wrong'}),params)).status).toBe(400);expect(mock.start).not.toHaveBeenCalled()})
+ it('rejects a recheck intent before starting or waking any work',async()=>{
+  expect((await POST(request({kind:'recheck',intentKey:'recheck-api-1'}),params)).status).toBe(400)
+  expect(mock.start).not.toHaveBeenCalled();expect(mock.after).not.toHaveBeenCalled()
+ })
 })

@@ -87,8 +87,8 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
        when not exists(select 1 from candidate) and not exists(select 1 from snapshot where jsonb_array_length(manifest->'items')>0) then 'PULSE_NOT_CONFIGURED'
        when not exists(select 1 from candidate) and exists(select 1 from snapshot cross join jsonb_array_elements(manifest->'items') item where item->>'language' not in ('en','zh-HK') or item->>'language' is null or item->>'market' is null or item->>'market' not in ('HK','TW','SG','JP','KR','US','UK','EU','AU','CA','global')) then 'PULSE_CONTEXT_UNCONFIRMED'
        when not exists(select 1 from pulse_run_reservations z join candidate r on r.id=z.run_id where z.account_id=${scope.accountId})
-         and coalesce((select sum(reserved_units) from pulse_run_reservations where account_id=${scope.accountId} and scan_week=${input.scanWeek}::date),0)
-           +coalesce((select sum(jsonb_array_length(unreserved.manifest->'items')) from pulse_runs unreserved where unreserved.account_id=${scope.accountId} and unreserved.scan_week=${input.scanWeek}::date and unreserved.purpose<>'outreach' and not exists(select 1 from pulse_run_reservations z where z.run_id=unreserved.id and z.account_id=unreserved.account_id) and not exists(select 1 from candidate where candidate.id=unreserved.id)),0)
+         and coalesce((select sum(z.reserved_units) from pulse_run_reservations z join pulse_runs zr on zr.id=z.run_id and zr.account_id=z.account_id and zr.client_id=z.client_id where z.account_id=${scope.accountId} and z.scan_week=${input.scanWeek}::date and zr.purpose in ('canonical','retest')),0)
+           +coalesce((select sum(jsonb_array_length(unreserved.manifest->'items')) from pulse_runs unreserved where unreserved.account_id=${scope.accountId} and unreserved.scan_week=${input.scanWeek}::date and unreserved.purpose in ('canonical','retest') and not exists(select 1 from pulse_run_reservations z where z.run_id=unreserved.id and z.account_id=unreserved.account_id) and not exists(select 1 from candidate where candidate.id=unreserved.id)),0)
            +coalesce((select jsonb_array_length(manifest->'items') from candidate),(select jsonb_array_length(manifest->'items') from snapshot))>${input.dispatch?.reservationCap??0} then 'PULSE_QUOTA_EXCEEDED'
        else null end as reason
     ), created as (
@@ -134,6 +134,48 @@ export async function claimDueItems(scope: PulseScope, runId: string, options: {
   if (!options.owner || options.owner.length > 128 || !Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 15
     || options.leaseUntil.getTime() <= Date.now() || options.leaseUntil.getTime() > Date.now() + 120_000) throw new Error('Invalid lease')
   const sql = db(), token = randomUUID()
+  // A direct entry point cannot bypass the dark recheck flag: claim nothing for
+  // a recheck run while it is off, without touching its leases or attempts.
+  const [run] = await sql`select purpose from pulse_runs where id = ${runId}::uuid and account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid`
+  if (!run) return []
+  const recheckClaim = run.purpose === 'recheck' && isFeatureEnabled('pulse_answer_recheck')
+  if (run.purpose === 'recheck' && !recheckClaim) return []
+  // Ordinary and disabled claims never reference the recheck subject ledger, so
+  // pre-migration harnesses and legacy classifiers stay unaffected. Only an
+  // enabled recheck projects the frozen baseline provenance pinned to its item.
+  const claim = recheckClaim
+    ? sql`with due as (
+      select id from pulse_run_items where account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and run_id = ${runId}::uuid
+        and attempt_count < 3 and ((status in ('queued','retry_wait') and next_attempt_at <= now()) or (status = 'running' and lease_until < now()))
+      order by prompt_snapshot_id,model_id for update skip locked limit ${options.limit}
+    ), claimed as (
+      update pulse_run_items i set status = 'running',lease_owner = ${options.owner},lease_token = ${token}::uuid,
+        lease_until = ${options.leaseUntil.toISOString()}::timestamptz,fence = fence + 1,attempt_count = attempt_count + 1,updated_at = now()
+      where i.id in (select id from due) returning i.*
+    ), attempts as (
+      insert into pulse_item_attempts(item_id,account_id,client_id,attempt_number,lease_token,fence,requested_model,collector)
+      select id,account_id,client_id,attempt_count,lease_token,fence,model_id,case when platform=${AIO_PLATFORM} then 'serpapi' else 'openrouter_api' end from claimed returning id,item_id
+    ) select i.*,a.id as attempt_id,r.scan_week,r.manifest->'brand' as brand,r.purpose as run_purpose,
+        s.baseline_provenance as recheck_provenance
+      from claimed i join attempts a on a.item_id = i.id join pulse_runs r on r.id = i.run_id
+      left join work_item_answer_recheck_subjects s
+        on s.account_id = i.account_id and s.client_id = i.client_id and s.run_id = r.id
+        and s.run_item_id = i.id and s.scheduled and s.prompt_snapshot_id = i.prompt_snapshot_id
+        and s.model_id = i.model_id and s.platform = i.platform`
+    : sql`with due as (
+      select id from pulse_run_items where account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and run_id = ${runId}::uuid
+        and attempt_count < 3 and ((status in ('queued','retry_wait') and next_attempt_at <= now()) or (status = 'running' and lease_until < now()))
+      order by prompt_snapshot_id,model_id for update skip locked limit ${options.limit}
+    ), claimed as (
+      update pulse_run_items i set status = 'running',lease_owner = ${options.owner},lease_token = ${token}::uuid,
+        lease_until = ${options.leaseUntil.toISOString()}::timestamptz,fence = fence + 1,attempt_count = attempt_count + 1,updated_at = now()
+      where i.id in (select id from due) returning i.*
+    ), attempts as (
+      insert into pulse_item_attempts(item_id,account_id,client_id,attempt_number,lease_token,fence,requested_model,collector)
+      select id,account_id,client_id,attempt_count,lease_token,fence,model_id,case when platform=${AIO_PLATFORM} then 'serpapi' else 'openrouter_api' end from claimed returning id,item_id
+    ) select i.*,a.id as attempt_id,r.scan_week,r.manifest->'brand' as brand,r.purpose as run_purpose,
+        null::jsonb as recheck_provenance
+      from claimed i join attempts a on a.item_id = i.id join pulse_runs r on r.id = i.run_id`
   // Record uncertain external outcome before recovering an expired lease. A
   // restarted worker may incur another provider charge; it never fabricates $0.
   const [, , , rows] = await sql.transaction([
@@ -147,24 +189,13 @@ export async function claimDueItems(scope: PulseScope, runId: string, options: {
     sql`update pulse_run_items set status = 'blocked',lease_token = null,lease_until = null,lease_owner = null,updated_at = now()
       where account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and run_id = ${runId}::uuid
         and status = 'running' and lease_until < now()`,
-    sql`with due as (
-      select id from pulse_run_items where account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and run_id = ${runId}::uuid
-        and attempt_count < 3 and ((status in ('queued','retry_wait') and next_attempt_at <= now()) or (status = 'running' and lease_until < now()))
-      order by prompt_snapshot_id,model_id for update skip locked limit ${options.limit}
-    ), claimed as (
-      update pulse_run_items i set status = 'running',lease_owner = ${options.owner},lease_token = ${token}::uuid,
-        lease_until = ${options.leaseUntil.toISOString()}::timestamptz,fence = fence + 1,attempt_count = attempt_count + 1,updated_at = now()
-      where i.id in (select id from due) returning i.*
-    ), attempts as (
-      insert into pulse_item_attempts(item_id,account_id,client_id,attempt_number,lease_token,fence,requested_model,collector)
-      select id,account_id,client_id,attempt_count,lease_token,fence,model_id,case when platform=${AIO_PLATFORM} then 'serpapi' else 'openrouter_api' end from claimed returning id,item_id
-    ) select i.*,a.id as attempt_id,r.scan_week,r.manifest->'brand' as brand,r.purpose as run_purpose
-      from claimed i join attempts a on a.item_id = i.id join pulse_runs r on r.id = i.run_id`,
+    claim,
   ])
   return rows.map(row => ({ ...scope, id: String(row.id), runId, scanWeek: isoDate(row.scan_week as string | Date,''),
     token: String(row.lease_token), fence: Number(row.fence), attempt: Number(row.attempt_count), attemptId: String(row.attempt_id),
     platform: String(row.platform), model: String(row.model_id), snapshot: row.snapshot as LeasedItem['snapshot'], brand: row.brand as LeasedItem['brand'],
-    runPurpose: row.run_purpose as PulseRunPurpose }))
+    runPurpose: row.run_purpose as PulseRunPurpose,
+    ...(row.run_purpose === 'recheck' ? { recheck: { baselineProvenance: row.recheck_provenance ?? null } } : {}) }))
 }
 
 /** Raw provider outcome and projection commit together, before classification. */
@@ -213,14 +244,14 @@ export async function commitAttempt(lease: LeasedItem, output: AttemptOutput): P
         and i.run_id = ${lease.runId}::uuid and i.account_id = ${lease.accountId} and i.client_id = ${lease.clientId}::uuid
         and (i.platform=${AIO_PLATFORM})=(${lease.platform}=${AIO_PLATFORM}) and i.status in ('queued','retry_wait') and i.next_attempt_at < (select next_attempt_at from accepted)
     ), projection as (
-      -- Outreach answers are not projected: pulse_metrics feeds the brand's numbers,
-      -- and buying questions must never reach them. Their ledger rows (items and
-      -- attempts, with citations) are the only record the outreach targets read.
+      -- Only canonical and retest answers are projected: pulse_metrics feeds the
+      -- brand's numbers, so neither outreach buying questions nor recheck evidence
+      -- may reach them. Their ledger rows (items and attempts) are the only record.
       insert into pulse_metrics(client_id,prompt_id,platform,question,raw_answer,scan_week,run_item_id,provider_citations,grounding,search_evidence)
       select i.client_id,(select p.id from prompt_bank p where p.id = i.prompt_snapshot_id and p.client_id = i.client_id),
         i.platform,i.snapshot->>'question',${evidence?.answer ?? null},r.scan_week,i.id,
         ${evidence?.providerCitations == null ? null : JSON.stringify(evidence.providerCitations)}::jsonb,${evidence?.grounding ?? null},${evidence?.searchEvidence?JSON.stringify(evidence.searchEvidence):null}::jsonb
-      from accepted i join pulse_runs r on r.id = i.run_id where i.status = 'succeeded' and r.purpose <> 'outreach'
+      from accepted i join pulse_runs r on r.id = i.run_id where i.status = 'succeeded' and r.purpose in ('canonical','retest')
       on conflict(run_item_id) where run_item_id is not null do nothing returning id
     ), declined as (
       -- 111: the platform answered no such question. One row records that it was
@@ -229,7 +260,7 @@ export async function commitAttempt(lease: LeasedItem, output: AttemptOutput): P
       insert into pulse_metrics(client_id,prompt_id,platform,question,raw_answer,scan_week,run_item_id,collection_outcome)
       select i.client_id,(select p.id from prompt_bank p where p.id = i.prompt_snapshot_id and p.client_id = i.client_id),
         i.platform,i.snapshot->>'question',null,r.scan_week,i.id,'declined'
-      from accepted i join pulse_runs r on r.id = i.run_id where i.status = 'absent' and r.purpose <> 'outreach'
+      from accepted i join pulse_runs r on r.id = i.run_id where i.status = 'absent' and r.purpose in ('canonical','retest')
       on conflict(run_item_id) where run_item_id is not null do nothing returning id
     ) select 'committed' as outcome from accepted
       union all select case when accepted_attempt_id = ${lease.attemptId}::uuid and exists (

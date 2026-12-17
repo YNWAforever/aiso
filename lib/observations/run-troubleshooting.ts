@@ -24,7 +24,7 @@ export async function loadRunTroubleshooting(
   const [row] = await db()`with owned as (
     select r.id, r.scan_week, r.purpose, jsonb_array_length(r.manifest->'items') as expected
     from pulse_runs r join clients c on c.id = r.client_id and c.account_id = r.account_id
-    where r.account_id = ${accountId} and r.client_id = ${clientId} and r.id = ${runId}
+    where r.account_id = ${accountId} and r.client_id = ${clientId} and r.id = ${runId} and r.purpose in ('canonical','retest','outreach')
   ), items as materialized (
     select i.id, i.snapshot->>'question' as question, i.platform, i.model_id as model,
       i.status, i.classification_status as classification, i.attempt_count as attempts

@@ -37,7 +37,7 @@ export async function loadObservationSnapshot(accountId: string, clientId: strin
   const rows = await sql`
     with selected_run as (
       select id, scan_week, purpose from pulse_runs
-      where id = ${query.runId ?? null}::uuid and client_id = ${clientId} and account_id = ${accountId}
+      where id = ${query.runId ?? null}::uuid and client_id = ${clientId} and account_id = ${accountId} and purpose in ('canonical','retest')
     ), owned as (
       select id, account_id from clients
       where id = ${clientId} and account_id = ${accountId}

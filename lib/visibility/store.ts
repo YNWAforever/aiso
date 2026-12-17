@@ -31,12 +31,12 @@ async function observationRows(scope:OutcomeScope,id:string|null=null,runId:stri
   return sql`select o.*,r.review from ai_observations o left join lateral (
     select jsonb_build_object('id',v.id,'recommendation',v.recommendation,'accuracy',v.accuracy,'risk',v.risk,'notes',v.notes,'createdAt',v.created_at,'reviewerId',v.created_by) as review
     from visibility_reviews v where v.account_id=o.account_id and v.client_id=o.client_id and v.observation_id=o.id order by v.created_at desc,v.id desc limit 1
-  ) r on true where o.account_id=${scope.accountId}::uuid and o.client_id=${scope.clientId}::uuid and o.purpose<>'outreach' and (${id}::uuid is null or o.id=${id}::uuid)
+  ) r on true where o.account_id=${scope.accountId}::uuid and o.client_id=${scope.clientId}::uuid and o.purpose in ('canonical','retest') and (${id}::uuid is null or o.id=${id}::uuid)
     and (${runId}::uuid is null or o.run_id=${runId}::uuid) order by o.finished_at desc,o.id desc limit 500`
 }
 export async function readVisibilityRunEvidence(scope:OutcomeScope,id:string) {
   const sql=db()
-  const [run]=await sql`select id,manifest,status from pulse_runs where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and id=${id}::uuid`
+  const [run]=await sql`select id,manifest,status from pulse_runs where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and id=${id}::uuid and purpose in ('canonical','retest','outreach')`
   if(!run)return null
   const rows=await observationRows(scope,null,id)
   const [work]=await sql`select count(*) filter(where status in('queued','running','retry_wait') or(status='succeeded' and classification_status<>'classified' and(coalesce((to_jsonb(i)->>'classification_attempt_count')::int,3)<3 or to_jsonb(i)->>'classification_lease_until' is not null)))::int as pending from pulse_run_items i where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and run_id=${id}::uuid`
