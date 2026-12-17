@@ -37,6 +37,13 @@ function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : []
 }
 
+function asJsonArray(value: unknown): unknown[] | null {
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value) } catch { return null }
+  }
+  return Array.isArray(value) ? value : null
+}
+
 function asCount(value: unknown): number | null {
   const count = typeof value === 'bigint' ? Number(value) : typeof value === 'string' || typeof value === 'number' ? Number(value) : Number.NaN
   return Number.isSafeInteger(count) && count >= 0 ? count : null
@@ -100,7 +107,7 @@ export async function readActivationHealth(
       order by c.created_at desc, c.id desc
       limit ${keyLimit} offset ${offset}
     ),
-    visible as (
+    visible as materialized (
       select * from page_keys
       order by created_at desc, id desc
       limit ${PAGE_SIZE}
@@ -160,46 +167,6 @@ export async function readActivationHealth(
         on a.item_id = i.id and a.account_id = r.account_id and a.client_id = r.client_id
         and a.attempt_number = i.attempt_count
       group by r.id
-    )
-    ,
-    usable as (
-      select u.client_id, u.observation_id, u.run_id, u.scan_week, u.recorded_at
-      from pulse_usable_answers u
-      join visible v on v.id = u.client_id and v.account_id = u.account_id
-      where u.account_id = ${accountId}::uuid
-    ),
-    evidence as (
-      select
-        v.id as client_id,
-        (select jsonb_build_object(
-          'observationId', u.observation_id::text,
-          'week', to_char(u.scan_week, 'YYYY-MM-DD'),
-          'runId', u.run_id::text,
-          'recordedAt', to_char(u.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-        ) from usable u where u.client_id = v.id
-          order by u.recorded_at asc, u.observation_id asc limit 1) as first,
-        (select jsonb_build_object(
-          'observationId', u.observation_id::text,
-          'week', to_char(u.scan_week, 'YYYY-MM-DD'),
-          'runId', u.run_id::text,
-          'recordedAt', to_char(u.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-        ) from usable u where u.client_id = v.id
-          order by u.recorded_at desc nulls last, u.observation_id desc limit 1) as latest,
-        (select jsonb_build_object(
-          'observationId', u.observation_id::text,
-          'week', to_char(u.scan_week, 'YYYY-MM-DD'),
-          'runId', u.run_id::text,
-          'recordedAt', to_char(u.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-        ) from usable u
-          left join canonical_runs cr on cr.client_id = v.id
-          where u.client_id = v.id
-            and u.scan_week = ${week}::date
-            and (
-              (cr.id is not null and u.run_id = cr.id)
-              or (cr.id is null and u.run_id is null)
-            )
-          order by u.recorded_at desc nulls last, u.observation_id desc limit 1) as current
-      from visible v
     ),
     legacy as (
       select
@@ -304,7 +271,41 @@ export async function readActivationHealth(
         left join onboarding_progress op on op.client_id = v.id and op.account_id = v.account_id
         left join canonical_runs cr on cr.client_id = v.id
         left join item_coverage ic on ic.run_id = cr.id
-        left join evidence ev on ev.client_id = v.id
+        cross join lateral (
+          select
+            (select jsonb_build_object(
+              'observationId', u.observation_id::text,
+              'week', to_char(u.scan_week, 'YYYY-MM-DD'),
+              'runId', u.run_id::text,
+              'recordedAt', to_char(u.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+            ) from pulse_usable_answers u
+              where u.account_id = v.account_id and u.client_id = v.id
+              order by u.recorded_at asc, u.observation_id asc
+              limit 1 offset 0) as first,
+            (select jsonb_build_object(
+              'observationId', u.observation_id::text,
+              'week', to_char(u.scan_week, 'YYYY-MM-DD'),
+              'runId', u.run_id::text,
+              'recordedAt', to_char(u.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+            ) from pulse_usable_answers u
+              where u.account_id = v.account_id and u.client_id = v.id
+              order by u.recorded_at desc nulls last, u.observation_id desc
+              limit 1 offset 0) as latest,
+            (select jsonb_build_object(
+              'observationId', u.observation_id::text,
+              'week', to_char(u.scan_week, 'YYYY-MM-DD'),
+              'runId', u.run_id::text,
+              'recordedAt', to_char(u.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+            ) from pulse_usable_answers u
+              where u.account_id = v.account_id and u.client_id = v.id
+                and u.scan_week = ${week}::date
+                and (
+                  (cr.id is not null and u.run_id = cr.id)
+                  or (cr.id is null and u.run_id is null)
+                )
+              order by u.recorded_at desc nulls last, u.observation_id desc
+              limit 1 offset 0) as current
+        ) ev
         left join legacy lg on lg.client_id = v.id
       ), '[]'::jsonb) as brands
   `
@@ -318,14 +319,16 @@ export async function readActivationHealth(
   if (unreservedInvalid === null || unreservedInvalid > 0 || reservedUnits === null || unreservedUnits === null) failBudget()
   const reserved = reservedUnits + unreservedUnits
   if (!Number.isSafeInteger(reserved)) failBudget()
-  const keyCount = asCount(row.key_count) ?? 0
+  const keyCount = asCount(row.key_count)
+  if (keyCount === null) failPage()
   const entitlement = resolveCommercialEntitlement(account as CommercialAccount, now)
   const variants = pulseManifestFor(pulsePlatformsFor(entitlement.features.platform_access))
   const cap = userPulseBudget(entitlement.features.max_brands, variants.length)
   const remaining = Math.max(0, cap - reserved)
   const enabled = isFeatureEnabled('pulse_attempts')
   const canEditPrompts = entitlement.features.edit_prompts === true
-  const brands = asArray(row.brands)
+  const brands = asJsonArray(row.brands)
+  if (!brands) failPage()
   const projected = brands.map(entry => projectBrand(
     entry, accountId, week, remaining, variants.length, enabled, canEditPrompts,
   ))

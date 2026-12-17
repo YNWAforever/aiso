@@ -5261,6 +5261,7 @@
       "details": "Details",
       "detailsFor": "Details for {brand} ({id})",
       "accountRuns": "Account runs",
+      "search": "Search brands",
       "unknownSelection": "This account selection is unavailable.",
       "backToAccounts": "Back to Accounts",
       "invalid": "This page could not be verified. Retry this selection.",

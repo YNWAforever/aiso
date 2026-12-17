@@ -67,6 +67,22 @@ function brandId(n: number, hex = 'a') {
 const pg = () => state.pg!
 const statementCount = () => state.statements.length
 const lastStatement = () => state.statements[state.statements.length - 1]
+type PlanNode = {
+  'Node Type'?: string
+  'Actual Rows'?: number
+  'Actual Loops'?: number
+  Plans?: PlanNode[]
+}
+function planNodes(node: PlanNode): PlanNode[] {
+  return [node, ...(node.Plans ?? []).flatMap(planNodes)]
+}
+function explainPlan(row: Record<string, unknown>): PlanNode {
+  const raw = row['QUERY PLAN']
+  const parsed = typeof raw === 'string' ? JSON.parse(raw) as unknown : raw
+  const entry = Array.isArray(parsed) ? parsed[0] : parsed
+  if (!entry || typeof entry !== 'object' || !('Plan' in entry)) throw new Error('missing query plan')
+  return (entry as { Plan: PlanNode }).Plan
+}
 async function exec(text: string, values: unknown[] = []) {
   return pg().query(text, values)
 }
@@ -316,6 +332,7 @@ beforeAll(async () => {
       foreign key (client_id, account_id) references clients(id, account_id) on delete cascade
     );
   `)
+  await db.exec(readFileSync('supabase/migrations/032_pulse_metrics_indexes.sql', 'utf8'))
   await db.exec(readFileSync('supabase/migrations/119_pulse_mention_conflicts.sql', 'utf8'))
   await db.exec(readFileSync('supabase/migrations/123_pulse_usable_answers.sql', 'utf8'))
 })
@@ -691,4 +708,85 @@ describe('readActivationHealth', () => {
       state.pg = real
     }
   })
+
+  it('fails closed when brand rows or key count cannot be trusted', async () => {
+    await seedAccount(ACCOUNT)
+    await seedBrand({ id: brandId(1), accountId: ACCOUNT, name: 'Ok' })
+    expect((await readActivationHealth(query(ACCOUNT), NOW))?.rows).toHaveLength(1)
+    const real = state.pg!
+    const account = {
+      plan: 'basic', status: 'active', stripe_subscription_id: BILLING,
+      trial_ends_at: null, override_plan: null, override_expires_at: null,
+    }
+    const base = {
+      account_exists: true, account, reserved_units: 0, unreserved_units: 0, unreserved_invalid: 0,
+    }
+    try {
+      for (const row of [
+        { ...base, key_count: 0, brands: { nope: true } },
+        { ...base, key_count: 0, brands: '{' },
+        { ...base, key_count: 0, brands: null },
+        { ...base, key_count: 'nope', brands: [] },
+        { ...base, key_count: 1.5, brands: [] },
+        { ...base, key_count: -1, brands: [] },
+      ]) {
+        state.pg = { query: vi.fn().mockResolvedValue({ rows: [row] }) } as unknown as PGlite
+        await expect(readActivationHealth(query(ACCOUNT), NOW)).rejects.toThrow('DIRECTORY_UNAVAILABLE')
+      }
+    } finally {
+      state.pg = real
+    }
+  })
+
+  it('expands usable answers only for the selected page', async () => {
+    await seedAccount(ACCOUNT)
+    await exec(`
+      insert into clients(id, account_id, brand_name, status, created_at)
+      select ('a0000000-0000-4000-8000-' || lpad(g::text, 12, '0'))::uuid, $1, 'Plan Brand ' || g, 'active',
+        timestamptz '2026-12-20 00:00:00+00' - (g || ' seconds')::interval
+      from generate_series(1, 100) g
+    `, [ACCOUNT])
+    await exec(`
+      insert into prompt_bank(id, client_id, question, language, market, is_active, purpose)
+      select gen_random_uuid(), id, 'Question', 'en', 'HK', true, 'monitor' from clients where account_id = $1
+    `, [ACCOUNT])
+    await exec(`
+      insert into pulse_metrics(
+        id, client_id, prompt_id, platform, question, raw_answer, scan_week, created_at,
+        brand_mentioned, classification_status, classifier_method, collection_outcome
+      )
+      select gen_random_uuid(), c.id, p.id, 'p' || n, 'Question', 'Usable answer ' || n, $2,
+        timestamptz '2026-12-14 10:00:00+00' + (n || ' seconds')::interval,
+        true, 'classified', 'fixture', 'answered'
+      from clients c
+      join prompt_bank p on p.client_id = c.id
+      cross join generate_series(1, 100) n
+      where c.account_id = $1
+    `, [ACCOUNT, WEEK])
+    const counted = await exec(
+      'select (select count(*)::int from clients where account_id=$1) as brands, (select count(*)::int from pulse_usable_answers where account_id=$1) as usable',
+      [ACCOUNT],
+    )
+    expect(counted.rows[0]).toEqual({ brands: 100, usable: 10000 })
+
+    state.statements = []
+    const page = await readActivationHealth(query(ACCOUNT), NOW)
+    expect(statementCount()).toBe(1)
+    expect(page?.rows).toHaveLength(25)
+    expect(page?.hasMore).toBe(true)
+    expect(page?.rows.every(row => row.account_id === ACCOUNT)).toBe(true)
+
+    const { text, values } = lastStatement()
+    const explained = await exec(`explain (analyze, format json) ${text}`, values)
+    const windows = planNodes(explainPlan(explained.rows[0] as Record<string, unknown>))
+      .filter(node => node['Node Type'] === 'WindowAgg')
+      .map(node => ({ rows: node['Actual Rows'] ?? 0, loops: node['Actual Loops'] ?? 0 }))
+    const evidenceWindows = windows.filter(window => window.rows >= 50)
+    expect(windows.every(window => window.rows <= 100)).toBe(true)
+    expect(evidenceWindows).toEqual([
+      { rows: 100, loops: 25 },
+      { rows: 100, loops: 25 },
+      { rows: 100, loops: 25 },
+    ])
+  }, 30_000)
 })

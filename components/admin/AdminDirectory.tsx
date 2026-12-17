@@ -63,7 +63,7 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
     : { ...Object.fromEntries(new URLSearchParams(params)), lang: lang === 'en' ? 'zh-HK' : 'en' })
   const blockedActivation = view === 'activation' && !activationAllowed
   const activationPage = view === 'activation' && result && accountId ? decodeActivationPage(result, accountId, result.page) : null
-  const showRuns = activationAllowed && (!result || result.rows.length === 0)
+  const showRuns = activationAllowed
   function cell(row: DirectoryRow, key: string) {
     const value = row[key]
     if (value === null || value === undefined || value === '') return <span className="text-slate-500">{t('unknown')}</span>
@@ -86,7 +86,7 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
     <nav aria-label={t('datasets')} className="flex flex-wrap gap-2">{views.map(v => <Link key={v} href={href({ view: v, page: 1, q: '' })} aria-current={v === view ? 'page' : undefined} className={`${control} ${v === view ? 'border-blue-700 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-900'}`}>{t(`views.${v}`)}</Link>)}</nav>
     <form action="/admin" method="get" className="flex flex-wrap items-end gap-3">
       <input type="hidden" name="view" value={blockedActivation ? 'accounts' : view} /><input type="hidden" name="lang" value={lang} />{accountId && <input type="hidden" name="accountId" value={accountId} />}
-      <label className="flex-1 text-sm font-medium" htmlFor="admin-search">{t('search')}<input key={params} id="admin-search" name="q" defaultValue={q} maxLength={120} className="mt-1 block min-h-11 w-full min-w-44 rounded-lg border border-slate-300 bg-white px-3 text-slate-900" /></label>
+      <label className="flex-1 text-sm font-medium" htmlFor="admin-search">{view === 'activation' ? t('activation.search') : t('search')}<input key={params} id="admin-search" name="q" defaultValue={q} maxLength={120} className="mt-1 block min-h-11 w-full min-w-44 rounded-lg border border-slate-300 bg-white px-3 text-slate-900" /></label>
       <button type="submit" className={link}>{t('searchButton')}</button>
       {showRuns && <Link href={runsHref} className={link}>{t('activation.accountRuns')}</Link>}
     </form>
@@ -97,7 +97,7 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
       : <section aria-label={t(`views.${view}`)}>
         <p role="status" className="mb-3 text-sm text-muted-foreground">{t('pageSummary', { page: result.page, count: result.rows.length })}</p>
         {result.rows.length === 0 ? <p className="rounded-xl border border-slate-200 bg-white p-6 text-slate-900">{t('empty')}</p>
-          : view === 'activation' ? (activationPage ? <ActivationHealth result={activationPage} runsHref={runsHref} /> : <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-slate-900"><p>{t('activation.invalid')}</p>{retry}</div>)
+          : view === 'activation' ? (activationPage ? <ActivationHealth result={activationPage} /> : <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-slate-900"><p>{t('activation.invalid')}</p>{retry}</div>)
           : <div className="max-w-full overflow-x-auto rounded-xl border border-slate-200 bg-white text-slate-900" tabIndex={0} role="region" aria-label={t('table')}>
           <table className="w-full text-left text-sm"><caption className="sr-only">{t(`views.${view}`)}</caption><thead><tr className="border-b bg-slate-50">{DIRECTORY_COLUMNS[view].map(key => <th scope="col" key={key} className="px-4 py-3 font-semibold">{t(`columns.${key}`)}</th>)}<th scope="col" className="px-4 py-3">{t('account')}</th></tr></thead>
             <tbody>{result.rows.map(row => <tr key={row.id} className="border-b last:border-0">{DIRECTORY_COLUMNS[view].map(key => <td key={key} className="min-w-28 max-w-sm break-words px-4 py-3 align-top">{cell(row, key)}</td>)}<td className="px-4 py-3 align-top">{row.account_id ? <Link href={href({ accountId: row.account_id, page: 1, q: '' })} className={link} aria-label={t('openAccountId', { id: row.account_id })}>{t('openAccount')}</Link> : t('unassigned')}

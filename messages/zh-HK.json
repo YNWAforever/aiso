@@ -5274,6 +5274,7 @@
       "details": "詳細資料",
       "detailsFor": "{brand}的詳細資料（{id}）",
       "accountRuns": "帳戶監測工作",
+      "search": "搜尋品牌",
       "unknownSelection": "無法讀取此帳戶選取。",
       "backToAccounts": "返回帳戶",
       "invalid": "無法核實此頁資料。請重試此選取。",

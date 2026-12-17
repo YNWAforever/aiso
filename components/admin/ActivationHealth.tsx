@@ -1,9 +1,6 @@
 'use client'
-import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import type { ActivationHealthRow, ActivationPage } from '@/lib/admin/activation-health-model'
-
-const link = 'inline-flex min-h-11 min-w-11 items-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-blue-600'
 
 function weekDate(week: string, locale: string) {
   return new Intl.DateTimeFormat(locale, { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${week}T00:00:00.000Z`))
@@ -20,7 +17,7 @@ function statusKey(row: ActivationHealthRow) {
   return `statuses.${row.state}`
 }
 
-export function ActivationHealth({ result, runsHref }: { result: ActivationPage; runsHref: string }) {
+export function ActivationHealth({ result }: { result: ActivationPage }) {
   const t = useTranslations('adminDirectory.activation')
   const locale = useLocale()
   const week = result.rows[0]?.week
@@ -31,10 +28,7 @@ export function ActivationHealth({ result, runsHref }: { result: ActivationPage;
   const hint = (row: ActivationHealthRow) => row.state === 'blocked' ? t(`reasons.${row.reason ?? 'unknown'}`) : t(`hints.${row.state}`)
   const usefulTime = (value: string | null) => value ? <time dateTime={value}>{timestamp(value, locale)}</time> : missing()
   return <div className="min-w-0 max-w-full space-y-4">
-    <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-      {week && <p className="min-w-0 break-words font-medium">{t('week', { date: weekDate(week, locale) })}</p>}
-      <Link href={runsHref} className={link}>{t('accountRuns')}</Link>
-    </header>
+    {week && <p className="min-w-0 break-words font-medium">{t('week', { date: weekDate(week, locale) })}</p>}
     <ul className="grid min-w-0 gap-3">{result.rows.map(row => <li key={row.id} className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 text-slate-900">
       <article className="min-w-0">
         <h3 className="break-words text-base font-semibold">{row.brand}</h3>

@@ -229,13 +229,15 @@ describe('platform administration UI', () => {
     expect(activationHtml).toContain(`href="/admin?lang=${lang}&amp;view=runs&amp;page=1&amp;accountId=${ACCOUNT}"`)
     expect(activationHtml).not.toMatch(/view=runs[^"]*q=/)
     expect(activationHtml).toContain(lang === 'en' ? 'Account runs' : '帳戶監測工作')
+    expect(activationHtml).toContain(lang === 'en' ? 'Search brands' : '搜尋品牌')
+    expect(activationHtml).not.toContain(lang === 'en' ? 'Search names, email, domain or content in this dataset' : '搜尋此分類的名稱、電郵、網域或內容')
   })
 
   it.each(['en', 'zh-HK'] as const)('renders exact status and facts without action controls (%s)', async lang => {
     const { ActivationHealth } = await import('@/components/admin/ActivationHealth')
     const result = samplePage()
     expect(decodeActivationPage(result, ACCOUNT, 1)).toEqual(result)
-    const markup = renderToStaticMarkup(provider(lang, <ActivationHealth result={result} runsHref={`/admin?lang=${lang}&view=runs&page=1&accountId=${ACCOUNT}`} />))
+    const markup = renderToStaticMarkup(provider(lang, <ActivationHealth result={result} />))
     const statuses = lang === 'en'
       ? ['Data unavailable', 'Setup unfinished', 'No questions configured', 'Review question settings', 'Collection in progress', 'Collection incomplete', 'Classification incomplete', 'No AI overview returned', 'Usable answer available', 'Review evidence', 'Check existing monitoring', 'Monitoring blocked', 'Ready to start']
       : ['資料暫時無法讀取', '尚未完成設定', '尚未設定問題', '檢查問題設定', '正在收集答案', '收集未完成', '分類未完成', '未有 AI 摘要', '已有可用答案', '檢查答案證據', '檢查現有監測', '監測受阻', '可開始監測']
@@ -273,6 +275,7 @@ describe('platform administration UI', () => {
     expect(markup).not.toContain('重試收集')
     expect(markup).not.toContain('{"view"')
     expect(markup).not.toContain('<table')
+    expect(markup).not.toContain(lang === 'en' ? 'Account runs' : '帳戶監測工作')
 
     vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(200, {
       view: 'activation', page: 1, hasMore: false, rows: result.rows, secret: 'SECRET_ERROR',
@@ -324,5 +327,17 @@ describe('platform administration UI', () => {
     resolveLate(jsonResponse(200, { ...samplePage(), rows: [{ ...samplePage().rows[2], account_id: ACCOUNT, brand: 'LATE-HARBOUR' }] }))
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(stale.html()).not.toContain('LATE-HARBOUR')
+  })
+
+  it.each(['en', 'zh-HK'] as const)('keeps activation search and account runs in the toolbar (%s)', async lang => {
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(200, samplePage()))
+    const view = mount(lang, { view: 'activation', page: 1, q: '', accountId: ACCOUNT }, true)
+    await view.settle()
+    const markup = view.html()
+    expect(markup).toContain('Harbour')
+    expect(markup).toContain(lang === 'en' ? 'Search brands' : '搜尋品牌')
+    expect(markup).not.toContain(lang === 'en' ? 'Search names, email, domain or content in this dataset' : '搜尋此分類的名稱、電郵、網域或內容')
+    expect((markup.match(new RegExp(lang === 'en' ? 'Account runs' : '帳戶監測工作', 'g')) ?? []).length).toBe(1)
+    expect(markup).toContain(`href="/admin?lang=${lang}&amp;view=runs&amp;page=1&amp;accountId=${ACCOUNT}"`)
   })
 })
