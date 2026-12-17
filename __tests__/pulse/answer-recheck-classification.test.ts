@@ -4,7 +4,11 @@ import { resolve } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const state = vi.hoisted(() => ({ pg: null as PGlite | null }))
+const state = vi.hoisted(() => ({
+  pg: null as PGlite | null,
+  afterClaim: null as (() => Promise<void>) | null,
+  queries: [] as string[],
+}))
 
 vi.mock('server-only', () => ({}))
 
@@ -15,17 +19,27 @@ vi.mock('@/lib/db', () => {
     const query: Query = { text, values }
     return {
       ...query,
-      then: (onFulfilled: (rows: unknown[]) => unknown, onRejected: (error: unknown) => unknown) =>
-        state.pg!.query<Record<string, unknown>>(query.text, query.values).then(result => result.rows).then(onFulfilled, onRejected),
+      then: (onFulfilled: (rows: unknown[]) => unknown, onRejected: (error: unknown) => unknown) => {
+        state.queries.push(query.text)
+        return state.pg!.query<Record<string, unknown>>(query.text, query.values)
+          .then(result => result.rows).then(onFulfilled, onRejected)
+      },
     }
   }
-  sql.transaction = (queries: Query[]) => state.pg!.transaction(async tx => {
-    const results: unknown[][] = []
-    for (const query of queries) {
-      results.push((await tx.query<Record<string, unknown>>(query.text, query.values)).rows)
-    }
+  sql.transaction = async (queries: Query[]) => {
+    const results = await state.pg!.transaction(async tx => {
+      const rows: unknown[][] = []
+      for (const query of queries) {
+        state.queries.push(query.text)
+        rows.push((await tx.query<Record<string, unknown>>(query.text, query.values)).rows)
+      }
+      return rows
+    })
+    const afterClaim = state.afterClaim
+    state.afterClaim = null
+    if (afterClaim) await afterClaim()
     return results
-  })
+  }
   return { db: () => sql }
 })
 
@@ -356,9 +370,18 @@ async function seedMixedPlatformRecheckRun() {
   const runId = randomUUID()
   await seedRecheckRun(runId)
   const specs = [
-    { platform: 'gemini-flash', modelId: 'google/gemini-3.8-flash' },
-    { platform: 'gpt-4o', modelId: 'openai/gpt-4o' },
-    { platform: 'gemini-flash', modelId: 'google/gemini-flash-2.0' },
+    {
+      platform: 'gemini-flash', modelId: 'google/gemini-3.8-flash',
+      answer: 'Baseline Brand is recommended over Baseline Rival on Gemini.',
+    },
+    {
+      platform: 'gpt-4o', modelId: 'openai/gpt-4o',
+      answer: 'Baseline Brand is recommended over Baseline Rival on GPT.',
+    },
+    {
+      platform: 'gemini-flash', modelId: 'google/gemini-flash-2.0',
+      answer: 'Baseline Brand is recommended over Baseline Rival on legacy Gemini.',
+    },
   ]
   const items = []
   for (const [index, spec] of specs.entries()) {
@@ -367,8 +390,7 @@ async function seedMixedPlatformRecheckRun() {
     const promptSnapshotId = randomUUID()
     await seedClassifiableItem({
       runId, itemId, attemptId, promptSnapshotId,
-      answer: 'Baseline Brand is recommended over Baseline Rival.',
-      platform: spec.platform, modelId: spec.modelId,
+      answer: spec.answer, platform: spec.platform, modelId: spec.modelId,
     })
     items.push({ ...spec, itemId, attemptId, promptSnapshotId, ordinal: index + 1 })
   }
@@ -388,6 +410,33 @@ async function seedMixedPlatformRecheckRun() {
     platformGone: items[1]!,
     wrongModel: items[2]!,
   }
+}
+
+async function seedSingleItemRecheckRun(input: {
+  platform?: string
+  modelId?: string
+  answer?: string
+  baselineBrand?: unknown
+} = {}) {
+  const runId = randomUUID()
+  const itemId = randomUUID()
+  const attemptId = randomUUID()
+  const promptSnapshotId = randomUUID()
+  const itemPlatform = input.platform ?? platform
+  const itemModel = input.modelId ?? modelId
+  const answer = input.answer ?? 'Baseline Brand is recommended over Baseline Rival.'
+  await seedRecheckRun(runId)
+  await seedClassifiableItem({
+    runId, itemId, attemptId, promptSnapshotId, answer, platform: itemPlatform, modelId: itemModel,
+  })
+  const recheckId = await seedRecheckHeader(runId, 1)
+  await seedRecheckSubject({
+    recheckId, runId, ordinal: 1, runItemId: itemId, promptSnapshotId, modelId: itemModel, platform: itemPlatform,
+    baselineObservationId: randomUUID(), baselineRunId: ids.baselineRun,
+    baselineRunItemId: ids.baselineItem, baselineAttemptId: ids.baselineAttempt,
+    baselineIdentity: frozenIdentity, baselineBrand: input.baselineBrand ?? frozenBrand,
+  })
+  return { runId, itemId, attemptId, promptSnapshotId, answer, platform: itemPlatform, modelId: itemModel }
 }
 
 beforeAll(async () => {
@@ -444,6 +493,8 @@ beforeAll(async () => {
 })
 
 beforeEach(async () => {
+  state.afterClaim = null
+  state.queries.length = 0
   await state.pg!.exec(`
     truncate table
       pulse_classification_attempts,
@@ -468,7 +519,10 @@ beforeEach(async () => {
   await seedPrimary()
 })
 
-afterEach(() => vi.unstubAllEnvs())
+afterEach(() => {
+  state.afterClaim = null
+  vi.unstubAllEnvs()
+})
 afterAll(async () => { await state.pg?.close() })
 
 describe('answer recheck classification', () => {
@@ -492,6 +546,7 @@ describe('answer recheck classification', () => {
       competitors: [{ name: 'Second Rival', aliases: ['SR'] }],
     })
 
+    state.queries.length = 0
     const [canonicalLease] = await claimClassifications(scope, ids.canonicalRun, Date.now() + 45_000)
     expect(canonicalLease).toMatchObject({
       id: ids.canonicalItem, runId: ids.canonicalRun, answer: canonicalAnswer,
@@ -501,6 +556,7 @@ describe('answer recheck classification', () => {
         { name: 'Legacy Manifest Rival', aliases: [] },
       ],
     })
+    expect(state.queries.every(text => !text.includes('work_item_answer_recheck'))).toBe(true)
 
     await q(`update client_entities set display_name='Edited Brand', aliases=$1::jsonb, revision=10 where client_id=$2`,
       [JSON.stringify(['Edited Alias']), clientId])
@@ -734,6 +790,7 @@ describe('answer recheck classification', () => {
     expect(await claimClassifications(scope, ids.recheckRun, Date.now() + 45_000)).toEqual([])
     expect(await classifySavedAnswers(scope, ids.recheckRun, Date.now() + 45_000, classifier)).toBe(0)
     expect(classifier).not.toHaveBeenCalled()
+    expect(state.queries.every(text => !text.includes('work_item_answer_recheck'))).toBe(true)
     expect(await q(`select id, classification_status, classification_attempt_count,
         classification_fence, classification_lease_token, classification_lease_until, updated_at
       from pulse_run_items where run_id=$1 order by id`, [ids.recheckRun])).toEqual(beforeItems)
@@ -853,7 +910,7 @@ describe('answer recheck classification', () => {
     expect(await classifySavedAnswers(scope, mixed.runId, Date.now() + 45_000, classifier)).toBe(1)
     expect(classifier).toHaveBeenCalledTimes(1)
     expect(classifier).toHaveBeenCalledWith({
-      answer: 'Baseline Brand is recommended over Baseline Rival.',
+      answer: mixed.allowed.answer,
       brandName: 'Baseline Brand', brandAliases: ['Old Alias'],
       competitors: [{ name: 'Baseline Rival', aliases: ['BR'] }, { name: 'Legacy Rival', aliases: [] }],
     })
@@ -934,5 +991,106 @@ describe('answer recheck classification', () => {
         id: itemId, classification_status: 'classified', classification_attempt_count: 1,
       })
     }
+  })
+
+  it('accepts a frozen baseline brand when optional manifest industry is absent', async () => {
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '1')
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
+    const run = await seedSingleItemRecheckRun({
+      baselineBrand: {
+        name: 'Baseline Brand', competitors: ['Baseline Rival'],
+        competitorRefs: [{ name: 'Baseline Rival', aliases: ['BR'] }],
+      },
+    })
+    const classifier = vi.fn<typeof analyseAnswer>(async input => {
+      const result = coerceAnalysis(
+        { brand_mentioned: true, sentiment: 'positive', competitors_mentioned: [] },
+        input.answer, input.brandName, input.competitors, input.brandAliases,
+      )
+      if (!result) throw new Error('Unexpected unclassifiable absent-industry fixture answer')
+      return result
+    })
+    expect(await classifySavedAnswers(scope, run.runId, Date.now() + 45_000, classifier)).toBe(1)
+    expect(classifier).toHaveBeenCalledWith({
+      answer: run.answer, brandName: 'Baseline Brand', brandAliases: ['Old Alias'],
+      competitors: [{ name: 'Baseline Rival', aliases: ['BR'] }],
+    })
+    expect(await q(`select status, analysis->'identity' as identity
+      from pulse_classification_attempts where item_id=$1`, [run.itemId]))
+      .toEqual([{ status: 'classified', identity: frozenIdentity }])
+  })
+
+  it('revalidates entitlement immediately before classifier egress and releases newly ineligible leases without altering counts or raw answers', async () => {
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '1')
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
+    const mixed = await seedMixedPlatformRecheckRun()
+    state.afterClaim = async () => { await downgradeToBasic() }
+    const classifier = vi.fn<typeof analyseAnswer>(async input => {
+      const result = coerceAnalysis(
+        { brand_mentioned: true, sentiment: 'positive', competitors_mentioned: [] },
+        input.answer, input.brandName, input.competitors, input.brandAliases,
+      )
+      if (!result) throw new Error('Unexpected unclassifiable pre-egress fixture answer')
+      return result
+    })
+    expect(await classifySavedAnswers(scope, mixed.runId, Date.now() + 45_000, classifier)).toBe(1)
+    expect(classifier).toHaveBeenCalledTimes(1)
+    expect(classifier).toHaveBeenCalledWith({
+      answer: mixed.allowed.answer, brandName: 'Baseline Brand', brandAliases: ['Old Alias'],
+      competitors: [{ name: 'Baseline Rival', aliases: ['BR'] }, { name: 'Legacy Rival', aliases: [] }],
+    })
+    expect(await q(`select status, analysis->'identity' as identity
+      from pulse_classification_attempts where item_id=$1`, [mixed.allowed.itemId]))
+      .toEqual([{ status: 'classified', identity: frozenIdentity }])
+    expect(await q(`select classification_status, classification_attempt_count,
+        classification_lease_token, classification_lease_until
+      from pulse_run_items where id=$1`, [mixed.platformGone.itemId])).toEqual([{
+      classification_status: 'unknown', classification_attempt_count: 1,
+      classification_lease_token: null, classification_lease_until: null,
+    }])
+    const released = await q(`select attempt_number, status, finished_at, analysis
+      from pulse_classification_attempts where item_id=$1`, [mixed.platformGone.itemId])
+    expect(released).toHaveLength(1)
+    expect(released[0]).toMatchObject({ attempt_number: 1, status: 'interrupted', analysis: null })
+    expect(released[0]?.finished_at).not.toBeNull()
+    expect(await q(`select raw_answer, accepted, collection_status
+      from pulse_item_attempts where id=$1`, [mixed.platformGone.attemptId])).toEqual([{
+      raw_answer: mixed.platformGone.answer, accepted: true, collection_status: 'succeeded',
+    }])
+    expect(await q(`select classification_attempt_count, classification_lease_token
+      from pulse_run_items where id=$1`, [mixed.wrongModel.itemId])).toEqual([{
+      classification_attempt_count: 0, classification_lease_token: null,
+    }])
+    expect(await q(`select count(*)::int as count from pulse_metrics where run_item_id in ($1,$2)`,
+      [mixed.platformGone.itemId, mixed.wrongModel.itemId])).toEqual([{ count: 0 }])
+  })
+
+  it('does not invoke the classifier when the only saved recheck answer loses entitlement before egress', async () => {
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '1')
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
+    const run = await seedSingleItemRecheckRun({
+      platform: 'gpt-4o', modelId: 'openai/gpt-4o',
+      answer: 'Baseline Brand is recommended over Baseline Rival on GPT.',
+    })
+    state.afterClaim = async () => { await downgradeToBasic() }
+    const classifier = vi.fn<typeof analyseAnswer>()
+    expect(await classifySavedAnswers(scope, run.runId, Date.now() + 45_000, classifier)).toBe(0)
+    expect(classifier).not.toHaveBeenCalled()
+    expect(await q(`select classification_status, classification_attempt_count,
+        classification_lease_token, classification_lease_until
+      from pulse_run_items where id=$1`, [run.itemId])).toEqual([{
+      classification_status: 'unknown', classification_attempt_count: 1,
+      classification_lease_token: null, classification_lease_until: null,
+    }])
+    const attempts = await q(`select status, finished_at, analysis
+      from pulse_classification_attempts where item_id=$1`, [run.itemId])
+    expect(attempts).toHaveLength(1)
+    expect(attempts[0]).toMatchObject({ status: 'interrupted', analysis: null })
+    expect(attempts[0]?.finished_at).not.toBeNull()
+    expect(await q(`select raw_answer, accepted from pulse_item_attempts where id=$1`, [run.attemptId])).toEqual([{
+      raw_answer: run.answer, accepted: true,
+    }])
+    expect(await q(`select count(*)::int as count from pulse_metrics where run_item_id=$1`, [run.itemId]))
+      .toEqual([{ count: 0 }])
   })
 })
