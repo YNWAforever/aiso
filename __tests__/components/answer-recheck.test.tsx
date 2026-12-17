@@ -324,6 +324,39 @@ describe.each([
     expectNoRawKeys(html)
   })
 
+  it('keeps the last ready status visible but disables new work and first confirmations when stale', () => {
+    const stale = render({ view: readyView(), error: 'unavailable', fresh: false })
+    expect(stale).toContain(markup(text('expected', { count: 1 })))
+    expect(stale).toContain(markup(text('liveConfirmedAt', { time: handoffTimestamp(CHECKED_AT) })))
+    expect(stale).toContain('gemini-flash')
+    expect(stale).toContain(`<p role="alert">${markup(text('unavailable'))}</p>`)
+    expect(button(stale, text('start'))).toContain('disabled=""')
+    expect(button(stale, text('refresh'))).not.toContain('disabled=""')
+
+    const implicitStale = render({ view: readyView(), error: 'unavailable' })
+    expect(button(implicitStale, text('start'))).toContain('disabled=""')
+
+    const staleConfirmation = render({
+      view: readyView(),
+      confirmationOpen: true,
+      fresh: false,
+      retryPending: false,
+    })
+    expect(button(staleConfirmation, text('confirm'))).toContain('disabled=""')
+    expect(button(staleConfirmation, text('cancel'))).not.toContain('disabled=""')
+    expect(staleConfirmation).toContain(markup(text('confirmWorkload', { count: 1 })))
+
+    const retrying = render({
+      view: readyView(),
+      confirmationOpen: true,
+      error: 'errors.unavailable',
+      fresh: false,
+      retryPending: true,
+    })
+    expect(button(retrying, text('confirm'))).not.toContain('disabled=""')
+    expect(button(retrying, text('start'))).toContain('disabled=""')
+  })
+
   it('shows a queued run with semantic status, summary, ordered subjects and baseline time', () => {
     const html = render({ view: persistedView([subject(1, 'awaiting')], 'queued') })
     expect(html).toContain(`<p role="status">${markup(text('status.queued'))}</p>`)

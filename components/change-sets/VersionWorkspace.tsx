@@ -401,7 +401,7 @@ function ScopedVersionWorkspace({
     {deliveryVerificationEnabled && selected.editSpec && selected.decision?.decision === 'approved' &&
       <DeliveryVerification clientId={clientId} version={selected} refreshKey={verificationRefresh} onRecordedChange={refreshDeliveryAndOutcome} />}
     {answerRecheckEnabled && selected.decision?.decision === 'approved' && selected.editSpec &&
-      <AnswerRecheck clientId={clientId} version={selected} refreshKey={outcomeRefresh} />}
+      <AnswerRecheck clientId={clientId} version={selected} viewerKey={outcomeViewerKey} refreshKey={outcomeRefresh} />}
     <OutcomeWorkspace clientId={clientId} itemId={workItemId} version={selected} viewerKey={outcomeViewerKey} refreshKey={outcomeRefresh} smeCopilot={smeCopilot} />
   </>
   const stage = !historyAvailable ? 'unavailable' : canFreeze ? 'sme.prepare' : historical ? 'sme.historical'

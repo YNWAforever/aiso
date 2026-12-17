@@ -63,6 +63,8 @@ type ScopedElement = ReactElement<Record<string, unknown>, (props: Record<string
 
 const liveCheckId = '123e4567-e89b-42d3-a456-426614174022'
 const otherLiveCheckId = '123e4567-e89b-42d3-a456-426614174023'
+const viewerKey = 'viewer-a'
+const otherViewerKey = 'viewer-b'
 const planFingerprint = 'b'.repeat(64)
 const recheckId = '123e4567-e89b-42d3-a456-426614174003'
 const runId = '123e4567-e89b-42d3-a456-426614174004'
@@ -195,7 +197,7 @@ function mount(props: AnswerRecheckProps): PanelProps {
 
 async function mountReady(): Promise<PanelProps> {
   fetchMock.mockResolvedValueOnce(api(readyView()))
-  mount({ clientId, version })
+  mount({ clientId, version, viewerKey })
   await settle()
   return render()
 }
@@ -223,7 +225,7 @@ beforeEach(() => {
   hooks.pending = []
   hooks.cursor = 0
   sessionKey = null
-  currentProps = { clientId, version }
+  currentProps = { clientId, version, viewerKey }
   vi.stubGlobal('fetch', fetchMock)
 })
 
@@ -346,28 +348,208 @@ describe('AnswerRecheck lifecycle', () => {
     expect(render().confirmationOpen).toBe(false)
   })
 
-  it('clears the requestId after a definitive refusal and creates a fresh one per confirmation', async () => {
+  it('treats a 2xx preview without persisted recheck as ambiguous and retries the same request', async () => {
     await mountReady()
     render().onReview()
     const first = deferred<Response>()
     fetchMock.mockReturnValueOnce(first.promise)
     render().onConfirm()
     const firstBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)) as Record<string, unknown>
-    first.resolve(Response.json({ error: 'ANSWER_RECHECK_CONFLICT' }, { status: 409 }))
+    first.resolve(api(readyView()))
     await settle()
 
-    const refused = render()
-    expect(refused.error).toBe('errors.conflict')
-    expect(refused.busy).toBe(false)
-    expect(refused.confirmationOpen).toBe(false)
-    expect(refused.view).toEqual(readyView())
-    render().onReview()
-    expect(render().confirmationOpen).toBe(true)
+    const preview = render()
+    expect(preview.view).toEqual(readyView())
+    expect(preview.error).toBe('errors.unavailable')
+    expect(preview.busy).toBe(false)
+    expect(preview.confirmationOpen).toBe(true)
+    expect(preview.confirmationChanged).toBe(false)
+    expect(preview.fresh).toBe(true)
+    expect(preview.retryPending).toBe(true)
+    expect(methods()).toEqual(['GET', 'POST'])
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(methods()).toEqual(['GET', 'POST'])
 
     const second = deferred<Response>()
     fetchMock.mockReturnValueOnce(second.promise)
     render().onConfirm()
     const secondBody = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body)) as Record<string, unknown>
+    expect(secondBody).toEqual(firstBody)
+    second.resolve(api(persistedView()))
+    await settle()
+    expect(render().view).toEqual(persistedView())
+    expect(render().confirmationOpen).toBe(false)
+  })
+
+  it('keeps the last ready status after a GET failure but requires a fresh GET before new work', async () => {
+    await mountReady()
+    fetchMock.mockResolvedValueOnce(Response.json({ error: 'ANSWER_RECHECK_UNAVAILABLE' }, { status: 503 }))
+    const loading = render({ refreshKey: 1 })
+    expect(loading.loading).toBe(true)
+    expect(loading.fresh).toBe(false)
+    await settle()
+
+    const stale = render()
+    expect(stale.view).toEqual(readyView())
+    expect(stale.error).toBe('errors.unavailable')
+    expect(stale.loading).toBe(false)
+    expect(stale.fresh).toBe(false)
+    stale.onReview()
+    expect(render().confirmationOpen).toBe(false)
+    expect(methods()).toEqual(['GET', 'GET'])
+
+    fetchMock.mockResolvedValueOnce(api(readyView()))
+    render().onRefresh()
+    await settle()
+    const refreshed = render()
+    expect(refreshed.error).toBeNull()
+    expect(refreshed.fresh).toBe(true)
+    expect(refreshed.view).toEqual(readyView())
+    refreshed.onReview()
+    expect(render().confirmationOpen).toBe(true)
+  })
+
+  it('blocks the first POST when a refresh fails during confirmation, then recovers after a fresh GET', async () => {
+    await mountReady()
+    render().onReview()
+    expect(render().confirmationOpen).toBe(true)
+    fetchMock.mockResolvedValueOnce(Response.json({ error: 'ANSWER_RECHECK_UNAVAILABLE' }, { status: 503 }))
+    render({ refreshKey: 1 })
+    await settle()
+
+    const stale = render()
+    expect(stale.view).toEqual(readyView())
+    expect(stale.confirmationOpen).toBe(true)
+    expect(stale.fresh).toBe(false)
+    expect(stale.retryPending).toBe(false)
+    stale.onConfirm()
+    expect(render().busy).toBe(false)
+    expect(methods()).toEqual(['GET', 'GET'])
+
+    fetchMock.mockResolvedValueOnce(api(readyView()))
+    render().onRefresh()
+    await settle()
+    const fresh = render()
+    expect(fresh.fresh).toBe(true)
+    expect(fresh.confirmationOpen).toBe(true)
+    const post = deferred<Response>()
+    fetchMock.mockReturnValueOnce(post.promise)
+    fresh.onConfirm()
+    expect(methods()).toEqual(['GET', 'GET', 'GET', 'POST'])
+    post.resolve(api(persistedView()))
+    await settle()
+    expect(render().view).toEqual(persistedView())
+  })
+
+  it('preserves the explicit same-body retry after an ambiguous failure even if a later GET fails', async () => {
+    await mountReady()
+    render().onReview()
+    const first = deferred<Response>()
+    fetchMock.mockReturnValueOnce(first.promise)
+    render().onConfirm()
+    const firstBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)) as Record<string, unknown>
+    first.reject(new Error('network unavailable'))
+    await settle()
+    expect(render().retryPending).toBe(true)
+
+    fetchMock.mockResolvedValueOnce(Response.json({ error: 'ANSWER_RECHECK_UNAVAILABLE' }, { status: 503 }))
+    render().onRefresh()
+    await settle()
+    const stale = render()
+    expect(stale.view).toEqual(readyView())
+    expect(stale.fresh).toBe(false)
+    expect(stale.retryPending).toBe(true)
+    expect(stale.confirmationOpen).toBe(true)
+
+    const second = deferred<Response>()
+    fetchMock.mockReturnValueOnce(second.promise)
+    render().onConfirm()
+    const secondBody = JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body)) as Record<string, unknown>
+    expect(secondBody).toEqual(firstBody)
+    second.resolve(api(persistedView()))
+    await settle()
+    expect(render().view).toEqual(persistedView())
+    expect(render().confirmationOpen).toBe(false)
+  })
+
+  it('fences viewer identity in the remount key without sending it over HTTP', async () => {
+    await mountReady()
+    render().onReview()
+    const firstKey = (AnswerRecheck({ clientId, version, viewerKey }) as ReactElement<Record<string, unknown>>).key
+    const secondKey = (AnswerRecheck({
+      clientId,
+      version,
+      viewerKey: otherViewerKey,
+    }) as ReactElement<Record<string, unknown>>).key
+    expect(firstKey).not.toBe(secondKey)
+    expect(JSON.stringify(fetchMock.mock.calls)).not.toContain(viewerKey)
+
+    fetchMock.mockResolvedValueOnce(api(readyView()))
+    const switched = render({ viewerKey: otherViewerKey })
+    expect(switched.confirmationOpen).toBe(false)
+    expect(switched.loading).toBe(true)
+    expect(switched.fresh).toBe(false)
+    await settle()
+    const ready = render()
+    expect(ready.view).toEqual(readyView())
+    expect(ready.fresh).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(fetchMock.mock.calls[0]?.[0])
+    expect(JSON.stringify(fetchMock.mock.calls)).not.toContain(otherViewerKey)
+
+    const post = deferred<Response>()
+    fetchMock.mockReturnValueOnce(post.promise)
+    render().onReview()
+    render().onConfirm()
+    const request = fetchMock.mock.calls[2]
+    expect(JSON.stringify(request)).not.toContain(otherViewerKey)
+    const body = JSON.parse(String(request?.[1]?.body)) as Record<string, unknown>
+    expect(Object.keys(body).sort()).toEqual(['contentHash', 'liveCheckId', 'planFingerprint', 'requestId'])
+    post.resolve(api(persistedView()))
+    await settle()
+  })
+
+  it.each([
+    [409, 'ANSWER_RECHECK_CONFLICT', 'errors.conflict'],
+    [429, 'ANSWER_RECHECK_QUOTA_EXCEEDED', 'errors.quota_exceeded'],
+  ] as const)('requires a fresh GET after definitive %s before starting new work with a fresh requestId', async (
+    status,
+    code,
+    errorKey,
+  ) => {
+    await mountReady()
+    render().onReview()
+    const first = deferred<Response>()
+    fetchMock.mockReturnValueOnce(first.promise)
+    render().onConfirm()
+    const firstBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)) as Record<string, unknown>
+    first.resolve(Response.json({ error: code }, { status }))
+    await settle()
+
+    const refused = render()
+    expect(refused.error).toBe(errorKey)
+    expect(refused.busy).toBe(false)
+    expect(refused.confirmationOpen).toBe(false)
+    expect(refused.view).toEqual(readyView())
+    expect(refused.fresh).toBe(false)
+    refused.onReview()
+    expect(render().confirmationOpen).toBe(false)
+    expect(methods()).toEqual(['GET', 'POST'])
+
+    fetchMock.mockResolvedValueOnce(api(readyView()))
+    render().onRefresh()
+    await settle()
+    const refreshed = render()
+    expect(refreshed.error).toBeNull()
+    expect(refreshed.fresh).toBe(true)
+    expect(refreshed.view).toEqual(readyView())
+    refreshed.onReview()
+    expect(render().confirmationOpen).toBe(true)
+
+    const second = deferred<Response>()
+    fetchMock.mockReturnValueOnce(second.promise)
+    render().onConfirm()
+    const secondBody = JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body)) as Record<string, unknown>
     expect(secondBody.requestId).toMatch(uuid)
     expect(secondBody.requestId).not.toBe(firstBody.requestId)
     second.resolve(api(persistedView()))
@@ -400,7 +582,7 @@ describe('AnswerRecheck lifecycle', () => {
 
   it('maps read and action error codes while retaining the known view', async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ error: 'ANSWER_RECHECK_DENIED' }, { status: 403 }))
-    mount({ clientId, version })
+    mount({ clientId, version, viewerKey })
     await settle()
     const denied = render()
     expect(denied.view).toBeNull()
@@ -427,7 +609,7 @@ describe('AnswerRecheck lifecycle', () => {
   it('aborts an in-flight GET on unmount and ignores its late response', async () => {
     const response = deferred<Response>()
     fetchMock.mockReturnValueOnce(response.promise)
-    mount({ clientId, version })
+    mount({ clientId, version, viewerKey })
     const snapshotSlot = hooks.slots[0]
     const signal = fetchMock.mock.calls[0]?.[1]?.signal
     unmount()
@@ -439,7 +621,7 @@ describe('AnswerRecheck lifecycle', () => {
 
   it('rejects a response for another version and never renders it', async () => {
     fetchMock.mockResolvedValueOnce(api({ ...readyView(), versionId: otherVersion.id }))
-    mount({ clientId, version })
+    mount({ clientId, version, viewerKey })
     await settle()
     const panel = render()
     expect(panel.view).toBeNull()
@@ -460,6 +642,7 @@ describe('AnswerRecheck lifecycle', () => {
     expect(panel.error).toBe('errors.unavailable')
     expect(panel.busy).toBe(false)
     expect(panel.confirmationOpen).toBe(true)
+    expect(panel.retryPending).toBe(true)
   })
 
   it('aborts an in-flight POST and clears scope state when the version scope changes', async () => {
@@ -485,7 +668,7 @@ describe('AnswerRecheck lifecycle', () => {
 })
 
 describe('AnswerRecheckPanelView focus and keyboard behavior', () => {
-  it('focuses the confirmation panel on open, restores trigger focus on close, and handles Escape', () => {
+  it('focuses the confirmation panel on open and handles Escape from the section even when Refresh has focus', () => {
     const confirmNode = { focus: vi.fn() }
     const startNode = { focus: vi.fn() }
     const cancel = vi.fn()
@@ -510,10 +693,16 @@ describe('AnswerRecheckPanelView focus and keyboard behavior', () => {
     for (const effect of hooks.pending.splice(0)) effect()
     expect(confirmNode.focus).toHaveBeenCalledTimes(1)
 
+    const section = findElement(panel, element => element.type === 'section')
+    expect(section).not.toBeNull()
+    expect(findElement(section, element => (
+      element.type === 'button' && element.props.onClick === props.onRefresh
+    ))).not.toBeNull()
     const group = findElement(panel, element => element.props.role === 'group')
     expect(group).not.toBeNull()
     expect(group?.props.tabIndex).toBe(-1)
-    const keyDown = group?.props.onKeyDown as (event: { key: string; preventDefault: () => void }) => void
+    const keyDown = section?.props.onKeyDown as (event: { key: string; preventDefault: () => void }) => void
+    expect(typeof keyDown).toBe('function')
     const preventDefault = vi.fn()
     keyDown({ key: 'Enter', preventDefault })
     expect(cancel).not.toHaveBeenCalled()
@@ -525,5 +714,31 @@ describe('AnswerRecheckPanelView focus and keyboard behavior', () => {
     AnswerRecheckPanelView({ ...props, confirmationOpen: false })
     for (const effect of hooks.pending.splice(0)) effect()
     expect(startNode.focus).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves the busy guard so Escape cannot close an in-flight confirmation', () => {
+    const cancel = vi.fn()
+    hooks.slots = []
+    hooks.pending = []
+    hooks.cursor = 0
+    const panel = AnswerRecheckPanelView({
+      view: readyView(),
+      loading: false,
+      busy: true,
+      confirmationOpen: true,
+      confirmationChanged: false,
+      error: null,
+      onReview: vi.fn(),
+      onConfirm: vi.fn(),
+      onCancel: cancel,
+      onRefresh: vi.fn(),
+    }) as ReactElement<Record<string, unknown>>
+    const section = findElement(panel, element => element.type === 'section')
+    const keyDown = section?.props.onKeyDown as (event: { key: string; preventDefault: () => void }) => void
+    const preventDefault = vi.fn()
+    keyDown({ key: 'Escape', preventDefault })
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+    expect(cancel).not.toHaveBeenCalled()
+    expect(findElement(panel, element => element.props.role === 'group')).not.toBeNull()
   })
 })

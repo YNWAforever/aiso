@@ -68,7 +68,7 @@ describe.each(['en', 'zh-HK'] as const)('answer recheck workspace wiring (%s)', 
   })
 })
 
-it('places the panel after DeliveryVerification and before OutcomeWorkspace with the shared refresh key', () => {
+it('places the panel after DeliveryVerification and before OutcomeWorkspace with the shared refresh and viewer keys', () => {
   const workspace = readFileSync('components/change-sets/VersionWorkspace.tsx', 'utf8')
   const deliveryIndex = workspace.indexOf('<DeliveryVerification')
   const answerIndex = workspace.indexOf('<AnswerRecheck')
@@ -78,7 +78,8 @@ it('places the panel after DeliveryVerification and before OutcomeWorkspace with
   expect(outcomeIndex).toBeGreaterThan(answerIndex)
   expect(workspace).toContain('answerRecheckEnabled = false')
   expect(workspace).toContain("answerRecheckEnabled && selected.decision?.decision === 'approved' && selected.editSpec")
-  expect(workspace).toContain('refreshKey={outcomeRefresh}')
+  expect(workspace).toMatch(/<AnswerRecheck[^>]*refreshKey=\{outcomeRefresh\}/)
+  expect(workspace).toMatch(/<AnswerRecheck[^>]*viewerKey=\{outcomeViewerKey\}/)
 })
 
 it('passes the server pulse_answer_recheck flag from the versions page', () => {

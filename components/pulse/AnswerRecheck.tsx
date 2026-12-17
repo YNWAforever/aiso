@@ -78,17 +78,20 @@ type AnswerRecheckSnapshot = {
   loading: boolean
   busy: boolean
   error: string | null
+  fresh: boolean
+  retryPending: boolean
 }
 
 export function AnswerRecheck(props: {
   clientId: string
   version: VersionDetail
   refreshKey?: number
+  viewerKey?: string
 }): ReactNode {
-  const { clientId, version, refreshKey } = props
+  const { clientId, version, refreshKey, viewerKey } = props
   const endpoint = `/api/clients/${encodeURIComponent(clientId)}/work-items/${encodeURIComponent(version.workItemId)}/versions/${encodeURIComponent(version.id)}/answer-recheck`
   return <ScopedAnswerRecheck
-    key={JSON.stringify([endpoint, version.contentHash])}
+    key={JSON.stringify([endpoint, version.contentHash, viewerKey ?? null])}
     endpoint={endpoint}
     versionId={version.id}
     contentHash={version.contentHash}
@@ -112,6 +115,8 @@ function ScopedAnswerRecheck({
     loading: true,
     busy: false,
     error: null,
+    fresh: false,
+    retryPending: false,
   })
   const [confirmationOpen, setConfirmationOpen] = useState(false)
   const [confirmationSignature, setConfirmationSignature] = useState<string | null>(null)
@@ -122,6 +127,8 @@ function ScopedAnswerRecheck({
   const activeWrite = useRef<AbortController | null>(null)
   const busyRef = useRef(false)
   const loadingRef = useRef(true)
+  const freshRef = useRef(false)
+  const retryPendingRef = useRef(false)
   const confirmationOpenRef = useRef(false)
   const confirmationSignatureRef = useRef<string | null>(null)
   const requestIdRef = useRef<string | null>(null)
@@ -136,6 +143,8 @@ function ScopedAnswerRecheck({
       activeRead.current = null
       activeWrite.current = null
       busyRef.current = false
+      freshRef.current = false
+      retryPendingRef.current = false
       confirmationOpenRef.current = false
       confirmationSignatureRef.current = null
       requestIdRef.current = null
@@ -149,7 +158,15 @@ function ScopedAnswerRecheck({
     activeRead.current = controller
     const generation = ++requestGeneration.current
     loadingRef.current = true
-    setSnapshot({ view: viewRef.current, loading: true, busy: false, error: null })
+    freshRef.current = false
+    setSnapshot({
+      view: viewRef.current,
+      loading: true,
+      busy: false,
+      error: null,
+      fresh: false,
+      retryPending: retryPendingRef.current,
+    })
     let nextView: AnswerRecheckView | null = null
     let error: RecheckErrorKey | null = null
     try {
@@ -174,8 +191,20 @@ function ScopedAnswerRecheck({
     if (!mounted.current || generation !== requestGeneration.current || activeRead.current !== controller) return
     activeRead.current = null
     loadingRef.current = false
-    if (nextView) viewRef.current = nextView
-    setSnapshot({ view: nextView ?? viewRef.current, loading: false, busy: false, error })
+    if (error) {
+      freshRef.current = false
+    } else {
+      freshRef.current = true
+      if (nextView) viewRef.current = nextView
+    }
+    setSnapshot({
+      view: nextView ?? viewRef.current,
+      loading: false,
+      busy: false,
+      error,
+      fresh: freshRef.current,
+      retryPending: retryPendingRef.current,
+    })
   }, [contentHash, endpoint, versionId])
 
   useEffect(() => {
@@ -183,12 +212,19 @@ function ScopedAnswerRecheck({
   }, [load, refreshKey])
 
   const openConfirmation = useCallback(() => {
-    if (!mounted.current || busyRef.current || loadingRef.current || confirmationOpenRef.current) return
+    if (
+      !mounted.current ||
+      busyRef.current ||
+      loadingRef.current ||
+      confirmationOpenRef.current ||
+      !freshRef.current
+    ) return
     const current = viewRef.current
     if (!current?.canStart || !current.confirmed || !current.planFingerprint) return
     const signature = recheckConfirmationSignature(current)
     confirmationOpenRef.current = true
     confirmationSignatureRef.current = signature
+    retryPendingRef.current = false
     requestIdRef.current = crypto.randomUUID()
     setConfirmationSignature(signature)
     setConfirmationOpen(true)
@@ -198,6 +234,7 @@ function ScopedAnswerRecheck({
     if (!mounted.current || busyRef.current) return
     confirmationOpenRef.current = false
     confirmationSignatureRef.current = null
+    retryPendingRef.current = false
     requestIdRef.current = null
     setConfirmationOpen(false)
     setConfirmationSignature(null)
@@ -205,6 +242,7 @@ function ScopedAnswerRecheck({
 
   const confirmRecheck = useCallback(async () => {
     if (!mounted.current || busyRef.current || loadingRef.current) return
+    if (!freshRef.current && !retryPendingRef.current) return
     const current = viewRef.current
     const signature = confirmationSignatureRef.current
     if (
@@ -225,7 +263,14 @@ function ScopedAnswerRecheck({
     activeRead.current = null
     const controller = new AbortController()
     activeWrite.current = controller
-    setSnapshot({ view: viewRef.current, loading: false, busy: true, error: null })
+    setSnapshot({
+      view: viewRef.current,
+      loading: false,
+      busy: true,
+      error: null,
+      fresh: freshRef.current,
+      retryPending: retryPendingRef.current,
+    })
     const body = {
       contentHash,
       liveCheckId: current.confirmed.liveCheckId,
@@ -255,7 +300,13 @@ function ScopedAnswerRecheck({
         ambiguous = response.status >= 500
       } else {
         try {
-          nextView = decodeAnswerRecheckView(responseView(responseBody), { versionId, contentHash })
+          const decoded = decodeAnswerRecheckView(responseView(responseBody), { versionId, contentHash })
+          if (!decoded.recheck) {
+            error = 'errors.unavailable'
+            ambiguous = true
+          } else {
+            nextView = decoded
+          }
         } catch {
           error = 'errors.unavailable'
           ambiguous = true
@@ -271,23 +322,43 @@ function ScopedAnswerRecheck({
     busyRef.current = false
     if (nextView) {
       viewRef.current = nextView
+      freshRef.current = false
+      retryPendingRef.current = false
       requestIdRef.current = null
       confirmationOpenRef.current = false
       confirmationSignatureRef.current = null
       loadingRef.current = false
       setConfirmationOpen(false)
       setConfirmationSignature(null)
-      setSnapshot({ view: nextView, loading: false, busy: false, error: null })
+      setSnapshot({
+        view: nextView,
+        loading: false,
+        busy: false,
+        error: null,
+        fresh: false,
+        retryPending: false,
+      })
       return
     }
     if (!ambiguous) {
+      freshRef.current = false
+      retryPendingRef.current = false
       requestIdRef.current = null
       confirmationOpenRef.current = false
       confirmationSignatureRef.current = null
       setConfirmationOpen(false)
       setConfirmationSignature(null)
+    } else {
+      retryPendingRef.current = true
     }
-    setSnapshot({ view: viewRef.current, loading: false, busy: false, error: error ?? 'errors.unavailable' })
+    setSnapshot({
+      view: viewRef.current,
+      loading: false,
+      busy: false,
+      error: error ?? 'errors.unavailable',
+      fresh: freshRef.current,
+      retryPending: retryPendingRef.current,
+    })
   }, [contentHash, endpoint, versionId])
 
   const current = snapshot.view
@@ -302,6 +373,8 @@ function ScopedAnswerRecheck({
     confirmationOpen={confirmationOpen}
     confirmationChanged={confirmationChanged}
     error={snapshot.error}
+    fresh={snapshot.fresh}
+    retryPending={snapshot.retryPending}
     onReview={openConfirmation}
     onConfirm={() => { void confirmRecheck() }}
     onCancel={cancelConfirmation}
@@ -319,6 +392,8 @@ export function AnswerRecheckPanelView({
   confirmationOpen,
   confirmationChanged,
   error,
+  fresh,
+  retryPending = false,
   onReview,
   onConfirm,
   onCancel,
@@ -330,6 +405,8 @@ export function AnswerRecheckPanelView({
   confirmationOpen: boolean
   confirmationChanged: boolean
   error: string | null
+  fresh?: boolean
+  retryPending?: boolean
   onReview: () => void
   onConfirm: () => void
   onCancel: () => void
@@ -352,11 +429,18 @@ export function AnswerRecheckPanelView({
   const primary = `${button} border-primary bg-primary text-primary-foreground`
   const hasRun = Boolean(view?.recheck)
   const ready = Boolean(view?.canStart && view.confirmed && view.planFingerprint)
-  const confirmationCanSubmit = ready && !confirmationChanged && !busy && !loading
+  const authoritative = fresh ?? (error === null)
+  const confirmationCanSubmit = ready && !confirmationChanged && !busy && !loading &&
+    (authoritative || retryPending)
 
   return <section
     aria-labelledby={heading}
     aria-busy={loading || busy}
+    onKeyDown={event => {
+      if (!confirmationOpen || event.key !== 'Escape') return
+      event.preventDefault()
+      if (!busy) onCancel()
+    }}
     className="min-w-0 space-y-3 rounded-xl border border-border bg-background p-4 text-foreground"
   >
     <h2 id={heading} className="text-xl font-semibold">{t('title')}</h2>
@@ -394,11 +478,6 @@ export function AnswerRecheckPanelView({
       role="group"
       aria-labelledby={confirmHeading}
       tabIndex={-1}
-      onKeyDown={event => {
-        if (event.key !== 'Escape') return
-        event.preventDefault()
-        if (!busy) onCancel()
-      }}
       className="space-y-3 rounded-lg border border-border bg-muted/40 p-4 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       <h3 id={confirmHeading} className="text-lg font-semibold">{t('confirmTitle')}</h3>
@@ -430,7 +509,7 @@ export function AnswerRecheckPanelView({
         type="button"
         className={primary}
         onClick={onReview}
-        disabled={busy || loading || !ready || confirmationOpen}
+        disabled={busy || loading || !ready || confirmationOpen || !authoritative}
       >
         {t('start')}
       </button>
