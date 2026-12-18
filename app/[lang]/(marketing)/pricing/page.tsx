@@ -170,7 +170,7 @@ export default function PricingPage() {
       key,
       name: key === 'basic' ? t('basic_name') : key === 'pro' ? t('pro_name') : t('enterprise_name'),
       tag: key === 'basic' ? t('basic_tag') : key === 'pro' ? t('pro_tag') : t('enterprise_tag'),
-      price: '$' + definition.monthlyPriceUsd,
+      price: 'US$' + definition.monthlyPriceUsd,
       priceSub: key === 'enterprise' ? t('starting_price_per_month') : t('per_month'),
       cta: loading
         ? t('cta_loading')
@@ -241,6 +241,7 @@ export default function PricingPage() {
           <div className="mb-8 text-center">
             <h2 className="text-2xl font-black text-foreground">{t('paid_plans_title')}</h2>
             <p className="mt-2 text-sm text-muted-foreground">{t('paid_plans_body')}</p>
+            <p className="mx-auto mt-1 max-w-xl text-xs leading-5 text-muted-foreground">{t('billing_note')}</p>
           </div>
           {/* rem-based track minimum, not a breakpoint: media queries ignore the root font size, so md:grid-cols-3 kept three 197px columns under 200% text and the price overflowed. */}
           <div className="grid grid-cols-1 gap-5 md:grid-cols-[repeat(auto-fit,minmax(13rem,1fr))]">
@@ -270,12 +271,12 @@ export default function PricingPage() {
                   <p className="text-xs text-muted-foreground mt-1 mb-5 leading-snug">{plan.tag}</p>
 
                   {/* Price */}
-                  <div className="mb-6 pb-6 border-b border-border">
-                    <span className="text-4xl font-black text-foreground">{plan.price}</span>
+                  <div className="mb-6 flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 border-b border-border pb-6">
+                    <span className="min-w-0 max-w-full text-4xl font-black text-foreground [overflow-wrap:anywhere]">{plan.price}</span>
                     {plan.key !== 'enterprise' ? (
-                      <span className="text-sm text-muted-foreground ml-1">{plan.priceSub}</span>
+                      <span className="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">{plan.priceSub}</span>
                     ) : (
-                      <p className="text-xs text-muted-foreground mt-1">{plan.priceSub}</p>
+                      <p className="w-full min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{plan.priceSub}</p>
                     )}
                   </div>
 

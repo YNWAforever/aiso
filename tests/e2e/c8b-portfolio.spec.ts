@@ -23,7 +23,10 @@ for(const lang of ['en','zh-HK']) for(const width of [375,1440]) for(const theme
         await expect(page.getByRole('main')).not.toContainText(copy.capacityLimit)
       }
       if(state==='unknown'||state==='atLimit')await expect(page.getByRole('button')).toHaveCount(0)
-      if(state==='empty')await expect(page.getByRole('button',{name:'Create fixture brand'})).toBeVisible()
+      if(state==='empty'){
+        await expect(page.getByRole('link',{name:copy.firstRunAction})).toHaveAttribute('href',`/${lang}/onboarding`)
+        await expect(page.getByRole('button',{name:'Create fixture brand'})).toHaveCount(0)
+      }
       if(state==='atLimit'){
         await expect(page.getByRole('main')).toContainText(copy.capacityLimit)
         await expect(page.getByRole('main')).toContainText(copy.emptyBrands)
@@ -34,6 +37,7 @@ for(const lang of ['en','zh-HK']) for(const width of [375,1440]) for(const theme
         await expect(page.getByRole('main')).not.toContainText('0%')
       }
       if(state==='ready'){
+        await expect(page.getByRole('button',{name:'Create fixture brand'})).toBeVisible()
         await expect(page.locator(`a[href="/${lang}/dashboard/client-a"]`)).toBeVisible()
         await expect(page.locator(`a[href="/${lang}/result/scan-a"]`)).toBeVisible()
         await expect(page.getByRole('main')).toContainText('25%')

@@ -61,7 +61,12 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
     await load('competitor-trust')
 
     await expect(page.getByRole('banner')).toBeVisible()
-    await expect(page.getByRole('complementary')).toBeVisible()
+    if (width < 768) {
+      await expect(page.getByRole('complementary')).toHaveCount(0)
+      await expect(page.locator('#dashboard-mobile-nav-toggle')).toBeVisible()
+    } else {
+      await expect(page.getByRole('complementary')).toBeVisible()
+    }
     const main = page.getByRole('main')
     await expect(main).toBeVisible()
     await expect(main.getByRole('heading', { level: 1 })).toHaveCount(1)

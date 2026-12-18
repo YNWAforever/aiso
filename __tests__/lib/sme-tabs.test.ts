@@ -33,7 +33,12 @@ describe('SME section tabs', () => {
     const accountBase = '/en/dashboard/this-month'
     const reports = smeTabState({ base, segment: 'reports', step: null, accountBase })
     expect(reports).toMatchObject({ section: 'reports', active: 'shareable' })
-    expect(reports?.tabs.map(tab => tab.href)).toEqual([`${base}/reports`, `${base}/month`, accountBase])
+    expect(reports?.tabs.map(tab => tab.href)).toEqual([`${base}/reports`, `${base}/reports?kind=monthly`, accountBase])
+    const monthly = smeTabState({ base, segment: 'reports', step: null, reportKind: 'monthly', scanId: 'selected/scan' })
+    expect(monthly?.active).toBe('monthly')
+    expect(monthly?.tabs[0]?.href).toBe(`${base}/reports?scanId=selected%2Fscan`)
+    expect(monthly?.tabs[1]?.href).toBe(`${base}/reports?kind=monthly&scanId=selected%2Fscan`)
+    expect(smeTabState({ base, segment: 'reports/new', step: null, reportKind: 'monthly' })?.active).toBe('shareable')
     expect(smeTabState({ base, segment: 'reports/new', step: null })).toMatchObject({ section: 'reports', active: 'shareable' })
     expect(smeTabState({ base, segment: 'month', step: null })).toMatchObject({ section: 'reports', active: 'monthly' })
     expect(smeTabState({ base, segment: 'month/report', step: null })).toMatchObject({ section: 'reports', active: 'monthly' })

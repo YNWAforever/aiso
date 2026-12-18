@@ -844,7 +844,11 @@ for (const lang of ['en', 'zh-HK']) {
       await page.getByRole('link', { name: copy.weekly.clientReports, exact: true }).click()
       await expect(page).toHaveURL(`https://studio.fixture/${lang}/dashboard/${brand}/reports`)
       await expect(page.getByTestId('dashboard-topbar')).toBeVisible()
-      await expect(page.getByRole('complementary')).toBeVisible()
+      if ((page.viewportSize()?.width ?? 0) < 768) {
+        await expect(page.locator('#dashboard-sidebar')).toBeHidden()
+      } else {
+        await expect(page.getByRole('complementary')).toBeVisible()
+      }
       await page.getByTestId('dashboard-content').getByRole('link', { name: 'Studio', exact: true }).click()
       await expect(page.locator('#studio-home')).toBeVisible()
     }
