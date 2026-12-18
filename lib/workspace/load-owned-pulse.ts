@@ -1,5 +1,7 @@
 import 'server-only'
 import { db } from '@/lib/db'
+import { isFeatureEnabled } from '@/lib/flags'
+import { buildCompetitorComparison, readCompetitorEvidence, type PulseCompetitorComparison } from '@/lib/pulse/competitor-evidence'
 import { MAX_PROMPTS } from '@/lib/pulse/limits'
 import { readOwnedWeeklyEvidence } from '@/lib/pulse/evidence-store'
 import type { AlertWeek } from '@/lib/pulse/weekly-visibility'
@@ -15,7 +17,7 @@ export type OwnedPulse = {
  missed:PulseRead<MissedObservation[]>
  prompts:PulseRead<Pick<PromptBankItem,'id'|'question'|'category'|'language'|'is_active'>[]>
  /** Brand (name null) and each competitor: mentions in classified answers over the last four weeks with any. */
- competitors?:PulseRead<{name:string|null;mentions:number;answers:number}[]>
+ competitors?:PulseRead<PulseCompetitorComparison>
  /** Whether alerts are switched on, and when the last one was raised. */
  alerts?:PulseRead<{enabled:boolean;lastAt:string|null;enabledSov:boolean;sovThreshold:number;enabledWow:boolean;wowThreshold:number}>
  weekly?:PulseRead<AlertWeek[]>
@@ -72,7 +74,13 @@ export async function loadOwnedPulse({clientId,profile,withSignals=false}:{clien
   ` as OwnedPulse['prompts']['data'],[]),
  ])
  const [competitors, alerts, weekly] = !withSignals ? [] : await Promise.all([
-  read('competitors',async()=>(await sql`
+  read<PulseCompetitorComparison>('competitors', async () => {
+   if (isFeatureEnabled('pulse_competitor_trust')) {
+    const evidence = await readCompetitorEvidence(sql, { accountId, clientId }, 4)
+    if (!evidence) throw new Error('Pulse competitor evidence brand unavailable')
+    return buildCompetitorComparison(evidence)
+   }
+   const rows = (await sql`
    with recent as (
     select distinct m.scan_week from pulse_metrics m join clients c on c.id=m.client_id and (m.run_item_id is null or exists(select 1 from pulse_run_items scope_item join pulse_runs scope_run on scope_run.id=scope_item.run_id and scope_run.account_id=scope_item.account_id and scope_run.client_id=scope_item.client_id where scope_item.id=m.run_item_id and scope_item.client_id=m.client_id and scope_run.purpose='canonical'))
     where c.id=${clientId} and c.account_id=${accountId} and m.classification_status='classified'
@@ -93,7 +101,16 @@ export async function loadOwnedPulse({clientId,profile,withSignals=false}:{clien
       group by lower(trim(normalize(name, NFKC)))
     ) x
    group by x.competitor_key
-  `).map(row=>({name:typeof row.name==='string'?row.name:null,mentions:Number(row.mentions),answers:Number(row.answers)})),[]),
+   `).map(row => {
+    const name = typeof row.name === 'string' ? row.name : null
+    return {
+     key: name === null ? null : `competitor:${name}`, name,
+     kind: name === null ? 'brand' as const : 'competitor' as const,
+     mentions: Number(row.mentions), answers: Number(row.answers),
+    }
+   })
+   return { rows, weeks: [], ambiguous: false }
+  }, { rows: [], weeks: [], ambiguous: false }),
   read('alerts',async()=>{
    const [config]=await sql`select ac.enabled_sov, ac.sov_threshold, ac.enabled_wow, ac.wow_threshold from alert_configs ac join clients c on c.id=ac.client_id where c.id=${clientId} and c.account_id=${accountId} limit 1`
    const [last]=await sql`select created_at from notifications where account_id=${accountId} and client_id=${clientId} order by created_at desc limit 1`

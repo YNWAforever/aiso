@@ -109,6 +109,7 @@ export type CombinedPulse =
       platforms: { key: string; answers: number; mentions: number; share: number | null }[]
       prompts: { question: string; answers: number; brandMentions: number }[]
       competitors?: { label: string; mentions: number; share: number | null }[]
+      ambiguous?: boolean
     }
   | { state: 'none' }
   | { state: 'unavailable' }
@@ -387,5 +388,6 @@ export function buildCombinedPulseView(view: ShareOfVoiceView): CombinedPulse {
         brandMentions: prompt.brandMentions,
       })),
     competitors,
+    ...(view.ambiguousWeeks?.includes(week) ? { ambiguous: true } : {}),
   }
 }

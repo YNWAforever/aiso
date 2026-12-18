@@ -103,5 +103,5 @@ async function finalizeSavedRun(scope:PulseScope,runId:string,requireComplete=fa
  if(!run)throw new Error('LEGACY_REPAIR_NOT_FOUND')
  const coverage=await readRunCoverage(scope,runId)
  if(requireComplete&&coverage.status!=='completed')throw new Error('INVALID_LEGACY_REPAIR')
- if(run.purpose==='canonical')await computeWeeklySummary(sql,{clientId:scope.clientId,scanWeek:isoDate(run.scan_week as string|Date,'')})
+ if(run.purpose==='canonical')await computeWeeklySummary(sql,{accountId:scope.accountId,clientId:scope.clientId,scanWeek:isoDate(run.scan_week as string|Date,'')})
 }

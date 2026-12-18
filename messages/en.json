@@ -3239,6 +3239,7 @@
       "competitors": {
         "title": "You vs competitors",
         "caption": "Share of answers naming each brand, last 4 weeks",
+        "scope": "Share of {answers} eligible answers naming each brand, {from} to {to}",
         "you": "{brand} (you)",
         "empty": "No answers to compare yet.",
         "share": "{n}% of answers"
@@ -4582,6 +4583,7 @@
     "share_note": "Share of {answers} classified answers that named each brand over the last four weeks.",
     "share_empty": "Mention share appears once Pulse has classified answers for this brand.",
     "share_bar_label": "{name}: {share}% of classified answers",
+    "share_bar_label_eligible": "{name}: {share}% of {answers} eligible answers, {from} to {to}",
     "list_title": "Your competitor list"
   },
   "shareOfVoice": {
@@ -4599,6 +4601,7 @@
     "change_none": "—",
     "you": "{name} (you)",
     "other": "Not on your list",
+    "ambiguous": "Some saved mentions use a name shared by more than one competitor. They are not assigned to either competitor.",
     "by_platform": "By platform",
     "by_question": "By question",
     "col_question": "Question",
@@ -4611,6 +4614,7 @@
     "download": "Download CSV",
     "manage": "Edit competitors",
     "empty": "No classified answers yet. Share of voice appears once Pulse has answered and classified your questions.",
+    "empty_eligible": "No eligible answers yet. Share of voice appears once Pulse has saved eligible answers for this brand.",
     "error": "Share of voice could not load. Refresh later to try again."
   },
   "trustSignals": {

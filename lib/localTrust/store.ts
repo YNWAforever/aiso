@@ -11,7 +11,7 @@ import type {
   Scan,
 } from '@/lib/types'
 import type { RoiScenario } from './roi'
-import { calculateLocalTrust, localTrustRoiScenario, resolveSnapshotMonth } from './scoring'
+import { calculateLocalTrust, latestAggregateSov, localTrustRoiScenario, resolveSnapshotMonth } from './scoring'
 import type { LocalTrustBaseline, LocalTrustSnapshotDraft } from './types'
 
 // Neon throws on a failed query where supabase-js resolved { data, error } —
@@ -176,6 +176,67 @@ export async function getPreviousLocalTrustBaseline(input: {
   return { score, month }
 }
 
+async function readLegacyTopCompetitorMentions(
+  sql: ReturnType<typeof db>,
+  input: { accountId: string; clientId: string; scanWeek: string },
+): Promise<number | null> {
+  const rows = await runQuery(() => sql`
+    with generation as (
+      select s.created_at as at
+      from pulse_weekly_summary s
+      join clients owner on owner.id = s.client_id and owner.account_id = ${input.accountId}
+      where s.client_id = ${input.clientId}
+        and s.scan_week = ${input.scanWeek}::date
+        and s.platform is null
+      order by s.created_at desc
+      limit 1
+    ),
+    source as (
+      select case
+        when to_jsonb(m)->>'classification_status' = 'classified' then m.competitors_mentioned
+        else '{}'::text[]
+      end as competitors_mentioned
+      from pulse_metrics m
+      join clients c
+        on c.id = m.client_id
+       and c.account_id = ${input.accountId}
+      left join generation g on true
+      where m.client_id = ${input.clientId}
+        and m.scan_week = ${input.scanWeek}::date
+        and m.collection_outcome = 'answered'
+        and (g.at is null or m.created_at <= g.at)
+        and (m.run_item_id is null or exists (
+          select 1
+          from pulse_run_items scope_item
+          join pulse_runs scope_run
+            on scope_run.id = scope_item.run_id
+           and scope_run.account_id = scope_item.account_id
+           and scope_run.client_id = scope_item.client_id
+          where scope_item.id = m.run_item_id
+            and scope_item.client_id = m.client_id
+            and scope_item.account_id = c.account_id
+            and scope_run.purpose = 'canonical'
+        ))
+    ),
+    counts as (
+      select spelling.name, count(*)::int as mentions
+      from source s
+      cross join lateral unnest(coalesce(s.competitors_mentioned, '{}'::text[])) spelling(name)
+      where spelling.name is not null and spelling.name <> ''
+      group by spelling.name
+    )
+    select case
+      when not exists (select 1 from source) then null
+      else coalesce((select max(mentions) from counts), 0)
+    end as maximum
+  `)
+  const row = rows[0] as { maximum?: unknown } | undefined
+  if (!row || row.maximum === null || row.maximum === undefined) return null
+  const maximum = Number(row.maximum)
+  if (!Number.isFinite(maximum)) throw new Error('Invalid legacy competitor pressure maximum')
+  return maximum
+}
+
 export async function getOrCreateLocalTrustSnapshot(input: {
   client: Client
   accountId: string
@@ -207,6 +268,14 @@ export async function getOrCreateLocalTrustSnapshot(input: {
     accountId: input.accountId,
     beforeMonth: snapshotMonth,
   })
+  const latestSov = latestAggregateSov(input)
+  const legacyTopCompetitorMentions = latestSov
+    ? await readLegacyTopCompetitorMentions(sql, {
+        accountId: input.accountId,
+        clientId: input.client.id,
+        scanWeek: latestSov.scan_week,
+      })
+    : null
 
   const scoringInput = {
     accountId: input.accountId,
@@ -216,6 +285,7 @@ export async function getOrCreateLocalTrustSnapshot(input: {
     pulseSummary: input.pulseSummary,
     missed: input.missed,
     competitors: input.competitors,
+    ...(legacyTopCompetitorMentions !== null ? { legacyTopCompetitorMentions } : {}),
     previous,
   }
   const draft = calculateLocalTrust(scoringInput)

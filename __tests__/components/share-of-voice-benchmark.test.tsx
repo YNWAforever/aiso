@@ -2,7 +2,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import { ShareOfVoiceBenchmark } from '@/components/pulse/ShareOfVoiceBenchmark'
-import { buildShareOfVoice, type SovAnswer } from '@/lib/pulse/share-of-voice'
+import { buildCanonicalShareOfVoice, buildShareOfVoice, type SovAnswer } from '@/lib/pulse/share-of-voice'
+import type { CompetitorEvidence } from '@/lib/pulse/competitor-evidence'
 import en from '@/messages/en.json'
 import zhHK from '@/messages/zh-HK.json'
 
@@ -56,6 +57,19 @@ describe('ShareOfVoiceBenchmark', () => {
     expect(html).toContain('href="/en/dashboard/client-1/competitors"')
   })
 
+  it.each([['en', en], ['zh-HK', zhHK]] as const)('shows the shared ambiguity note next to the existing editor link in %s', (lang, copy) => {
+    const html = render({ view: { ...view, ambiguous: true }, lang, copy: copy.shareOfVoice })
+    expect(html).toContain(copy.shareOfVoice.ambiguous)
+    expect(html).toContain(`href="/${lang}/dashboard/client-1/competitors"`)
+    expect(html).toContain(copy.shareOfVoice.manage)
+  })
+
+  it.each([false, undefined])('omits the ambiguity note when ambiguous is %s', ambiguous => {
+    const html = render({ view: { ...view, ambiguous } })
+    expect(html).not.toContain(en.shareOfVoice.ambiguous)
+    expect(html).toContain(en.shareOfVoice.manage)
+  })
+
   it('renders in Traditional Chinese', () => {
     const html = render({ copy: zhHK.shareOfVoice, lang: 'zh-HK' })
     expect(html).toContain('與競爭對手的聲量佔比')
@@ -71,6 +85,19 @@ describe('ShareOfVoiceBenchmark', () => {
     expect(html).not.toContain('<table')
     expect(html).not.toContain('format=csv')
   })
+
+  it.each([['en', en], ['zh-HK', zhHK]] as const)(
+    'says there are no eligible answers for a canonical empty view in %s',
+    (lang, copy) => {
+      const evidence: CompetitorEvidence = {
+        brandName: 'Fimmick Bank', configured: [], weeks: [], answers: [], ambiguous: false,
+      }
+      const html = render({ view: buildCanonicalShareOfVoice(evidence), copy: copy.shareOfVoice, lang })
+      expect(html).toContain(copy.shareOfVoice.empty_eligible)
+      expect(html).not.toContain(copy.shareOfVoice.empty)
+      expect(html).not.toContain('<table')
+    },
+  )
 
   it('shows its own error without tables', () => {
     const html = render({ state: 'error', view: null })

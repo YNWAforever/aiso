@@ -78,6 +78,8 @@ const TENANT_TABLES: Record<string, string> = {
   pulse_run_items:'account_id + client_id + run_id (057)',
   pulse_item_attempts:'account_id + client_id + item_id (057)',
   pulse_classification_attempts:'account_id + client_id + accepted attempt/item (058)',
+  pulse_competitor_forms: 'account_id + client_id, security-invoker competitor configuration view (124)',
+  pulse_answer_competitors: 'account_id + client_id, security-invoker eligible answer subject view (124)',
   evidence_work_items: 'account_id (041)',
   work_item_versions: 'account_id (041)',
   work_item_decisions: 'account_id (042)',
@@ -245,7 +247,7 @@ function sourceFiles(): string[] {
  * would have reported those files as carrying no SQL at all, which is the
  * quietest way for an inventory like this to be wrong.
  */
-const TAGS = ['sql`', 'db()`']
+const TAGS = ['sql`', 'db()`', 'writeSummary`']
 
 /** Tagged SQL templates, tracking `${}` nesting so an interpolation cannot end one early. */
 function sqlStatements(source: string): Array<{ index: number; text: string }> {
@@ -379,6 +381,26 @@ describe('every tenant-bearing statement is scoped or declared', () => {
       readFileSync(join(ROOT, 'app/api/pulse/run/route.ts'), 'utf8'),
     ).map(statement => statement.text)
     expect(fromSqlTag.join(' ')).toContain('from prompt_bank')
+  })
+
+  it('reads the summary tag and both competitor views', () => {
+    const summary = sqlStatements(
+      readFileSync(join(ROOT, 'lib/pulse/summary.ts'), 'utf8'),
+    ).map(statement => statement.text).join(' ')
+    expect(summary).toContain('with summary_scope')
+    expect(summary).toContain('pulse_weekly_summary')
+
+    const evidence = sqlStatements(
+      readFileSync(join(ROOT, 'lib/pulse/competitor-evidence.ts'), 'utf8'),
+    ).map(statement => statement.text).join(' ')
+    expect(evidence).toContain('pulse_competitor_forms')
+    expect(evidence).toContain('pulse_answer_competitors')
+    expect(TENANT_TABLES).toHaveProperty('pulse_competitor_forms')
+    expect(TENANT_TABLES).toHaveProperty('pulse_answer_competitors')
+
+    const live = tenantStatementFunctions()
+    expect([...live]).toContain('lib/pulse/summary.ts::computeWeeklySummary')
+    expect([...live]).toContain('lib/pulse/competitor-evidence.ts::readCompetitorEvidence')
   })
 
   it('leaves no statement unscoped and undeclared', () => {

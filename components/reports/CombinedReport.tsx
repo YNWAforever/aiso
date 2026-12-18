@@ -304,6 +304,7 @@ function GeoSection({ geo }: { geo: NonNullable<Extract<CombinedScan, { state: '
 
 function PulseSection({ pulse, activeQuestions, clientId, locale }: { pulse: CombinedPulse; activeQuestions: number | null; clientId: string; locale: string }) {
   const t = useTranslations('combinedReport')
+  const shareOfVoice = useTranslations('shareOfVoice')
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' })
   const platformLabels: Record<string, string> = {
     'gemini-flash': t('platform_gemini_flash'),
@@ -409,6 +410,10 @@ function PulseSection({ pulse, activeQuestions, clientId, locale }: { pulse: Com
               </tbody>
             </table>
           </div>
+
+          {pulse.ambiguous && (
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">{shareOfVoice('ambiguous')}</p>
+          )}
 
           <div className="mt-5 overflow-x-auto print:overflow-visible" tabIndex={0} role="region" aria-label={t('questions_title')}>
             <table className="w-full min-w-[28rem] text-sm print:min-w-0">

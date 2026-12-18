@@ -26,7 +26,14 @@ describe('owned Pulse observations',()=>{
     expect(call.text).not.toMatch(/\b(insert|update|delete)\b|agent_/i)
   }
  })
- it('fails authoritative ownership closed and optional observations independently',async()=>{mocks.failure='from clients';await expect(load()).rejects.toThrow();mocks.failure='with recent_weeks';expect(buildPulseView((await load())!).observations.state).toBe('error')})
+ it('fails authoritative ownership closed and optional observations independently',async()=>{
+  using log=vi.spyOn(console,'error').mockImplementation(()=>{})
+  mocks.failure='from clients'
+  await expect(load()).rejects.toThrow()
+  mocks.failure='with recent_weeks'
+  expect(buildPulseView((await load())!).observations.state).toBe('error')
+  expect(log).toHaveBeenCalledExactlyOnceWith('[pulse-view] observations read failed')
+ })
  it('retains genuine zero but invalid denominator becomes a gap',async()=>{mocks.rows=[row('2026-08-03'),{...row('2026-08-10'),successful_queries:0},row('2026-08-17')];const dto=buildPulseView((await load())!);expect(dto.observations.series[0].points.map(p=>p.sov)).toEqual([0,null,0])})
  it('fills wholly missing weeks with gaps and keeps per-platform validity independent',async()=>{mocks.rows=[row('2026-08-03'),row('2026-08-17'),row('2026-08-03','gemini'),{...row('2026-08-17','gemini'),observed_brand_mentions:1}];const dto=buildPulseView((await load())!);expect(dto.observations.series.find(s=>s.platform==='gemini')?.points.map(p=>p.sov)).toEqual([0,null,null]);expect(dto.observations.series[0].points.map(p=>p.sov)).toEqual([0,null,0])})
  it('latest raw-only week is unavailable and raw answers never enter DTO',async()=>{mocks.rows=[row('2026-08-03'),{scan_week:'2026-08-10',platform:null,total_queries:null,raw_answer:'SECRET'}];const dto=buildPulseView((await load())!);expect(dto.observations.latestKpi).toBeNull();expect(dto.observations.latestWeek).toBe('2026-08-10');expect(JSON.stringify(dto)).not.toContain('SECRET')})
@@ -68,4 +75,15 @@ describe('the weekly record in the view',()=>{
   expect(view.weekly).toMatchObject({latest:null,previous:null})
   expect(view.weekly?.verdict.week).toEqual({usable:false,reason:'no_week'})
  })
+})
+
+it.each([['ok', 'ready'], ['error', 'error']] as const)('carries the structured competitor comparison through a %s read', async (status, state) => {
+ const owned = (await load())!
+ const data = status === 'ok' ? {
+  rows: [{ key: null, name: null, kind: 'brand' as const, mentions: 1, answers: 3 }],
+  weeks: ['2026-10-05'], ambiguous: true,
+ } : { rows: [], weeks: [], ambiguous: false }
+ const view = buildPulseView({ ...owned, competitors: { status, data } })
+ expect(view.competitors).toEqual({ state, data })
+ expect(view.competitors?.data).toBe(data)
 })

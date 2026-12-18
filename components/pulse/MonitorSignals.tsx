@@ -1,4 +1,5 @@
 import { BellRing, BellOff, Radio } from 'lucide-react'
+import Link from 'next/link'
 import { WeeklyEvidence } from '@/components/pulse/WeeklyEvidence'
 import { PlatformDots } from '@/components/visuals/PlatformDots'
 import { RevealObserver } from '@/components/visuals/reveal/RevealObserver'
@@ -17,10 +18,17 @@ const panel = 'min-w-0 rounded-2xl border border-border bg-card p-5 shadow-sm sm
  * stored rows only, and says so plainly when there are none.
  */
 export function MonitorSignals({ view, lang, now, showStatus = true }: { view: PulseView; lang: string; now: Date; showStatus?: boolean }) {
-  const copy = (lang === 'zh-HK' ? zhHK : en).pulseView.signals
+  const { pulseView, shareOfVoice } = lang === 'zh-HK' ? zhHK : en
+  const copy = pulseView.signals
   const status = monitorStatus(view.observations.latestWeek, now)
   const grid = view.observations.state === 'error' ? null : buildPlatformGrid(view.observations.series)
-  const bars = view.competitors?.state === 'ready' ? buildCompetitorBars(view.competitors.data) : null
+  const comparison = view.competitors?.state === 'ready' ? view.competitors.data : undefined
+  const bars = buildCompetitorBars(comparison?.rows)
+  const from = comparison?.weeks.at(-1)
+  const to = comparison?.weeks[0]
+  const caption = bars && from && to
+    ? copy.competitors.scope.replace('{answers}', String(bars[0].answers)).replace('{from}', from).replace('{to}', to)
+    : copy.competitors.caption
   const alerts = view.alerts
   const fmtWeek = (week: string) => week.slice(5)
 
@@ -53,17 +61,18 @@ export function MonitorSignals({ view, lang, now, showStatus = true }: { view: P
       {view.competitors && (
         <section className={panel} aria-labelledby="competitor-bars-heading">
           <h2 id="competitor-bars-heading" className="text-lg font-bold text-foreground">{copy.competitors.title}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{copy.competitors.caption}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{caption}</p>
           {bars
             ? <ul className="mt-4 space-y-3" data-testid="competitor-bars">
                 {bars.map((bar, index) => {
                   const name = bar.name ?? copy.competitors.you.replace('{brand}', view.client.brand_name)
                   return (
-                    <li key={bar.name ?? '__brand'}>
+                    <li key={bar.key ?? 'brand'}>
                       <div className="flex items-baseline justify-between gap-3 text-sm">
                         <span className={cn('truncate', bar.name === null ? 'font-bold text-foreground' : 'text-foreground')}>{name}</span>
                         <span className="shrink-0 tabular-nums text-muted-foreground">{copy.competitors.share.replace('{n}', String(bar.share))}</span>
                       </div>
+                      {bar.kind === 'other' && <p className="text-xs text-muted-foreground">{shareOfVoice.other}</p>}
                       <div aria-hidden="true" className="mt-1 h-2 overflow-hidden rounded-full bg-neutral-3">
                         <div
                           className={cn('reveal-bar h-full rounded-full', bar.name === null ? 'bg-primary' : 'bg-neutral-8')}
@@ -74,7 +83,18 @@ export function MonitorSignals({ view, lang, now, showStatus = true }: { view: P
                   )
                 })}
               </ul>
-            : <p className="mt-3 text-sm text-muted-foreground">{view.competitors.state === 'error' ? (lang === 'zh-HK' ? zhHK : en).pulseView.error : copy.competitors.empty}</p>}
+            : <p className="mt-3 text-sm text-muted-foreground">{view.competitors.state === 'error' ? pulseView.error : copy.competitors.empty}</p>}
+          {comparison?.ambiguous && (
+            <div className="mt-3 text-sm">
+              <p className="text-muted-foreground">{shareOfVoice.ambiguous}</p>
+              <Link
+                href={`/${lang}/dashboard/${view.client.id}/competitors`}
+                className="inline-flex min-h-11 min-w-11 items-center font-semibold text-primary-accessible underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
+                {shareOfVoice.manage}
+              </Link>
+            </div>
+          )}
         </section>
       )}
 

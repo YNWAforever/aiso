@@ -133,7 +133,7 @@ export async function runPulseChunk(scope: PulseScope, options: { scanWeek:strin
   if(live?.accountId===scope.accountId&&live.allowedPlatforms.length)await classifySavedAnswers(scope,run.id,options.deadlineAt)
   const coverage = await readRunCoverage(scope,run.id)
   let summary = null
-  if (coverage.status === 'completed'&&coverage.succeeded>0&&run.purpose!=='retest') summary = await computeWeeklySummary(db(),{clientId:scope.clientId,scanWeek:run.scanWeek})
+  if (coverage.status === 'completed'&&coverage.succeeded>0&&run.purpose!=='retest') summary = await computeWeeklySummary(db(),{accountId:scope.accountId,clientId:scope.clientId,scanWeek:run.scanWeek})
   return { pulseRunId:run.id,scanWeek:run.scanWeek,coverage,processed:results.filter(r => r.status === 'fulfilled' && r.value === 'committed').length,
     nextCursor:coverage.pending > 0 ? 0 : null,citations:0,platforms:platforms.length,summary,
     outcome:results.some(r => r.status === 'rejected') || coverage.classified < coverage.succeeded ? 'partial' : coverage.status }

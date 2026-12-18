@@ -448,7 +448,7 @@ export async function POST(req: NextRequest) {
   let summary = null
   if (nextCursor === null) {
     try {
-      summary = await computeWeeklySummary(sql, { clientId, scanWeek })
+      summary = await computeWeeklySummary(sql, { accountId: client.account_id, clientId, scanWeek })
     } catch {
       console.error('[pulse/run] summary rollup failed')
       return NextResponse.json({ error: 'Summary rollup failed', cursor }, { status: 500 })
