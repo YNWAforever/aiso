@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
  * link. The same pattern as NotificationBell, kept small on purpose: no
  * dropdown library for a list of links.
  */
-export function MenuButton({ label, button, children, align = 'start', className }: {
+export function MenuButton({ label, button, children, align = 'start', className, triggerClassName }: {
   /** Accessible name for the button. */
   label: string
   /** The button's visible content. */
@@ -17,6 +17,7 @@ export function MenuButton({ label, button, children, align = 'start', className
   children: (close: () => void) => ReactNode
   align?: 'start' | 'end'
   className?: string
+  triggerClassName?: string
 }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
@@ -35,7 +36,9 @@ export function MenuButton({ label, button, children, align = 'start', className
   }, [open])
 
   return (
-    <div ref={root} className={cn('relative', className)}>
+    <div ref={root} className={cn('sm:relative', className)} onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+    }}>
       <button
         ref={trigger}
         type="button"
@@ -43,14 +46,14 @@ export function MenuButton({ label, button, children, align = 'start', className
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen(value => !value)}
-        className="inline-flex min-h-11 min-w-11 max-w-full items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        className={cn('inline-flex min-h-11 min-w-11 max-w-full items-center justify-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary', triggerClassName)}
       >
         {button}
       </button>
       <div
         id={panelId}
         hidden={!open}
-        className={cn('absolute top-full z-50 mt-1 w-64 rounded-xl border border-border bg-card p-1.5 shadow-e3', align === 'end' ? 'right-0' : 'left-0')}
+        className={cn('absolute inset-x-3 top-full z-50 max-h-[70dvh] overflow-y-auto rounded-xl border border-border bg-card p-1.5 shadow-e3 sm:mt-1 sm:w-72', align === 'end' ? 'sm:right-0 sm:left-auto' : 'sm:right-auto sm:left-0')}
       >
         {children(() => setOpen(false))}
       </div>

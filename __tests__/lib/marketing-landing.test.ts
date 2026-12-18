@@ -24,12 +24,13 @@ describe('landing pricing table', () => {
   const rows = Object.fromEntries(landingPricingRows().map(row => [row.key, row.cells]))
 
   it('claims nothing the catalog does not grant', () => {
+    expect(rows.monitoring).toEqual({ basic: false, pro: true, enterprise: true })
     expect(rows.client_report).toEqual({ basic: false, pro: true, enterprise: true })
     expect(rows.csv).toEqual({ basic: PLAN_CATALOG.basic.features.csv_export, pro: PLAN_CATALOG.pro.features.csv_export, enterprise: PLAN_CATALOG.enterprise.features.csv_export })
     expect(rows.brands).toEqual({ basic: { kind: 'brands', count: 1 }, pro: { kind: 'brands', count: 3 }, enterprise: { kind: 'brands', count: 10 } })
   })
 
-  it('does not sell Pulse history while Monitor is hidden', () => {
+  it('keeps the detailed Pulse history allowance on the full pricing page', () => {
     expect(rows).not.toHaveProperty('history')
   })
 })

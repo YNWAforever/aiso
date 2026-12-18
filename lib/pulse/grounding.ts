@@ -52,6 +52,8 @@ export function groundedAnswersCap(env: Record<string, string | undefined> = pro
  * are excluded so they are not counted twice. Outreach-run attempts are
  * excluded too: they spend their own per-brand allowance
  * (lib/outreach/allowance.ts), so buying questions never starve monitoring.
+ * Recheck attempts are excluded: each recheck spends only its own reserved
+ * recheck work, never the regular monitoring web-search allowance.
  */
 export async function webSearchAllowance(sql: Sql, accountId: string, scanWeek: string): Promise<{ allowed: boolean; used: number|null; cap: number }> {
   const cap = groundedAnswersCap()
@@ -67,7 +69,7 @@ export async function webSearchAllowance(sql: Sql, accountId: string, scanWeek: 
         join pulse_run_items i on i.id = a.item_id and i.account_id = a.account_id
         join pulse_runs r on r.id = i.run_id and r.account_id = a.account_id
         where a.account_id = ${accountId} and r.scan_week = ${scanWeek}::date and a.grounding = 'web'
-          and r.purpose <> 'outreach'
+          and r.purpose in ('canonical','retest')
       ) as used
     `
     const raw=(row as {used?:unknown}|undefined)?.used;const used=raw===null||raw===undefined?null:Number(raw)

@@ -4,6 +4,8 @@ import { buildScanEvidence } from '@/lib/scan-evidence'
 vi.mock('server-only', () => ({}))
 const mocks = vi.hoisted(() => ({ auth: vi.fn(), load: vi.fn(), project: vi.fn(), sql: vi.fn(), roi: vi.fn(), pulse: vi.fn(), today: vi.fn(), savedTask: vi.fn() }))
 vi.mock('@/lib/workspace/load-owned-pulse', () => ({ loadOwnedPulse: mocks.pulse }))
+const answerRead = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/pulse/answer-evidence', () => ({ readAnswerEvidence: answerRead }))
 vi.mock('@/lib/auth', () => ({ requireAuth: mocks.auth }))
 vi.mock('@/lib/workspace/load-owned-workspace', () => ({ loadOwnedWorkspace: mocks.load }))
 vi.mock('@/lib/view-models/workspace-home', () => ({ buildWorkspaceHome: mocks.project }))
@@ -21,10 +23,19 @@ import Page from '@/app/[lang]/dashboard/[clientId]/page'
 import { WhatAiSaysPage } from '@/components/dashboard/sme/WhatAiSaysPage'
 import { WorkspaceHome } from '@/components/dashboard/WorkspaceHome'
 import { BrandToday } from '@/components/dashboard/today/BrandToday'
+import { currentScanWeek } from '@/lib/pulse/schedule'
+import type { PulseView } from '@/lib/view-models/pulse'
 afterEach(() => vi.unstubAllEnvs())
 const profile = { id: 'profile-a', account_id: 'account-a', accounts: { plan: 'free' } }
 const render = (search = {}) => Page({ params: Promise.resolve({ lang: 'en', clientId: 'client-a' }), searchParams: Promise.resolve(search) })
 beforeEach(() => { vi.clearAllMocks(); vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '0'); mocks.auth.mockResolvedValue(profile); mocks.load.mockResolvedValue({ client: {} }); mocks.project.mockReturnValue({ client: { id: 'client-a' } }); mocks.today.mockReturnValue({ chatTask: null }); mocks.savedTask.mockResolvedValue({ state: 'empty' }); mocks.sql.mockResolvedValue([]); mocks.pulse.mockResolvedValue(null) })
+it.each([['1', '1'], ['1', '0'], ['0', '1']])('requests first-answer facts only with SME %s and first answer %s', async (sme, activation) => {
+  vi.stubEnv('FEATURE_SME_COPILOT_UI', sme)
+  vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', activation)
+  const page = await render({ step: 'home' })
+  if (sme === '1' && activation === '1') expect(page.props.canEditPrompts).toBe(false)
+  expect(mocks.load.mock.calls[0][0].withActivation).toBe(sme === '1' && activation === '1' ? true : undefined)
+})
 it.each(['0', '1'])('opts in to saved work only for authenticated SME home flag %s', async flag => {
   vi.stubEnv('FEATURE_SME_COPILOT_UI', flag)
   const page = await render({ step: 'home', scanId: 'selected-scan' })
@@ -110,13 +121,17 @@ it('provides a home navigation entry without removing explicit legacy links', ()
   expect(navSource).toContain("conversationStudio ? `${brand}?step=overview` : `${brand}?step=home`")
   expect(source).toContain("?? 'home'")
   expect(source).toContain('md:w-60')
-  expect(source).toContain('aria-expanded')
+  expect(source).toContain('id="dashboard-sidebar"')
 })
 
-it('keeps expanded mobile navigation scrollable inside the fixed viewport', () => {
+it('keeps mobile navigation in a scrollable drawer controlled from the top bar', () => {
   const source = readFileSync('components/dashboard/DashboardSidebar.tsx', 'utf8')
-  expect(source).toContain('max-h-[60dvh]')
-  expect(source).toContain('overflow-y-auto md:max-h-none')
+  const topbar = readFileSync('components/dashboard/shell/TopBar.tsx', 'utf8')
+  expect(source).toContain('fixed inset-y-0 left-0')
+  expect(source).toContain('overflow-y-auto')
+  expect(source).toContain('md:hidden')
+  expect(topbar).toContain('aria-expanded={mobileNavOpen}')
+  expect(topbar).toContain('aria-controls="dashboard-sidebar"')
 })
 
 function findImprove(node: unknown): ReactElement<{ recommendations: {platform:string}[]; progress: unknown[]; competitors: unknown[]; scanChoices?: unknown[] }> | undefined {
@@ -187,6 +202,25 @@ it.each(['0','1'])('uses a saved-answer heading only in SME monitoring mode %s',
   expect(mocks.sql).not.toHaveBeenCalled()
 })
 
+it.each(['off', 'review', 'verified', 'unavailable'])('keeps current visibility honest on Monitor when answer evidence is %s', async state => {
+  const week = currentScanWeek()
+  vi.stubEnv('FEATURE_SME_COPILOT_UI', '1')
+  vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', state === 'off' ? '0' : '1')
+  const row = { scan_week: week, run_id: 'canonical', observed_queries: 1, collected_queries: 1, successful_queries: 1,
+    observed_brand_mentions: 0, successful_platform_count: 1, classified_items: 1, expected_items: 1, succeeded_items: 1 }
+  mocks.pulse.mockResolvedValue({ client: { id: 'client-a', brand_name: 'Example' },
+    observations: { status: 'ok', data: [{ ...row, platform: null }, { ...row, platform: 'gemini' }] },
+    missed: { status: 'ok', data: [] }, prompts: { status: 'ok', data: [] } })
+  if (state === 'unavailable') answerRead.mockRejectedValueOnce(new Error('database unavailable'))
+  else answerRead.mockResolvedValue({ current: state === 'verified' ? { runId: 'canonical', week } : null })
+  const page = await render({ step: 'monitor' })
+  const view = (page.props.children as ReactElement<{ view: PulseView }>).props.view
+  if (state === 'off') expect(answerRead).not.toHaveBeenCalled()
+  else expect(answerRead).toHaveBeenCalledExactlyOnceWith({ clientId: 'client-a', accountId: 'account-a' }, week)
+  const rate = state === 'off' || state === 'verified' ? 0 : null
+  expect(view.observations.latestKpi?.sovScore ?? null).toBe(rate)
+  for (const series of view.observations.series) expect(series.points[0].sov).toBe(rate)
+})
 it('routes explicit monitor through the owned Pulse loader before legacy reads', async () => {
   await expect(render({step:'monitor'})).rejects.toThrow('NOT_FOUND')
   expect(mocks.pulse).toHaveBeenCalledWith({clientId:'client-a',profile,withSignals:true})

@@ -26,15 +26,16 @@ export function ThemeToggle() {
     localStorage.setItem('theme', next ? 'dark' : 'light')
   }
 
-  if (!mounted) return <div className="w-8 h-8" />
+  if (!mounted) return <div className="size-11" />
 
   return (
     <button
       onClick={toggle}
-      className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] text-dash-muted hover:bg-dash-elevated hover:text-dash-text transition-colors w-full"
+      type="button"
+      className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
       title={dark ? t('theme_switch_light') : t('theme_switch_dark')}
     >
-      {dark ? <Sun size={14} /> : <Moon size={14} />}
+      {dark ? <Sun aria-hidden="true" size={16} /> : <Moon aria-hidden="true" size={16} />}
       <span>{dark ? t('theme_light') : t('theme_dark')}</span>
     </button>
   )

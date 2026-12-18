@@ -17,6 +17,55 @@ export async function ownedOnboardingScan(scope: OnboardingScope, scanId: string
   return rows.length === 1
 }
 
+export type OnboardingScan = {
+  clientId: string | null
+  domain: string | null
+  industry: string | null
+  region: string | null
+}
+
+export async function readOnboardingScan(
+  scope: OnboardingScope,
+  scanId: string,
+  allowUnowned: boolean,
+): Promise<OnboardingScan | null> {
+  const rows = await db()`select
+      case when c.id is not null then s.client_id else null end as client_id,
+      s.domain, s.industry, s.region
+    from scans s
+    left join clients c on c.id = s.client_id and c.account_id = ${scope.accountId}
+    where s.id = ${scanId}::uuid and (
+      (s.account_id = ${scope.accountId} and (s.client_id is null or c.id is not null))
+      or (${allowUnowned} and s.account_id is null)
+    )
+    limit 1`
+  const row = rows[0] as Record<string, unknown> | undefined
+  if (!row) return null
+  const value = (key: string) => typeof row[key] === 'string' ? row[key] as string : null
+  return {
+    clientId: value('client_id'),
+    domain: value('domain'),
+    industry: value('industry'),
+    region: value('region'),
+  }
+}
+
+export async function readVerifiedOnboardingContinuation(
+  scope: OnboardingScope,
+  scanId: string,
+): Promise<{ clientId: string; scanId: string } | null> {
+  const rows = await db()`select p.client_id, p.scan_id
+    from onboarding_progress p
+    join scans s on s.id = p.scan_id and s.account_id = p.account_id and s.client_id = p.client_id
+    join clients c on c.id = p.client_id and c.account_id = p.account_id
+    where p.account_id = ${scope.accountId} and p.scan_id = ${scanId}::uuid
+    order by p.updated_at desc limit 1`
+  const row = rows[0] as { client_id?: unknown; scan_id?: unknown } | undefined
+  return typeof row?.client_id === 'string' && typeof row.scan_id === 'string'
+    ? { clientId: row.client_id, scanId: row.scan_id }
+    : null
+}
+
 export async function readOnboardingProgress(scope: OnboardingScope, intentKey: string) {
   const sql = db()
   const rows = await sql`select p.*, a.trial_ends_at,
@@ -33,8 +82,9 @@ export async function initializeOnboarding(scope: OnboardingScope, input: Onboar
   const [, rows] = await sql.transaction([
     // Serialize setup per account and take the same client lock as competitor Settings.
     // The following statement gets a fresh snapshot after either earlier writer commits.
-    sql`with tenant as (select id from accounts where id=${scope.accountId} for no key update)
-      select tenant.id, target.id as client_id from tenant left join lateral (
+    sql`with tenant as (select id from accounts where id=${scope.accountId} for no key update),
+      scan_guard as (select id from scans where id=${input.scanId}::uuid for no key update)
+      select tenant.id, target.id as client_id from tenant left join scan_guard on true left join lateral (
         select c.id from clients c where c.account_id=tenant.id and (c.id=${input.clientId}::uuid
           or (${input.clientId}::uuid is null and lower(c.brand_name)=lower(${input.brandName}) and c.domain is not distinct from ${input.domain}))
         order by c.created_at,c.id limit 1 for no key update
@@ -48,6 +98,21 @@ export async function initializeOnboarding(scope: OnboardingScope, input: Onboar
         or (not exists (select 1 from previous) and ${input.clientId}::uuid is null
           and lower(brand_name) = lower(${input.brandName}) and domain is not distinct from ${input.domain}))
       order by created_at, id limit 1
+    ), scan_mismatch as (
+      select 1 where ${input.scanId}::uuid is not null
+        and not exists (select 1 from previous p where p.scan_id = ${input.scanId}::uuid and p.request_hash = ${hash})
+        and exists (
+          select 1 from scans s where s.id = ${input.scanId}::uuid and s.account_id = ${scope.accountId}
+            and (${input.domain}::text is null or s.domain is null
+              or regexp_replace(rtrim(lower(btrim(s.domain)), '.'), '^www[0-9]?[.]', '')
+                <> regexp_replace(rtrim(lower(btrim(${input.domain}::text)), '.'), '^www[0-9]?[.]', ''))
+        )
+    ), scan_conflict as (
+      select 1 where ${input.scanId}::uuid is not null and exists (
+        select 1 from onboarding_progress p
+        where p.account_id = ${scope.accountId} and p.client_id = (select id from existing)
+          and p.scan_id is not null and p.scan_id <> ${input.scanId}::uuid
+      )
     ), settings_list as (
       select c.id, p.draft from existing join clients c on c.id=existing.id and c.account_id=${scope.accountId}
       join onboarding_progress p on p.client_id=c.id and p.account_id=c.account_id
@@ -62,6 +127,8 @@ export async function initializeOnboarding(scope: OnboardingScope, input: Onboar
     ), permitted as (
       select id from accounts where id = ${scope.accountId}
         and not exists(select 1 from locked_context) and not exists (select 1 from competitor_conflict)
+        and not exists (select 1 from scan_mismatch)
+        and not exists (select 1 from scan_conflict)
         and not exists(select 1 from previous where request_hash is not null and request_hash <> ${hash})
         and (${input.scanId}::uuid is null or exists (select 1 from scans where id = ${input.scanId}::uuid and account_id = ${scope.accountId}
           and (client_id is null or client_id = coalesce((select client_id from previous), ${input.clientId}::uuid))))
@@ -147,15 +214,25 @@ export async function initializeOnboarding(scope: OnboardingScope, input: Onboar
     ), associated as (
       update scans set client_id = (select client_id from progress)
       where id = ${input.scanId}::uuid and account_id = ${scope.accountId}
-        and (client_id is null or client_id = (select client_id from progress)) returning id
+        and (client_id is null or client_id = (select client_id from progress))
+        and (client_id is not null or (${input.domain}::text is not null
+          and regexp_replace(rtrim(lower(btrim(domain)), '.'), '^www[0-9]?[.]', '')
+            = regexp_replace(rtrim(lower(btrim(${input.domain}::text)), '.'), '^www[0-9]?[.]', '')))
+      returning id
     ) select to_jsonb(progress) as progress,trial.trial_ends_at,null::text as reason from progress join trial on true
     union all select null::jsonb,null::timestamptz,'intent_conflict' from previous where request_hash is not null and request_hash <> ${hash}
     union all select null::jsonb,null::timestamptz,'intent_conflict' from locked_context
-    union all select null::jsonb,null::timestamptz,'competitors_changed' from competitor_conflict`,
+    union all select null::jsonb,null::timestamptz,'competitors_changed' from competitor_conflict
+    union all select null::jsonb,null::timestamptz,'scan_conflict' from scan_conflict
+    union all select null::jsonb,null::timestamptz,'scan_domain_mismatch' from scan_mismatch`,
   ])
-  if (rows[0]?.reason === 'competitors_changed') throw new Error('ONBOARDING_COMPETITORS_CHANGED')
-  if(rows[0]?.reason==='intent_conflict')throw new Error('ONBOARDING_INTENT_CONFLICT')
-  return rows[0] ? dto({...rows[0].progress as Record<string,unknown>,trial_ends_at:rows[0].trial_ends_at} as ProgressRow) : null
+  const reasons = rows.map(row => row?.reason).filter(Boolean)
+  if (reasons.includes('intent_conflict')) throw new Error('ONBOARDING_INTENT_CONFLICT')
+  if (reasons.includes('competitors_changed')) throw new Error('ONBOARDING_COMPETITORS_CHANGED')
+  if (reasons.includes('scan_conflict')) throw new Error('ONBOARDING_SCAN_CONFLICT')
+  if (reasons.includes('scan_domain_mismatch')) throw new Error('SCAN_DOMAIN_MISMATCH')
+  const accepted = rows.find(row => row?.progress)
+  return accepted ? dto({...accepted.progress as Record<string,unknown>,trial_ends_at:accepted.trial_ends_at} as ProgressRow) : null
 }
 
 export async function readSavedQuestionSetup(scope: OnboardingScope, clientId: string) {

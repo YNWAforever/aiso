@@ -617,7 +617,6 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
       <span className="flex items-start gap-2 font-semibold"><Icon className="as-blue mt-0.5 size-4 shrink-0" aria-hidden="true" /><span id={`studio-template-${key}`}>{t(`templates.${key}.label`)}</span></span>
       <span id={`studio-template-${key}-description`} className="block space-y-2 as-muted">
         <span className="block">{t(`templates.${key}.description`)}</span>
-        <span className="as-small block">{t('oneTapHint')}</span>
       </span>
     </button>
   }
@@ -642,7 +641,7 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
     <label htmlFor="studio-composer" className="as-muted as-small block font-semibold">{t(home ? 'composerLabel' : 'followUpLabel')}</label>
     <textarea ref={composer} id="studio-composer" value={draft} maxLength={STUDIO_PROMPT_LIMIT} onChange={event => updateDraft(event.target.value, template)} onKeyDown={event => {
       if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); event.currentTarget.form?.requestSubmit() }
-    }} rows={home ? 4 : 2} placeholder={t(home ? 'composerPlaceholder' : 'followUpPlaceholder')} aria-describedby="studio-composer-help" className="block w-full min-w-0 resize-y" />
+    }} rows={home ? 3 : 2} placeholder={t(home ? 'composerPlaceholder' : 'followUpPlaceholder')} aria-describedby="studio-composer-help" className="block w-full min-w-0 resize-y" />
     <div className="as-composer-footer">
       {!selectedAnswer && <div className="as-composer-tools">
         {template && <>
@@ -731,7 +730,7 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
   const showChatHistory = !staffView && (smeCopilot || !embedded)
   return (
     <main id={embedded ? undefined : "aiso-studio"} className={embedded ? "as-page space-y-6" : "mx-auto w-full min-w-0 max-w-6xl space-y-6"}>
-      {!embedded && <div className="as-topbar">
+      {!embedded && !smeCopilot && <div className="as-topbar">
         <p className="as-breadcrumb"><span>{brandName}</span><span aria-hidden="true">/</span><span>{t(home ? 'title' : 'discussionTitle')}</span></p>
         {home && <span className="as-locale"><Globe2 className="size-3.5 shrink-0" aria-hidden="true" />{t('localeLabel')}</span>}
       </div>}
@@ -768,7 +767,7 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
         {!smeCopilot && homeActivity}
         <details className="as-disclosure" open>
           {/* The summary is the section heading, so the label is not shown twice. */}
-          <summary><h2 id="studio-templates-title" className="inline">{t('templatesTitle')}</h2> <span className="as-muted as-small">{t('templatesDescription')}</span></summary>
+          <summary><h2 id="studio-templates-title" className="inline">{t('templatesTitle')}</h2> <span className="as-muted as-small">{t(smeCopilot ? 'oneTapHint' : 'templatesDescription')}</span></summary>
           <section aria-labelledby="studio-templates-title" className="mt-1 space-y-3 pb-3">
           {smeCopilot ? <form method="get" onSubmit={selectSkill} className="space-y-3">
             <div className="as-template-grid">{COPILOT_PRIMARY.map(skillButton)}</div>

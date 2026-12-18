@@ -1,4 +1,21 @@
 import type { PulseCoverageView, PulseDisplayState, PulsePoint, PulseView } from './pulse'
+import type { AnswerEvidence } from '@/lib/pulse/answer-evidence'
+
+export function withVerifiedCurrentRate(view: PulseView, evidence: AnswerEvidence | null): PulseView {
+  const { observations } = view
+  const { latestWeek, canonical } = observations
+  if (evidence?.current && evidence.current.week === latestWeek && evidence.current.runId === (canonical?.id ?? null)) return view
+  return {
+    ...view,
+    observations: {
+      ...observations, state: evidence ? 'partial' : 'error', latestKpi: null, coverage: null,
+      series: observations.series.map(series => ({
+        ...series,
+        points: series.points.map(point => point.week === latestWeek ? { ...point, sov: null } : point),
+      })),
+    },
+  }
+}
 
 /**
  * What the first "What AI says" tab can say from the stored Pulse view.

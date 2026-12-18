@@ -43,6 +43,7 @@ vi.mock('@/lib/pulse/aio', async original => ({
 vi.mock('@/lib/workspace/maintenance', () => ({ loadMaintenanceSnapshot: async () => null }))
 
 import { readUserPulseRun, readUserPulseOptions } from '@/lib/pulse/runs/user-dispatch'
+import { readAnswerEvidence } from '@/lib/pulse/answer-evidence'
 import { readMonitoringRun, readMonitoringOptions } from '@/lib/pulse/runs/read-view'
 import { loadRunTroubleshooting } from '@/lib/observations/run-troubleshooting'
 import { buildDailyWorkSummary } from '@/lib/view-models/daily-work'
@@ -105,11 +106,16 @@ beforeAll(async () => {
       prompt_topic text,prompt_text text,cited_at timestamptz default now());
     create table scans(id uuid primary key,client_id uuid references clients(id),account_id uuid references accounts(id),
       domain text,score numeric,grade text,created_at timestamptz,results jsonb,agent_status text);
+    create table alert_configs(client_id uuid references clients(id),enabled_sov boolean,sov_threshold numeric,
+      enabled_wow boolean,wow_threshold numeric);
+    create table notifications(account_id uuid references accounts(id),client_id uuid references clients(id),created_at timestamptz);
+    create table onboarding_progress(account_id uuid references accounts(id),client_id uuid references clients(id),prompt_status text);
   `)
   for (const file of ['057_pulse_run_ledger.sql', '058_pulse_classification_repair.sql', '060_provider_citations.sql', '061_competitors.sql', '062_pulse_grounding.sql', '063_search_execution_evidence.sql','065_pulse_run_identity_and_repair.sql','066_pulse_attempt_grounding_grant.sql','067_user_pulse_intents.sql','110_pulse_ai_overview_absent.sql','111_pulse_collection_outcome.sql','112_pulse_decline_run_scope.sql','113_pulse_legacy_aio_dispatch.sql']) {
     await state.pg.exec(readFileSync(`supabase/migrations/${file}`, 'utf8'))
   }
   await state.pg.exec(readFileSync('supabase/migrations/119_pulse_mention_conflicts.sql', 'utf8'))
+  await state.pg.exec(readFileSync('supabase/migrations/123_pulse_usable_answers.sql', 'utf8'))
 })
 afterAll(async () => { await state.pg?.close() })
 beforeEach(async () => {
@@ -313,6 +319,14 @@ describe('a Google AI Overview with no overview', () => {
     expect(owner.coverage).toMatchObject({ expected: 15, succeeded: 12, classified: 12, absent: 3, mentioned: 6, mentionRate: 0.5, coverage: 0.8, status: 'completed' })
     expect(readMonitoringOptions(await readUserPulseOptions(scope)).latest).toEqual(owner)
     const models = owner.questions!.flatMap(q => q.models)
+    const refs = await readAnswerEvidence(scope, options.week)
+    expect(refs?.current?.runId).toBe(run.id)
+    const usable = await state.pg!.query<{ observation_id: string; brand_mentioned: boolean }>(
+      'select observation_id, brand_mentioned from pulse_usable_answers where account_id=$1 and client_id=$2 and run_id=$3',
+      [ACCOUNT, CLIENT, run.id])
+    expect(usable.rows).toHaveLength(12)
+    expect(usable.rows.filter(row => !row.brand_mentioned)).toHaveLength(6)
+    expect(models.filter(model => model.state !== 'no_overview').map(model => model.observationId)).toContain(refs?.current?.observationId)
     expect(models.filter(m => m.state === 'no_overview' && m.observationId)).toHaveLength(3)
     expect(models.filter(m => m.state === 'absent')).toHaveLength(6)
     const { loadMaintenanceSnapshot } = await vi.importActual<typeof import('@/lib/workspace/maintenance')>('@/lib/workspace/maintenance')
@@ -528,7 +542,7 @@ describe('weekly alert evidence', () => {
       await recordClassification(lease, { status: 'classified', method: 'fixture', version: 'v1',
         brandMentioned: ++mentioned <= mentions, sentiment: 'neutral', mentionPosition: null, competitorsMentioned: [] })
     }
-    if (keep.some(lease => lease.model !== AIO_MODEL)) await computeWeeklySummary(db(), { clientId: CLIENT, scanWeek: week })
+    if (keep.some(lease => lease.model !== AIO_MODEL)) await computeWeeklySummary(db(), { accountId: ACCOUNT, clientId: CLIENT, scanWeek: week })
     return run
   }
   const weeksFor = async (account = ACCOUNT, clients: string[] = [CLIENT]) =>
@@ -571,7 +585,7 @@ describe('weekly alert evidence', () => {
              ($1,'gemini-flash','Legacy B','Another old answer',$2,false,'classified'),
              ($1,'gemini-flash','Legacy C','A third old answer',$2,true,'classified'),
              ($1,'gemini-flash','Legacy D','A fourth old answer',$2,false,'classified')`, [CLIENT, WEEK])
-    await computeWeeklySummary(db(), { clientId: CLIENT, scanWeek: WEEK })
+    await computeWeeklySummary(db(), { accountId: ACCOUNT, clientId: CLIENT, scanWeek: WEEK })
     const [week] = await weeksFor()
     expect(week.evidence).toMatchObject({ provenance: 'legacy', expected: null, recorded: 4, answered: 4,
       classified: 4, mentioned: 2, state: 'complete' })
@@ -683,13 +697,14 @@ describe('weekly alert evidence', () => {
 })
 
 it('counts each competitor once per answer and distinguishes unclassified answers from missing weeks', async () => {
+  vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', '0')
   await state.pg!.query(`insert into pulse_metrics(client_id,platform,question,raw_answer,scan_week,brand_mentioned,classification_status,competitors_mentioned)
     values ($1,'gpt-4o','Which vendors?','Northstar and Rival',date_trunc('week',current_date),false,'classified',array['Northstar',' NORTHSTAR ','Rival']),
            ($1,'gpt-4o','Which services?','NORTHSTAR',date_trunc('week',current_date),false,'classified',array['NORTHSTAR']),
            ($1,'gemini-flash','Which vendors?','A saved answer',date_trunc('week',current_date),null,'failed',null),
            ($1,'gpt-4o','Last week?','Brand',date_trunc('week',current_date)-interval '7 days',null,'failed',null)`, [CLIENT])
   const owned = await loadOwnedPulse({ clientId: CLIENT, withSignals: true, profile: { account_id: ACCOUNT } })
-  const bars = buildCompetitorBars(owned?.competitors?.data)
+  const bars = buildCompetitorBars(owned?.competitors?.data.rows)
   expect(bars?.map(bar => [bar.name?.toLowerCase(), bar.mentions, bar.share])).toEqual([[undefined,0,0],['northstar',2,100],['rival',1,50]])
   const benchmark = await readShareOfVoice(db(), ACCOUNT, CLIENT)
   const ranked = benchmark!.subjects.filter(subject => subject.kind !== 'brand').map(subject => {

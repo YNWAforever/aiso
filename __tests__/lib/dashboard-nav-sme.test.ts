@@ -54,6 +54,9 @@ describe('SME copilot IA: destinations', () => {
   it('keeps account navigation to Today, Reports and Account', () => {
     const nav = buildDashboardNav({ lang: 'en', features, smeCopilot: true, clientId: null })
     expect(nav.map(section => section.key)).toEqual(['today', 'reports', 'account'])
+    const account = nav.find(section => section.key === 'account')!
+    expect(account.items.map(item => item.key)).toEqual(['account', 'billing'])
+    expect(account.items.map(item => item.href)).toEqual(['/en/dashboard/settings', '/en/dashboard/billing'])
   })
 
   it('carries the selected scan into brand tab links only', () => {

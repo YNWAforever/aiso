@@ -1,5 +1,6 @@
 import 'server-only'
 import { db } from '@/lib/db'
+import { isFeatureEnabled } from '@/lib/flags'
 import { SITE_EDIT_CAP_TIME_ZONE } from '@/lib/site-edit/handoff'
 import { NEAR_CAP_SENDS, PULSE_OVERDUE_DAYS, SEARCH_CONSOLE_STALE_DAYS, type QueueRow } from './queue-rules'
 export { needsAttention, type QueueRow } from './queue-rules'
@@ -19,6 +20,26 @@ import type { CommercialAccount } from '@/lib/tier'
  */
 export async function readMonthQueue(accountId: string, now: Date = new Date()): Promise<QueueRow[]> {
   const sql = db()
+  const directCheckLink = isFeatureEnabled('delivery_verification')
+    ? sql`or (
+        d.site_edit_job_id is null
+        and d.site_edit_live_check_id is not null
+        and d.client_id = j.client_id
+        and d.work_item_id = j.work_item_id
+        and d.version_id = j.version_id
+        and d.content_hash = j.content_hash
+        and exists (
+          select 1 from site_edit_live_checks lc
+          where lc.id = d.site_edit_live_check_id
+            and lc.job_id is null
+            and lc.account_id = j.account_id
+            and lc.client_id = j.client_id
+            and lc.work_item_id = j.work_item_id
+            and lc.version_id = j.version_id
+            and lc.content_hash = j.content_hash
+        )
+      )`
+    : sql``
   const current = periodOf(hongKongMonthKey(now))!, previous = periodOf(shiftMonth(current.key, -1))!
   const closeDue = now.getTime() >= Date.parse(previous.end) + CLOSE_GRACE_DAYS * 86_400_000
   const rows = await sql`
@@ -31,9 +52,18 @@ export async function readMonthQueue(accountId: string, now: Date = new Date()):
       (select count(*) from site_edit_jobs j where j.account_id = c.account_id and j.client_id = c.id
         and exists (select 1 from site_edit_job_events e where e.job_id = j.id and e.account_id = j.account_id and e.kind = 'sent')
         and not exists (select 1 from site_edit_receipts r where r.job_id = j.id and r.account_id = j.account_id and r.status = 'rejected')
-        and not exists (select 1 from work_item_delivery_events d where d.account_id = j.account_id and d.site_edit_job_id = j.id
-          and d.kind = 'attest' and not exists (select 1 from work_item_delivery_events w where w.account_id = d.account_id
-            and w.target_attestation_id = d.id and w.kind = 'withdraw')))::int as edits_unverified,
+        and not exists (
+          select 1 from work_item_delivery_events d
+          where d.account_id = j.account_id and d.kind = 'attest'
+            and (
+              d.site_edit_job_id = j.id
+              ${directCheckLink}
+            )
+            and not exists (
+              select 1 from work_item_delivery_events w
+              where w.account_id = d.account_id and w.target_attestation_id = d.id and w.kind = 'withdraw'
+            )
+        ))::int as edits_unverified,
       (select count(distinct j2.id) from site_edit_jobs j2
         join site_edit_job_events e2 on e2.job_id = j2.id and e2.account_id = j2.account_id
         where j2.account_id = c.account_id and j2.client_id = c.id

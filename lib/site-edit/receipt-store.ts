@@ -1,5 +1,6 @@
 import 'server-only'
 import { db } from '@/lib/db'
+import { isFeatureEnabled } from '@/lib/flags'
 
 /**
  * Site-edit S3 store (migration 090).
@@ -44,14 +45,25 @@ export type RecordReceiptResult = 'created' | 'replayed' | 'conflict'
 
 /**
  * One receipt per job. Same raw body again → replayed (no write); a different one → conflict.
- * Takes the job's row lock first, as claimHandoff does, so a resend and a receipt for the same
- * job serialise: a claim that starts after this commits sees the receipt and refuses.
+ * Takes the shared item lock first when delivery verification is enabled (or the
+ * legacy job row lock when off), so a resend and a receipt for the same job serialise.
  */
 export async function recordReceipt(input: { jobId: string; accountId: string; status: 'completed' | 'rejected'; url: string;
   completedAt: string; note: string | null; bodySha256: string }): Promise<RecordReceiptResult> {
   const sql = db()
+  const sharedLock = isFeatureEnabled('delivery_verification')
+  const lock = sharedLock
+    ? sql`
+      SELECT d.id
+      FROM site_edit_jobs j
+      JOIN clients c ON c.id = j.client_id AND c.account_id = j.account_id
+      JOIN evidence_work_items d ON d.id = j.work_item_id AND d.client_id = c.id AND d.account_id = c.account_id
+      WHERE j.id = ${input.jobId}::uuid AND j.account_id = ${input.accountId}::uuid
+        AND d.source_kind IN ('pulse-metric', 'scan-check')
+      FOR UPDATE OF d`
+    : sql`SELECT id FROM site_edit_jobs WHERE id = ${input.jobId}::uuid AND account_id = ${input.accountId}::uuid FOR UPDATE`
   const results = await sql.transaction([
-    sql`SELECT id FROM site_edit_jobs WHERE id = ${input.jobId}::uuid AND account_id = ${input.accountId}::uuid FOR UPDATE`,
+    lock,
     sql`
     INSERT INTO site_edit_receipts (job_id, account_id, status, url, completed_at, note, body_sha256)
     VALUES (${input.jobId}::uuid, ${input.accountId}::uuid, ${input.status}, ${input.url}, ${input.completedAt}::timestamptz,

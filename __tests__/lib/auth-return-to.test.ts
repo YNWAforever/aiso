@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { normalizeAuthNext } from '@/lib/auth-navigation'
 import { safeReturnTo } from '@/lib/auth-return-to'
+import { workspaceAfterSetup } from '@/lib/onboarding/continuation'
 const client = '11111111-1111-4111-8111-111111111111'
 describe('validated return destination', () => {
   it.each([
@@ -39,6 +40,10 @@ describe('validated return destination', () => {
     expect(safeReturnTo('/zh-HK/onboarding?scan=bad','zh-HK')).toBe('/zh-HK/onboarding')
     expect(safeReturnTo(`/en/onboarding?scan=${client}&scan=${client}`,'en')).toBe('/en/onboarding')
   })
+  it.each(['en', 'zh-HK'])('retains the explicit overview and associated scan after re-login in %s', lang => {
+    const target = workspaceAfterSetup(lang, client, client)
+    expect(safeReturnTo(`${target}&access_token=secret`, lang)).toBe(target)
+  })
   it('preserves exact version and run item context after authentication',()=>{
     const sources=`/zh-HK/dashboard/${client}/sources?source=${client}&version=${client}#source-review`
     const run=`/en/dashboard/${client}/observations?run=${client}&runStatus=failed&runCursor=${client}&week=2026-09-28#run-status`
@@ -59,6 +64,12 @@ describe('validated return destination', () => {
     expect(Object.fromEntries(restored.searchParams)).toEqual(Object.fromEntries(scope))
     const monitor = `/${lang}/dashboard/${client}?step=monitor&run=${client}#first-monitoring`
     expect(normalizeAuthNext(lang, monitor)).toBe(monitor)
+  })
+  it('retains one no-overview observation filter after authentication', () => {
+    const target = `/en/dashboard/${client}/observations?run=${client}&week=2026-11-16&result=no_overview`
+    expect(safeReturnTo(`/en/dashboard/${client}/observations?run=${client}&week=2026-11-16&result=no_overview`, 'en')).toBe(target)
+    expect(safeReturnTo(`/en/dashboard/${client}/observations?result=no_overview&result=success`, 'en'))
+      .toBe(`/en/dashboard/${client}/observations`)
   })
   it.each([null, [], { next: '/en/dashboard' }, '/en/dashboard?step=monitor&step=roi', '/en/dashboard#access_token=secret'])('does not adopt ambiguous context %j', raw => {
     expect(safeReturnTo(raw, 'en')).toBe('/en/dashboard')

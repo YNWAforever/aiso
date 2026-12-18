@@ -52,7 +52,7 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
     const scan = single('scan')
     if(onboarding && scan && uuid.test(scan)) kept.set('scan',scan)
     const step = single('step')
-    if ((path === dashboard || clientRoot.test(path)) && step && ['home', 'scan', 'results', 'improve', 'monitor', 'roi'].includes(step)) kept.set('step', step)
+    if ((path === dashboard || clientRoot.test(path)) && step && ['home', 'overview', 'scan', 'results', 'improve', 'monitor', 'roi'].includes(step)) kept.set('step', step)
     const monitorRun = single('run')
     if (clientRoot.test(path) && step === 'monitor' && monitorRun && uuid.test(monitorRun)) kept.set('run', monitorRun)
     const scanId = single('scanId')
@@ -81,7 +81,7 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
       if (question?.trim() && Array.from(question).length <= 500) kept.set('question', question)
       if (limit && /^(?:[1-9]\d?|100)$/.test(limit)) kept.set('limit', limit)
       if (answerCursor && /^[A-Za-z0-9_-]{1,512}$/.test(answerCursor) && (kept.has('week') || kept.has('run'))) kept.set('cursor', answerCursor)
-      for (const [key, allowed] of [['result', ['all', 'success', 'incomplete']], ['mention', ['all', 'mentioned', 'not-mentioned', 'absent', 'unknown']]] as const) {
+      for (const [key, allowed] of [['result', ['all', 'success', 'incomplete', 'no_overview']], ['mention', ['all', 'mentioned', 'not-mentioned', 'absent', 'unknown']]] as const) {
         const value = single(key)
         if (value && (allowed as readonly string[]).includes(value)) kept.set(key, value)
       }

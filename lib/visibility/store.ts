@@ -31,12 +31,12 @@ async function observationRows(scope:OutcomeScope,id:string|null=null,runId:stri
   return sql`select o.*,r.review from ai_observations o left join lateral (
     select jsonb_build_object('id',v.id,'recommendation',v.recommendation,'accuracy',v.accuracy,'risk',v.risk,'notes',v.notes,'createdAt',v.created_at,'reviewerId',v.created_by) as review
     from visibility_reviews v where v.account_id=o.account_id and v.client_id=o.client_id and v.observation_id=o.id order by v.created_at desc,v.id desc limit 1
-  ) r on true where o.account_id=${scope.accountId}::uuid and o.client_id=${scope.clientId}::uuid and o.purpose<>'outreach' and (${id}::uuid is null or o.id=${id}::uuid)
+  ) r on true where o.account_id=${scope.accountId}::uuid and o.client_id=${scope.clientId}::uuid and o.purpose in ('canonical','retest') and (${id}::uuid is null or o.id=${id}::uuid)
     and (${runId}::uuid is null or o.run_id=${runId}::uuid) order by o.finished_at desc,o.id desc limit 500`
 }
 export async function readVisibilityRunEvidence(scope:OutcomeScope,id:string) {
   const sql=db()
-  const [run]=await sql`select id,manifest,status from pulse_runs where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and id=${id}::uuid`
+  const [run]=await sql`select id,manifest,status from pulse_runs where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and id=${id}::uuid and purpose in ('canonical','retest','outreach')`
   if(!run)return null
   const rows=await observationRows(scope,null,id)
   const [work]=await sql`select count(*) filter(where status in('queued','running','retry_wait') or(status='succeeded' and classification_status<>'classified' and(coalesce((to_jsonb(i)->>'classification_attempt_count')::int,3)<3 or to_jsonb(i)->>'classification_lease_until' is not null)))::int as pending from pulse_run_items i where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and run_id=${id}::uuid`
@@ -69,7 +69,7 @@ export async function saveVisibilityReview(scope:OutcomeScope,actor:string,input
   const [saved]=await sql`insert into visibility_reviews(account_id,client_id,observation_id,item_id,created_by,recommendation,accuracy,risk,notes)
     select o.account_id,o.client_id,o.id,o.item_id,p.id,${input.recommendation},${input.accuracy},${input.risk},${input.notes}
     from ai_observations o join profiles p on p.account_id=o.account_id where o.account_id=${scope.accountId}::uuid and o.client_id=${scope.clientId}::uuid
-    and o.id=${input.observationId}::uuid and p.id=${actor}::uuid and p.deactivated_at is null returning id`
+    and o.id=${input.observationId}::uuid and o.purpose<>'recheck' and p.id=${actor}::uuid and p.deactivated_at is null returning id`
   if(!saved)missing()
   return{id:String(saved.id)}
 }
@@ -84,7 +84,7 @@ export async function createVisibilityDraft(scope:OutcomeScope,actor:string,inpu
   const [saved]=await sql`insert into visibility_drafts(account_id,client_id,observation_id,item_id,created_by,kind,locale,evidence_hash,evidence,artifact)
     select o.account_id,o.client_id,o.id,o.item_id,p.id,${input.kind},${input.locale},${hash},${JSON.stringify(evidence)}::jsonb,${artifact}
     from ai_observations o join profiles p on p.account_id=o.account_id where o.account_id=${scope.accountId}::uuid and o.client_id=${scope.clientId}::uuid and o.id=${input.observationId}::uuid
-    and p.id=${actor}::uuid and p.deactivated_at is null
+    and o.purpose<>'recheck' and p.id=${actor}::uuid and p.deactivated_at is null
     on conflict(account_id,client_id,observation_id,kind,locale,evidence_hash) do nothing returning id,state,artifact`
   if(saved)return saved
   const [old]=await sql`select id,state,artifact from visibility_drafts where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid

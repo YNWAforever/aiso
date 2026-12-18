@@ -6,14 +6,14 @@ import { db } from '@/lib/db'
 import { claimDueItems, commitAttempt, createOrResumeRun, readRunCoverage } from './store'
 import {classifySavedAnswers} from './classification'
 import { readPulseTarget } from './queue'
+import { hasReservedRecheckRun } from './recheck-guard'
 import type { LeasedItem, ProviderEvidence, PulseScope } from './schema'
 import { promptCollectionMessages,isPromptLanguage,isPromptMarket } from '@/lib/prompts/context'
 import { groundingFor, webSearchAllowance } from '@/lib/pulse/grounding'
 import { pulseAnswerMaxTokens } from '@/lib/pulse/limits'
 import { aioErrorCodes, aioRetryable } from './collection-reason'
-import { aioContextFor, isSupportedAioContext } from '../aio-keys'
-import { currentPulseModel } from '../aio-keys'
-import { AIO_MODEL, aiOverviewCollectorConfig, collectAiOverview } from '@/lib/pulse/aio'
+import { aioContextFor, isSupportedAioContext, currentPulseModel, LEGACY_AIO_MODEL } from '../aio-keys'
+import { AIO_MODEL, AIO_PLATFORM, aiOverviewCollectorConfig, collectAiOverview } from '@/lib/pulse/aio'
 import { claimOutreachSearchSlot, isOutreachEntitled, SearchAllowanceExhausted } from '@/lib/outreach/allowance'
 import { isFeatureEnabled } from '@/lib/flags'
 
@@ -56,6 +56,44 @@ defaultCollectors.add(collectOutreach)
 const webSearchReceipt = { actualModel:null,requestId:null,promptTokens:null,completionTokens:null,costUsd:null,httpStatus:null,grounding:'web' as const }
 
 /**
+ * Recheck collection replays the baseline's frozen grounding and collector
+ * policy. Unknown, missing or contradictory provenance blocks safely; the
+ * baseline requested model is exact and never remapped through the legacy
+ * Google collector alias or substituted.
+ */
+function readRecheckProvenance(value: unknown, item: LeasedItem): { grounding: 'none' | 'native' | 'web' } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const raw = value as Record<string, unknown>
+  const grounding = raw.grounding
+  if (grounding !== 'none' && grounding !== 'native' && grounding !== 'web') return null
+  if (typeof raw.collector !== 'string' || !raw.collector.trim()) return null
+  if (typeof raw.collectorVersion !== 'string' || !raw.collectorVersion.trim()) return null
+  if (typeof raw.classifierVersion !== 'string' || !raw.classifierVersion.trim()) return null
+  const search = raw.searchEvidence
+  if (!search || typeof search !== 'object' || Array.isArray(search)) return null
+  const evidence = search as Record<string, unknown>
+  if (evidence.requested !== grounding) return null
+  if (evidence.execution !== 'confirmed' && evidence.execution !== 'unknown') return null
+  const basis = evidence.basis
+  if (basis !== 'provider-search-event' && basis !== 'request-only' && basis !== 'legacy') return null
+  if (evidence.execution === 'confirmed' && (basis !== 'provider-search-event' || grounding === 'none')) return null
+  if (evidence.execution === 'unknown' && basis === 'provider-search-event') return null
+  for (const key of ['requestedModel', 'modelId', 'baselineRequestedModel'] as const) {
+    if (Object.hasOwn(raw, key) && raw[key] !== undefined && raw[key] !== item.model) return null
+  }
+  if (!item.platform.trim() || !item.model.trim()) return null
+  if (item.model === LEGACY_AIO_MODEL || currentPulseModel(item.model) !== item.model) return null
+  if (item.platform === AIO_PLATFORM) {
+    if (item.model !== AIO_MODEL || raw.collector !== 'serpapi' || grounding !== 'native') return null
+  } else {
+    if (item.model === AIO_MODEL || raw.collector !== 'openrouter_api') return null
+    const native = groundingFor(item.platform, false) === 'native'
+    if (native ? grounding !== 'native' : grounding === 'native') return null
+  }
+  return { grounding }
+}
+
+/**
  * One Google AI Overview item: three outcomes, only one of which is an answer.
  * `absent` is committed as its own terminal status rather than as a failure or an
  * empty answer, so coverage can report the platform gap without polluting share of
@@ -79,14 +117,32 @@ async function processAiOverviewItem(item: LeasedItem, deadlineAt: number) {
 
 export async function processLeasedItem(item: LeasedItem, deadlineAt: number, collector: CollectAnswer = collect) {
   const outreach = item.runPurpose === 'outreach'
+  const recheck = item.runPurpose === 'recheck'
   // The flag gates every outreach spend; blocked this way, the item is re-queued if it returns.
   if (outreach && !isFeatureEnabled('citation_outreach')) return commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})
+  // An unreserved recheck direct entry is left untouched. A valid acquired
+  // lease for a reserved run may settle recoverably when the live flag turns
+  // off: no provider egress, and unblock can requeue it after re-enable.
+  if (recheck) {
+    if (!(await hasReservedRecheckRun(item, item.runId))) return 'skipped'
+    if (!isFeatureEnabled('pulse_answer_recheck')) return commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})
+  }
+  let recheckGrounding: 'none' | 'native' | 'web' | null = null
+  if (recheck) {
+    const provenance = readRecheckProvenance(item.recheck?.baselineProvenance, item)
+    if (!provenance) return commitAttempt(item,{kind:'blocked',errorCode:'PULSE_CONTEXT_UNCONFIRMED'})
+    // A baseline collected with requested web search needs the existing Pulse
+    // grounding feature before provider egress; never silently switch mode.
+    if (provenance.grounding === 'web' && !isFeatureEnabled('pulse_grounding')) return commitAttempt(item,{kind:'blocked',errorCode:'PULSE_CONTEXT_UNCONFIRMED'})
+    recheckGrounding = provenance.grounding
+  }
   // Google AI Overviews have no OpenRouter model: they are their own collector with
   // their own three outcomes, so they never reach the provider path below.
-  if (currentPulseModel(item.model) === AIO_MODEL) return processAiOverviewItem(item, deadlineAt)
+  if (recheck ? item.model === AIO_MODEL : currentPulseModel(item.model) === AIO_MODEL) return processAiOverviewItem(item, deadlineAt)
   // An outreach item always uses the searched-only collector, whatever the caller passed.
   if (outreach) collector = collectOutreach
-  const requestedWebSearch = outreach && groundingFor(item.platform, true) === 'web'
+  else if (recheck && defaultCollectors.has(collector)) collector = collectWith(recheckGrounding === 'web')
+  const requestedWebSearch = (outreach && groundingFor(item.platform, true) === 'web') || (recheck && recheckGrounding === 'web')
   if(!isPromptLanguage(item.snapshot.language)||!isPromptMarket(item.snapshot.market))return commitAttempt(item,{kind:'blocked',errorCode:'PULSE_CONTEXT_UNCONFIRMED'})
   let evidence: ProviderEvidence
   if (!process.env.OPENROUTER_API_KEY && defaultCollectors.has(collector)) {
@@ -123,17 +179,31 @@ export async function runPulseChunk(scope: PulseScope, options: { scanWeek:strin
   const allowedModels = new Set(manifest.map(variant => variant.model))
   const run = await createOrResumeRun(scope,{scanWeek:options.scanWeek,manifest,...(options.runId?{intent:{kind:'repair' as const,sourceRunId:options.runId,intentKey:'repair:'+options.runId}}:{})})
   if (!run) throw new Error('Run scope unavailable')
+  const purpose = run.purpose ?? 'canonical'
+  if (purpose === 'recheck' && !isFeatureEnabled('pulse_answer_recheck')) throw new Error('Run scope unavailable')
+  if (purpose === 'recheck' && !(await hasReservedRecheckRun(scope, run.id))) throw new Error('Run scope unavailable')
   // Decided once per chunk against this week's grounded-answer cap; an injected
-  // collector (tests) is used as given.
-  const chunkCollector = collector ?? collectWith((await webSearchAllowance(db(),scope.accountId,run.scanWeek)).allowed)
+  // collector (tests) is used as given. Recheck web requests use their own
+  // reserved work, never the generic monitoring web-search allowance.
+  const chunkCollector = collector ?? (purpose === 'recheck' ? collect : collectWith((await webSearchAllowance(db(),scope.accountId,run.scanWeek)).allowed))
   const items = await claimDueItems(scope,run.id,{owner:`http:${crypto.randomUUID()}`,leaseUntil:new Date(options.deadlineAt),limit:Math.min(5,Math.max(1,options.limit))})
   // Resumed manifests are immutable and can still include a previous plan's models.
-  const results = await Promise.allSettled(items.map(async item => {const live=await readPulseTarget(scope.clientId);const allowed=live?.accountId===scope.accountId&&(item.runPurpose!=='outreach'||isOutreachEntitled(live))&&allowedModels.has(currentPulseModel(item.model))&&pulseManifestFor(live.allowedPlatforms).some(v=>v.model===currentPulseModel(item.model));return allowed?processLeasedItem(item,options.deadlineAt,chunkCollector):commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})}))
+  const results = await Promise.allSettled(items.map(async item => {
+    const live=await readPulseTarget(scope.clientId)
+    if(item.runPurpose==='recheck'){
+      // Exact baseline platform/model pair: no legacy Google remap or substitute.
+      const allowed=live?.accountId===scope.accountId&&isFeatureEnabled('pulse_answer_recheck')&&live.allowedPlatforms.includes(item.platform)
+        &&pulseManifestFor(live.allowedPlatforms).some(v=>v.platform===item.platform&&v.model===item.model)
+      return allowed?processLeasedItem(item,options.deadlineAt,chunkCollector):commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})
+    }
+    const allowed=live?.accountId===scope.accountId&&(item.runPurpose!=='outreach'||isOutreachEntitled(live))&&allowedModels.has(currentPulseModel(item.model))&&pulseManifestFor(live.allowedPlatforms).some(v=>v.model===currentPulseModel(item.model))
+    return allowed?processLeasedItem(item,options.deadlineAt,chunkCollector):commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})
+  }))
   const live=await readPulseTarget(scope.clientId)
-  if(live?.accountId===scope.accountId&&live.allowedPlatforms.length)await classifySavedAnswers(scope,run.id,options.deadlineAt)
+  if(live?.accountId===scope.accountId&&live.allowedPlatforms.length&&(purpose!=='recheck'||isFeatureEnabled('pulse_answer_recheck')))await classifySavedAnswers(scope,run.id,options.deadlineAt)
   const coverage = await readRunCoverage(scope,run.id)
   let summary = null
-  if (coverage.status === 'completed'&&coverage.succeeded>0&&run.purpose!=='retest') summary = await computeWeeklySummary(db(),{clientId:scope.clientId,scanWeek:run.scanWeek})
+  if (purpose === 'canonical' && coverage.status === 'completed'&&coverage.succeeded>0) summary = await computeWeeklySummary(db(),{accountId:scope.accountId,clientId:scope.clientId,scanWeek:run.scanWeek})
   return { pulseRunId:run.id,scanWeek:run.scanWeek,coverage,processed:results.filter(r => r.status === 'fulfilled' && r.value === 'committed').length,
     nextCursor:coverage.pending > 0 ? 0 : null,citations:0,platforms:platforms.length,summary,
     outcome:results.some(r => r.status === 'rejected') || coverage.classified < coverage.succeeded ? 'partial' : coverage.status }

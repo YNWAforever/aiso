@@ -14,8 +14,10 @@ type Input={runId:string;observationIds:string[];intentKey:string;deadlineAt:num
 /** A new classifier version may assess a saved answer once. Collection receipts and the ordinary three attempts remain immutable. */
 export async function repairSavedRunClassifications(scope:PulseScope,input:Input,classifier:typeof analyseAnswer=analyseAnswer){
  if(!uuid.test(input.runId)||input.observationIds.length>5||new Set(input.observationIds).size!==input.observationIds.length||input.observationIds.some(id=>!uuid.test(id))||!/^[a-zA-Z0-9:_-]{8,128}$/.test(input.intentKey)||!Number.isFinite(input.deadlineAt)||input.deadlineAt<=Date.now()||input.deadlineAt>Date.now()+120000)throw new Error('INVALID_LEGACY_REPAIR')
- if(!input.observationIds.length){await finalizeSavedRun(scope,input.runId,true);return{classified:0,unchanged:0,failed:0}}
  const sql=db()
+ const [owned]=await sql`select purpose from pulse_runs where id=${input.runId}::uuid and account_id=${scope.accountId} and client_id=${scope.clientId}::uuid`
+ if(!owned||(owned.purpose!=='canonical'&&owned.purpose!=='retest'))throw new Error('LEGACY_REPAIR_NOT_FOUND')
+ if(!input.observationIds.length){await finalizeSavedRun(scope,input.runId,true);return{classified:0,unchanged:0,failed:0}}
  const rows=await sql`select m.id,i.id as item_id,i.accepted_attempt_id,i.classification_status,i.classification_attempt_count,i.classification_lease_until,
    a.raw_answer,a.classifier_version,r.manifest->'brand' as brand,r.scan_week,r.purpose,
     coalesce(e.display_name,r.manifest->'brand'->>'name') as brand_name,
@@ -103,5 +105,5 @@ async function finalizeSavedRun(scope:PulseScope,runId:string,requireComplete=fa
  if(!run)throw new Error('LEGACY_REPAIR_NOT_FOUND')
  const coverage=await readRunCoverage(scope,runId)
  if(requireComplete&&coverage.status!=='completed')throw new Error('INVALID_LEGACY_REPAIR')
- if(run.purpose==='canonical')await computeWeeklySummary(sql,{clientId:scope.clientId,scanWeek:isoDate(run.scan_week as string|Date,'')})
+ if(run.purpose==='canonical')await computeWeeklySummary(sql,{accountId:scope.accountId,clientId:scope.clientId,scanWeek:isoDate(run.scan_week as string|Date,'')})
 }

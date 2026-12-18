@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { parseOnboardingInput } from '@/lib/onboarding/schema'
 import { completeOnboarding, generateOnboardingSeed, resumeOnboardingQuestions } from '@/lib/onboarding/service'
 import { callOpenRouter } from '@/lib/openrouter'
-import { initializeOnboarding } from '@/lib/onboarding/store'
+import { initializeOnboarding, readOnboardingScan, readVerifiedOnboardingContinuation } from '@/lib/onboarding/store'
 
 const local = vi.hoisted(() => ({ pg: null as PGlite | null }))
 vi.mock('server-only', () => ({}))
@@ -39,7 +39,8 @@ beforeAll(async () => {
     create table clients(id uuid primary key default gen_random_uuid(), account_id uuid references accounts,
       brand_name text, domain text, industry text, region text, description text, competitors text[], status text, created_at timestamptz default now());
     create table profiles(id uuid primary key, account_id uuid references accounts, unique(id,account_id));
-    create table scans(id uuid primary key, account_id uuid references accounts, client_id uuid references clients);
+    create table scans(id uuid primary key, account_id uuid references accounts, client_id uuid references clients,
+      domain text, industry text, region text);
     create table prompt_bank(id uuid primary key default gen_random_uuid(), client_id uuid references clients,
       category text, question text, language text, market text, is_active boolean, source text, purpose text not null default 'monitor');`)
   for (const name of ['040_client_entities', '056_onboarding_progress', '061_competitors', '064_onboarding_intent_hash',
@@ -232,5 +233,110 @@ describe('onboarding persistence in local PostgreSQL', () => {
     expect((await completeOnboarding(account, current, generate))?.progress.prompts).toBe('ready')
     await completeOnboarding(account, current, generate)
     expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ brandName:'Corrected', market:'TW', language:'zh-HK' }))
+  })
+
+  it('reads session-owned scans and only exposes unowned scans when explicitly allowed', async () => {
+    const scanId = randomUUID()
+    await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,$2,'studio.example','technology','HK')", [scanId, account.accountId])
+    expect(await readOnboardingScan(account, scanId, false)).toEqual({
+      clientId: null, domain: 'studio.example', industry: 'technology', region: 'HK',
+    })
+    const other = { accountId: randomUUID() }
+    await local.pg!.query('insert into accounts(id) values ($1)', [other.accountId])
+    expect(await readOnboardingScan(other, scanId, false)).toBeNull()
+    expect(await readOnboardingScan(other, scanId, true)).toBeNull()
+
+    const unowned = randomUUID()
+    await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,null,'unowned.example','retail_ecommerce','TW')", [unowned])
+    expect(await readOnboardingScan(account, unowned, false)).toBeNull()
+    expect(await readOnboardingScan(account, unowned, true)).toEqual({
+      clientId: null, domain: 'unowned.example', industry: 'retail_ecommerce', region: 'TW',
+    })
+  })
+
+  it('attaches a matching owned scan once and keeps its brand association on replay', async () => {
+    const scanId = randomUUID()
+    await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,$2,'studio.example','technology','HK')", [scanId, account.accountId])
+    const first = input({ scanId, domain: 'studio.example' })
+    const saved = await save(first)
+    expect(saved?.scanId).toBe(scanId)
+    expect(saved?.clientId).toEqual(expect.any(String))
+    await save(first)
+    expect(await readOnboardingScan(account, scanId, false)).toMatchObject({ clientId: saved!.clientId, domain: 'studio.example' })
+    expect(await rows('select id from clients where account_id=$1')).toHaveLength(1)
+    const [stored] = (await local.pg!.query<{ client_id: string | null }>('select client_id from scans where id=$1', [scanId])).rows
+    expect(stored?.client_id).toBe(saved?.clientId)
+  })
+
+  it('rejects a mismatched or missing website before trial or brand effects', async () => {
+    const scanId = randomUUID()
+    await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,$2,'studio.example','technology','HK')", [scanId, account.accountId])
+    await expect(save(input({ scanId, domain: 'other.example' }))).rejects.toThrow('SCAN_DOMAIN_MISMATCH')
+    await expect(save(input({ scanId }))).rejects.toThrow('SCAN_DOMAIN_MISMATCH')
+    expect(await rows('select id from clients where account_id=$1')).toEqual([])
+    expect(await rows('select trial_started_at,trial_ends_at from accounts where id=$1')).toEqual([{ trial_started_at: null, trial_ends_at: null }])
+    expect((await local.pg!.query<{ client_id: string | null }>('select client_id from scans where id=$1', [scanId])).rows).toEqual([{ client_id: null }])
+  })
+
+  it('refuses to give an already associated scan to a second brand', async () => {
+    const scanId = randomUUID()
+    await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,$2,'studio.example','technology','HK')", [scanId, account.accountId])
+    const saved = await save(input({ scanId, domain: 'studio.example' }))
+    await expect(save(input({ brandName: 'Second Studio', scanId, domain: 'studio.example' }))).resolves.toBeNull()
+    expect(await rows('select id from clients where account_id=$1')).toEqual([{ id: saved!.clientId }])
+    const [stored] = (await local.pg!.query<{ client_id: string | null }>('select client_id from scans where id=$1', [scanId])).rows
+    expect(stored?.client_id).toBe(saved?.clientId)
+  })
+
+  it('compares scanned hosts with the same www normalization as onboarding input', async () => {
+    const scanId = randomUUID()
+    await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,$2,'www.studio.example','technology','HK')", [scanId, account.accountId])
+    const saved = await save(input({ scanId, domain: 'studio.example' }))
+    expect(saved?.scanId).toBe(scanId)
+    expect((await local.pg!.query<{ client_id: string | null }>('select client_id from scans where id=$1', [scanId])).rows)
+      .toEqual([{ client_id: saved?.clientId }])
+  })
+
+  it('does not collapse multi-digit www prefixes into the scanned host', async () => {
+    const scanId = randomUUID()
+    await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,$2,'www10.studio.example','technology','HK')", [scanId, account.accountId])
+    await expect(save(input({ scanId, domain: 'studio.example' }))).rejects.toThrow('SCAN_DOMAIN_MISMATCH')
+    expect((await local.pg!.query<{ client_id: string | null }>('select client_id from scans where id=$1', [scanId])).rows)
+      .toEqual([{ client_id: null }])
+  })
+
+  it('rejects changing a linked brand website while retaining its original scan', async () => {
+    const scanId = randomUUID()
+    await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,$2,'studio.example','technology','HK')", [scanId, account.accountId])
+    const saved = await save(input({ scanId, domain: 'studio.example' }))
+    await expect(save(input({ clientId: saved!.clientId, brandName: 'Studio', domain: 'other.example', scanId })))
+      .rejects.toThrow('SCAN_DOMAIN_MISMATCH')
+    expect(await rows('select domain from clients where account_id=$1')).toEqual([{ domain: 'studio.example' }])
+    expect((await local.pg!.query<{ client_id: string | null }>('select client_id from scans where id=$1', [scanId])).rows)
+      .toEqual([{ client_id: saved?.clientId }])
+  })
+
+  it('rejects attaching a second scan to a brand with existing progress', async () => {
+    const firstScan = randomUUID(), secondScan = randomUUID()
+    for (const id of [firstScan, secondScan]) {
+      await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,$2,'studio.example','technology','HK')", [id, account.accountId])
+    }
+    const saved = await save(input({ scanId: firstScan, domain: 'studio.example' }))
+    await expect(save(input({ clientId: saved!.clientId, brandName: 'Studio', domain: 'studio.example', scanId: secondScan })))
+      .rejects.toThrow('ONBOARDING_SCAN_CONFLICT')
+    expect((await local.pg!.query<{ scan_id: string | null }>('select scan_id from onboarding_progress where account_id=$1', [account.accountId])).rows)
+      .toEqual([{ scan_id: firstScan }])
+    expect((await local.pg!.query<{ client_id: string | null }>('select client_id from scans where id=$1', [secondScan])).rows)
+      .toEqual([{ client_id: null }])
+  })
+
+  it('returns a saved scan association only to the account that owns the linked brand', async () => {
+    const scanId = randomUUID()
+    await local.pg!.query("insert into scans(id,account_id,domain,industry,region) values ($1,$2,'studio.example','technology','HK')", [scanId, account.accountId])
+    const saved = await save(input({ scanId, domain: 'studio.example' }))
+    expect(await readVerifiedOnboardingContinuation(account, scanId)).toEqual({ clientId: saved!.clientId, scanId })
+    const other = { accountId: randomUUID() }
+    await local.pg!.query('insert into accounts(id) values ($1)', [other.accountId])
+    expect(await readVerifiedOnboardingContinuation(other, scanId)).toBeNull()
   })
 })

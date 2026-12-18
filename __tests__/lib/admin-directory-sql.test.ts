@@ -99,3 +99,13 @@ it('T27 all nine directories paginate at least 26 records with stable scope and 
   for(const row of all)expect(Object.keys(row).sort()).toEqual([...fields].sort())
  }
 })
+
+it('rejects the activation view before SQL', async () => {
+  const query = vi.spyOn(state.pg!, 'query')
+  const exec = vi.spyOn(state.pg!, 'exec')
+  query.mockClear()
+  exec.mockClear()
+  await expect(readAdminDirectory({ view: 'activation', page: 1, q: '', accountId: a })).rejects.toThrow('Invalid directory query')
+  expect(query).not.toHaveBeenCalled()
+  expect(exec).not.toHaveBeenCalled()
+})

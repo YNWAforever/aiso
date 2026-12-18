@@ -11,6 +11,7 @@ type Overrides = {
   gettingStarted?: WorkspaceHome['gettingStarted']
   monthlyReport?: WorkspaceHome['monthlyReport']
   savedWork?: WorkspaceHome['savedWork']
+  activationGuidance?: WorkspaceHome['activationGuidance']
 }
 
 function home(overrides: Overrides = {}): WorkspaceHome {
@@ -21,6 +22,7 @@ function home(overrides: Overrides = {}): WorkspaceHome {
       ...overrides.priorities,
     },
     nextStep: overrides.nextStep,
+    activationGuidance: overrides.activationGuidance,
     siteHealth: overrides.health ?? { state: 'empty', data: null, observedAt: null, freshness: 'unknown' },
     history: { state: 'empty', data: null, observedAt: null, freshness: 'unknown' },
     visibility: overrides.visibility ?? { state: 'empty', data: null, observedAt: null, freshness: 'unknown' },
@@ -148,7 +150,15 @@ describe('buildTodayView', () => {
   })
 })
 
-const savedTask = (status: TaskRow['status'] = 'draft', id = 'work-1'): TaskRow => ({ id, title: `Repair ${id}`, status, checkKey: null, versionNumber: status === 'draft' ? null : 2, updatedAt: '2026-11-14T00:00:00Z' })
+const savedTask = (status: TaskRow['status'] = 'draft', id = 'work-1', verification?: TaskRow['verification']): TaskRow => ({
+  id,
+  title: `Repair ${id}`,
+  status,
+  checkKey: null,
+  versionNumber: status === 'draft' ? null : 2,
+  updatedAt: '2026-11-14T00:00:00Z',
+  ...(verification ? { verification } : {}),
+})
 const genericNext: NonNullable<WorkspaceHome['nextStep']> = { kind: 'review_opportunity', labelKey: 'opportunities', href: '/__locale__/dashboard/c1/opportunities' }
 
 describe('Today saved-work continuation', () => {
@@ -178,6 +188,45 @@ describe('Today saved-work continuation', () => {
     const view = buildTodayView(home({ nextStep: genericNext, savedWork: { status: 'ok', data: [savedTask('delivered', 'latest'), savedTask('delivered', 'older')] } }), { lang: 'en' })
     expect(view.savedWork).toEqual({ state: 'ready', title: 'Repair latest', status: 'delivered', href: '/en/dashboard/c1/work-items/latest/versions' })
     expect(view.action).toEqual({ kind: 'next', href: '/en/dashboard/c1/opportunities', labelKey: 'opportunities' })
+  })
+
+  it('carries optional verification without changing saved-work selection, destination or activity order', () => {
+    const checked = { state: 'confirmed' as const, checkedAt: '2026-12-17T01:02:03.000Z' }
+    const retained = { state: 'unchecked' as const, checkedAt: null }
+    const rows = [
+      savedTask('delivered', 'latest', retained),
+      savedTask('approved', 'next', checked),
+      savedTask('draft', 'older'),
+    ]
+    Object.freeze(rows)
+
+    const view = buildTodayView(home({ nextStep: genericNext, savedWork: { status: 'ok', data: rows } }), { lang: 'en' })
+
+    expect(view.savedWork).toEqual({
+      state: 'ready',
+      href: '/en/dashboard/c1/work-items/next/versions',
+      title: 'Repair next',
+      status: 'approved',
+      verification: checked,
+    })
+    expect(rows.map(row => row.id)).toEqual(['latest', 'next', 'older'])
+  })
+
+  it('keeps a delivered verification on the first saved row without promoting it to the primary action', () => {
+    const verification = { state: 'not_matched' as const, checkedAt: '2026-12-17T01:02:03.000Z' }
+    const view = buildTodayView(home({
+      nextStep: genericNext,
+      savedWork: { status: 'ok', data: [savedTask('delivered', 'latest', verification), savedTask('delivered', 'older')] },
+    }), { lang: 'zh-HK' })
+
+    expect(view.savedWork).toEqual({
+      state: 'ready',
+      href: '/zh-HK/dashboard/c1/work-items/latest/versions',
+      title: 'Repair latest',
+      status: 'delivered',
+      verification,
+    })
+    expect(view.action).toEqual({ kind: 'next', href: '/zh-HK/dashboard/c1/opportunities', labelKey: 'opportunities' })
   })
 
   it('distinguishes not requested, empty and unavailable without changing the original action', () => {
@@ -270,5 +319,61 @@ describe('Today semantic next steps', () => {
     expect(monitoring.action).toMatchObject({ kind: 'next', labelKey: 'repair', href: '/en/dashboard/c1/observations?run=saved&week=2026-11-09&result=incomplete#run-status' })
     const work = buildTodayView(home({ nextStep: cases[7], priorities: { primaryAction: fixPriority }, health }), { lang: 'en' })
     expect(work.action).toMatchObject({ kind: 'next', labelKey: 'work', href: '/en/dashboard/c1/opportunities?draft=saved' })
+  })
+})
+
+describe('first-answer recovery Today projection', () => {
+  it('does not mark starter questions done when setup or evidence cannot be read', () => {
+    const view = buildTodayView(home({
+      activationGuidance: { status: 'unavailable', firstWeek: true },
+      nextStep: { kind: 'monitoring_status', href: '/__locale__/dashboard/c1?step=monitor', reasonKey: 'unknown', labelKey: 'status' },
+      gettingStarted: { done: 1, steps: [{ key: 'questions', state: 'current' }] },
+    }), { lang: 'en' })
+    expect(view.firstTask).toBeNull()
+  })
+
+  it('withholds an unsupported current rate without hiding a confirmed zero', () => {
+    const week = '2026-11-02'
+    const ref = { observationId: 'saved', week, runId: 'run', recordedAt: '2026-11-02T00:00:00Z' }
+    for (const current of [null, ref]) {
+      const view = buildTodayView(home({
+        visibility: { ...visibility, observedAt: week, data: { ...visibility.data!, scanWeek: week, sovScore: 0, brandMentions: 0 } },
+        activationGuidance: { status: 'ready', firstWeek: true, facts: {
+          week, currentCanonicalId: 'run', run: null, setup: { active: 1, contextConfirmed: true },
+          availability: { canStart: false, reasons: ['existing_run'], action: 'view_existing' },
+          evidence: { first: current, current, latest: current },
+        } },
+      }), { lang: 'en' })
+      expect(view.metrics[0].value).toBe(current ? '0%' : null)
+    }
+  })
+
+  const nextStepWithSecondary = {
+    kind: 'review_run' as const, labelKey: 'progress' as const,
+    href: '/__locale__/dashboard/c1?step=monitor&run=r1#first-monitoring',
+    suppressesSiteFix: true as const,
+    secondary: [
+      { href: '/__locale__/dashboard/c1/observations?week=2026-09-28&observation=o1', labelKey: 'savedAnswer' as const },
+      { href: '/__locale__/dashboard/c1/sources?source=s1&version=v1', labelKey: 'work' as const },
+    ],
+  }
+
+  it('keeps first-week guidance when a site fix exists and carries secondary links', () => {
+    const view = buildTodayView(home({ nextStep: nextStepWithSecondary, priorities: { primaryAction: fixPriority }, health }), { lang: 'en' })
+    expect(view.action).toEqual({
+      kind: 'next', href: '/en/dashboard/c1?step=monitor&run=r1#first-monitoring', labelKey: 'progress',
+      secondary: [
+        { href: '/en/dashboard/c1/observations?week=2026-09-28&observation=o1', labelKey: 'savedAnswer' },
+        { href: '/en/dashboard/c1/sources?source=s1&version=v1', labelKey: 'work' },
+      ],
+    })
+    expect(view.illustration).toBe('tasks')
+  })
+
+  it('still lets the existing site fix win when guidance does not suppress it', () => {
+    const withoutSuppression = { ...nextStepWithSecondary, suppressesSiteFix: undefined }
+    const view = buildTodayView(home({ nextStep: withoutSuppression, priorities: { primaryAction: fixPriority }, health }), { lang: 'en' })
+    expect(view.action).toMatchObject({ kind: 'fix', checkKey: 'c3_bot_access' })
+    expect(view.action.secondary?.[0]).toEqual({ labelKey: 'savedAnswer', href: '/en/dashboard/c1/observations?week=2026-09-28&observation=o1' })
   })
 })

@@ -1,13 +1,18 @@
 import { describe, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '../helpers/intl'
 import { ResultClient } from '@/components/result/ResultClient'
+import type { ResultContinuation } from '@/components/result/ClaimScanOnReturn'
 import { ScoreReveal, isImprovement } from '@/components/result/ScoreReveal'
 import { buildPublicResultSummary } from '@/lib/result-access'
 import { buildScanEvidence } from '@/lib/scan-evidence'
 import { CORE_PTS, GEO_PTS } from '@/lib/scoring'
 import type { Scan } from '@/lib/types'
 
-vi.mock('@/components/result/ClaimScanOnReturn', () => ({ ClaimScanOnReturn: () => null }))
+vi.mock('@/components/result/ClaimScanOnReturn', () => ({
+  ClaimScanOnReturn: ({ continuation }: { continuation?: string }) => continuation === 'save'
+    ? <div data-testid="claim-save-surface" />
+    : null,
+}))
 vi.mock('@/components/result/AccountUnlockCard', () => ({ AccountUnlockCard: () => <div data-testid="save-report-cta" /> }))
 vi.mock('@/lib/auth-client', () => ({ authClient: {}, buildAuthCompleteUrl: vi.fn() }))
 
@@ -27,9 +32,9 @@ function scan(owned: boolean): Scan {
     account_id: owned ? 'account-1' : null, created_at: '2026-10-20T00:00:00Z', results: results as Scan['results'] }
 }
 
-function render(owned: boolean, locale = 'en') {
+function render(owned: boolean, locale = 'en', continuation?: ResultContinuation, workspaceHref?: string) {
   const row = scan(owned)
-  return renderWithIntl(<ResultClient lang={locale} summary={buildPublicResultSummary(row)} fullScan={owned ? row : undefined} />, locale)
+  return renderWithIntl(<ResultClient lang={locale} summary={buildPublicResultSummary(row)} fullScan={owned ? row : undefined} continuation={continuation} workspaceHref={workspaceHref} />, locale)
 }
 
 describe('result page layout', () => {
@@ -67,6 +72,42 @@ describe('result page layout', () => {
     expect(html).toContain('data-testid="fix-pack-action"')
     expect(html).not.toContain('data-testid="save-result"')
     expect(html).not.toContain('id="save"')
+  })
+
+  it('sends a linked owner to the brand overview with the selected scan', () => {
+    const href = '/en/dashboard/11111111-1111-4111-8111-111111111111?step=overview&scanId=layout'
+    const html = render(true, 'en', 'owner', href)
+    expect(html).toContain(`href="${href.replace('&', '&amp;')}"`)
+    expect(html).toContain('Open your Fix Pack')
+  })
+
+  it('labels the unassigned owner action as finishing setup', () => {
+    const href = '/en/onboarding?scan=layout'
+    const html = render(true, 'en', 'owner', href)
+    expect(html).toContain(`href="${href}"`)
+    expect(html).toContain('Finish brand setup')
+    expect(html).not.toContain('Open your Fix Pack')
+  })
+
+  it.each(['signed_out', 'undefined'] as const)('offers sign-in for %s public continuity', mode => {
+    const html = render(false, 'en', mode === 'undefined' ? undefined : mode)
+    expect(html).toContain('data-testid="save-report-cta"')
+    expect(html).not.toContain('data-testid="claim-save-surface"')
+    expect(html).toContain('data-testid="save-result"')
+  })
+
+  it('offers the explicit save surface without a sign-in card for a signed-in unowned scan', () => {
+    const html = render(false, 'en', 'save')
+    expect(html).toContain('data-testid="claim-save-surface"')
+    expect(html).not.toContain('data-testid="save-report-cta"')
+    expect(html).toContain('data-testid="save-result"')
+  })
+
+  it.each(['inaccessible', 'unavailable'] as const)('withholds saving controls for %s public continuity', mode => {
+    const html = render(false, 'en', mode)
+    expect(html).not.toContain('data-testid="claim-save-surface"')
+    expect(html).not.toContain('data-testid="save-report-cta"')
+    expect(html).not.toContain('data-testid="save-result"')
   })
 
   it('keeps headings in zh-HK within the text budget', () => {

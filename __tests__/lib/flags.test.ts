@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { conversationStudioNavEnabled, conversationStudioRolloutClients, isConversationStudioEnabled, isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
 
@@ -97,6 +98,72 @@ describe('sme_copilot_ui flag', () => {
   })
 })
 
+describe('activation_continuity flag', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('defaults off and turns on only for exactly "1"', () => {
+    expect(isFeatureEnabled('activation_continuity')).toBe(false)
+    for (const value of ['0', 'true', '1 ', '']) {
+      vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', value)
+      expect(isFeatureEnabled('activation_continuity'), value).toBe(false)
+    }
+    vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', '1')
+    expect(isFeatureEnabled('activation_continuity')).toBe(true)
+  })
+})
+
+describe('pulse_first_answer flag', () => {
+  afterEach(() => vi.unstubAllEnvs())
+  it('defaults off and enables only for exactly "1"', () => {
+    expect(isFeatureEnabled('pulse_first_answer')).toBe(false)
+    for (const value of ['0', 'true', '1 ', '']) {
+      vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', value)
+      expect(isFeatureEnabled('pulse_first_answer'), value).toBe(false)
+    }
+    vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', '1')
+    expect(isFeatureEnabled('pulse_first_answer')).toBe(true)
+  })
+})
+
+describe('pulse_competitor_trust flag', () => {
+  afterEach(() => vi.unstubAllEnvs())
+  it('defaults off and enables only for exactly "1"', () => {
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', undefined)
+    expect(isFeatureEnabled('pulse_competitor_trust')).toBe(false)
+    for (const value of ['0', 'true', '1 ', '']) {
+      vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', value)
+      expect(isFeatureEnabled('pulse_competitor_trust')).toBe(false)
+    }
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', '1')
+    expect(isFeatureEnabled('pulse_competitor_trust')).toBe(true)
+  })
+})
+
+describe('pulse_answer_recheck flag', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it.each([undefined, '', '0', 'true', ' 1', '1 ', '1'])('requires its own exact value 1 (%s)', value => {
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '1')
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', value)
+    expect(isFeatureEnabled('pulse_answer_recheck')).toBe(value === '1')
+  })
+
+  it.each([undefined, '', '0', 'true', ' 1', '1 '])('stays off when pulse_attempts is off (%s)', value => {
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', value)
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
+    expect(isFeatureEnabled('pulse_answer_recheck')).toBe(false)
+  })
+})
+
+describe('delivery_verification flag', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it.each([undefined, '', '0', 'true', '1 ', '1'])('enables only the exact value 1 (%s)', value => {
+    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', value)
+    expect(isFeatureEnabled('delivery_verification')).toBe(value === '1')
+  })
+})
+
 describe('studio_streaming flag', () => {
   afterEach(() => vi.unstubAllEnvs())
 
@@ -118,5 +185,70 @@ describe('studio_streaming flag', () => {
       vi.stubEnv('FEATURE_STUDIO_STREAMING', value)
       expect(isFeatureEnabled('studio_streaming'), value).toBe(false)
     }
+  })
+})
+
+describe('admin_activation_health flag', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('requires exact server opt-in and one selected account', () => {
+    vi.stubEnv('FEATURE_SME_COPILOT_UI', '0')
+    vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '0')
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '0')
+    vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', '0')
+    vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', '0')
+    const enabled = [undefined, '', '0', 'true', ' 1', '1 ', '1'].map(value => {
+      vi.stubEnv('FEATURE_ADMIN_ACTIVATION_HEALTH', value)
+      return isFeatureEnabled('admin_activation_health')
+    })
+    expect(enabled).toEqual([false, false, false, false, false, false, true])
+    expect(readFileSync('.env.example', 'utf8')).toMatch(/^FEATURE_ADMIN_ACTIVATION_HEALTH=0$/m)
+  })
+})
+
+describe('admin_activation_cohorts flag', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('requires exact cohort opt-in and Activation Health dependency', () => {
+    vi.stubEnv('FEATURE_SME_COPILOT_UI', '0')
+    vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '0')
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '0')
+    vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', '0')
+    vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', '0')
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_HEALTH', '1')
+    const enabled = [undefined, '', '0', 'true', ' 1', '1 ', '1'].map(value => {
+      vi.stubEnv('FEATURE_ADMIN_ACTIVATION_COHORTS', value)
+      return isFeatureEnabled('admin_activation_cohorts')
+    })
+    expect(enabled).toEqual([false, false, false, false, false, false, true])
+
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_COHORTS', '1')
+    for (const value of [undefined, '', '0', 'true', ' 1', '1 ']) {
+      vi.stubEnv('FEATURE_ADMIN_ACTIVATION_HEALTH', value)
+      expect(isFeatureEnabled('admin_activation_cohorts'), String(value)).toBe(false)
+    }
+
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_HEALTH', '1')
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_COHORTS', '0')
+    expect(isFeatureEnabled('admin_activation_health')).toBe(true)
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_COHORTS', '1')
+    expect(isFeatureEnabled('admin_activation_health')).toBe(true)
+
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '1')
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
+    expect(isFeatureEnabled('pulse_answer_recheck')).toBe(true)
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '0')
+    expect(isFeatureEnabled('pulse_answer_recheck')).toBe(false)
+
+    vi.stubEnv('FEATURE_STUDIO_STREAMING', '1')
+    vi.stubEnv('FEATURE_CONVERSATION_STUDIO_LIVE', '1')
+    vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '1')
+    expect(isFeatureEnabled('studio_streaming')).toBe(true)
+    vi.stubEnv('FEATURE_CONVERSATION_STUDIO_LIVE', '0')
+    expect(isFeatureEnabled('studio_streaming')).toBe(false)
+
+    const envExample = readFileSync('.env.example', 'utf8')
+    expect(envExample).toMatch(/^FEATURE_ADMIN_ACTIVATION_COHORTS=0$/m)
+    expect(envExample).toMatch(/^FEATURE_ADMIN_ACTIVATION_HEALTH=0$/m)
   })
 })

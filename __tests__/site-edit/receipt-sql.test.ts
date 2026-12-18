@@ -1,6 +1,6 @@
 import { PGlite } from '@electric-sql/pglite'
 import { readFileSync } from 'node:fs'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * Site-edit S3: migration 090 and lib/site-edit/receipt-store.ts on real
@@ -44,15 +44,25 @@ const receipt = (over: Record<string, unknown> = {}) => ({ jobId: job, accountId
 
 beforeAll(async () => {
   state.pg = await PGlite.create()
+  await state.pg.exec('create role aeo_app bypassrls')
   await state.pg.exec(`
     create table accounts(id uuid primary key);
     create table profiles(id uuid primary key, account_id uuid not null references accounts(id), unique (id, account_id));
+    create table clients(id uuid primary key, account_id uuid not null references accounts(id), unique (id, account_id));
+    create table evidence_work_items(id uuid primary key, account_id uuid not null, client_id uuid not null,
+      source_kind text not null default 'scan-check', unique (account_id, client_id, id));
     create table work_item_versions(id uuid primary key, account_id uuid not null, client_id uuid not null, work_item_id uuid not null,
       content jsonb not null, content_hash text not null, unique (account_id, client_id, work_item_id, id, content_hash));
   `)
   for (const file of ['089_site_edit_jobs', '090_site_edit_receipts']) await state.pg.exec(readFileSync(`supabase/migrations/${file}.sql`, 'utf8'))
+  await state.pg.exec(`
+    grant select on accounts, profiles, clients, evidence_work_items, work_item_versions to aeo_app;
+    grant update on evidence_work_items to aeo_app;
+  `)
   await q('insert into accounts values ($1)', [account])
   await q('insert into profiles values ($1, $2)', [member, account])
+  await q('insert into clients values ($1, $2)', [client, account])
+  await q('insert into evidence_work_items values ($1, $2, $3)', [item, account, client])
   await q('insert into work_item_versions values ($1, $2, $3, $4, $5, $6)', [version, account, client, item, JSON.stringify({ editSpec: { targetUrl: target } }), hash])
 })
 
@@ -61,6 +71,7 @@ beforeEach(async () => {
   await q('insert into site_edit_jobs (id, account_id, client_id, work_item_id, version_id, content_hash, created_by) values ($1, $2, $3, $4, $5, $6, $7)',
     [job, account, client, item, version, hash, member])
 })
+afterEach(() => { vi.unstubAllEnvs() })
 afterAll(async () => { await state.pg?.close() })
 
 describe('090 + receipt store', () => {
@@ -84,5 +95,22 @@ describe('090 + receipt store', () => {
     await expect(recordReceipt(receipt({ accountId: '10000000-0000-4000-8000-000000000002' }))).rejects.toThrow(/foreign key/)
     await expect(q(`insert into site_edit_receipts (job_id, account_id, status, url, completed_at, body_sha256) values ($1, $2, 'done', $3, now(), $4)`, [job, account, target, 'b'.repeat(64)])).rejects.toThrow(/status_check/)
     await expect(q(`insert into site_edit_receipts (job_id, account_id, status, url, completed_at, note, body_sha256) values ($1, $2, 'completed', $3, now(), $4, $5)`, [job, account, target, 'x'.repeat(2001), 'b'.repeat(64)])).rejects.toThrow(/shape_check/)
+  })
+
+  it('records, replays and enforces tenant scope as the app role without locking insert-only jobs', async () => {
+    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', '1')
+    await state.pg!.exec('set role aeo_app')
+    try {
+      const foreignAccount = '10000000-0000-4000-8000-000000000002'
+      await expect(recordReceipt(receipt({ accountId: foreignAccount }))).rejects.toThrow(/foreign key/)
+      expect(await recordReceipt(receipt())).toBe('created')
+      expect(await recordReceipt(receipt())).toBe('replayed')
+      expect(await recordReceipt(receipt({ status: 'rejected', bodySha256: 'c'.repeat(64) }))).toBe('conflict')
+      await expect(recordReceipt(receipt({ accountId: foreignAccount }))).rejects.toThrow('RECEIPT_UNAVAILABLE')
+      await expect(q('update site_edit_jobs set created_by = created_by')).rejects.toMatchObject({ code: '42501' })
+      expect(await q('select count(*)::int as n from site_edit_receipts')).toEqual([{ n: 1 }])
+    } finally {
+      await state.pg!.exec('reset role')
+    }
   })
 })

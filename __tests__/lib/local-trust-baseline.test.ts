@@ -19,11 +19,13 @@ import type { Client, Scan } from '@/lib/types'
 type Query = { text: string; values: unknown[] }
 const queries: Query[] = []
 let previousRows: unknown[] = []
+let rawFailure: Error | null = null
 
 const mockSql = vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
   const text = strings.join('?')
   queries.push({ text, values })
 
+  if (rawFailure && text.includes('pulse_metrics')) return Promise.reject(rawFailure)
   if (text.includes('select local_trust_score, to_char(snapshot_month')) return Promise.resolve(previousRows)
   if (text.includes('insert into local_trust_snapshots')) {
     return Promise.resolve([{ id: 'snapshot-1', client_id: 'client-1', local_trust_score: 61 }])
@@ -53,6 +55,7 @@ const snapshotFor = (over: Record<string, unknown> = {}) => getOrCreateLocalTrus
 beforeEach(() => {
   queries.length = 0
   previousRows = []
+  rawFailure = null
   mockSql.mockClear()
 })
 
@@ -120,6 +123,32 @@ describe('getOrCreateLocalTrustSnapshot', () => {
     expect(queries[0]!.text).toContain('select local_trust_score, to_char(snapshot_month')
     expect(queries[0]!.values).toEqual(['client-1', 'account-1', '2026-06-01'])
     expect(queries[1]!.text).toContain('insert into local_trust_snapshots')
+  })
+
+  it('does not read raw competitor rows when there is no aggregate summary', async () => {
+    await snapshotFor()
+
+    expect(queries.some(query => query.text.includes('pulse_metrics'))).toBe(false)
+  })
+
+  it('propagates a raw pressure read failure before writing any snapshot', async () => {
+    rawFailure = new Error('raw competitor read failed')
+    const summary = {
+      id: 'summary-1', client_id: 'client-1', scan_week: '2026-06-22', platform: null,
+      total_queries: 20, brand_mentions: 1, sov_score: 40, avg_sentiment_score: 0.2,
+      top_competitors: { Rival: 3 }, created_at: '2026-06-22T00:00:00.000Z',
+    }
+
+    await expect(snapshotFor({ pulseSummary: [summary] })).rejects.toThrow('raw competitor read failed')
+
+    const rawQuery = queries.find(query => query.text.includes('pulse_metrics'))!
+    expect(rawQuery.values).toContain('account-1')
+    expect(rawQuery.values).toContain('client-1')
+    expect(rawQuery.values).toContain('2026-06-22')
+    expect(rawQuery.values.some(value => value instanceof Date)).toBe(false)
+    expect(rawQuery.text).toMatch(/pulse_weekly_summary/)
+    expect(rawQuery.text).toMatch(/created_at/)
+    expect(queries.some(query => /insert into local_trust_|update local_trust_/i.test(query.text))).toBe(false)
   })
 
   it('keys the figure to the stored score and reports how it got there', async () => {

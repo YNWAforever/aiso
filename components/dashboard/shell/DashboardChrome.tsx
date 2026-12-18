@@ -1,8 +1,9 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
-import { Suspense, type ReactNode } from 'react'
+import { Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { SmeSectionTabs } from '@/components/dashboard/shell/SmeSectionTabs'
+import { DashboardMobileNavProvider } from '@/components/dashboard/shell/dashboard-shell-context'
 
 /** Route-aware presentation only. Server layouts/pages retain all authorization. */
 export function DashboardChrome({ children, sidebar, topbar, banner, conversationStudio, smeCopilot = false }: {
@@ -11,15 +12,32 @@ export function DashboardChrome({ children, sidebar, topbar, banner, conversatio
   smeCopilot?: boolean
 }) {
   const pathname = usePathname() ?? ''
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const mobileNav = useMemo(() => ({
+    open: mobileNavOpen,
+    close: () => setMobileNavOpen(false),
+    toggle: () => setMobileNavOpen(open => !open),
+  }), [mobileNavOpen])
+  useEffect(() => {
+    if (!mobileNavOpen) return
+    const desktop = window.matchMedia('(min-width: 48rem)')
+    const onResize = () => {
+      if (desktop.matches) setMobileNavOpen(false)
+    }
+    desktop.addEventListener('change', onResize)
+    return () => desktop.removeEventListener('change', onResize)
+  }, [mobileNavOpen])
   const studio = conversationStudio && /^\/(en|zh-HK)\/dashboard\/[a-f0-9-]{36}\/studio(?:\/|$)/i.test(pathname)
   if (studio && !smeCopilot) return <div className="h-dvh min-w-0 overflow-auto">{children}</div>
-  return <div className="flex flex-col h-dvh bg-background overflow-hidden print:h-auto print:overflow-visible print:bg-white">
-    {banner}
-    <div className="flex flex-col md:flex-row flex-1 min-h-0 overflow-hidden print:block print:overflow-visible">
-      {sidebar}
-      <div className="flex-1 min-w-0 w-full flex flex-col overflow-auto print:block print:overflow-visible">
-        {topbar}{smeCopilot && <Suspense fallback={null}><SmeSectionTabs /></Suspense>}{children}
+  return <DashboardMobileNavProvider value={mobileNav}>
+    <div className="flex h-dvh flex-col overflow-hidden bg-background print:h-auto print:overflow-visible print:bg-white">
+      {banner}
+      <div className="flex flex-col md:flex-row flex-1 min-h-0 overflow-hidden print:block print:overflow-visible">
+        {sidebar}
+        <div className="flex-1 min-w-0 w-full flex flex-col overflow-auto print:block print:overflow-visible">
+          {topbar}{smeCopilot && <Suspense fallback={null}><SmeSectionTabs /></Suspense>}{children}
+        </div>
       </div>
     </div>
-  </div>
+  </DashboardMobileNavProvider>
 }

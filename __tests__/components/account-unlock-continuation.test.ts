@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
+import { createElement } from 'react'
 import { buildAuthCompleteUrl } from '@/lib/auth-client'
 import { canViewFullResult } from '@/lib/result-access'
 import * as accountUnlock from '@/components/result/AccountUnlockCard'
+import { renderWithIntl } from '../helpers/intl'
 
 const boundary = vi.hoisted(() => ({ sql: vi.fn(), profile: vi.fn() }))
 vi.mock('@neondatabase/auth/next', () => ({ createAuthClient: () => ({}) }))
@@ -28,6 +30,31 @@ function localIntentRequest() {
 }
 
 describe('saved report sign-in continuation', () => {
+  it.each(['en', 'zh-HK'])('keeps the plain result when preparation is not ready (%s)', lang => {
+    const plain = `/${lang}/result/${scanId}`
+    expect(accountUnlock.unlockNext(lang, scanId, null)).toBe(plain)
+    expect(accountUnlock.unlockNext(lang, scanId, { mode: 'sign-in', next: plain })).toBe(plain)
+    expect(accountUnlock.unlockNext(lang, scanId, { mode: 'claim', next: `/wrong/${scanId}?claim=1` }))
+      .toBe(`/${lang}/result/${scanId}?claim=1`)
+  })
+
+  it.each(['en', 'zh-HK'])('keeps authentication available while claim preparation is pending (%s)', lang => {
+    const html = renderWithIntl(createElement(accountUnlock.AccountUnlockCard, { scanId, lang, continuity: true }), lang)
+    for (const testId of ['google-signup', 'create-account']) {
+      const openingTag = html.match(new RegExp(`<button[^>]*data-testid="${testId}"[^>]*>`))?.[0] ?? ''
+      expect(openingTag).not.toBe('')
+      expect(openingTag).not.toMatch(/\sdisabled(?:=| |>)/)
+    }
+  })
+
+  it.each(['en', 'zh-HK'])('preserves the gated preparation state when continuity is off (%s)', lang => {
+    const html = renderWithIntl(createElement(accountUnlock.AccountUnlockCard, { scanId, lang }), lang)
+    for (const testId of ['google-signup', 'create-account']) {
+      const openingTag = html.match(new RegExp(`<button[^>]*data-testid="${testId}"[^>]*>`))?.[0] ?? ''
+      expect(openingTag).toMatch(/\sdisabled(?:=| |>)/)
+    }
+  })
+
   it.each(['en', 'zh-HK'])('lets a returning owner sign in without requesting another claim (%s)', async lang => {
     boundary.sql.mockResolvedValue([{ id: scanId, account_id: 'owner-account' }])
     localIntentRequest()

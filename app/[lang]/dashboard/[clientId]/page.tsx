@@ -4,6 +4,9 @@ import { WorkspaceHome } from '@/components/dashboard/WorkspaceHome'
 import { loadOwnedPulse } from '@/lib/workspace/load-owned-pulse'
 import { monitoringHref } from '@/lib/observations/links'
 import { buildPulseView } from '@/lib/view-models/pulse'
+import { readAnswerEvidence } from '@/lib/pulse/answer-evidence'
+import { currentScanWeek } from '@/lib/pulse/schedule'
+import { withVerifiedCurrentRate } from '@/lib/view-models/visibility-summary'
 import { loadOwnedWorkspace } from '@/lib/workspace/load-owned-workspace'
 import { buildWorkspaceHome } from '@/lib/view-models/workspace-home'
 import { buildTodayView } from '@/lib/view-models/today'
@@ -13,7 +16,7 @@ import { projectScanStatus } from '@/lib/view-models/scan-status'
 import { notFound, redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { requireAuth } from '@/lib/auth'
-import { isConversationStudioEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isConversationStudioEnabled, isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
 import { STUDIO_DEFAULT_HOME } from '@/lib/dashboard-nav'
 import { BrandToday } from '@/components/dashboard/today/BrandToday'
 import { db } from '@/lib/db'
@@ -72,10 +75,10 @@ async function StepHeader({ step, features }: { step: string; features: PlanFeat
   const i = info[step] ?? info.scan!
 
   return (
-    <div className="mb-6 pt-6 px-6">
-      <h1 className="text-lg font-bold text-dash-text mb-1.5">{i.title}</h1>
-      <p className="text-[12px] text-dash-muted leading-relaxed max-w-2xl">{i.body}</p>
-    </div>
+    <header className="mb-6 pt-8">
+      <h1 className="text-2xl font-bold tracking-tight text-foreground">{i.title}</h1>
+      <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{i.body}</p>
+    </header>
   )
 }
 
@@ -122,7 +125,11 @@ export default async function DashboardPage({
   if (step === 'home') {
     let owned
     try {
-      owned = await loadOwnedWorkspace({ clientId, profile, scanId, withTaskCount: true, ...(smeCopilot ? { withSavedWork: true } : {}) })
+      owned = await loadOwnedWorkspace({
+        clientId, profile, scanId, withTaskCount: true,
+        ...(smeCopilot ? { withSavedWork: true } : {}),
+        ...(smeCopilot && isFeatureEnabled('pulse_first_answer') ? { withActivation: true } : {}),
+      })
     } catch {
       return <LoadError title={t('workspace_load_error_title')} body={t('workspace_load_error_body')} retryHref={`/${lang}/dashboard/${clientId}`} backHref={`/${lang}/dashboard`} />
     }
@@ -143,6 +150,7 @@ export default async function DashboardPage({
         lang={lang}
         chatEnabled={chatEnabled}
         clientReportsOnline={features.client_reports_online}
+        canEditPrompts={features.edit_prompts}
         savedDiscussion={savedDiscussion}
       />
     }
@@ -156,11 +164,18 @@ export default async function DashboardPage({
       return <LoadError title={t('workspace_load_error_title')} body={t('workspace_load_error_body')} retryHref={monitoringHref(lang, clientId, requestedRun)} backHref={`/${lang}/dashboard`} />
     }
     if (!owned) notFound()
+    const now = new Date()
+    const week = currentScanWeek(now)
+    let view = buildPulseView(owned)
+    if (smeCopilot && isFeatureEnabled('pulse_first_answer') && view.observations.latestWeek === week && view.observations.latestKpi) {
+      const evidence = await readAnswerEvidence({ clientId, accountId: profile.account_id }, week).catch(() => null)
+      view = withVerifiedCurrentRate(view, evidence)
+    }
     return <WhatAiSaysPage
       title={t(smeCopilot ? 'step_monitor_sme_title' : 'step_monitor_title')}
       description={smeCopilot ? t('step_monitor_sme_body') : t('step_monitor_body')}
     >
-      <MonitorStep features={features} lang={lang} clientId={clientId} view={buildPulseView(owned)} now={new Date()} requestedRun={requestedRun}
+      <MonitorStep features={features} lang={lang} clientId={clientId} view={view} now={now} requestedRun={requestedRun}
         brandIdentity={owned.brandIdentity ?? { name: owned.client.brand_name, aliases: [] }} />
     </WhatAiSaysPage>
   }
@@ -384,25 +399,24 @@ export default async function DashboardPage({
   }
 
   return (
-    <>
+    <main className="mx-auto w-full max-w-3xl px-4 pb-10 sm:px-6">
       <StepHeader step={step} features={features} />
-
-      <div className="px-6 pt-5">
+      {!smeCopilot && <div className="mb-5">
         <Link
           href={`/${lang}/dashboard/${clientId}/reports${scan ? `?scanId=${encodeURIComponent(scan.id)}` : ''}`}
-          className="flex min-h-11 items-center justify-between gap-4 rounded-xl border border-dash-border bg-dash-surface px-4 py-3 text-sm transition-colors hover:bg-dash-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-h-11 items-center justify-between gap-4 rounded-xl border border-border bg-card px-4 py-3 text-sm shadow-e1 transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <span>
-            <span className="block font-semibold text-dash-text">{reportT('list_title')}</span>
-            <span className="block text-xs text-dash-muted">{reportT('dashboard_entry_body')}</span>
+            <span className="block font-semibold text-foreground">{reportT('list_title')}</span>
+            <span className="block text-xs text-muted-foreground">{reportT('dashboard_entry_body')}</span>
           </span>
-          <span className="shrink-0 font-semibold text-primary">
+          <span className="shrink-0 font-semibold text-primary-accessible">
             {features.client_reports_online ? reportT('open_reports') : reportT('upgrade_badge')}
           </span>
         </Link>
-      </div>
+      </div>}
 
-      <main className="flex-1 px-6 pb-10 max-w-3xl">
+      <div>
         {step === 'scan' && <ScanStep key={scan?.id ?? clientId} lang={lang} clientId={clientId} client={workspace.typedClient} scan={scan} scanHistory={scanHistory} quota={scanQuota} />}
 
         {(step === 'results' || step === 'improve') && <ScanPicker lang={lang} action={`/${lang}/dashboard/${clientId}`} step={step} scans={scanHistory} selectedScanId={scan?.id} />}
@@ -460,7 +474,7 @@ export default async function DashboardPage({
             competitors={localTrustCompetitors}
           />
         )}
-      </main>
-    </>
+      </div>
+    </main>
   )
 }

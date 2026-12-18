@@ -59,7 +59,7 @@ describe('SME section tabs', () => {
     nav.pathname = `${base}/reports/new`
     const reports = renderWithIntl(<SmeSectionTabs />)
     expect(reports).toContain(`href="${base}/reports?scanId=older-scan"`)
-    expect(reports).toContain(`href="${base}/month"`)
+    expect(reports).toContain(`href="${base}/reports?kind=monthly&amp;scanId=older-scan"`)
     expect(reports).toContain('href="/en/dashboard/this-month"')
   })
 
@@ -85,7 +85,7 @@ describe('SME section tabs', () => {
       expect(html).toContain(`href="${base}/reports"`)
       expect(html).toContain('href="/en/dashboard/this-month"')
       nav.search.set('m', '2024-01')
-      expect(renderWithIntl(<SmeSectionTabs />)).toContain(`href="${base}/month"`)
+      expect(renderWithIntl(<SmeSectionTabs />)).toContain(`href="${base}/reports?kind=monthly"`)
     } finally {
       vi.useRealTimers()
     }

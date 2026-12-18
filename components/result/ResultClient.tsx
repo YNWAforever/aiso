@@ -8,7 +8,7 @@ import { TopIssueCard }     from './TopIssueCard'
 import { DeepGeoSection }   from './DeepGeoSection'
 import { TrustSignalsSection } from './TrustSignalsSection'
 import { AccountUnlockCard } from './AccountUnlockCard'
-import { ClaimScanOnReturn } from './ClaimScanOnReturn'
+import { ClaimScanOnReturn, type ResultContinuation } from './ClaimScanOnReturn'
 import { ScanEvidencePanel } from './ScanEvidencePanel'
 import { ResultActions } from './ResultActions'
 import { FixList } from './FixList'
@@ -53,6 +53,8 @@ type Props = {
   ownedEvidence?: OwnedResultEvidence | null
   /** The owner's previous scan of the same domain; drives the one celebration. */
   previous?: { score: number; grade: string } | null
+  continuation?: ResultContinuation
+  workspaceHref?: string
 }
 
 /**
@@ -63,7 +65,7 @@ type Props = {
  * Anonymous viewers see each check's verdict (no messages, details or
  * remediation from the scan); owners also get the scan's own findings.
  */
-export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous }: Props) {
+export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous, continuation, workspaceHref }: Props) {
   const t = useTranslations('resultPage')
   const checkNames = useTranslations('checks')
   const portfolio = useTranslations('portfolio')
@@ -85,6 +87,7 @@ export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous 
     trackFunnelEvent({ name: 'fix_opened', locale: lang === 'zh-HK' ? 'zh-HK' : 'en', scanId: summary.id })
   }
   const owner = Boolean(fullScan)
+  const canSave = continuation === undefined || continuation === 'signed_out' || continuation === 'save'
 
   useEffect(() => {
     if (!consumeOneTimeFunnelEvent(resultViewTracked)) return
@@ -93,10 +96,10 @@ export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous 
   }, [lang, summary.id])
 
   useEffect(() => {
-    if (summary.collectionFailed || fullScan || !consumeOneTimeFunnelEvent(signupCtaTracked)) return
+    if (summary.collectionFailed || fullScan || !canSave || !consumeOneTimeFunnelEvent(signupCtaTracked)) return
     const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
     trackFunnelEvent({ name: 'signup_cta_viewed', locale, scanId: summary.id })
-  }, [fullScan, lang, summary.id, summary.collectionFailed])
+  }, [canSave, fullScan, lang, summary.id, summary.collectionFailed])
 
   if (summary.collectionFailed) return <main className="mx-auto max-w-2xl space-y-4 px-4 py-12" data-testid="collection-failed">
     <p className="break-all text-sm text-muted-foreground">{summary.domain}</p>
@@ -177,7 +180,7 @@ export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous 
           <Wordmark className="whitespace-nowrap text-sm font-black text-foreground" accentClassName="text-primary-accessible" />
         </Link>
         <div className="flex items-center gap-2">
-          <ResultActions domain={summary.domain} score={score} grade={grade} onSave={owner ? undefined : goToSave} />
+          <ResultActions domain={summary.domain} score={score} grade={grade} onSave={owner || !canSave ? undefined : goToSave} />
           {owner && (
             <Link href={`/${lang}/pricing`} data-print-hide className="hidden min-h-9 items-center rounded-lg border border-border px-3 text-sm font-semibold text-foreground hover:bg-neutral-3 sm:inline-flex">
               {t('full_access')}
@@ -187,7 +190,7 @@ export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous 
       </nav>
 
       <main className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-8 sm:py-10">
-        <ClaimScanOnReturn scanId={summary.id} lang={lang} />
+        <ClaimScanOnReturn scanId={summary.id} lang={lang} continuation={continuation} />
 
         {/* 1. Score, grade and one line */}
         <section data-testid="result-score" className="flex flex-col gap-4">
@@ -256,18 +259,18 @@ export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous 
 
         {fullScan ? (
           <Link
-            href={`/${lang}/dashboard`}
+            href={workspaceHref ?? `/${lang}/dashboard`}
             data-testid="fix-pack-action"
             data-print-hide
             className="block rounded-2xl bg-foreground px-6 py-4 text-center text-sm font-bold text-background transition hover:bg-foreground/90"
           >
-            {t('fix_pack')}
+            {workspaceHref?.includes('/onboarding?') ? t('finish_setup') : t('fix_pack')}
           </Link>
-        ) : (
+        ) : continuation === 'save' ? null : canSave ? (
           <div id="save" tabIndex={-1} className="scroll-mt-20 focus:outline-none" data-print-hide>
-            <AccountUnlockCard scanId={summary.id} lang={lang} />
+            <AccountUnlockCard scanId={summary.id} lang={lang} continuity={continuation === 'signed_out'} />
           </div>
-        )}
+        ) : null}
 
         <div className="pb-4 text-center" data-print-hide>
           <Link href={`/${lang}`} className="text-sm text-muted-foreground underline underline-offset-2 transition hover:text-foreground">
@@ -284,7 +287,8 @@ export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous 
         owner={owner}
         onClose={() => setOpenKey(null)}
         onClosed={onDrawerClosed}
-        onSignup={goToSave}
+        onSignup={canSave ? goToSave : undefined}
+        ownerHref={workspaceHref ?? `/${lang}/dashboard`}
         geoScale={geoScale(assessments)}
       />}
     </div>

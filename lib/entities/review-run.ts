@@ -15,7 +15,7 @@ export async function readReviewRun(
 ) {
   const sql = db()
   const runs =
-    await sql`select id, scan_week, purpose from pulse_runs where client_id=${scope.clientId}::uuid and account_id=${scope.accountId} and purpose <> 'outreach' order by created_at desc, id desc limit 30`
+    await sql`select id, scan_week, purpose from pulse_runs where client_id=${scope.clientId}::uuid and account_id=${scope.accountId} and purpose in ('canonical','retest') order by created_at desc, id desc limit 30`
   const runId: string | null = requested ?? runs[0]?.id ?? null
   if (runId && !runs.some((r) => r.id === runId)) throw Error('RUN_NOT_FOUND')
   const [brand] =

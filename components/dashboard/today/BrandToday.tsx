@@ -23,11 +23,12 @@ import type { WorkspaceHome } from '@/lib/view-models/workspace-home'
  * tools) is behind one disclosure. Reads the existing WorkspaceHome projection
  * and never fetches or writes.
  */
-export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOnline, accountHome = false, savedDiscussion = null, creationControl = null }: {
+export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOnline, canEditPrompts, accountHome = false, savedDiscussion = null, creationControl = null }: {
   workspace: WorkspaceHome
   lang: string
   chatEnabled: boolean
   clientReportsOnline: boolean
+  canEditPrompts?: boolean
   accountHome?: boolean
   /**
    * Account home with one brand: the portfolio's add-brand control (shown only while the
@@ -43,6 +44,12 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
   const view = buildTodayView(workspace, { lang, client_reports_online: clientReportsOnline })
   const base = `/${lang}/dashboard/${encodeURIComponent(workspace.client.id)}`
   const explanations = getCheckExplanations(lang)
+  const verificationState = view.savedWork?.state === 'ready' && view.savedWork.status === 'delivered'
+    ? view.savedWork.verification?.state ?? null
+    : null
+  const verificationLabel = verificationState
+    ? (await getTranslations('deliveryVerification'))(`taskStatus.${verificationState}`)
+    : null
 
   const action = view.action
   const firstTask = view.firstTask
@@ -56,7 +63,17 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
     : action.kind === 'next'
       ? w(`nextStep.${action.labelKey}`)
       : t('actionNone')
-  const actionDetail = action.kind === 'fix' ? t('fixDetail', { n: String(action.points) }) : undefined
+  let actionDetail = action.kind === 'fix' ? t('fixDetail', { n: String(action.points) }) : undefined
+  const facts = workspace.activationGuidance?.status === 'ready' ? workspace.activationGuidance.facts : null
+  const run = facts?.run
+  if (action.kind === 'next' && ['progress', 'savedAnswer', 'reviewChecks', 'reviewEvidence'].includes(action.labelKey)
+    && run && run.purpose === 'canonical' && run.id === facts?.currentCanonicalId && run.week === facts.week) {
+    const monitoring = await getTranslations('runProgress')
+    const { expected, succeeded, absent, status } = run.coverage
+    actionDetail = absent === expected && expected > 0 ? monitoring('questions.states.no_overview')
+      : action.labelKey === 'reviewChecks' ? monitoring(`sme.states.${status}`)
+      : monitoring('questions.saved', { saved: succeeded, total: expected })
+  }
   const actionReason = action.kind === 'saved_work' ? t(`savedWork.status.${action.status}`)
     : action.kind === 'next' && action.reasonKey && action.reasonKey !== 'unknown'
     ? reasons(action.reasonKey)
@@ -92,7 +109,6 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
       </div>
       <h1 className="mt-2 text-3xl font-black tracking-tight text-foreground">{view.brandName}</h1>
       {view.domain && <p className="mt-1 text-sm font-medium text-muted-foreground">{view.domain}</p>}
-      <p className="mt-3 max-w-3xl text-sm leading-relaxed text-muted-foreground">{t('summary')}</p>
     </header>
 
     <section aria-labelledby="today-action-heading" className="rounded-2xl border border-primary/30 bg-primary/5 p-5 shadow-e2 sm:p-6">
@@ -100,20 +116,26 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
         <Illustration name={view.illustration} className="h-14 w-20 shrink-0" />
         <div className="min-w-0 flex-1">
           <h2 id="today-action-heading" className="text-xs font-bold uppercase tracking-wider text-primary-accessible">{t(firstTask ? 'firstTask.caption' : 'actionCaption')}</h2>
-          <p className="mt-1 text-base font-semibold text-foreground">{actionSentence}</p>
+          {(!workspace.activationGuidance || action.kind !== 'next') && <p className="mt-1 text-base font-semibold text-foreground">{actionSentence}</p>}
           {actionDetail && <p className="mt-0.5 text-sm text-muted-foreground">{actionDetail}</p>}
           {actionReason && <p className="mt-0.5 text-sm text-muted-foreground">{actionReason}</p>}
           {firstTask && <p className="mt-1 text-sm text-muted-foreground">{t(`firstTask.why.${firstTask.kind}`)}</p>}
         </div>
         {action.kind !== 'none' && <Link
           href={action.href}
-          prefetch={action.kind === 'saved_work' ? false : undefined}
-          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary-accessible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          prefetch={action.kind === 'saved_work' || workspace.activationGuidance ? false : undefined}
+          className="inline-flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-center text-sm font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary-accessible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:max-w-[45%] sm:shrink-0"
         >
           {action.kind === 'saved_work' ? t('savedWork.open') : action.kind === 'fix' ? w('nextAction.fixCta') : w(`nextStep.${action.labelKey}`)}
           <ArrowRight aria-hidden="true" className="size-4" />
         </Link>}
       </div>
+      {action.secondary?.length ? <div className="mt-2 flex flex-wrap gap-x-5 sm:justify-end">
+        {action.secondary.map(link => <Link key={link.href} href={link.href} prefetch={false}
+          className="inline-flex min-h-11 items-center rounded-sm text-sm font-semibold text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+          {w(`nextStep.${link.labelKey}`)}
+        </Link>)}
+      </div> : null}
       {firstTaskSteps && <ol aria-label={t('firstTask.pathLabel')} className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-primary/20 pt-3 text-xs">
         {firstTaskSteps.map((taskStep, index) => {
           const current = taskStep === firstTask?.kind
@@ -129,9 +151,9 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
       {firstTask?.kind === 'first_change' && <p className="mt-3 border-t border-primary/20 pt-3 text-sm text-muted-foreground">{t('firstTask.firstChangeNote')}</p>}
       {view.savedWork?.state === 'ready' && action.kind !== 'saved_work' && (
         view.savedWork.href === action.href
-          ? <p className="mt-3 text-sm text-muted-foreground">{view.savedWork.title} · {t(`savedWork.status.${view.savedWork.status}`)}</p>
+          ? <p className="mt-3 text-sm text-muted-foreground">{view.savedWork.title} · {t(`savedWork.status.${view.savedWork.status}`)}{verificationLabel ? ` · ${verificationLabel}` : ''}</p>
           : <Link href={view.savedWork.href} prefetch={false} className="mt-3 flex min-h-11 min-w-0 items-center justify-between gap-3 border-t border-primary/20 pt-3 text-sm font-semibold text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
-            <span className="min-w-0 break-words">{t(view.savedWork.status === 'delivered' ? 'savedWork.recorded' : 'savedWork.continue', { title: view.savedWork.title })} <span className="font-normal text-muted-foreground">· {t(`savedWork.status.${view.savedWork.status}`)}</span></span>
+            <span className="min-w-0 break-words">{t(view.savedWork.status === 'delivered' ? 'savedWork.recorded' : 'savedWork.continue', { title: view.savedWork.title })} <span className="font-normal text-muted-foreground">· {t(`savedWork.status.${view.savedWork.status}`)}{verificationLabel ? ` · ${verificationLabel}` : ''}</span></span>
             <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
           </Link>
       )}
@@ -175,7 +197,7 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
           {/* A real number is the headline; a missing-data state is quieter, so
               "Could not read" never shouts louder than an actual result. */}
           {metric.value != null
-            ? <span className="mt-1 block truncate text-2xl font-black tabular-nums text-foreground">{metric.value}</span>
+            ? <span className="mt-1 block text-2xl font-black tabular-nums text-foreground">{metric.value}{metric.key === 'score' && <span className="text-base font-bold text-muted-foreground"> / 100</span>}</span>
             : <span className="mt-2 block text-base font-semibold text-muted-foreground group-hover:text-foreground">{stateCopy ?? t('metrics.empty')}</span>}
           {metric.state === 'partial' && metric.value && <span className="mt-0.5 block text-xs text-muted-foreground">{stateCopy}</span>}
           {metric.key === 'report' && metric.value && statusLabel && <span className="mt-0.5 block text-xs text-muted-foreground">{statusLabel}</span>}
@@ -183,7 +205,7 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
       })}
     </section>
 
-    {chatEnabled && <nav aria-label={t('askLabel')} className="flex flex-wrap gap-2">
+    {chatEnabled && <nav aria-label={t('quickLinks')} className="flex flex-wrap gap-2">
       {([
         { key: 'visibility', href: view.links.monitor, Icon: Radio },
         { key: 'improve', href: view.links.improve, Icon: Sparkles },
@@ -266,7 +288,8 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
           </div>}
         </section>}
 
-        <RunProgress clientId={workspace.client.id} lang={lang} smeCopilot brandName={workspace.client.brand_name} />
+        <RunProgress clientId={workspace.client.id} lang={lang} smeCopilot brandName={workspace.client.brand_name}
+          canEditPrompts={canEditPrompts} />
 
         <nav aria-label={w('tools')}>
           <ul className="grid gap-2 sm:grid-cols-2">

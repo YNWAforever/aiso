@@ -13,13 +13,59 @@ import { fixtureProps, pendingProps, version, clientId, smeProps, smeV2Props, sm
 import { C9EVersionWorkspaceFixture } from './c9e-workspace-fixture'
 import { parseVersionDetail } from '@/lib/change-sets/read-view'
 import { writeC9cFixture } from './c9c-fixture-writer'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 vi.mock('server-only', () => ({}))
 const render = (node: React.ReactNode, lang: string) => renderToString(<NextIntlClientProvider locale={lang} messages={lang === 'en' ? en : zh} timeZone="UTC">{node}</NextIntlClientProvider>)
 describe('delivery rendering', () => {
+  it.each([
+    ['en', 'Live page verification'], ['zh-HK', '線上頁面核實'],
+  ])('gates shared verification by the server opt-in and approved edit spec (%s)', (lang, title) => {
+    for (const props of [hydratedVariants.smeWebsite, hydratedVariants.legacyWebsite, hydratedVariants.smeWebsiteHistorical]) {
+      const legacy = render(<VersionWorkspace {...props} />, lang)
+      expect(legacy).toBe(render(<VersionWorkspace {...props} deliveryVerificationEnabled={false} />, lang))
+      expect(legacy).not.toContain(title)
+      const enabled = render(<VersionWorkspace {...props} deliveryVerificationEnabled />, lang)
+      expect(enabled.split(title)).toHaveLength(2)
+    }
+    for (const props of [fixtureProps, hydratedVariants.smeWebsitePending]) {
+      expect(render(<VersionWorkspace {...props} deliveryVerificationEnabled />, lang)).not.toContain(title)
+    }
+  })
+
+  it.each(['en', 'zh-HK'] as const)('hydrates the opt-in verification fixture with shared copy and one check control %s', lang => {
+    const messages = lang === 'en' ? en : zh
+    const props = hydratedVariants.smeVerification
+    expect(props.deliveryVerificationEnabled).toBe(true)
+    expect(props.initialVersion).toEqual(hydratedVariants.smeWebsite.initialVersion)
+    const html = render(<C9EVersionWorkspaceFixture {...props} />, lang)
+    expect(html).toBe(render(<VersionWorkspace {...props} />, lang))
+    expect(html).toContain(messages.deliveryVerification.title)
+    expect(html).toContain(messages.deliveryVerification.limitation)
+    expect(html).toContain(messages.siteEditHandoff.title)
+    expect(html).not.toContain(messages.siteEditHandoff.sme.title)
+    expect(html.match(new RegExp(`<button[^>]*>${messages.deliveryVerification.check}</button>`, 'g'))).toHaveLength(1)
+  })
+
+  it.each(['en', 'zh-HK'] as const)('hydrates the opt-in answer recheck fixture without changing the website version %s', lang => {
+    const messages = lang === 'en' ? en : zh
+    const props = hydratedVariants.smeAnswerRecheck
+    expect(props.answerRecheckEnabled).toBe(true)
+    expect(props.smeCopilot).toBe(true)
+    expect(props.initialVersion).toEqual(hydratedVariants.smeWebsite.initialVersion)
+    const html = render(<C9EVersionWorkspaceFixture {...props} />, lang)
+    expect(html).toBe(render(<VersionWorkspace {...props} />, lang))
+    expect(html).toContain(messages.answerRecheck.title)
+    expect(html).toContain(messages.answerRecheck.intro)
+    expect(html).toContain(messages.answerRecheck.limitations)
+  })
+
+  it('passes the delivery verification server flag from the versions page', () => {
+    const page = readFileSync('app/[lang]/dashboard/[clientId]/work-items/[workItemId]/versions/page.tsx', 'utf8')
+    expect(page).toMatch(/deliveryVerificationEnabled=\{isFeatureEnabled\('delivery_verification'\)\}/)
+  })
   it.each(['en', 'zh-HK'])('offers explicit retained manual/developer paths without competing with review %s', lang => {
     const copy = (lang === 'en' ? en : zh).changeSets
     for (const props of [smeProps, smeV2Props, smeDeveloperProps, smeHistoricalProps, { ...pendingProps, smeCopilot: true }]) {

@@ -91,7 +91,7 @@ describe('pulse weekly summary rollup', () => {
   })
 
   it('writes one row per platform plus the aggregate row nothing else produces', async () => {
-    const result = await computeWeeklySummary(sql, { clientId: CLIENT, scanWeek: MONDAY })
+    const result = await computeWeeklySummary(sql, { accountId: ACCOUNT, clientId: CLIENT, scanWeek: MONDAY })
 
     expect(result).toMatchObject({ scanWeek: MONDAY, platformRows: 2, aggregateRows: 1 })
 
@@ -103,7 +103,7 @@ describe('pulse weekly summary rollup', () => {
   })
 
   it('keeps the aggregate consistent with the per-platform rows it sums', async () => {
-    await computeWeeklySummary(sql, { clientId: CLIENT, scanWeek: MONDAY })
+    await computeWeeklySummary(sql, { accountId: ACCOUNT, clientId: CLIENT, scanWeek: MONDAY })
     const rows = await summaryRows()
 
     const platforms = rows.filter(r => r.platform !== null)
@@ -117,8 +117,8 @@ describe('pulse weekly summary rollup', () => {
     // The property migration 031 exists for. Without NULLS NOT DISTINCT the
     // aggregate would append a second copy each time, and evaluate-alerts would
     // then compare a week against itself and compute a 0% delta forever.
-    await computeWeeklySummary(sql, { clientId: CLIENT, scanWeek: MONDAY })
-    await computeWeeklySummary(sql, { clientId: CLIENT, scanWeek: MONDAY })
+    await computeWeeklySummary(sql, { accountId: ACCOUNT, clientId: CLIENT, scanWeek: MONDAY })
+    await computeWeeklySummary(sql, { accountId: ACCOUNT, clientId: CLIENT, scanWeek: MONDAY })
 
     const rows = await summaryRows()
     expect(rows).toHaveLength(3)
@@ -126,9 +126,9 @@ describe('pulse weekly summary rollup', () => {
   })
 
   it('picks up changed metrics on a re-run instead of keeping stale numbers', async () => {
-    await computeWeeklySummary(sql, { clientId: CLIENT, scanWeek: MONDAY })
+    await computeWeeklySummary(sql, { accountId: ACCOUNT, clientId: CLIENT, scanWeek: MONDAY })
     await sql`update pulse_metrics set brand_mentioned = true where client_id = ${CLIENT} and platform = 'gemini'`
-    await computeWeeklySummary(sql, { clientId: CLIENT, scanWeek: MONDAY })
+    await computeWeeklySummary(sql, { accountId: ACCOUNT, clientId: CLIENT, scanWeek: MONDAY })
 
     const rows = await summaryRows()
     const aggregate = rows.find(r => r.platform === null)!
@@ -136,8 +136,8 @@ describe('pulse weekly summary rollup', () => {
   })
 
   it('buckets a mid-week date into the same ISO week as its Monday', async () => {
-    await computeWeeklySummary(sql, { clientId: CLIENT, scanWeek: MONDAY })
-    await computeWeeklySummary(sql, { clientId: CLIENT, scanWeek: WEDNESDAY })
+    await computeWeeklySummary(sql, { accountId: ACCOUNT, clientId: CLIENT, scanWeek: MONDAY })
+    await computeWeeklySummary(sql, { accountId: ACCOUNT, clientId: CLIENT, scanWeek: WEDNESDAY })
 
     const weeks = await sql`
       select distinct scan_week from pulse_weekly_summary where client_id = ${CLIENT}
@@ -146,7 +146,7 @@ describe('pulse weekly summary rollup', () => {
   })
 
   it('tallies competitors per platform and in the aggregate', async () => {
-    await computeWeeklySummary(sql, { clientId: CLIENT, scanWeek: MONDAY })
+    await computeWeeklySummary(sql, { accountId: ACCOUNT, clientId: CLIENT, scanWeek: MONDAY })
     const rows = await summaryRows()
 
     const aggregate = rows.find(r => r.platform === null)!
@@ -157,7 +157,7 @@ describe('pulse weekly summary rollup', () => {
   it('does not let unnesting competitors inflate the query totals', async () => {
     // q1 carries two competitors; a naive unnest in the main aggregate would
     // count that answer twice.
-    await computeWeeklySummary(sql, { clientId: CLIENT, scanWeek: MONDAY })
+    await computeWeeklySummary(sql, { accountId: ACCOUNT, clientId: CLIENT, scanWeek: MONDAY })
     const rows = await summaryRows()
 
     expect(Number(rows.find(r => r.platform === 'gpt-4o')!.total_queries)).toBe(3)

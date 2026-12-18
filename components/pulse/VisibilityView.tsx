@@ -23,7 +23,7 @@ import zhHK from '@/messages/zh-HK.json'
  * from. All numbers come from saved, classified answers; empty and error states
  * are deliberately distinct from a measured zero.
  */
-export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress = false }: { view: PulseView; lang: string; now: Date; requestedRun?: string; syncRunProgress?: boolean }) {
+export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress = false, canEditPrompts }: { view: PulseView; lang: string; now: Date; requestedRun?: string; syncRunProgress?: boolean; canEditPrompts?: boolean }) {
   const messages = lang === 'zh-HK' ? zhHK : en
   const copy = messages.pulseView.visibility
   const baseCopy = messages.pulseView
@@ -43,7 +43,7 @@ export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress 
   const sample = overview.coverage ?? (view.observations.latestKpi ? {
     mentioned: view.observations.latestKpi.brandMentions, classified: view.observations.latestKpi.totalQueries,
   } : null)
-  const runProps = { clientId: view.client.id, lang, smeCopilot: true, brandName: view.client.brand_name, requestedRun }
+  const runProps = { clientId: view.client.id, lang, smeCopilot: true, brandName: view.client.brand_name, requestedRun, canEditPrompts }
   const delta = overview.delta
   const deltaText = delta === null || !overview.previousWeek ? copy.noComparison
     : (delta > 0 ? copy.deltaUp : delta < 0 ? copy.deltaDown : copy.deltaFlat)

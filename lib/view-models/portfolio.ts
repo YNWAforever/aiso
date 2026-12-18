@@ -10,6 +10,29 @@ export type Portfolio = {
   capacity: { state: 'known' | 'unknown'; count: number | null; limit: number | null; canCreate: boolean | null; plan: EffectivePlan }
 }
 
+export type PortfolioGroup = 'results' | 'progress' | 'review' | 'empty'
+
+export function portfolioSignal(visibility: Portfolio['clients'][number]['visibility']) {
+  const { state, coverage, data } = visibility
+  if (state === 'error' || state === 'failed' || state === 'blocked' || state === 'locked') {
+    return { group: 'review', status: state, result: null } as const
+  }
+  if (state === 'pending' || state === 'running') {
+    return { group: 'progress', status: state, result: null } as const
+  }
+  if ((state === 'complete' || state === 'ready' || state === 'partial') && data && data.totalQueries > 0) {
+    return { group: state === 'partial' ? 'review' : 'results', status: state, result: data } as const
+  }
+  if (state === 'complete' && coverage && coverage.declined > 0 && coverage.collected === 0) {
+    return { group: 'empty', status: 'declined', result: null } as const
+  }
+  if (coverage && coverage.collected > 0 && coverage.classified === 0) {
+    return { group: 'review', status: 'classifying', result: null } as const
+  }
+  if (state === 'partial') return { group: 'review', status: state, result: null } as const
+  return { group: 'empty', status: state === 'not_configured' ? state : 'empty', result: null } as const
+}
+
 /** Narrow, pure display projection: no raw observations, rankings or improvement inference. */
 export function buildPortfolio(owned: OwnedPortfolio): Portfolio {
   const known = owned.count.status === 'ok' && owned.count.data !== null

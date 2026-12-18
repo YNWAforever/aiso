@@ -132,11 +132,11 @@ async function signedInAs(userId: string, accountId: string) {
   })
 }
 
-function onboard(scanId: string, intent: string) {
+function onboard(scanId: string, intent?: string, overrides: Record<string, unknown> = {}) {
   return new NextRequest('http://localhost/api/onboarding/complete', {
     method: 'POST',
-    body: JSON.stringify({ brandName: 'First Run Co', domain: 'first-run.example', industry: 'general_b2c', language:'en',region:'HK', scanId }),
-    headers: { 'Content-Type': 'application/json', cookie: `${CLAIM_INTENT_COOKIE}=${intent}` },
+    body: JSON.stringify({ brandName: 'First Run Co', domain: 'first-run.example', industry: 'general_b2c', language:'en',region:'HK', scanId, ...overrides }),
+    headers: { 'Content-Type': 'application/json', ...(intent ? { cookie: `${CLAIM_INTENT_COOKIE}=${intent}` } : {}) },
   })
 }
 
@@ -250,6 +250,34 @@ describe('AC-01: the first-run journey on real rows', () => {
     const [scan] = await sql`select account_id from scans where id = ${SCAN}::uuid`
     expect(scan.account_id).toBe(ownerAccount)
     expect(await sql`select id from clients where account_id = ${strangerAccount}::uuid`).toHaveLength(0)
+  })
+
+  it('continues setup with an owned scan after the claim cookie is gone', async () => {
+    const accountId = await signUp(USER, USER_EMAIL)
+    await signedInAs(USER, accountId)
+    const { claimScanForAccount } = await import('@/app/api/scans/[id]/claim/route')
+    expect(await claimScanForAccount(SCAN, accountId)).toEqual({ status: 'claimed' })
+    const { POST } = await import('@/app/api/onboarding/complete/route')
+    const response = await POST(onboard(SCAN))
+    expect(response.status).toBe(200)
+    const { clientId } = await response.json() as { clientId: string }
+    const [scan] = await sql`select account_id, client_id from scans where id = ${SCAN}::uuid`
+    expect(scan).toEqual({ account_id: accountId, client_id: clientId })
+    expect(await sql`select id from clients where account_id = ${accountId}::uuid`).toHaveLength(1)
+  })
+
+  it('rejects a mismatched host before claiming the scan or starting a trial', async () => {
+    const accountId = await signUp(USER, USER_EMAIL)
+    await signedInAs(USER, accountId)
+    const { POST } = await import('@/app/api/onboarding/complete/route')
+    const response = await POST(onboard(SCAN, intentFor(SCAN), { domain: 'other.example' }))
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'SCAN_DOMAIN_MISMATCH' })
+    const [scan] = await sql`select account_id, client_id from scans where id = ${SCAN}::uuid`
+    expect(scan).toEqual({ account_id: null, client_id: null })
+    expect(await sql`select id from clients where account_id = ${accountId}::uuid`).toHaveLength(0)
+    const [account] = await sql`select trial_started_at from accounts where id = ${accountId}::uuid`
+    expect(account.trial_started_at).toBeNull()
   })
 
   it('reads an owner who has done nothing as zero milestones, not as a failure', async () => {

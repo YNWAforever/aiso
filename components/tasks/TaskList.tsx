@@ -26,6 +26,7 @@ type Filter = 'all' | TaskStatus
  */
 export function TaskList({ lang, clientId, tasks, limited, smeCopilot = false }: { lang: string; clientId: string; tasks: TaskRow[] | null; limited: boolean; smeCopilot?: boolean }) {
   const t = useTranslations('dashboard.tasks')
+  const verificationT = useTranslations('deliveryVerification')
   const format = useFormatter()
   const [filter, setFilter] = useState<Filter>('all')
   const base = `/${lang}/dashboard/${clientId}`
@@ -92,6 +93,9 @@ export function TaskList({ lang, clientId, tasks, limited, smeCopilot = false }:
                         {smeCopilot
                           ? task.versionNumber === null ? '' : ` · ${t('version', { number: task.versionNumber })}`
                           : updated ? ` · ${t('updated', { date: updated })}` : ''}
+                        {task.status === 'delivered' && task.verification
+                          ? ` · ${verificationT(`taskStatus.${task.verification.state}`)}`
+                          : ''}
                       </span>
                     </span>
                     <span className={cn('inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold', style.className)}>

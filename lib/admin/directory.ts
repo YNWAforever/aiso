@@ -9,6 +9,7 @@ import { DIRECTORY_COLUMNS, PAGE_SIZE, type DirectoryQuery, type DirectoryResult
  * No auth session, credential, billing identifier or arbitrary row serialization.
  */
 export async function readAdminDirectory({ view, q, page, accountId }: DirectoryQuery): Promise<DirectoryResult> {
+  if (view === 'activation') throw new Error('Invalid directory query')
   const sql = db(), offset = (page - 1) * PAGE_SIZE, limit = PAGE_SIZE + 1
   // Literal substring search: '%' and '_' must not become caller-controlled wildcards.
   const term = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'

@@ -19,7 +19,7 @@ afterAll(writeOnboardingFixture)
 
 const LANGS = ['en', 'zh-HK'] as const
 
-const render = (lang: (typeof LANGS)[number]) =>
+const render = (lang: (typeof LANGS)[number], props: Record<string, unknown> = {}) =>
   renderToStaticMarkup(
     <OnboardingWizard
       lang={lang}
@@ -28,6 +28,7 @@ const render = (lang: (typeof LANGS)[number]) =>
       initialDomain=""
       initialIndustry=""
       initialRegion=""
+      {...props}
     />,
   )
 
@@ -44,6 +45,19 @@ describe('the onboarding wizard renders in both languages', () => {
 
     expect(markup).toContain('onboarding-brand')
     expect(markup.length).toBeGreaterThan(200)
+  })
+  it.each(LANGS)('confirms the scanned website with an edit control before skipping the site step (%s)', lang => {
+    const markup = render(lang, { initialDomain: 'example.hk', scanState: 'available' })
+    expect(markup).toContain('onboarding-brand')
+    expect(markup).not.toContain('id="onboarding-domain"')
+    expect(markup).toContain('example.hk')
+    expect(markup).toContain(lang === 'en' ? 'Edit website' : '修改網站')
+    expect(markup).not.toContain('value="Example Brand"')
+  })
+  it.each(LANGS)('does not present an unavailable scan as a confirmed website (%s)', lang => {
+    const markup = render(lang, { initialDomain: 'example.hk', scanState: 'unavailable' })
+    expect(markup).not.toContain('example.hk')
+    expect(markup).not.toContain(lang === 'en' ? 'Edit website' : '修改網站')
   })
 
   it('says different things in each language', () => {

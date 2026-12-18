@@ -23,7 +23,7 @@ export async function reassessIdentity(
   const run = review.runs.find((r) => r.id === runId)!
   async function summarize() {
     if (run.purpose === 'canonical')
-      await computeWeeklySummary(sql, { clientId: scope.clientId, scanWeek: run.week })
+      await computeWeeklySummary(sql, { accountId: scope.accountId, clientId: scope.clientId, scanWeek: run.week })
   }
   if (!review.answers.length) throw Error('RUN_NOT_FOUND')
   if (!review.affected.includes(observationId)) {

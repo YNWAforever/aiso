@@ -242,7 +242,7 @@ describe('T05 guarded Neon run ledger',()=>{
     expect(state).toMatchObject({attempt_count:1,classification_attempt_count:2})
     const histories=await sql`select status from pulse_classification_attempts where account_id=${scope.accountId} order by attempt_number`
     expect(histories.map(r=>r.status)).toEqual(['failed','classified'])
-    await computeWeeklySummary(db(),{clientId:scope.clientId,scanWeek:run.scanWeek})
+    await computeWeeklySummary(db(),{accountId: scope.accountId, clientId:scope.clientId,scanWeek:run.scanWeek})
     const [summary]=await sql`select total_queries,brand_mentions,sov_score::float,avg_sentiment_score::float from pulse_weekly_summary where client_id=${scope.clientId} and platform is null`
     expect(summary).toMatchObject({total_queries:1,brand_mentions:1,sov_score:100,avg_sentiment_score:-1})
   },1))
@@ -259,7 +259,7 @@ describe('T05 guarded Neon run ledger',()=>{
     expect(classifier).toHaveBeenCalledTimes(3)
     await sql`insert into pulse_metrics(client_id,question,raw_answer,scan_week,platform,brand_mentioned,sentiment)
       values(${scope.clientId},'Historical legacy question','Legacy positive substring','2026-09-21','legacy',true,'positive')`
-    await computeWeeklySummary(db(),{clientId:scope.clientId,scanWeek:run.scanWeek})
+    await computeWeeklySummary(db(),{accountId: scope.accountId, clientId:scope.clientId,scanWeek:run.scanWeek})
     const [summary]=await sql`select total_queries,brand_mentions,sov_score,avg_sentiment_score from pulse_weekly_summary where client_id=${scope.clientId} and platform is null`
     expect(summary).toMatchObject({total_queries:2,brand_mentions:0,sov_score:null,avg_sentiment_score:null})
     expect(await readRunCoverage(scope,run.id)).toMatchObject({succeeded:1,classified:0,mentionRate:null})
@@ -298,7 +298,7 @@ describe('T05 guarded Neon run ledger',()=>{
     const lease=(await claim(scope,run.id,1))[0]
     await commitAttempt(lease,{kind:'succeeded',evidence})
     await recordClassification(lease,{status:'classified',method:'synthetic-fixture',version:'fixture.v1',brandMentioned:false,sentiment:'neutral',mentionPosition:null,competitorsMentioned:[]})
-    await computeWeeklySummary(db(),{clientId:scope.clientId,scanWeek:run.scanWeek})
+    await computeWeeklySummary(db(),{accountId: scope.accountId, clientId:scope.clientId,scanWeek:run.scanWeek})
     await sql`insert into alert_configs(client_id,enabled_sov) values(${scope.clientId},true)`
     vi.stubEnv('FEATURE_PULSE_ATTEMPTS','1')
     const notification=vi.fn(async()=>{}),email=vi.fn(async()=>{})

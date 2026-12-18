@@ -31,7 +31,8 @@ interface Props {
    */
   onClosed: () => void
   /** Anonymous viewers are sent to the free-account card to generate a fix pack. */
-  onSignup: () => void
+  onSignup?: () => void
+  ownerHref?: string
 }
 
 /**
@@ -39,7 +40,7 @@ interface Props {
  * starter snippet to copy, and what passing would add. Generic guidance only;
  * the scan's own messages and evidence stay in the owner's check list.
  */
-export function FixDrawer({ lang, checkKey, assessment, owner, onClose, onClosed, onSignup, geoScale }: Props) {
+export function FixDrawer({ lang, checkKey, assessment, owner, onClose, onClosed, onSignup, ownerHref, geoScale }: Props) {
   const t = useTranslations('resultPage')
   const visuals = useTranslations('visuals')
   const checkNames = useTranslations('checks')
@@ -105,13 +106,13 @@ export function FixDrawer({ lang, checkKey, assessment, owner, onClose, onClosed
 
             {actionable && (owner ? (
               <Link
-                href={`/${lang}/dashboard`}
+                href={ownerHref ?? `/${lang}/dashboard`}
                 data-testid="drawer-fix-pack"
                 className="mt-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
               >
                 <Sparkles aria-hidden="true" className="size-4" />{t('drawer.generate')}
               </Link>
-            ) : (
+            ) : onSignup ? (
               <button
                 type="button"
                 onClick={onSignup}
@@ -120,7 +121,7 @@ export function FixDrawer({ lang, checkKey, assessment, owner, onClose, onClosed
               >
                 <Sparkles aria-hidden="true" className="size-4" />{t('drawer.generate_signup')}
               </button>
-            ))}
+            ) : null)}
           </>
         )}
       </SheetContent>

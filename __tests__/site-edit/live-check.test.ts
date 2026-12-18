@@ -28,6 +28,7 @@ const ITEM = '40000000-0000-4000-8000-000000000001'
 const VERSION = '50000000-0000-4000-8000-000000000001'
 const JOB = '60000000-0000-4000-8000-000000000001'
 const HASH = 'a'.repeat(64)
+const PIN = { clientDomain: 'https://www.bakery.hk/', verifiedDomain: 'www.bakery.hk' }
 const payload = { '@context': 'https://schema.org', '@type': 'Organization', name: 'Bakery', sameAs: ['https://x.example'] }
 const spec = { schemaVersion: 1, kind: 'jsonld', targetUrl: 'https://www.bakery.hk/', schemaType: 'Organization', payload }
 const ctx = { params: Promise.resolve({ clientId: CLIENT, workItemId: ITEM, versionId: VERSION }) }
@@ -45,7 +46,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   m.getProfile.mockResolvedValue({ id: PROFILE, account_id: ACCOUNT, accounts: { plan: 'pro', status: 'active', stripe_subscription_id: 'sub_1' } })
   m.readHandoff.mockResolvedValue(read())
-  m.checkEditSpecDomainPinned.mockResolvedValue({ result: 'ok', pin: {} })
+  m.checkEditSpecDomainPinned.mockResolvedValue({ result: 'ok', pin: PIN })
   m.fetchLivePage.mockResolvedValue({ outcome: 'found', httpStatus: 200, pageSha256: 'c'.repeat(64), checkedAt: new Date() })
   m.recordLiveCheck.mockResolvedValue({ kind: 'recorded', outcome: 'found', attested: true, alreadyAttested: false })
 })
@@ -129,13 +130,24 @@ describe('POST …/handoff/live-check', () => {
     expect(m.fetchLivePage).not.toHaveBeenCalled()
   })
 
+  it('returns 429 when another check records after preflight', async () => {
+    m.recordLiveCheck.mockResolvedValueOnce({ kind: 'too_soon' })
+    const response = await post()
+    expect(response.status).toBe(429)
+    expect(response.headers.get('Cache-Control')).toBe('no-store')
+    expect(await response.json()).toEqual({ error: 'LIVE_CHECK_TOO_SOON' })
+    expect(m.fetchLivePage).toHaveBeenCalledTimes(1)
+    expect(m.recordLiveCheck).toHaveBeenCalledTimes(1)
+    expect(m.readHandoff).toHaveBeenCalledTimes(1)
+  })
+
   it('fetches the frozen target (never a caller URL), records against the session account, and 201s only after the write', async () => {
     m.readHandoff.mockResolvedValueOnce(read({ events: [], job: { id: JOB }, receipt: { status: 'completed', completedAt: '2026-11-04T01:00:00Z' } }))
     const response = await post()
     expect(response.status).toBe(201)
     expect(m.fetchLivePage).toHaveBeenCalledWith('https://www.bakery.hk/', expect.objectContaining({ kind: 'jsonld', payload }))
     expect(m.recordLiveCheck).toHaveBeenCalledWith({ accountId: ACCOUNT, actorId: PROFILE, clientId: CLIENT, itemId: ITEM, versionId: VERSION }, HASH,
-      expect.objectContaining({ outcome: 'found', targetUrl: 'https://www.bakery.hk/', kind: 'jsonld' }))
+      expect.objectContaining({ outcome: 'found', targetUrl: 'https://www.bakery.hk/', kind: 'jsonld', pin: PIN }))
     expect((await response.json()).check).toEqual({ outcome: 'found', attested: true, alreadyAttested: false })
     m.recordLiveCheck.mockRejectedValueOnce(new Error('db down'))
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -157,7 +169,21 @@ describe('S6 autoCheckAfterReceipt', () => {
     expect(m.loadAutoCheckScope).toHaveBeenCalledWith(JOB, ACCOUNT)
     expect(m.readHandoff).toHaveBeenCalledWith(scope)
     expect(m.fetchLivePage).toHaveBeenCalledWith('https://www.bakery.hk/', expect.objectContaining({ kind: 'jsonld', payload }))
-    expect(m.recordLiveCheck).toHaveBeenCalledWith(scope, HASH, expect.objectContaining({ trigger: 'receipt', kind: 'jsonld' }))
+    expect(m.recordLiveCheck).toHaveBeenCalledWith(scope, HASH, expect.objectContaining({ trigger: 'receipt', kind: 'jsonld', pin: PIN }))
+  })
+
+  it('silently skips a receipt check when another check records after preflight', async () => {
+    m.loadAutoCheckScope.mockResolvedValueOnce(scope)
+    m.readHandoff.mockResolvedValueOnce(completed)
+    m.recordLiveCheck.mockResolvedValueOnce({ kind: 'too_soon' })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await expect(autoCheckAfterReceipt(JOB, ACCOUNT)).resolves.toBeUndefined()
+      expect(m.recordLiveCheck).toHaveBeenCalledTimes(1)
+      expect(spy).not.toHaveBeenCalled()
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('does nothing when the job has no sender, is another version, is spaced out, superseded or off-domain — and never throws', async () => {

@@ -3,6 +3,8 @@
  * list. Pure: no database, so a client component can import it.
  */
 
+import type { TaskVerification } from '@/lib/delivery/verification'
+
 export const TASK_STATUSES = ['draft', 'in_review', 'changes_requested', 'approved', 'delivered'] as const
 export type TaskStatus = (typeof TASK_STATUSES)[number]
 
@@ -13,6 +15,7 @@ export interface TaskRow {
   status: TaskStatus
   versionNumber: number | null
   updatedAt: string
+  verification?: TaskVerification
 }
 
 export interface TaskStatusInput {

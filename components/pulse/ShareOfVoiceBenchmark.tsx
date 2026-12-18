@@ -7,6 +7,7 @@ type Copy = (typeof en)['shareOfVoice']
 
 const fill = (template: string, values: Record<string, string | number>) =>
   template.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name] ?? ''))
+const scrollerClass = 'overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 
 /**
  * Share of voice for the brand and each competitor (GEO parity Step 6).
@@ -32,6 +33,7 @@ export function ShareOfVoiceBenchmark({
 
   const latest = view?.weeks[0]
   const csvHref = `/api/dashboard/clients/${encodeURIComponent(clientId)}/share-of-voice?format=csv`
+  const emptyCopy = view && 'ambiguous' in view ? copy.empty_eligible : copy.empty
 
   return (
     <section aria-labelledby="share-of-voice-title" className="mt-8 space-y-4">
@@ -39,11 +41,11 @@ export function ShareOfVoiceBenchmark({
       <p className="text-sm leading-6 text-muted-foreground">{copy.intro}</p>
 
       {state === 'error' && <p role="alert" className="text-sm">{copy.error}</p>}
-      {state === 'ok' && (!view || !latest) && <p className="text-sm text-muted-foreground">{copy.empty}</p>}
+      {state === 'ok' && (!view || !latest) && <p className="text-sm text-muted-foreground">{emptyCopy}</p>}
 
       {state === 'ok' && view && latest && (
         <>
-          <div className="overflow-x-auto">
+          <div className={scrollerClass} role="region" aria-label={fill(copy.week, { week: latest })} tabIndex={0}>
             <table className="w-full min-w-[32rem] text-sm">
               <caption className="mb-2 text-left font-semibold">{fill(copy.week, { week: latest })}</caption>
               <thead>
@@ -74,7 +76,7 @@ export function ShareOfVoiceBenchmark({
           </div>
 
           {view.platforms.length > 0 && (
-            <div className="overflow-x-auto">
+            <div className={scrollerClass} role="region" aria-label={copy.by_platform} tabIndex={0}>
               <table className="w-full min-w-[32rem] text-sm">
                 <caption className="mb-2 text-left font-semibold">{copy.by_platform}</caption>
                 <thead>
@@ -98,7 +100,7 @@ export function ShareOfVoiceBenchmark({
           )}
 
           {view.prompts.length > 0 && (
-            <div className="overflow-x-auto">
+            <div className={scrollerClass} role="region" aria-label={copy.by_question} tabIndex={0}>
               <table className="w-full min-w-[32rem] text-sm">
                 <caption className="mb-2 text-left font-semibold">{copy.by_question}</caption>
                 <thead>
@@ -129,6 +131,7 @@ export function ShareOfVoiceBenchmark({
         </>
       )}
 
+      {state === 'ok' && view?.ambiguous && <p className="text-sm leading-6 text-muted-foreground">{copy.ambiguous}</p>}
       <div className="flex flex-wrap gap-4">
         {state === 'ok' && latest && (
           <a href={csvHref} download className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline">{copy.download}</a>

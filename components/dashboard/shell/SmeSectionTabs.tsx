@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { useEffect, useRef } from 'react'
 import { useParams, usePathname, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { smeSectionLabelKey, smeTabState } from '@/lib/sme-tabs'
@@ -13,6 +14,17 @@ export function SmeSectionTabs() {
   const searchParams = useSearchParams()
   const params = useParams<{ lang?: string; clientId?: string; scanId?: string }>()
   const t = useTranslations('smeTabs')
+  const scroller = useRef<HTMLElement>(null)
+  const query = searchParams.toString()
+  useEffect(() => {
+    const bar = scroller.current
+    const current = bar?.querySelector('a[aria-current="page"]')
+    if (!bar || !current) return
+    const bounds = bar.getBoundingClientRect()
+    const link = current.getBoundingClientRect()
+    if (link.right > bounds.right) bar.scrollLeft += link.right - bounds.right + 16
+    else if (link.left < bounds.left) bar.scrollLeft -= bounds.left - link.left + 16
+  }, [pathname, query])
   const lang = typeof params?.lang === 'string' ? params.lang : null
   const clientId = typeof params?.clientId === 'string' ? params.clientId : null
   if (!lang || !clientId) return null
@@ -20,9 +32,10 @@ export function SmeSectionTabs() {
   if (pathname !== prefix && !pathname.startsWith(`${prefix}/`)) return null
   const segment = pathname.slice(prefix.length).replace(/^\//, '')
   const state = smeTabState({ base: prefix, segment, step: searchParams.get('step'), month: searchParams.get('m'),
+    reportKind: searchParams.getAll('kind').length === 1 ? searchParams.get('kind') : null,
     scanId: params?.scanId ?? searchParams.get('scanId'), accountBase: `/${lang}/dashboard/this-month` })
   if (!state) return null
-  return <nav aria-label={t(smeSectionLabelKey(state.section))} tabIndex={0} className="sticky top-0 z-20 overflow-x-auto border-b border-border bg-background/95 backdrop-blur focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+  return <nav ref={scroller} aria-label={t(smeSectionLabelKey(state.section))} tabIndex={0} className="sticky top-0 z-20 shrink-0 overflow-x-auto border-b border-border bg-background/95 backdrop-blur focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
     <ul className="mx-auto flex w-full max-w-6xl gap-1 px-4 py-2 text-sm sm:px-6">
       {state.tabs.map(tab => {
         const active = tab.id === state.active

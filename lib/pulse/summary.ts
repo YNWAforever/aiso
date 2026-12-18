@@ -1,5 +1,7 @@
 import type { db } from '@/lib/db'
+import { isFeatureEnabled } from '@/lib/flags'
 import { isoDate } from '@/lib/iso-date'
+import type { PulseScope } from '@/lib/pulse/runs/schema'
 
 type Sql = ReturnType<typeof db>
 
@@ -21,6 +23,33 @@ export type WeeklySummaryResult = {
   readonly aggregateRows: number
 }
 
+// These static fragments keep both sources in the same upsert. The raw array
+// expands only in the legacy tally, outside the brand rollup.
+const legacyCompetitorTallies = `
+  select m.client_id, m.scan_week, m.platform, c.name, count(*) as mentions
+  from metrics m, unnest(coalesce(m.competitors_mentioned, '{}'::text[])) as c(name)
+  where c.name is not null and c.name <> ''
+  group by grouping sets (
+    (m.client_id, m.scan_week, m.platform, c.name),
+    (m.client_id, m.scan_week, c.name)
+  )
+`
+
+const canonicalCompetitorTallies = `
+  select e.client_id, e.scan_week, e.platform, e.label as name,
+         count(distinct e.observation_id) as mentions
+  from pulse_answer_competitors e
+  join summary_scope s using (account_id, client_id, scan_week)
+  -- Scalar scope values let the planner filter tenants before ranking evidence.
+  where e.client_id = (select client_id from summary_scope)
+    and e.account_id = (select account_id from summary_scope)
+    and e.kind <> 'ambiguous'
+  group by grouping sets (
+    (e.client_id, e.scan_week, e.platform, e.subject_key, e.label),
+    (e.client_id, e.scan_week, e.subject_key, e.label)
+  )
+`
+
 /**
  * Rolls raw `pulse_metrics` up into `pulse_weekly_summary` for one client-week.
  *
@@ -39,32 +68,50 @@ export type WeeklySummaryResult = {
  */
 export async function computeWeeklySummary(
   sql: Sql,
-  { clientId, scanWeek }: { clientId: string; scanWeek: string },
+  { accountId, clientId, scanWeek }: PulseScope & { scanWeek: string },
 ): Promise<WeeklySummaryResult> {
-  const rows = await sql`
-    with metrics as (
+  const competitorTallies = isFeatureEnabled('pulse_competitor_trust')
+    ? canonicalCompetitorTallies
+    : legacyCompetitorTallies
+
+  // Expand the static tally before handing the template to the SQL tag.
+  // Every template interpolation remains a bound value.
+  const writeSummary = (parts: TemplateStringsArray, ...values: unknown[]) => {
+    const expandTally = (part: string) => part.replace('/* competitor tally */', () => competitorTallies)
+    const statement = Object.assign(parts.map(expandTally), { raw: parts.raw.map(expandTally) })
+    return sql(statement, ...values)
+  }
+
+  const rows = await writeSummary`
+    with summary_scope (client_id, account_id, scan_week) as (
+      select id, account_id, date_trunc('week', ${scanWeek}::date)::date
+      from clients
+      where id = ${clientId}::uuid and account_id = ${accountId}::uuid
+    ),
+    metrics as (
       select client_id, scan_week, platform,
         case when to_jsonb(m)->>'classification_status'='classified' then brand_mentioned else null end as brand_mentioned,
         case when to_jsonb(m)->>'classification_status'='classified' and brand_mentioned then sentiment else 'unknown' end as sentiment,
         case when to_jsonb(m)->>'classification_status'='classified' then competitors_mentioned else '{}'::text[] end as competitors_mentioned
       from pulse_metrics m
-      where client_id = ${clientId}::uuid
-        -- 111: a declined overview is an observation, not an answer. Counting it here
-        -- would put "answered, brand not mentioned" into share of voice.
-        and collection_outcome = 'answered'
-        and (m.run_item_id is null or exists(select 1 from pulse_run_items scope_item join pulse_runs scope_run on scope_run.id=scope_item.run_id and scope_run.account_id=scope_item.account_id and scope_run.client_id=scope_item.client_id where scope_item.id=m.run_item_id and scope_item.client_id=m.client_id and scope_run.purpose='canonical'))
-        and scan_week = date_trunc('week', ${scanWeek}::date)::date
+      join summary_scope s using (client_id, scan_week)
+      -- 111: a declined overview is an observation, not an answer. Counting it here
+      -- would put "answered, brand not mentioned" into share of voice.
+      where collection_outcome = 'answered'
+        and (m.run_item_id is null or exists (
+          select 1 from pulse_run_items scope_item
+          join pulse_runs scope_run
+            on scope_run.id = scope_item.run_id
+           and scope_run.account_id = scope_item.account_id
+           and scope_run.client_id = scope_item.client_id
+          where scope_item.id = m.run_item_id
+            and scope_item.client_id = m.client_id
+            and scope_item.account_id = s.account_id
+            and scope_run.purpose = 'canonical'
+        ))
     ),
-    -- Competitor tallies need their own grouping sets: unnesting in the main
-    -- query would multiply rows and inflate total_queries.
     competitor_tallies as (
-      select m.client_id, m.scan_week, m.platform, c.name, count(*) as mentions
-      from metrics m, unnest(coalesce(m.competitors_mentioned, '{}'::text[])) as c(name)
-      where c.name is not null and c.name <> ''
-      group by grouping sets (
-        (m.client_id, m.scan_week, m.platform, c.name),
-        (m.client_id, m.scan_week, c.name)
-      )
+      /* competitor tally */
     ),
     competitors as (
       select client_id, scan_week, platform,

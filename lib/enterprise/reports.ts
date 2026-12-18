@@ -22,7 +22,7 @@ export async function buildExecutiveSnapshot(scope:OutcomeScope,window:{start:st
     and exists(select 1 from search_console_bindings where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and bound_at=${boundAt}::timestamptz)`,
   sql`select currency,sum(sessions)::float8 as sessions,sum(conversions)::float8 as conversions,sum(revenue_minor)::float8 as revenue_minor,count(*)::int as events
     from outcome_events where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and kind='analytics' and occurred_at>=${window.start}::date and occurred_at<${window.end}::date+1 group by currency order by currency limit 20`,
-  sql`select o.*,count(*) over()::int as total from ai_observations o where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and purpose<>'outreach' and finished_at>=${window.start}::date and finished_at<${window.end}::date+1 order by finished_at desc,id desc limit 500`,
+  sql`select o.*,count(*) over()::int as total from ai_observations o where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and purpose in ('canonical','retest') and finished_at>=${window.start}::date and finished_at<${window.end}::date+1 order by finished_at desc,id desc limit 500`,
   sql`select count(*)::int as observations,count(distinct run_id)::int as runs from enterprise_adapter_observations where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and observed_at>=${window.start}::date and observed_at<${window.end}::date+1`,
  ])
  if(!clients[0])return null

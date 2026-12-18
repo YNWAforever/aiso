@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
+import { renderWithIntl } from './helpers/intl'
 import type { PublicResultSummary } from '@/lib/result-access'
+import type { ResultContinuation } from '@/components/result/ClaimScanOnReturn'
 import type { Scan } from '@/lib/types'
 import { buildScanEvidence, CHECK_VERSIONS } from '@/lib/scan-evidence'
 import type { OwnedResultEvidence } from '@/lib/result-evidence'
@@ -54,6 +56,8 @@ type ResultClientProps = {
   summary: PublicResultSummary
   fullScan?: Scan
   ownedEvidence?: OwnedResultEvidence | null
+  continuation?: ResultContinuation
+  workspaceHref?: string
 }
 
 async function renderPage(id: string): Promise<ResultClientProps> {
@@ -83,6 +87,9 @@ describe('public result route access boundary', () => {
   })
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
   })
 
   it('returns not-found before looking up the viewer profile', async () => {
@@ -203,5 +210,119 @@ describe('public result route access boundary', () => {
     const props = await renderPage('non-owner-rescan') as ResultClientProps & { previous?: unknown }
     expect(props.previous).toBeNull()
     expect(sqlMock).toHaveBeenCalledTimes(1)
+  })
+
+  describe('activation continuity on the public result', () => {
+    beforeEach(() => {
+      vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', '1')
+    })
+
+    it.each(['en', 'zh-HK'] as const)('marks a signed-out visitor for sign-in continuation in %s', async lang => {
+      sqlMock.mockResolvedValue([scan(`signed-out-${lang}`, 'account-1')])
+      getProfileMock.mockResolvedValue(null)
+      const element = await ResultPage({ params: Promise.resolve({ lang, id: `signed-out-${lang}` }) })
+      const props = (element as ReactElement<ResultClientProps>).props
+      expect(props.continuation).toBe('signed_out')
+      expect(props.workspaceHref).toBeUndefined()
+      expectSanitized(props)
+    })
+
+    it('offers save after sign-in for an authenticated viewer of an unowned scan', async () => {
+      sqlMock.mockResolvedValue([scan('signed-in-unowned', null)])
+      getProfileMock.mockResolvedValue({ account_id: 'account-2' })
+      const props = await renderPage('signed-in-unowned')
+      expect(props.continuation).toBe('save')
+      expect(props.workspaceHref).toBeUndefined()
+      expectSanitized(props)
+    })
+
+    it('keeps a foreign account on the public teaser without offering save', async () => {
+      sqlMock.mockResolvedValue([scan('foreign-owned', 'account-1')])
+      getProfileMock.mockResolvedValue({ account_id: 'account-2' })
+      const props = await renderPage('foreign-owned')
+      expect(props.continuation).toBe('inaccessible')
+      expect(props.workspaceHref).toBeUndefined()
+      expectSanitized(props)
+    })
+
+    it('marks the exact owner without exposing a save prompt', async () => {
+      sqlMock.mockResolvedValue([scan('verified-owner', 'account-1')])
+      getProfileMock.mockResolvedValue({ account_id: 'account-1' })
+      const props = await renderPage('verified-owner')
+      expect(props.continuation).toBe('owner')
+      expect(props.fullScan?.account_id).toBe('account-1')
+    })
+
+    it('sends a verified owner with a linked scan to its exact brand overview', async () => {
+      const linkedScan = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+      const linkedClient = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+      const row = scan(linkedScan, 'account-1')
+      Object.assign(row, { client_id: linkedClient })
+      sqlMock.mockResolvedValue([row])
+      getProfileMock.mockResolvedValue({ account_id: 'account-1' })
+      const props = await renderPage(linkedScan)
+      expect(props.continuation).toBe('owner')
+      expect(props.workspaceHref).toBe(`/en/dashboard/${linkedClient}?step=overview&scanId=${linkedScan}`)
+    })
+
+    it('sends a verified owner of an unassigned scan to onboarding with that scan', async () => {
+      const unassignedScan = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+      sqlMock.mockResolvedValue([scan(unassignedScan, 'account-1')])
+      getProfileMock.mockResolvedValue({ account_id: 'account-1' })
+      const props = await renderPage(unassignedScan)
+      expect(props.continuation).toBe('owner')
+      expect(props.workspaceHref).toBe(`/en/onboarding?scan=${unassignedScan}`)
+    })
+
+    it('does not disclose a linked brand target when the viewer is a different tenant', async () => {
+      const linkedScan = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+      const linkedClient = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+      const row = scan(linkedScan, 'account-1')
+      Object.assign(row, { client_id: linkedClient })
+      sqlMock.mockResolvedValue([row])
+      getProfileMock.mockResolvedValue({ account_id: 'account-2' })
+      const props = await renderPage(linkedScan)
+      expect(props.continuation).toBe('inaccessible')
+      expect(props.workspaceHref).toBeUndefined()
+      expect(JSON.stringify(props)).not.toContain(linkedClient)
+    })
+
+    it('keeps sign-in unavailable when the viewer lookup fails', async () => {
+      sqlMock.mockResolvedValue([scan('viewer-unavailable', 'account-1')])
+      getProfileMock.mockRejectedValue(new TypeError('fetch failed'))
+      const props = await renderPage('viewer-unavailable')
+      expect(props.continuation).toBe('unavailable')
+      expectSanitized(props)
+    })
+
+    it('leaves the flag-off result unchanged', async () => {
+      vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', '0')
+      const row = scan('continuity-off', 'account-1')
+      Object.assign(row, { client_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' })
+      sqlMock.mockResolvedValue([row])
+      getProfileMock.mockResolvedValue({ account_id: 'account-1' })
+      const props = await renderPage('continuity-off')
+      expect(props).not.toHaveProperty('continuation')
+      expect(props).not.toHaveProperty('workspaceHref')
+    })
+  })
+
+  it('keeps a database failure reloadable instead of turning it into a missing scan', async () => {
+    sqlMock.mockRejectedValue(new Error('connect ECONNREFUSED private-host'))
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const page = await ResultPage({ params: Promise.resolve({ lang: 'en', id: 'database-down' }) }) as ReactElement
+    const html = renderWithIntl(page, 'en')
+    expect(html).toContain('We couldn’t load this report')
+    expect(html).toContain('Try again')
+    expect(html).not.toContain('private-host')
+    expect(notFoundMock).not.toHaveBeenCalled()
+    consoleError.mockRestore()
+  })
+
+  it('keeps a confirmed malformed scan identifier at not-found', async () => {
+    sqlMock.mockRejectedValue(new Error('invalid input syntax for type uuid'))
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    await expect(renderPage('not-a-uuid')).rejects.toThrow('NOT_FOUND')
+    consoleError.mockRestore()
   })
 })

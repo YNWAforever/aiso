@@ -3,6 +3,29 @@ import { readMonitoringOptions, readMonitoringRun } from '@/lib/pulse/runs/read-
 const id = '22222222-2222-4222-8222-222222222222'
 const run = { id, week: '2026-11-09', purpose: 'canonical', retryable: false, reasons: [], coverage: { expected: 5, succeeded: 5, failed: 0, pending: 0, blocked: 0, classified: 5, mentioned: 0, status: 'completed' } }
 const options = { prompts: 1, variants: 5, expected: 5, remaining: 10, week: '2026-11-09', contextConfirmed: true, enabled: false, legacyObservationIds: [], search: { requested: 'off' }, latest: run }
+const ref = { observationId: '33333333-3333-4333-8333-333333333333', week: options.week, runId: id, recordedAt: '2026-11-09T12:00:00.000Z' }
+const answer = { state: 'answer', answer: ref, latestAnswer: ref }
+describe('optional first-answer guidance', () => {
+  it('keeps old options unchanged and accepts a scoped answer', () => {
+    expect(readMonitoringOptions(options)).not.toHaveProperty('guidance')
+    expect(readMonitoringOptions({ ...options, currentCanonicalId: id, guidance: answer }).guidance).toEqual(answer)
+  })
+  it.each(['unavailable', 'progress', 'incomplete', 'unclassified', 'absent', 'review', 'existing', 'blocked', 'resume', 'configure', 'ready'])('accepts %s', state => {
+    const guidance = { state, answer: null, latestAnswer: state === 'unavailable' ? null : ref,
+      ...(state === 'unavailable' ? { reason: 'unknown' } : state === 'blocked' ? { reason: 'paused' } : {}) }
+    expect(readMonitoringOptions({ ...options, currentCanonicalId: id, guidance }).guidance).toEqual(guidance)
+  })
+  it.each([
+    null, {}, { ...answer, state: 'made_up' }, { ...answer, reason: 'bad' }, { ...answer, answer: null },
+    { ...answer, state: 'ready' }, { ...answer, url: 'unsafe' }, { ...answer, latestAnswer: { ...ref, raw_answer: 'private' } },
+    { state: 'unavailable', reason: 'unknown', answer: null, latestAnswer: ref },
+    ...[{ week: '2026-11-02' }, { week: '2026-02-31' }, { runId: 'bad' }, { runId: null },
+      { observationId: 'bad' }, { recordedAt: 'yesterday' }, { recordedAt: '2026-02-31T08:30:00Z' }]
+      .map(patch => ({ ...answer, answer: { ...ref, ...patch }, latestAnswer: { ...ref, ...patch } })),
+  ])('rejects malformed guidance %j', guidance => {
+    expect(() => readMonitoringOptions({ ...options, currentCanonicalId: id, guidance })).toThrow('PULSE_STATUS_UNAVAILABLE')
+  })
+})
 describe('monitoring read boundary', () => {
   it('preserves confirmed counts and recomputes bounded rates', () => {
     expect(readMonitoringOptions(options).latest?.coverage).toMatchObject({ succeeded: 5, coverage: 1, mentionRate: 0 })

@@ -1,14 +1,16 @@
 'use client'
 
 import Link from 'next/link'
-import { useState } from 'react'
+import { useEffect, useRef } from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
 import { useParams, usePathname, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { LogOut, Wrench, Brain, Settings, Lock, LayoutDashboard, MessageSquare, ScanSearch, Radio, FileText, Settings2, Home, Menu, X, type LucideIcon } from 'lucide-react'
+import { LogOut, Wrench, Brain, Settings, Lock, LayoutDashboard, MessageSquare, ScanSearch, Radio, FileText, Settings2, Home, X, type LucideIcon } from 'lucide-react'
 import { planDisplayName } from '@/lib/format/plan-name'
 import type { CommercialEntitlement } from '@/lib/tier'
 import { ThemeToggle } from '@/components/dashboard/ThemeToggle'
 import { buildDashboardNav, isAccountTodayPath, locateDashboard, type SectionKey } from '@/lib/dashboard-nav'
+import { useDashboardMobileNav } from '@/components/dashboard/shell/dashboard-shell-context'
 import { cn } from '@/lib/utils'
 import { Wordmark } from '@/components/brand/Wordmark'
 
@@ -44,7 +46,18 @@ type Props = {
  */
 export function DashboardSidebar({ profile, entitlement, singleBrandId, conversationStudio = false, smeCopilot = false }: Props) {
   const t = useTranslations('dashboard')
-  const [navigationOpen, setNavigationOpen] = useState(false)
+  const { open: mobileNavOpen, close: closeMobileNav } = useDashboardMobileNav()
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (mobileNavOpen) {
+      wasOpen.current = true
+      closeButton.current?.focus()
+    } else if (wasOpen.current) {
+      wasOpen.current = false
+      document.getElementById('dashboard-mobile-nav-toggle')?.focus()
+    }
+  }, [mobileNavOpen])
   const params = useParams<{ lang: string; clientId?: string; scanId?: string }>()
   const searchParams = useSearchParams()
   const pathname = usePathname()
@@ -56,24 +69,25 @@ export function DashboardSidebar({ profile, entitlement, singleBrandId, conversa
   const nav = buildDashboardNav({ lang, clientId, features, scanId, conversationStudio, smeCopilot })
   const here = locateDashboard(pathname ?? '', clientId ? (searchParams?.get('step') ?? 'home') : null, smeCopilot)
 
-  return (
-    <aside className="print:hidden w-full md:w-60 shrink-0 border-b md:border-b-0 md:border-r border-border bg-card flex flex-col md:min-h-full">
-
-      {/* On mobile the menu toggle shares the logo row, so the shell spends one
-          row of chrome on navigation instead of two. */}
-      <div className="flex items-center justify-between gap-2 border-b border-border px-5 py-2 md:py-4">
-        <Link href={`/${lang}/dashboard`} className="flex min-h-11 items-center gap-2.5">
+  const navigation = (
+    <aside id="dashboard-sidebar" className={cn(
+      'shrink-0 flex-col border-r border-border bg-card print:hidden',
+      mobileNavOpen ? 'flex h-full shadow-e3' : 'hidden md:flex md:w-60',
+    )}>
+      <div className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-5 py-2">
+        <Link href={`/${lang}/dashboard`} onClick={closeMobileNav} className="flex min-h-11 items-center gap-2.5">
           <div className="size-7 rounded-lg bg-primary flex items-center justify-center shadow-sm">
             <Brain className="size-4 text-primary-foreground" aria-hidden="true" />
           </div>
           <Wordmark className="font-black text-foreground text-sm" accentClassName="text-primary-accessible" />
         </Link>
-        <button type="button" aria-expanded={navigationOpen} aria-controls="workspace-sidebar-navigation" aria-label={t('toggle_navigation')} onClick={() => setNavigationOpen(open => !open)} className="inline-flex size-11 items-center justify-center rounded-lg border border-border text-foreground hover:bg-secondary md:hidden">
-          {navigationOpen ? <X className="size-5" aria-hidden="true" /> : <Menu className="size-5" aria-hidden="true" />}
+        <button ref={closeButton} type="button" onClick={closeMobileNav} aria-label={t('shell.close_navigation')} className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary md:hidden">
+          <X aria-hidden="true" className="size-5" />
         </button>
       </div>
-      <div id="workspace-sidebar-navigation" className={`${navigationOpen ? 'flex' : 'hidden'} min-w-0 flex-1 flex-col max-h-[60dvh] overflow-y-auto md:max-h-none md:flex`}>
-        <nav aria-label={t('workspace_navigation')} className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
+
+      <div id="workspace-sidebar-navigation" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+        <nav aria-label={t('workspace_navigation')} className="flex-1 space-y-1 px-3 py-4">
           {nav.map(section => {
             const Icon = SECTION_ICONS[section.key]
             const inSection = here.section === section.key
@@ -81,25 +95,19 @@ export function DashboardSidebar({ profile, entitlement, singleBrandId, conversa
             // copilot has tabs inside the destination instead of sidebar children, so
             // the destination itself is always the current link there.
             const current = smeCopilot ? inSection : inSection && (section.items.length === 0 || here.item === null || section.items.every(item => item.key !== here.item))
-            const unreachable = section.needsBrand && !clientId
             return (
               <div key={section.key}>
                 <Link
                   href={section.href}
                   aria-current={current ? 'page' : undefined}
-                  onClick={() => setNavigationOpen(false)}
+                  onClick={closeMobileNav}
                   className={cn(
                     'flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition-colors duration-150',
                     inSection ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
                   )}
                 >
                   <Icon className="size-4 shrink-0" aria-hidden="true" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-semibold">{t(section.labelKey)}</span>
-                    <span className={cn('block truncate text-[11px] leading-tight', inSection ? 'text-primary-foreground' : 'text-muted-foreground')}>
-                      {t(unreachable ? 'select_brand_first' : section.descKey)}
-                    </span>
-                  </span>
+                  <span className="min-w-0 flex-1 text-sm font-semibold">{t(section.labelKey)}</span>
                 </Link>
                 {inSection && !smeCopilot && section.items.length > 0 && (
                   <ul className="mt-1 mb-2 ml-5 space-y-0.5 border-l border-border pl-3">
@@ -110,7 +118,7 @@ export function DashboardSidebar({ profile, entitlement, singleBrandId, conversa
                           <Link
                             href={item.href}
                             aria-current={active ? 'page' : undefined}
-                            onClick={() => setNavigationOpen(false)}
+                            onClick={closeMobileNav}
                             className={cn(
                               'flex min-h-11 items-center gap-2 rounded-lg px-2 text-[13px] font-medium transition-colors duration-150',
                               active ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -142,7 +150,7 @@ export function DashboardSidebar({ profile, entitlement, singleBrandId, conversa
                 {planDisplayName(plan, lang)}
               </span>
             </div>
-            <Link href={`/${lang}/dashboard/settings`} onClick={() => setNavigationOpen(false)}
+            <Link href={`/${lang}/dashboard/settings`} onClick={closeMobileNav}
               className="flex min-h-11 items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground">
               <Settings className="size-3" aria-hidden="true" /> {t('manage_plan')}
             </Link>
@@ -171,7 +179,33 @@ export function DashboardSidebar({ profile, entitlement, singleBrandId, conversa
             </Link>
           </div>
         </div>}
+      <details className="border-t border-border px-4 py-2 text-sm sm:hidden">
+        <summary className="min-h-11 cursor-pointer py-3 font-semibold text-foreground">{t('shell.help')}</summary>
+        <div className="flex flex-col pb-2">
+          <Link href={`/${lang}/methodology`} onClick={closeMobileNav} className="flex min-h-11 items-center text-muted-foreground hover:text-foreground">{t('shell.help_methodology')}</Link>
+          <Link href={`/${lang}/sample-report`} onClick={closeMobileNav} className="flex min-h-11 items-center text-muted-foreground hover:text-foreground">{t('shell.help_sample')}</Link>
+          <Link href={`/${lang}/contact`} onClick={closeMobileNav} className="flex min-h-11 items-center text-muted-foreground hover:text-foreground">{t('shell.help_contact')}</Link>
+        </div>
+      </details>
       </div>
     </aside>
   )
+
+  if (!mobileNavOpen) return navigation
+  return <Dialog.Root open onOpenChange={closeMobileNav}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-40 bg-neutral-12/40" />
+      <Dialog.Content
+        className="fixed inset-y-0 left-0 z-50 w-72 max-w-[88vw]"
+        aria-describedby={undefined}
+        onOpenAutoFocus={event => {
+          event.preventDefault()
+          closeButton.current?.focus()
+        }}
+      >
+        <Dialog.Title className="sr-only">{t('workspace_navigation')}</Dialog.Title>
+        {navigation}
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>
 }

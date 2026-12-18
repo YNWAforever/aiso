@@ -31,7 +31,7 @@ function statusPoints(result: unknown, passPoints: number, warnPoints = Math.rou
   return 0
 }
 
-function latestAggregateSov(input: Pick<LocalTrustInput, 'pulseSummary'>) {
+export function latestAggregateSov(input: Pick<LocalTrustInput, 'pulseSummary'>) {
   return input.pulseSummary
     .filter(row => !row.platform)
     .sort((a, b) => a.scan_week.localeCompare(b.scan_week))
@@ -43,14 +43,28 @@ function sentimentPoints(sentimentScore: number | null | undefined) {
   return clamp(((sentimentScore + 1) / 2) * 4, 4)
 }
 
+function maxCompetitorMentions(topCompetitors: unknown): number {
+  if (!topCompetitors || typeof topCompetitors !== 'object' || Array.isArray(topCompetitors)) return 0
+  let maximum = 0
+  for (const value of Object.values(topCompetitors)) {
+    const count = typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim()
+        ? Number(value)
+        : Number.NaN
+    if (Number.isFinite(count)) maximum = Math.max(maximum, count)
+  }
+  return Math.max(0, maximum)
+}
+
 function competitorPressurePoints(input: LocalTrustInput, latestSov: ReturnType<typeof latestAggregateSov>) {
   const gaps: number[] = []
-  const topCompetitorMentions = latestSov
-    ? Math.max(0, ...Object.values(latestSov.top_competitors))
+  const highestCompetitorMentions = latestSov
+    ? input.legacyTopCompetitorMentions ?? maxCompetitorMentions(latestSov.top_competitors)
     : null
 
-  if (latestSov && topCompetitorMentions !== null) {
-    gaps.push(topCompetitorMentions - latestSov.brand_mentions)
+  if (latestSov && highestCompetitorMentions !== null) {
+    gaps.push(highestCompetitorMentions - latestSov.brand_mentions)
   }
 
   for (const competitor of input.competitors) {

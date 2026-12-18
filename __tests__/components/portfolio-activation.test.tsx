@@ -129,7 +129,8 @@ describe('an account that holds a platform administrator', () => {
       />,
     )
 
-    expect(markup).toContain(`3 / ${copyFor(lang).portfolio.capacityUnlimited}`)
+    expect(markup).toContain(copyFor(lang).portfolio.capacityUnlimited.replace('{count}', '3'))
+    expect(markup).not.toContain('{count}')
     expect(markup).toContain('Add brand')
     expect(markup).not.toContain(copyFor(lang).portfolio.capacityLimit)
   })

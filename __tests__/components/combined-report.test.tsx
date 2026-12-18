@@ -62,6 +62,17 @@ function render(data: CombinedReportData, locale: 'en' | 'zh-HK' = 'en') {
 }
 
 describe('CombinedReport', () => {
+  it.each([
+    ['en', 'Some saved mentions use a name shared by more than one competitor. They are not assigned to either competitor.'],
+    ['zh-HK', '部分已儲存的提及使用了多於一名競爭對手的共用名稱，因此未計入任何一方。'],
+  ] as const)('shows the shared ambiguity note once in %s when ambiguity was encountered', (locale, note) => {
+    if (report.pulse.state !== 'recorded') throw new Error('expected Pulse fixture')
+    const html = render({ ...report, pulse: { ...report.pulse, ambiguous: true } }, locale)
+    expect(html.split(note)).toHaveLength(2)
+    expect(render({ ...report, pulse: { ...report.pulse, ambiguous: false } }, locale)).not.toContain(note)
+    expect(render(report, locale)).not.toContain(note)
+  })
+
   it('renders the scan and Pulse sections on one printable report without AISO', () => {
     const html = render(report)
     expect((html.match(/<h1/g) ?? [])).toHaveLength(1)

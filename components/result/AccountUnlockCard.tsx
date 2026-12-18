@@ -7,7 +7,7 @@ import {
   buildAuthCompleteUrl,
   buildGoogleAuthStartUrl,
 } from '@/lib/auth-client'
-import { buildScanClaimNext } from './ClaimScanOnReturn'
+import { buildScanClaimNext, plainScanResultPath } from './ClaimScanOnReturn'
 import { trackFunnelEvent } from '@/lib/funnel-client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -15,9 +15,20 @@ import { Input } from '@/components/ui/input'
 type Props = {
   scanId: string
   lang: string
+  continuity?: boolean
 }
 
-type AccountUnlockContinuation = { mode: 'claim' | 'sign-in'; next: string }
+export type AccountUnlockContinuation = { mode: 'claim' | 'sign-in'; next: string }
+
+export function unlockNext(
+  lang: string,
+  scanId: string,
+  prepared: AccountUnlockContinuation | null,
+): string {
+  return prepared?.mode === 'claim'
+    ? buildScanClaimNext(lang, scanId)
+    : plainScanResultPath(lang, scanId)
+}
 
 export async function prepareAccountUnlock(scanId: string, lang: string): Promise<AccountUnlockContinuation> {
   const response = await fetch(`/api/scans/${encodeURIComponent(scanId)}/claim-intent`, {
@@ -110,7 +121,7 @@ export async function runAccountUnlockRequest({
   }
 }
 
-export function AccountUnlockCard({ scanId, lang }: Props) {
+export function AccountUnlockCard({ scanId, lang, continuity = false }: Props) {
   const t = useTranslations('accountUnlock')
   const [email, setEmail] = useState('')
   const [loading, setLoading] = useState<'google' | 'email' | null>(null)
@@ -120,10 +131,13 @@ export function AccountUnlockCard({ scanId, lang }: Props) {
   const googlePopupRef = useRef<GoogleAuthPopup | null>(null)
   const googlePopupMonitorRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const googlePopupTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const googlePopupTargetRef = useRef<string | null>(null)
   const hasStartedClaimIntent = useRef(false)
-  const [continuation, setContinuation] = useState<AccountUnlockContinuation>({ mode: 'claim', next: buildScanClaimNext(lang, scanId) })
-  const next = continuation.next
-  const callbackURL = buildAuthCompleteUrl(lang, next)
+  const prepareVersion = useRef(0)
+  const activeRef = useRef(true)
+  const [prepared, setPrepared] = useState<AccountUnlockContinuation | null>(null)
+  const next = continuity ? unlockNext(lang, scanId, prepared) : prepared?.next ?? buildScanClaimNext(lang, scanId)
+  const mode = prepared?.mode ?? (continuity ? null : 'claim')
 
   function releaseGooglePopup() {
     if (googlePopupMonitorRef.current) clearInterval(googlePopupMonitorRef.current)
@@ -131,20 +145,30 @@ export function AccountUnlockCard({ scanId, lang }: Props) {
     googlePopupMonitorRef.current = null
     googlePopupTimeoutRef.current = null
     googlePopupRef.current = null
+    googlePopupTargetRef.current = null
     setLoading(null)
   }
 
-  useEffect(() => () => {
-    if (googlePopupMonitorRef.current) clearInterval(googlePopupMonitorRef.current)
-    if (googlePopupTimeoutRef.current) clearTimeout(googlePopupTimeoutRef.current)
+  useEffect(() => {
+    activeRef.current = true
+    return () => {
+      activeRef.current = false
+      if (googlePopupMonitorRef.current) clearInterval(googlePopupMonitorRef.current)
+      if (googlePopupTimeoutRef.current) clearTimeout(googlePopupTimeoutRef.current)
+    }
   }, [])
 
   const prepareClaimIntent = useCallback(async (showPreparing = true) => {
+    const version = ++prepareVersion.current
     if (showPreparing) setIntentState('preparing')
     try {
-      setContinuation(await prepareAccountUnlock(scanId, lang))
+      const value = await prepareAccountUnlock(scanId, lang)
+      if (!activeRef.current || version !== prepareVersion.current) return
+      setPrepared(value)
       setIntentState('ready')
     } catch {
+      if (!activeRef.current || version !== prepareVersion.current) return
+      setPrepared(null)
       setIntentState('error')
     }
   }, [lang, scanId])
@@ -156,7 +180,13 @@ export function AccountUnlockCard({ scanId, lang }: Props) {
   }, [prepareClaimIntent])
 
   async function signInWithGoogle() {
+    const destination = next
+    const destinationCallback = buildAuthCompleteUrl(lang, destination)
     trackFunnelEvent({ name: 'signup_started', locale: lang === 'zh-HK' ? 'zh-HK' : 'en', provider: 'google', scanId })
+    if (googlePopupRef.current && googlePopupTargetRef.current !== destination) {
+      try { googlePopupRef.current.close?.() } catch {}
+      releaseGooglePopup()
+    }
     setLoading('google')
     setStatus('')
     setIsError(false)
@@ -170,10 +200,10 @@ export function AccountUnlockCard({ scanId, lang }: Props) {
             return true
           }
         })(),
-        bridgeURL: buildGoogleAuthStartUrl(lang, next),
-        activePopup: googlePopupRef.current,
+        bridgeURL: buildGoogleAuthStartUrl(lang, destination),
+        activePopup: googlePopupTargetRef.current === destination ? googlePopupRef.current : null,
         openWindow: (url, target) => window.open(url, target),
-        request: () => authClient.signIn.social({ provider: 'google', callbackURL }),
+        request: () => authClient.signIn.social({ provider: 'google', callbackURL: destinationCallback }),
       })
 
       if (result.error) {
@@ -185,6 +215,7 @@ export function AccountUnlockCard({ scanId, lang }: Props) {
 
       if (result.popup) {
         googlePopupRef.current = result.popup
+        googlePopupTargetRef.current = destination
         if (!googlePopupMonitorRef.current) {
           googlePopupMonitorRef.current = setInterval(() => {
             if (googlePopupRef.current?.closed) releaseGooglePopup()
@@ -204,12 +235,14 @@ export function AccountUnlockCard({ scanId, lang }: Props) {
 
   async function signInWithMagicLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const destination = next
+    const destinationCallback = buildAuthCompleteUrl(lang, destination)
     trackFunnelEvent({ name: 'signup_started', locale: lang === 'zh-HK' ? 'zh-HK' : 'en', provider: 'magic_link', scanId })
     setLoading('email')
     setStatus('')
     setIsError(false)
     await runAccountUnlockRequest({
-      request: () => authClient.signIn.magicLink({ email, callbackURL }),
+      request: () => authClient.signIn.magicLink({ email, callbackURL: destinationCallback }),
       onFailure: error => {
         setStatus(error?.code === 'TOO_MANY_ATTEMPTS' ? t('tooManyAttempts') : t('magicLinkFailed'))
         setIsError(true)
@@ -222,14 +255,14 @@ export function AccountUnlockCard({ scanId, lang }: Props) {
   return (
     <section ref={startClaimIntentOnMount} data-testid="save-report-cta" className="rounded-2xl border-2 border-primary/30 bg-slate-900 p-6 sm:p-8">
       <div className="mx-auto max-w-md text-center">
-        <h2 className="text-xl font-black text-white">{continuation.mode === 'sign-in' ? t('savedTitle') : t('title')}</h2>
-        <p className="mt-2 text-sm leading-relaxed text-slate-300">{continuation.mode === 'sign-in' ? t('savedBody') : t('body')}</p>
+        <h2 className="text-xl font-black text-white">{mode === 'sign-in' ? t('savedTitle') : t('title')}</h2>
+        <p className="mt-2 text-sm leading-relaxed text-slate-300">{mode === 'sign-in' ? t('savedBody') : t('body')}</p>
 
         <Button
           type="button"
           variant="outline"
           onClick={signInWithGoogle}
-          disabled={loading !== null || intentState !== 'ready'}
+          disabled={loading !== null || (!continuity && intentState !== 'ready')}
           data-testid="google-signup"
           className="mt-6 h-auto min-h-11 w-full justify-center gap-3 whitespace-normal bg-white py-2.5 text-center leading-snug text-slate-900 hover:bg-slate-100"
         >
@@ -239,7 +272,7 @@ export function AccountUnlockCard({ scanId, lang }: Props) {
             <path fill="#FBBC05" d="M4.5 10.52a4.8 4.8 0 0 1 0-3.04V5.41H1.83a8 8 0 0 0 0 7.18l2.67-2.07z" />
             <path fill="#EA4335" d="M8.98 4.18c1.17 0 2.23.4 3.06 1.2l2.3-2.3A8 8 0 0 0 1.83 5.4L4.5 7.49a4.77 4.77 0 0 1 4.48-3.3z" />
           </svg>
-          {continuation.mode === 'sign-in' ? t('savedGoogle') : t('continueGoogle')}
+          {mode === 'sign-in' ? t('savedGoogle') : t('continueGoogle')}
         </Button>
 
         <div className="my-4 flex items-center gap-3" aria-hidden="true">
@@ -266,7 +299,7 @@ export function AccountUnlockCard({ scanId, lang }: Props) {
           />
           <Button
             type="submit"
-            disabled={loading !== null || intentState !== 'ready'}
+            disabled={loading !== null || (!continuity && intentState !== 'ready')}
             data-testid="create-account"
             className="mt-3 h-auto min-h-11 w-full whitespace-normal py-2.5 leading-snug"
           >
@@ -281,21 +314,23 @@ export function AccountUnlockCard({ scanId, lang }: Props) {
         >
           {status}
         </p>
-        <p className="mt-2 text-xs text-slate-400">{continuation.mode === 'sign-in' ? t('savedNote') : t('finePrint')}</p>
+        <p className="mt-2 text-xs text-slate-400">{mode === 'sign-in' ? t('savedNote') : t('finePrint')}</p>
         {intentState === 'preparing' ? <p className="mt-2 text-xs text-slate-400">{t('preparing')}</p> : null}
         {intentState === 'error' ? (
           <div className="mt-2">
-            <p className="text-xs text-red-300">{t('intentFailed')}</p>
-            <button
-              type="button"
-              onClick={() => {
-                trackFunnelEvent({ name: 'scan_retry_clicked', locale: lang === 'zh-HK' ? 'zh-HK' : 'en', scanId })
-                void prepareClaimIntent()
-              }}
-              className="min-h-11 text-sm font-semibold text-white underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-            >
-              {t('retrySaving')}
-            </button>
+            <p className="text-xs text-red-300">{t(continuity ? 'intentDeferred' : 'intentFailed')}</p>
+            {continuity ? null : (
+              <button
+                type="button"
+                onClick={() => {
+                  trackFunnelEvent({ name: 'scan_retry_clicked', locale: lang === 'zh-HK' ? 'zh-HK' : 'en', scanId })
+                  void prepareClaimIntent()
+                }}
+                className="min-h-11 text-sm font-semibold text-white underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                {t('retrySaving')}
+              </button>
+            )}
           </div>
         ) : null}
       </div>
