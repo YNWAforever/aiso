@@ -43,6 +43,7 @@ vi.mock('@/lib/pulse/aio', async original => ({
 vi.mock('@/lib/workspace/maintenance', () => ({ loadMaintenanceSnapshot: async () => null }))
 
 import { readUserPulseRun, readUserPulseOptions } from '@/lib/pulse/runs/user-dispatch'
+import { readAnswerEvidence } from '@/lib/pulse/answer-evidence'
 import { readMonitoringRun, readMonitoringOptions } from '@/lib/pulse/runs/read-view'
 import { loadRunTroubleshooting } from '@/lib/observations/run-troubleshooting'
 import { buildDailyWorkSummary } from '@/lib/view-models/daily-work'
@@ -110,6 +111,7 @@ beforeAll(async () => {
     await state.pg.exec(readFileSync(`supabase/migrations/${file}`, 'utf8'))
   }
   await state.pg.exec(readFileSync('supabase/migrations/119_pulse_mention_conflicts.sql', 'utf8'))
+  await state.pg.exec(readFileSync('supabase/migrations/123_pulse_usable_answers.sql', 'utf8'))
 })
 afterAll(async () => { await state.pg?.close() })
 beforeEach(async () => {
@@ -313,6 +315,14 @@ describe('a Google AI Overview with no overview', () => {
     expect(owner.coverage).toMatchObject({ expected: 15, succeeded: 12, classified: 12, absent: 3, mentioned: 6, mentionRate: 0.5, coverage: 0.8, status: 'completed' })
     expect(readMonitoringOptions(await readUserPulseOptions(scope)).latest).toEqual(owner)
     const models = owner.questions!.flatMap(q => q.models)
+    const refs = await readAnswerEvidence(scope, options.week)
+    expect(refs?.current?.runId).toBe(run.id)
+    const usable = await state.pg!.query<{ observation_id: string; brand_mentioned: boolean }>(
+      'select observation_id, brand_mentioned from pulse_usable_answers where account_id=$1 and client_id=$2 and run_id=$3',
+      [ACCOUNT, CLIENT, run.id])
+    expect(usable.rows).toHaveLength(12)
+    expect(usable.rows.filter(row => !row.brand_mentioned)).toHaveLength(6)
+    expect(models.filter(model => model.state !== 'no_overview').map(model => model.observationId)).toContain(refs?.current?.observationId)
     expect(models.filter(m => m.state === 'no_overview' && m.observationId)).toHaveLength(3)
     expect(models.filter(m => m.state === 'absent')).toHaveLength(6)
     const { loadMaintenanceSnapshot } = await vi.importActual<typeof import('@/lib/workspace/maintenance')>('@/lib/workspace/maintenance')

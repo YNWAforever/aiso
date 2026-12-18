@@ -4,6 +4,9 @@ import { WorkspaceHome } from '@/components/dashboard/WorkspaceHome'
 import { loadOwnedPulse } from '@/lib/workspace/load-owned-pulse'
 import { monitoringHref } from '@/lib/observations/links'
 import { buildPulseView } from '@/lib/view-models/pulse'
+import { readAnswerEvidence } from '@/lib/pulse/answer-evidence'
+import { currentScanWeek } from '@/lib/pulse/schedule'
+import { withVerifiedCurrentRate } from '@/lib/view-models/visibility-summary'
 import { loadOwnedWorkspace } from '@/lib/workspace/load-owned-workspace'
 import { buildWorkspaceHome } from '@/lib/view-models/workspace-home'
 import { buildTodayView } from '@/lib/view-models/today'
@@ -13,7 +16,7 @@ import { projectScanStatus } from '@/lib/view-models/scan-status'
 import { notFound, redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { requireAuth } from '@/lib/auth'
-import { isConversationStudioEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isConversationStudioEnabled, isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
 import { STUDIO_DEFAULT_HOME } from '@/lib/dashboard-nav'
 import { BrandToday } from '@/components/dashboard/today/BrandToday'
 import { db } from '@/lib/db'
@@ -122,7 +125,11 @@ export default async function DashboardPage({
   if (step === 'home') {
     let owned
     try {
-      owned = await loadOwnedWorkspace({ clientId, profile, scanId, withTaskCount: true, ...(smeCopilot ? { withSavedWork: true } : {}) })
+      owned = await loadOwnedWorkspace({
+        clientId, profile, scanId, withTaskCount: true,
+        ...(smeCopilot ? { withSavedWork: true } : {}),
+        ...(smeCopilot && isFeatureEnabled('pulse_first_answer') ? { withActivation: true } : {}),
+      })
     } catch {
       return <LoadError title={t('workspace_load_error_title')} body={t('workspace_load_error_body')} retryHref={`/${lang}/dashboard/${clientId}`} backHref={`/${lang}/dashboard`} />
     }
@@ -143,6 +150,7 @@ export default async function DashboardPage({
         lang={lang}
         chatEnabled={chatEnabled}
         clientReportsOnline={features.client_reports_online}
+        canEditPrompts={features.edit_prompts}
         savedDiscussion={savedDiscussion}
       />
     }
@@ -156,11 +164,18 @@ export default async function DashboardPage({
       return <LoadError title={t('workspace_load_error_title')} body={t('workspace_load_error_body')} retryHref={monitoringHref(lang, clientId, requestedRun)} backHref={`/${lang}/dashboard`} />
     }
     if (!owned) notFound()
+    const now = new Date()
+    const week = currentScanWeek(now)
+    let view = buildPulseView(owned)
+    if (smeCopilot && isFeatureEnabled('pulse_first_answer') && view.observations.latestWeek === week && view.observations.latestKpi) {
+      const evidence = await readAnswerEvidence({ clientId, accountId: profile.account_id }, week).catch(() => null)
+      view = withVerifiedCurrentRate(view, evidence)
+    }
     return <WhatAiSaysPage
       title={t(smeCopilot ? 'step_monitor_sme_title' : 'step_monitor_title')}
       description={smeCopilot ? t('step_monitor_sme_body') : t('step_monitor_body')}
     >
-      <MonitorStep features={features} lang={lang} clientId={clientId} view={buildPulseView(owned)} now={new Date()} requestedRun={requestedRun}
+      <MonitorStep features={features} lang={lang} clientId={clientId} view={view} now={now} requestedRun={requestedRun}
         brandIdentity={owned.brandIdentity ?? { name: owned.client.brand_name, aliases: [] }} />
     </WhatAiSaysPage>
   }

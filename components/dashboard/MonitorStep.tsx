@@ -31,7 +31,7 @@ export function MonitorStep({features,lang,clientId,view,now,brandIdentity,reque
  </>
  const alerts=features.alerts?<section className="rounded-xl border border-border bg-card p-5"><AlertsTab clientId={clientId}/></section>:<LockedFeature feature={t('feature_alerts')} requiredPlan="Pro" price={`$${PLAN_CATALOG.pro.monthlyPriceUsd}/month`}/>
  if(sme)return <div className="min-w-0 space-y-6">
-  <VisibilityView view={view} lang={lang} now={now} requestedRun={requestedRun} syncRunProgress />
+  <VisibilityView view={view} lang={lang} now={now} requestedRun={requestedRun} syncRunProgress canEditPrompts={features.edit_prompts} />
   {identity}
   <details className="rounded-2xl border border-border bg-card p-5 sm:p-6">
    <summary className="min-h-11 cursor-pointer text-sm font-semibold">{(lang==='zh-HK'?zhHK:en).runProgress.sme.otherTools}</summary>

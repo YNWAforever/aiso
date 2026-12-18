@@ -6,7 +6,7 @@ import type { UserPulseRun } from '@/lib/pulse/runs/user-dispatch'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-export function QuestionProgress({ lang, clientId, run }: { lang: string; clientId: string; run: UserPulseRun }) {
+export function QuestionProgress({ lang, clientId, run, needsReview = false }: { lang: string; clientId: string; run: UserPulseRun; needsReview?: boolean }) {
   if (!run.questions?.length) return null
   const copy = (lang === 'zh-HK' ? zh : en).runProgress
   const text = copy.questions
@@ -20,9 +20,9 @@ export function QuestionProgress({ lang, clientId, run }: { lang: string; client
       const mentioned = q.models.filter(m => m.state === 'mentioned').length
       return <details key={q.id} className="rounded-lg border px-3">
         <summary className="cursor-pointer py-3"><span className="font-medium">{q.question}</span><span className="block text-sm text-muted-foreground">{text.saved.replace('{saved}', String(saved)).replace('{total}', String(q.models.length))}</span></summary>
-        {assessed > 0 && <p className="text-sm">{text.assessed.replace('{mentioned}',String(mentioned)).replace('{assessed}',String(assessed))}</p>}
+        {!needsReview && assessed > 0 && <p className="text-sm">{text.assessed.replace('{mentioned}',String(mentioned)).replace('{assessed}',String(assessed))}</p>}
         <ul className="divide-y">{q.models.map(m => <li key={m.model} className="flex flex-wrap items-center justify-between gap-x-3 py-2 text-sm">
-          <span className="break-words">{m.model === AIO_MODEL || m.model === LEGACY_AIO_MODEL ? text.aiOverviewProviders[m.model] : m.model} · {text.states[m.state]}</span>
+          <span className="break-words">{m.model === AIO_MODEL || m.model === LEGACY_AIO_MODEL ? text.aiOverviewProviders[m.model] : m.model} · {text.states[needsReview && hasSavedAnswer(m.state) ? 'unknown' : m.state]}</span>
           {m.reason && <span>{copy.reasons[m.reason]}</span>}
           {m.observationId && <Link className="inline-flex min-h-11 items-center underline" href={observationsHref(lang,clientId,{run:run.id,week:run.week,observation:m.observationId})}>{m.state === 'no_overview' ? text.openObservation : text.open}</Link>}
         </li>)}</ul>

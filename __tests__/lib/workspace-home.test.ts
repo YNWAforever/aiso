@@ -5,12 +5,17 @@ import type { CommercialAccount } from '@/lib/tier'
 const state = vi.hoisted(() => ({ calls: [] as { text: string; values: unknown[] }[], missing: false, failed: '', selectedMissing: false, dateRows: false, unscored: false, scanResults: {} as Record<string, unknown>, pulse: [] as Record<string, unknown>[], savedRows: [] as Record<string, unknown>[], agents: [{ platform: 'gemini', recommendation: 'Draft', created_at: '2026-09-01' }, { platform: 'gpt4o', recommendation: 'Paid draft', created_at: '2026-09-01' }] }))
 vi.mock('server-only', () => ({}))
 const monitoringMock=vi.hoisted(()=>vi.fn())
+const guidanceMock=vi.hoisted(()=>vi.fn())
 vi.mock('@/lib/pulse/runs/user-dispatch',()=>({readUserPulseOptions:monitoringMock}))
+vi.mock('@/lib/pulse/runs/monitoring-guidance-read', async original => ({
+  ...await original<typeof import('@/lib/pulse/runs/monitoring-guidance-read')>(),
+  readMonitoringGuidanceFor: guidanceMock,
+}))
 vi.mock('@/lib/db', () => ({ db: () => async (strings: TemplateStringsArray, ...values: unknown[]) => {
   const text = strings.join('?')
   state.calls.push({ text, values })
   if (state.failed && text.includes(state.failed)) throw new Error('Database incident')
-  if (text.includes('from clients') && !text.includes('join')) return state.missing || !values.includes('account-a') || !values.includes('client-a') ? [] : [{ id: 'client-a', brand_name: 'Acme', domain: 'example.com', industry: 'technology', status: 'active' }]
+  if (text.includes('from clients') && !text.includes('join')) return state.missing || !values.includes('account-a') || !values.includes('client-a') ? [] : [{ id: 'client-a', brand_name: 'Acme', domain: 'example.com', industry: 'technology', status: 'active', created_at: '2026-09-01T00:00:00Z' }]
   if (text.includes('select w.id, w.title, w.check_key,')) return state.savedRows
   if (text.includes('select count(*)::int as n from evidence_work_items')) return [{ n: 0 }]
   if (text.includes('select r.id as run_id')) return []
@@ -34,7 +39,7 @@ const paid: CommercialAccount = { plan: 'enterprise', status: 'active', stripe_s
 const load = (account: CommercialAccount = paid, scanId?: string) => loadOwnedWorkspace({ clientId: 'client-a', profile: { account_id: 'account-a', accounts: account }, scanId })
 const pulseRow = (week: string, total: unknown = 2, successful: unknown = 2) => ({ scan_week: week, platform: null, total_queries: total, brand_mentions: 0, sov_score: 0, successful_queries: successful, observed_queries: 2, collected_queries: 2, observed_brand_mentions: 0, successful_platform_count: 1 })
 
-beforeEach(() => { monitoringMock.mockReset().mockRejectedValue(new Error('Synthetic monitoring unknown')); state.calls = []; state.missing = false; state.failed = ''; state.selectedMissing = false; state.dateRows = false; state.unscored = false; state.scanResults = {}; state.pulse = []; state.savedRows = [] })
+beforeEach(() => { monitoringMock.mockReset().mockRejectedValue(new Error('Synthetic monitoring unknown')); guidanceMock.mockReset(); state.calls = []; state.missing = false; state.failed = ''; state.selectedMissing = false; state.dateRows = false; state.unscored = false; state.scanResults = {}; state.pulse = []; state.savedRows = [] })
 
 describe('owned workspace loader', () => {
   it('normalizes Neon numeric strings and preserves unknown nullable agent values',async()=>{
@@ -250,4 +255,63 @@ it('T33 owned monitoring read projects availability and never probes a foreign c
 it('T33 failed monitoring read stays unknown while prompt setup is available',async()=>{
  const owned=await load();expect(owned?.monitoring).toEqual({status:'error',data:null})
  expect(owned?.setup?.status).toBe('ok');expect(buildWorkspaceHome(owned!).nextStep).toMatchObject({kind:'monitoring_status',reasonKey:'unknown'})
+})
+
+describe('first-answer activation loader projection', () => {
+  const availability = { canStart: true, reasons: [], action: 'start' as const }
+  const options = {
+    prompts: 2, variants: 1, expected: 2, contextConfirmed: true, remaining: 10, cap: 10,
+    week: '2026-10-05', enabled: true, currentCanonicalId: null, latest: null, legacyObservationIds: [],
+    legacyCurrentWeek: false, legacyDispatchPending: false, availability,
+    search: { requested: 'off', execution: 'unknown', nativeVariants: 0 }, costEstimateUsd: null,
+    nextDueAt: null, scheduleState: 'unknown',
+  }
+  const ref = { observationId: 'obs-1', week: '2026-09-28', runId: null, recordedAt: '2026-09-28T10:00:00.000Z' }
+  const readyGuidance = {
+    status: 'ready' as const, firstWeek: true,
+    facts: {
+      week: '2026-10-05', setup: { active: 2, contextConfirmed: true, canEditPrompts: true, unfinishedOnboarding: false },
+      availability, currentCanonicalId: null, run: null,
+      evidence: { first: ref, latest: ref, current: null },
+    },
+  }
+  const activationInput = { clientId: 'client-a', profile: { account_id: 'account-a', accounts: paid }, withActivation: true }
+
+  it('reuses one monitoring options read and projects guidance only when opted in', async () => {
+    monitoringMock.mockResolvedValue(options)
+    guidanceMock.mockResolvedValue(readyGuidance)
+    const owned = (await loadOwnedWorkspace(activationInput))!
+    expect(monitoringMock).toHaveBeenCalledTimes(1)
+    expect(guidanceMock).toHaveBeenCalledExactlyOnceWith(
+      { accountId: 'account-a', clientId: 'client-a' },
+      options,
+      { setup: { active: 1, contextConfirmed: true, canEditPrompts: true, unfinishedOnboarding: false }, brandCreatedAt: '2026-09-01T00:00:00Z', hasOnboardingProgress: true },
+    )
+    expect(owned.activationGuidance).toBe(readyGuidance)
+    const home = buildWorkspaceHome(owned)
+    expect(home.activationGuidance).toBe(readyGuidance)
+    expect(home.nextStep).toMatchObject({
+      kind: 'start_run', labelKey: 'start', href: '/__locale__/dashboard/client-a?step=monitor#first-monitoring', suppressesSiteFix: true,
+      secondary: [{ href: '/__locale__/dashboard/client-a/observations?week=2026-09-28&observation=obs-1', labelKey: 'savedAnswer' }],
+    })
+  })
+
+  it('performs no guidance read or field when activation is not requested', async () => {
+    monitoringMock.mockResolvedValue(options)
+    const owned = (await loadOwnedWorkspace({ clientId: 'client-a', profile: { account_id: 'account-a', accounts: paid } }))!
+    expect(guidanceMock).not.toHaveBeenCalled()
+    expect(owned).not.toHaveProperty('activationGuidance')
+    expect(owned.client).not.toHaveProperty('created_at')
+    expect(buildWorkspaceHome(owned)).not.toHaveProperty('activationGuidance')
+    expect(buildWorkspaceHome(owned).nextStep).toMatchObject({ kind: 'start_run' })
+  })
+
+  it('returns unavailable activation guidance when monitoring or setup was not readable', async () => {
+    monitoringMock.mockResolvedValue(options)
+    state.failed = 'left join prompt_bank'
+    const owned = (await loadOwnedWorkspace(activationInput))!
+    expect(guidanceMock).not.toHaveBeenCalled()
+    expect(owned.activationGuidance).toMatchObject({ status: 'unavailable' })
+    expect(buildWorkspaceHome(owned).nextStep).toMatchObject({ kind: 'monitoring_status', reasonKey: 'unknown' })
+  })
 })

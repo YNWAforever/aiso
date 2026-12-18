@@ -1,7 +1,8 @@
 import 'server-only'
 import {readUserPulseOptions} from '@/lib/pulse/runs/user-dispatch'
 import type {PulseAvailability} from '@/lib/pulse/runs/availability'
-import {isPromptLanguage,isPromptMarket} from '@/lib/prompts/context'
+import { isFirstWeekWindow, monitoringSetupFromRows, readMonitoringGuidanceFor } from '@/lib/pulse/runs/monitoring-guidance-read'
+import type {MonitoringGuidanceRead} from '@/lib/view-models/monitoring-guidance'
 import { projectScanStatus } from '@/lib/view-models/scan-status'
 import { db } from '@/lib/db'
 import { resolveCommercialEntitlement, type CommercialAccount } from '@/lib/tier'
@@ -34,6 +35,8 @@ export type OwnedWorkspace = {
   tasks?: WorkspaceRead<number>
   /** Today only, explicitly opted in after ownership. Absent means not requested. */
   savedWork?: WorkspaceRead<TaskRow[]>
+  /** Flag-enabled Today only; absent means no evidence/guidance reads. */
+  activationGuidance?: MonitoringGuidanceRead
 }
 type HistoryRow = { id: string; domain: string; score: number | null; grade: string | null; created_at: string; evidence: unknown }
 
@@ -61,7 +64,7 @@ function scanRow<T extends { score: unknown; created_at: unknown }>(row: T) {
 }
 
 /** Call only after the route/page authenticates. Ownership failure is null; lookup outage throws. */
-export async function loadOwnedWorkspace({ clientId, profile, scanId, withTaskCount = false, withSavedWork = false }: {
+export async function loadOwnedWorkspace({ clientId, profile, scanId, withTaskCount = false, withSavedWork = false, withActivation = false }: {
   clientId: string
   profile: { account_id: string; accounts?: CommercialAccount }
   scanId?: string
@@ -69,17 +72,19 @@ export async function loadOwnedWorkspace({ clientId, profile, scanId, withTaskCo
   withTaskCount?: boolean
   /** Flag-enabled Today only; independent of the legacy checklist count. */
   withSavedWork?: boolean
+  /** Flag-enabled Today only; adds one evidence read and current-run lookup. */
+  withActivation?: boolean
 }): Promise<OwnedWorkspace | null> {
   const sql = db()
   const accountId = profile.account_id
   const clientRows = await sql`
-    select id, brand_name, domain, industry, status from clients
+    select id, brand_name, domain, industry, status, created_at from clients
     where id = ${clientId} and account_id = ${accountId} limit 1
   `
   if (!clientRows[0]) return null
-  const client = clientRows[0] as WorkspaceClient
+  const { created_at, ...client } = clientRows[0] as WorkspaceClient & { created_at?: unknown }
   const { features } = resolveCommercialEntitlement(profile.accounts)
-  const [scan, historyRows, pulse, missed,setup,maintenance,monitoring,tasks,savedWork] = await Promise.all([
+  const [scan, historyRows, pulse, missed,setupContext,maintenance,monitoringOptions,tasks,savedWork] = await Promise.all([
     read('scan', async () => {
       const rows = scanId !== undefined
         ? await sql`select * from scans where id = ${scanId} and client_id = ${clientId} and account_id = ${accountId} limit 1`
@@ -134,12 +139,10 @@ export async function loadOwnedWorkspace({ clientId, profile, scanId, withTaskCo
         left join prompt_bank p on p.client_id = c.id and p.is_active and p.purpose = 'monitor'
         left join onboarding_progress op on op.client_id = c.id and op.account_id = c.account_id
         where c.id = ${clientId} and c.account_id = ${accountId}`
-      const active = rows.filter(row => row.id != null)
-      return { active:active.length, contextConfirmed:active.length > 0 && active.every(row => isPromptLanguage(row.language) && isPromptMarket(row.market)),
-        canEditPrompts:features.edit_prompts, unfinishedOnboarding:['pending','failed','running'].includes(rows[0]?.prompt_status) }
+      return monitoringSetupFromRows(rows, features.edit_prompts)
     }, null),
     read('maintenance',()=>loadMaintenanceSnapshot(accountId,clientId,features.platform_access.length>0),null),
-    read('monitoring',async()=>(await readUserPulseOptions({accountId,clientId})).availability,null),
+    read('monitoring', () => readUserPulseOptions({ accountId, clientId }), null),
     // Only whether any task was ever saved: the getting-started checklist's third step.
     withTaskCount ? read('tasks', async () => {
       const rows = await sql`select count(*)::int as n from evidence_work_items where account_id = ${accountId} and client_id = ${clientId}`
@@ -147,6 +150,19 @@ export async function loadOwnedWorkspace({ clientId, profile, scanId, withTaskCo
     }, 0) : undefined,
     withSavedWork ? read('saved work', () => listTasks(accountId, clientId), [] as TaskRow[]) : undefined,
   ])
+  const setup = { status: setupContext.status, data: setupContext.data?.setup ?? null }
+  const monitoring: WorkspaceRead<PulseAvailability | null> = {
+    status: monitoringOptions.status,
+    data: monitoringOptions.status === 'ok' ? monitoringOptions.data?.availability ?? null : null,
+  }
+  let activationGuidance: MonitoringGuidanceRead | undefined
+  if (withActivation) {
+    const brandCreatedAt = timestamp(created_at)
+    const context = setupContext.data
+    activationGuidance = context && monitoringOptions.data
+      ? await readMonitoringGuidanceFor({ accountId, clientId }, monitoringOptions.data, { ...context, brandCreatedAt })
+      : { status: 'unavailable', firstWeek: !!context?.hasOnboardingProgress && isFirstWeekWindow(brandCreatedAt) }
+  }
   // One read, two projections: the overview API's history keeps its shape, and
   // the trend keeps the evidence it needs to decide whether two scans compare.
   const history: WorkspaceRead<ClientOverview['scanHistory']> = { status: historyRows.status, data: historyRows.data.map(({ evidence, ...row }) => {
@@ -181,6 +197,7 @@ export async function loadOwnedWorkspace({ clientId, profile, scanId, withTaskCo
     ` as AgentCompetitor[]),
   ])
   return { client, scan, history, trend, tasks, pulse, missed, recommendations, progress, competitors,maintenance,setup,monitoring,
+    ...(activationGuidance ? { activationGuidance } : {}),
     ...(savedWork ? { savedWork } : {}),
   }
 }

@@ -3054,6 +3054,10 @@
     "nextStep": {
       "configure": "確認監測問題",
       "configureNeedsPro": "查看方案以確認監測問題（專業版）",
+      "progress": "查看監測進度",
+      "savedAnswer": "查看已儲存的回答",
+      "reviewChecks": "查看未完成的檢查",
+      "reviewEvidence": "查看已儲存證據",
       "start": "開始首次監測",
       "repair": "查看或修復監測",
       "results": "查看回答與引用",

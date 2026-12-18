@@ -2,15 +2,50 @@ import { collectionReasons } from './collection-reason'
 import { coverageFromCounts } from './schema'
 import { modelStates, type MonitoringQuestion } from './question-progress'
 import type { readUserPulseOptions, UserPulseRun } from './user-dispatch'
+import { monitoringStates, type MonitoringGuidance } from '@/lib/view-models/monitoring-guidance'
+import type { AnswerRef } from '@/lib/pulse/answer-evidence'
 
 type ServerOptions = Awaited<ReturnType<typeof readUserPulseOptions>>
-export type MonitoringOptions = Pick<ServerOptions, 'prompts' | 'variants' | 'expected' | 'remaining' | 'week' | 'contextConfirmed' | 'enabled' | 'search' | 'latest' | 'legacyObservationIds'> & Partial<Pick<ServerOptions, 'currentCanonicalId' | 'models' | 'legacyCurrentWeek' | 'legacyDispatchPending'>>
+export type MonitoringOptions = Pick<ServerOptions, 'prompts' | 'variants' | 'expected' | 'remaining' | 'week' | 'contextConfirmed' | 'enabled' | 'search' | 'latest' | 'legacyObservationIds'>
+  & Partial<Pick<ServerOptions, 'currentCanonicalId' | 'models' | 'legacyCurrentWeek' | 'legacyDispatchPending'>>
+  & { guidance?: MonitoringGuidance }
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const week = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
 const ids = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 50 && value.every(id => typeof id === 'string' && uuid.test(id))
 function unavailable(): never { throw new Error('PULSE_STATUS_UNAVAILABLE') }
+
+function validDate(value: unknown): value is string {
+  return week(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
+}
+
+function validReference(value: unknown): value is AnswerRef {
+  return record(value) && Object.keys(value).length === 4
+    && typeof value.observationId === 'string' && uuid.test(value.observationId)
+    && (value.runId === null || typeof value.runId === 'string' && uuid.test(value.runId))
+    && validDate(value.week) && typeof value.recordedAt === 'string'
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value.recordedAt)
+    && validDate(value.recordedAt.slice(0, 10)) && Number.isFinite(Date.parse(value.recordedAt))
+}
+
+const reasons = ['paused', 'no_models', 'no_prompts', 'context_missing', 'quota_exceeded', 'existing_run',
+  'legacy_review_required', 'legacy_dispatch_pending', 'unknown'] as const
+
+function validateGuidance(value: unknown, currentWeek: string, canonicalId: unknown) {
+  if (!record(value) || !monitoringStates.some(state => state === value.state)
+    || Object.keys(value).some(key => !['state', 'reason', 'answer', 'latestAnswer'].includes(key))) return unavailable()
+  const { state, reason, answer, latestAnswer } = value
+  if (reason !== undefined && !reasons.some(known => reason === known)) return unavailable()
+  if (state !== 'blocked' && state !== 'unavailable' && reason !== undefined) return unavailable()
+  if (state === 'unavailable' && (reason !== 'unknown' || latestAnswer !== null)) return unavailable()
+  if (latestAnswer !== null && !validReference(latestAnswer)) return unavailable()
+  if (state === 'answer') {
+    if (!validReference(answer) || answer.week !== currentWeek || answer.runId !== (canonicalId ?? null)
+      || !latestAnswer || latestAnswer.observationId !== answer.observationId || latestAnswer.week !== answer.week
+      || latestAnswer.runId !== answer.runId || latestAnswer.recordedAt !== answer.recordedAt) return unavailable()
+  } else if (answer !== null) return unavailable()
+}
 
 function readQuestions(value: unknown, expected: number): MonitoringQuestion[] | undefined {
   if (value === undefined) return undefined
@@ -57,6 +92,7 @@ export function readMonitoringOptions(value: unknown): MonitoringOptions {
     || value.legacyDispatchPending !== undefined && typeof value.legacyDispatchPending !== 'boolean'
     || value.legacyCurrentWeek !== undefined && typeof value.legacyCurrentWeek !== 'boolean') return unavailable()
   if (value.expected !== Number(value.prompts) * Number(value.variants)) return unavailable()
+  if ('guidance' in value) validateGuidance(value.guidance, value.week, value.currentCanonicalId)
   if (value.models !== undefined && (!Array.isArray(value.models) || value.models.some(model => !record(model) || typeof model.platform !== 'string' || typeof model.model !== 'string'))) return unavailable()
   return { ...value, latest: value.latest == null ? null : readMonitoringRun(value.latest) } as MonitoringOptions
 }

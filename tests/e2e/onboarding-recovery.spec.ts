@@ -71,9 +71,10 @@ for (const lang of ['en', 'zh-HK']) {
     await next.click()
     await page.getByRole('button', { name: lang === 'en' ? 'Retry question setup' : '重試問題設定', exact: true }).click()
     await expect(page.locator('html')).toHaveAttribute('data-navigation', `/${lang}/dashboard/${clientId}`)
-    expect(submitted).toHaveLength(2)
-    expect(submitted[1]).toMatchObject({ clientId, region: 'TW', market: 'HK' })
-    expect(submitted[1].intentKey).not.toBe(submitted[0].intentKey)
+    expect(submitted).toHaveLength(3)
+    expect(submitted[1]).toEqual({ ...submitted[0], deferQuestions: true })
+    expect(submitted[2]).toMatchObject({ clientId, region: 'TW', market: 'HK' })
+    expect(submitted[2].intentKey).not.toBe(submitted[0].intentKey)
   })
   test(`concurrent Settings edits lead back to the saved brand in ${lang}`, async ({ page }) => {
     await openFixture(page, lang)
@@ -388,7 +389,33 @@ for (const lang of ['en', 'zh-HK']) {
   })
 }
 
-for(const lang of ['en','zh-HK'])test('skipped context is recovered with a new intent for the same brand '+lang,async({page})=>{await openFixture(page,lang);const next=lang==='en'?'Continue':'繼續';await page.getByRole('button',{name:next,exact:true}).click();await page.getByRole('button',{name:lang==='en'?"Skip — I don't have a website yet":'略過——我暫時未有網站',exact:true}).click();await page.getByRole('button',{name:lang==='en'?'Skip — set up later':'略過——稍後設定',exact:true}).click();const bodies:Record<string,unknown>[]=[];await page.route('**/api/onboarding/complete',route=>{const body=route.request().postDataJSON();bodies.push(body);return route.fulfill({json:{clientId:'11111111-1111-4111-8111-111111111111',intentKey:bodies[0].intentKey,progress:{prompts:body.language&&body.market?'ready':'pending',retryable:true}}})});await page.getByRole('button',{name:lang==='en'?'Go to my dashboard':'前往我的儀表板',exact:true}).click();await page.getByRole('button',{name:lang==='en'?'Choose question language and market':'選擇問題語言及市場',exact:true}).click();expect(bodies).toHaveLength(1);await page.locator('#onboarding-language').selectOption('zh-HK');await page.locator('#onboarding-region').selectOption('HK');await page.getByRole('button',{name:next,exact:true}).click();await page.getByRole('button',{name:lang==='en'?'Retry question setup':'重試問題設定',exact:true}).click();await expect(page.locator('html')).toHaveAttribute('data-navigation',/dashboard/);expect(bodies).toHaveLength(2);expect(bodies[1].intentKey).not.toBe(bodies[0].intentKey);expect(bodies[1].clientId).toBe('11111111-1111-4111-8111-111111111111')});
+for(const lang of ['en','zh-HK'])test('skipped context is recovered with a new intent for the same brand '+lang,async({page})=>{
+  await openFixture(page,lang)
+  const next=lang==='en'?'Continue':'繼續'
+  await page.getByRole('button',{name:next,exact:true}).click()
+  await page.getByRole('button',{name:lang==='en'?"Skip — I don't have a website yet":'略過——我暫時未有網站',exact:true}).click()
+  await page.getByRole('button',{name:lang==='en'?'Skip — set up later':'略過——稍後設定',exact:true}).click()
+  const clientId='11111111-1111-4111-8111-111111111111'
+  const bodies:Record<string,unknown>[]=[]
+  await page.route('**/api/onboarding/complete',route=>{
+    const body=route.request().postDataJSON()
+    bodies.push(body)
+    return route.fulfill({json:{clientId,intentKey:bodies[0].intentKey,progress:{prompts:body.language&&body.market?'ready':'pending',retryable:true}}})
+  })
+  await page.getByRole('button',{name:lang==='en'?'Go to my dashboard':'前往我的儀表板',exact:true}).click()
+  await page.getByRole('button',{name:lang==='en'?'Choose question language and market':'選擇問題語言及市場',exact:true}).click()
+  expect(bodies).toHaveLength(1)
+  await page.locator('#onboarding-language').selectOption('zh-HK')
+  await page.locator('#onboarding-region').selectOption('HK')
+  await page.getByRole('button',{name:next,exact:true}).click()
+  await page.getByRole('button',{name:lang==='en'?'Retry question setup':'重試問題設定',exact:true}).click()
+  await expect(page.locator('html')).toHaveAttribute('data-navigation',/dashboard/)
+  expect(bodies).toHaveLength(3)
+  expect(bodies[1]).toEqual({...bodies[0],deferQuestions:true})
+  expect(bodies[2].intentKey).not.toBe(bodies[0].intentKey)
+  expect(bodies[2].clientId).toBe(clientId)
+  expect(bodies[2]).toMatchObject({language:'zh-HK',market:'HK'})
+})
 
 for(const lang of ['en','zh-HK'])test('changed draft after lost create response reconciles the original intent before rebinding '+lang,async({page})=>{await openFixture(page,lang);await finalStep(page,lang);const bodies:Record<string,unknown>[]=[];await page.route('**/api/onboarding/complete',route=>{const body=route.request().postDataJSON();bodies.push(body);if(bodies.length===1)return route.abort('failed');return route.fulfill({json:{clientId:'11111111-1111-4111-8111-111111111111',progress:{prompts:bodies.length===2?'failed':'ready'}}})});const submit=page.getByRole('button',{name:lang==='en'?'Go to my dashboard':'前往我的儀表板',exact:true});await submit.click();await expect(page.getByRole('alert')).toBeVisible();await page.locator('#onboarding-description').fill('Changed after unknown outcome');await page.reload();await expect(page.locator('#onboarding-description')).toHaveValue('Changed after unknown outcome');await submit.click();await expect(page.locator('html')).toHaveAttribute('data-navigation',/dashboard/);expect(bodies).toHaveLength(3);expect(bodies[1]).toEqual({ ...bodies[0], deferQuestions: true });expect(bodies[2].intentKey).not.toBe(bodies[0].intentKey);expect(bodies[2].clientId).toBe('11111111-1111-4111-8111-111111111111');expect(bodies[2].description).toBe('Changed after unknown outcome')});
 

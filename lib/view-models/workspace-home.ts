@@ -10,6 +10,7 @@ import { buildOverviewStats, type OverviewStats } from './overview-stats'
 import { buildGettingStarted, type GettingStarted } from './getting-started'
 import type { TaskRow } from '@/lib/tasks/status'
 import type { ReportDisplayStatus } from '@/lib/reports/display-status'
+import type { MonitoringGuidanceRead } from './monitoring-guidance'
 
 export type WorkspaceSection<T> = {
   state: 'ready' | 'locked' | PulseDisplayState
@@ -51,6 +52,8 @@ export type WorkspaceHome = {
    * or the plan has no online reports. A failed lookup returns 'unavailable'.
    */
   monthlyReport?: MonthlyReportHomeRead
+  /** Optional internal Today guidance facts; never exposed by the public overview. */
+  activationGuidance?: MonitoringGuidanceRead
 }
 function section<T>(read: WorkspaceRead<unknown>, data: T | null, observedAt: string | null): WorkspaceSection<T> {
   const state = read.status === 'ok' ? data === null ? 'empty' : 'ready' : read.status
@@ -63,15 +66,17 @@ export function buildWorkspaceHome(workspace: OwnedWorkspace, monthlyReport: Mon
   const row = scan.data
   const persisted = row?.results?.pillarScores
   const display = projectScanStatus({ score: row?.score ?? null, grade: row?.grade ?? null, evidence: row?.results?.evidence })
+  const dailyWork = buildDailyWorkSummary(workspace.maintenance?.status==='ok'?workspace.maintenance.data:null)
   return {
     client: workspace.client,
     ...(workspace.savedWork ? { savedWork: workspace.savedWork } : {}),
+    ...(workspace.activationGuidance ? { activationGuidance: workspace.activationGuidance } : {}),
     // From the evidence envelope, not the score: an unobservable check must not
     // become a priority. buildOwnerPriorities returns 'unavailable' for a scan
     // that predates evidence recording rather than falling back to raw verdicts.
     priorities: buildOwnerPriorities(row?.results?.evidence),
-    nextStep:projectPrimaryNextStep({lang:"__locale__",clientId:workspace.client.id,availability:workspace.monitoring?.status==='ok'?workspace.monitoring.data:null,setup:workspace.setup?.status==='ok'?workspace.setup.data:null,daily:buildDailyWorkSummary(workspace.maintenance?.status==='ok'?workspace.maintenance.data:null)}),
-    dailyWork:buildDailyWorkSummary(workspace.maintenance?.status==='ok'?workspace.maintenance.data:null),
+    nextStep:projectPrimaryNextStep({lang:"__locale__",clientId:workspace.client.id,availability:workspace.monitoring?.status==='ok'?workspace.monitoring.data:null,setup:workspace.setup?.status==='ok'?workspace.setup.data:null,daily:dailyWork,guidance:workspace.activationGuidance}),
+    dailyWork,
     siteHealth: section(scan, row ? { scanId: row.id, domain: row.domain, score: display.score, grade: display.grade, displayState: display.state,
       pillarScores: isPillarScoreSnapshot(persisted) ? persisted : null } : null, row?.created_at || null),
     history: section(history, history.data.length ? history.data : null, history.data[0]?.created_at || null),

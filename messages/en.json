@@ -3052,6 +3052,10 @@
     "nextStep": {
       "configure": "Confirm monitoring questions",
       "configureNeedsPro": "See plans to confirm monitoring questions (Pro)",
+      "progress": "View monitoring progress",
+      "savedAnswer": "Open saved answer",
+      "reviewChecks": "Review incomplete checks",
+      "reviewEvidence": "Review saved evidence",
       "start": "Start first monitoring",
       "repair": "Review or repair monitoring",
       "results": "Review answers and citations",
