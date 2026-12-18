@@ -55,7 +55,9 @@ describe('portfolio visibility', () => {
       expect(portfolioSignal({ ...measured, state, data: null }).group).toBe('progress')
     }
     expect(portfolioSignal(measured).group).toBe('results')
-    expect(portfolioSignal({ ...measured, state: 'partial' }).group).toBe('review')
+    expect(portfolioSignal({ ...measured, state: 'partial' })).toEqual({ group: 'results', status: 'partial', result: measured.data })
+    expect(portfolioSignal({ ...measured, state: 'partial', data: null }).group).toBe('review')
+    expect(portfolioSignal({ ...measured, state: 'partial', coverage, data: null })).toEqual({ group: 'progress', status: 'classifying', result: null })
     expect(portfolioSignal({ ...measured, state: 'not_configured', data: null }).group).toBe('empty')
   })
 })
