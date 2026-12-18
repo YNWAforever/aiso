@@ -90,6 +90,7 @@ describe('migration runner against a real branch', () => {
     // 107's three per-fix billing tables are the same posture: admin-only
     // billing control, insert-only usage ledger and the invoice mirror, all
     // server-side with no client policies.
+    // 125's delivery event ledger is the same server-side, no-policy posture.
     const rows = await sql`
       select c.relname as table_name
       from pg_class c
@@ -129,6 +130,7 @@ describe('migration runner against a real branch', () => {
       'studio_staff_grants',
       'studio_thread_turns',
       'studio_threads',
+      'work_item_delivery_events',
     ])
   })
 

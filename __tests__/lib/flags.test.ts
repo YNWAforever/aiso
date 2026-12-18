@@ -138,6 +138,15 @@ describe('pulse_competitor_trust flag', () => {
   })
 })
 
+describe('delivery_verification flag', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it.each([undefined, '', '0', 'true', '1 ', '1'])('enables only the exact value 1 (%s)', value => {
+    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', value)
+    expect(isFeatureEnabled('delivery_verification')).toBe(value === '1')
+  })
+})
+
 describe('studio_streaming flag', () => {
   afterEach(() => vi.unstubAllEnvs())
 

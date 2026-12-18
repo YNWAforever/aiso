@@ -44,6 +44,12 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
   const view = buildTodayView(workspace, { lang, client_reports_online: clientReportsOnline })
   const base = `/${lang}/dashboard/${encodeURIComponent(workspace.client.id)}`
   const explanations = getCheckExplanations(lang)
+  const verificationState = view.savedWork?.state === 'ready' && view.savedWork.status === 'delivered'
+    ? view.savedWork.verification?.state ?? null
+    : null
+  const verificationLabel = verificationState
+    ? (await getTranslations('deliveryVerification'))(`taskStatus.${verificationState}`)
+    : null
 
   const action = view.action
   const firstTask = view.firstTask
@@ -146,9 +152,9 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
       {firstTask?.kind === 'first_change' && <p className="mt-3 border-t border-primary/20 pt-3 text-sm text-muted-foreground">{t('firstTask.firstChangeNote')}</p>}
       {view.savedWork?.state === 'ready' && action.kind !== 'saved_work' && (
         view.savedWork.href === action.href
-          ? <p className="mt-3 text-sm text-muted-foreground">{view.savedWork.title} · {t(`savedWork.status.${view.savedWork.status}`)}</p>
+          ? <p className="mt-3 text-sm text-muted-foreground">{view.savedWork.title} · {t(`savedWork.status.${view.savedWork.status}`)}{verificationLabel ? ` · ${verificationLabel}` : ''}</p>
           : <Link href={view.savedWork.href} prefetch={false} className="mt-3 flex min-h-11 min-w-0 items-center justify-between gap-3 border-t border-primary/20 pt-3 text-sm font-semibold text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
-            <span className="min-w-0 break-words">{t(view.savedWork.status === 'delivered' ? 'savedWork.recorded' : 'savedWork.continue', { title: view.savedWork.title })} <span className="font-normal text-muted-foreground">· {t(`savedWork.status.${view.savedWork.status}`)}</span></span>
+            <span className="min-w-0 break-words">{t(view.savedWork.status === 'delivered' ? 'savedWork.recorded' : 'savedWork.continue', { title: view.savedWork.title })} <span className="font-normal text-muted-foreground">· {t(`savedWork.status.${view.savedWork.status}`)}{verificationLabel ? ` · ${verificationLabel}` : ''}</span></span>
             <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
           </Link>
       )}

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const m = vi.hoisted(() => ({
   auth: vi.fn(),
   admin: vi.fn(),
@@ -17,7 +17,10 @@ vi.mock('@/lib/work-items/service', () => ({
     }
   },
 }))
-vi.mock('@/lib/flags', () => ({ isSmeCopilotUiEnabled: () => m.sme }))
+vi.mock('@/lib/flags', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/lib/flags')>()
+  return { ...actual, isSmeCopilotUiEnabled: () => m.sme }
+})
 vi.mock('@/lib/change-sets/service', () => ({
   listAuthenticatedVersions: m.versions,
   readAuthenticatedVersion: m.version,
@@ -50,8 +53,21 @@ beforeEach(() => {
   m.versions.mockResolvedValue(Response.json(initial))
   m.access.mockResolvedValue(Response.json(access))
 })
+afterEach(() => vi.unstubAllEnvs())
 const page = (lang = 'en', itemId = draft.id) => VersionsPage({ params: Promise.resolve({ lang, clientId, workItemId: itemId }) })
 describe('review page guards', () => {
+  it.each([
+    ['1', true, false],
+    ['0', false, false],
+    ['1', true, true],
+    ['0', false, true],
+  ] as const)('flag=%s passes deliveryVerificationEnabled=%s independently of SME=%s', async (value, verification, sme) => {
+    m.sme = sme
+    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', value)
+    const result = await page()
+    expect(result.props.deliveryVerificationEnabled).toBe(verification)
+    expect(result.props.smeCopilot).toBe(sme)
+  })
   it.each([false, true])('passes only the existing authenticated viewer ID to SME review help, flag=%s', async sme => {
     m.sme = sme
     const result = await page()

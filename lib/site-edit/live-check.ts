@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
 import { parse } from 'parse5'
 import { checkStructuredData } from '@/lib/checks/structuredData'
+import { isFeatureEnabled } from '@/lib/flags'
 import { createPublicUrlFetcher, type PublicUrlFetch } from '@/lib/security/public-url'
 import { normalizeLlmsTxt, type EditSpecV1, type MetaEditSpec } from './edit-spec'
+import { LIVE_CHECK_SPACING_MS } from './live-check-policy'
 
 /**
  * Site-edit S4: fetch the frozen target URL and look for the approved JSON-LD
@@ -15,7 +17,7 @@ import { normalizeLlmsTxt, type EditSpecV1, type MetaEditSpec } from './edit-spe
 export const LIVE_CHECK_BODY_LIMIT = 2 * 1024 * 1024
 export const LIVE_CHECK_TIMEOUT_MS = 10_000
 /** Minimum spacing between checks of one job, so the button cannot hammer a brand's site. */
-export const LIVE_CHECK_SPACING_MS = 60_000
+export { LIVE_CHECK_SPACING_MS }
 
 export type LiveCheckOutcome = 'found' | 'missing' | 'fetch_failed'
 /** S7: the scan's own structured-data check (c4) run on the fetched page. Null when the page did not load. */
@@ -34,10 +36,17 @@ export async function structuredDataVerdict(url: string, html: string): Promise<
   return { status: result.status, message: result.message.slice(0, 100) }
 }
 
-/** Module scope is safe: building the fetcher opens nothing (no db(), no socket). https only, SSRF-pinned per hop. */
-export const liveCheckFetcher: PublicUrlFetch = createPublicUrlFetcher({
-  allowedProtocols: ['https:'], maxRedirects: 3, maxResponseBytes: LIVE_CHECK_BODY_LIMIT, timeoutMs: LIVE_CHECK_TIMEOUT_MS,
-})
+/** Module scope is safe: building either fetcher opens nothing (no db(), no socket). */
+const LIVE_CHECK_FETCH_POLICY = {
+  allowedProtocols: ['https:'] as const,
+  maxResponseBytes: LIVE_CHECK_BODY_LIMIT,
+  timeoutMs: LIVE_CHECK_TIMEOUT_MS,
+}
+
+/** Flag-off keeps the legacy redirect budget. */
+export const liveCheckFetcher: PublicUrlFetch = createPublicUrlFetcher({ ...LIVE_CHECK_FETCH_POLICY, maxRedirects: 3 })
+/** Flag-on checks only the exact approved target and never follows a redirect. */
+const deliveryVerificationFetcher: PublicUrlFetch = createPublicUrlFetcher({ ...LIVE_CHECK_FETCH_POLICY, maxRedirects: 0 })
 
 /** Sorted keys, NFC strings. Nested `@context`s are kept and compared literally. */
 function canonical(value: unknown): unknown {
@@ -169,10 +178,96 @@ export function specOnPage(body: string, spec: EditSpecV1): boolean {
 
 /** An HTML page for page edits; a plain-text (or Markdown) file for llms.txt, never an HTML page in its place. */
 const ACCEPT = { page: 'text/html', file: 'text/plain, text/markdown' } as const
-const TYPE_OK = { page: /text\/html|application\/xhtml\+xml/i, file: /^\s*text\/(plain|markdown|x-markdown)\s*(;|$)/i } as const
+const TYPE_OK = {
+  legacy: { page: /text\/html|application\/xhtml\+xml/i, file: /^\s*text\/(plain|markdown|x-markdown)\s*(;|$)/i },
+  strict: {
+    page: /^\s*(?:text\/html|application\/xhtml\+xml)\s*(?:;|$)/i,
+    file: /^\s*text\/(?:plain|markdown|x-markdown)\s*(?:;|$)/i,
+  },
+} as const
 
-async function readCapped(response: Response): Promise<string | null> {
-  if (!response.body) return ''
+function unquoteParameter(raw: string): string | null {
+  const value = raw.trim()
+  if (!value) return null
+  if (!value.startsWith('"')) return /^[^\s";]+$/.test(value) ? value : null
+  let out = ''
+  let escaped = false
+  for (let index = 1; index < value.length; index++) {
+    const char = value[index]
+    if (escaped) {
+      out += char
+      escaped = false
+      continue
+    }
+    if (char === '\\') {
+      escaped = true
+      continue
+    }
+    if (char === '"') return value.slice(index + 1).trim() === '' ? out : null
+    out += char
+  }
+  return null
+}
+
+function strictContentTypeOk(type: string): boolean {
+  const first = type.indexOf(';')
+  if (first === -1) return true
+  const parameters: string[] = []
+  let start = first + 1
+  let quoted = false
+  let escaped = false
+  for (let index = start; index < type.length; index++) {
+    const char = type[index]
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (quoted && char === '\\') {
+      escaped = true
+      continue
+    }
+    if (char === '"') quoted = !quoted
+    else if (char === ';' && !quoted) {
+      parameters.push(type.slice(start, index))
+      start = index + 1
+    }
+  }
+  if (quoted || escaped) return false
+  parameters.push(type.slice(start))
+  let charset: string | null = null
+  for (const parameter of parameters) {
+    if (!parameter.trim()) continue
+    const equals = parameter.indexOf('=')
+    if (equals <= 0) return false
+    const name = parameter.slice(0, equals).trim().toLowerCase()
+    const value = unquoteParameter(parameter.slice(equals + 1))
+    if (!name || !value) return false
+    if (name === 'charset') {
+      if (charset !== null) return false
+      charset = value.toLowerCase()
+    }
+  }
+  return charset === null || charset === 'utf-8' || charset === 'utf8'
+}
+
+function strictContentEncodingOk(value: string | null): boolean {
+  return value === null || value.trim().toLowerCase() === 'identity'
+}
+
+function decodeStrictUtf8(bytes: Uint8Array): string | null {
+  if (bytes.length >= 2 && ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff))) return null
+  for (const byte of bytes) {
+    if (byte === 0x00 || byte === 0x7f || (byte < 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0c && byte !== 0x0d)) return null
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+async function readCapped(response: Response): Promise<Uint8Array | null> {
+  if (!response.body) return new Uint8Array()
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
@@ -183,23 +278,33 @@ async function readCapped(response: Response): Promise<string | null> {
     if (size > LIVE_CHECK_BODY_LIMIT) { await reader.cancel(); return null }
     chunks.push(value)
   }
-  return new TextDecoder().decode(Buffer.concat(chunks))
+  return Buffer.concat(chunks)
 }
 
 /** One GET of the target. Never throws: any transport failure, non-2xx, wrong content type or oversized body is `fetch_failed`. */
-export async function fetchLivePage(url: string, spec: EditSpecV1, fetcher: PublicUrlFetch = liveCheckFetcher): Promise<LiveFetch> {
+export async function fetchLivePage(url: string, spec: EditSpecV1, fetcher?: PublicUrlFetch): Promise<LiveFetch> {
+  const strict = isFeatureEnabled('delivery_verification')
+  const transport = fetcher ?? (strict ? deliveryVerificationFetcher : liveCheckFetcher)
   let httpStatus: number | null = null
   try {
     const target = spec.kind === 'llms_txt' ? 'file' : 'page'
-    const response = await fetcher(url, { method: 'GET', headers: { Accept: ACCEPT[target] } })
+    const response = await transport(url, { method: 'GET', headers: { Accept: ACCEPT[target] } })
     httpStatus = response.status
     const type = response.headers.get('content-type') ?? ''
-    if (!response.ok || !TYPE_OK[target].test(type)) {
+    const complete = strict ? response.status === 200 && !response.headers.has('content-range') : response.ok
+    const typeOk = (strict ? TYPE_OK.strict : TYPE_OK.legacy)[target].test(type)
+    const encodingOk = !strict || (
+      strictContentEncodingOk(response.headers.get('content-encoding')) &&
+      typeOk &&
+      strictContentTypeOk(type)
+    )
+    if (!complete || !typeOk || !encodingOk) {
       await response.body?.cancel()
       return { outcome: 'fetch_failed', httpStatus, pageSha256: null, checkedAt: new Date() }
     }
-    const html = await readCapped(response)
-    if (html === null) return { outcome: 'fetch_failed', httpStatus, pageSha256: null, checkedAt: new Date() }
+    const bytes = await readCapped(response)
+    const html = bytes === null ? null : strict ? decodeStrictUtf8(bytes) : new TextDecoder().decode(bytes)
+    if (html === null || (strict && !html.trim())) return { outcome: 'fetch_failed', httpStatus, pageSha256: null, checkedAt: new Date() }
     const pageSha256 = createHash('sha256').update(html).digest('hex')
     const checkedAt = new Date()
     // S7's c4 verdict is about structured data, so it is recorded for JSON-LD edits only (not `meta` or `llms_txt`).

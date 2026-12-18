@@ -8,6 +8,7 @@ import { installReportNavigationBlocker } from '@/lib/reports/navigation-blocker
 import { VersionDetails } from './VersionDetails'
 import { DecisionForm } from './DecisionForm'
 import { ReviewHelp } from '@/components/change-sets/ReviewHelp'
+import { DeliveryVerification } from '@/components/delivery/DeliveryVerification'
 import { DeliveryWorkspace } from '@/components/delivery/DeliveryWorkspace'
 import { HandoffPanel } from '@/components/site-edit/HandoffPanel'
 import { OutcomeWorkspace } from '@/components/outcomes/OutcomeWorkspace'
@@ -24,6 +25,7 @@ export type VersionWorkspaceProps = {
   initialVersion?: VersionDetail | null
   initialError?: string
   smeCopilot?: boolean
+  deliveryVerificationEnabled?: boolean
   viewerProfileId?: string
   /** Local outcome read identity; independent of SME review-help presentation and never sent as authority. */
   outcomeViewerKey: string
@@ -75,7 +77,7 @@ export function VersionWorkspace(props: VersionWorkspaceProps) {
 }
 function ScopedVersionWorkspace({
   clientId, workItemId, initialDraft, initial, initialVersion = null,
-  initialError = '', smeCopilot = false, viewerProfileId, outcomeViewerKey,
+  initialError = '', smeCopilot = false, deliveryVerificationEnabled = false, viewerProfileId, outcomeViewerKey,
 }: VersionWorkspaceProps) {
   const t = useTranslations('changeSets'), lang = useLocale()
   const [seed] = useState(() => {
@@ -104,6 +106,7 @@ function ScopedVersionWorkspace({
     [busy, setBusy] = useState(false), [dirty, setDirty] = useState(false),
     [deliveryDirty, setDeliveryDirty] = useState(false), [outcomeRefresh, setOutcomeRefresh] = useState(0),
     [deliveryRefresh, setDeliveryRefresh] = useState(0), [mutationFloor, setMutationFloor] = useState(0)
+  const [verificationRefresh, setVerificationRefresh] = useState(0)
   const alive = useRef(true), lock = useRef(false), versionReadGeneration = useRef(0)
   const pageRef = useRef(page), selectedRef = useRef(selected), draftRef = useRef(draft)
   // Per-scope positive knowledge: validated terminal reads must survive moving
@@ -124,13 +127,23 @@ function ScopedVersionWorkspace({
     return () => { alive.current = false; generation.current++ }
   }, [])
   const deliveryChanged = useCallback(() => {
-    if (alive.current) setOutcomeRefresh(value => value + 1)
+    if (!alive.current) return
+    setOutcomeRefresh(value => value + 1)
+    if (deliveryVerificationEnabled) setVerificationRefresh(value => value + 1)
+  }, [deliveryVerificationEnabled])
+  const exportRecorded = useCallback(() => {
+    if (alive.current) setVerificationRefresh(value => value + 1)
   }, [])
-  const handoffRecordedChange = useCallback(() => {
+  const refreshDeliveryAndOutcome = useCallback(() => {
     if (!alive.current) return
     setDeliveryRefresh(value => value + 1)
     setOutcomeRefresh(value => value + 1)
   }, [])
+  const handoffRecordedChange = useCallback(() => {
+    if (!alive.current) return
+    refreshDeliveryAndOutcome()
+    if (deliveryVerificationEnabled) setVerificationRefresh(value => value + 1)
+  }, [deliveryVerificationEnabled, refreshDeliveryAndOutcome])
   const deliveryDirtyChange = useCallback((next: boolean) => {
     if (!alive.current) return
     deliveryDirtyRef.current = next
@@ -360,11 +373,13 @@ function ScopedVersionWorkspace({
   />
   const deliveryEmphasize = latestIsCurrent && !canFreeze && !historical && selected?.decision?.decision === 'approved'
   const handoff = selected?.editSpec && <HandoffPanel key={'handoff' + selected.id + selected.contentHash + (selected.decision?.decision ?? 'pending')} clientId={clientId} version={selected} smeCopilot={smeCopilot} emphasize={deliveryEmphasize} onRecordedChange={handoffRecordedChange}
+    suppressLiveCheck={deliveryVerificationEnabled}
     onViewManualOptions={smeCopilot ? () => {
       const details = manualDetailsRef.current
       if (details) { details.open = true; details.querySelector('summary')?.focus() }
     } : undefined} />
-  const manualDelivery = selected && <DeliveryWorkspace key={selected.id + selected.contentHash} clientId={clientId} version={selected} onDirtyChange={deliveryDirtyChange} onDeliveryChange={deliveryChanged} smeCopilot={smeCopilot} emphasize={deliveryEmphasize} refreshKey={deliveryRefresh} />
+  const manualDelivery = selected && <DeliveryWorkspace key={selected.id + selected.contentHash} clientId={clientId} version={selected} onDirtyChange={deliveryDirtyChange} onDeliveryChange={deliveryChanged}
+    onExportRecorded={deliveryVerificationEnabled ? exportRecorded : undefined} smeCopilot={smeCopilot} emphasize={deliveryEmphasize} refreshKey={deliveryRefresh} />
   const deliveryChoice = `${clientId}:${workItemId}:${selected?.id ?? ''}:delivery`
   const downstream = selected && <>
     {smeCopilot ? <div className="space-y-3">
@@ -380,6 +395,8 @@ function ScopedVersionWorkspace({
         </div>}
       </details>
     </div> : <>{handoff}{manualDelivery}</>}
+    {deliveryVerificationEnabled && selected.editSpec && selected.decision?.decision === 'approved' &&
+      <DeliveryVerification clientId={clientId} version={selected} refreshKey={verificationRefresh} onRecordedChange={refreshDeliveryAndOutcome} />}
     <OutcomeWorkspace clientId={clientId} itemId={workItemId} version={selected} viewerKey={outcomeViewerKey} refreshKey={outcomeRefresh} smeCopilot={smeCopilot} />
   </>
   const stage = !historyAvailable ? 'unavailable' : canFreeze ? 'sme.prepare' : historical ? 'sme.historical'

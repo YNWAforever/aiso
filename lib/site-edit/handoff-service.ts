@@ -89,9 +89,10 @@ function view(read: Extract<Awaited<ReturnType<typeof readHandoff>>, { kind: 'ok
     : null
   const open = read.job !== null && read.receipt?.status !== 'rejected' && (read.receipt?.status === 'completed' || state === 'sent' || state === 'unknown')
   const checkable = open && read.version.decision?.decision === 'approved' && read.latestId === read.version.id && Boolean(read.version.editSpec)
-  const rested = !read.liveCheck || now.getTime() - Date.parse(read.liveCheck.checkedAt) >= LIVE_CHECK_SPACING_MS
+  const liveCheck = read.job ? read.liveCheck : null
+  const rested = !liveCheck || now.getTime() - Date.parse(liveCheck.checkedAt) >= LIVE_CHECK_SPACING_MS
   return { state, jobId: read.job?.id ?? null, executorRef: sent?.executorRef ?? null, lastEventAt: latest?.at ?? null, canSend: block === null, block,
-    receipt: read.receipt, liveCheck: read.liveCheck, canCheck: checkable && rested, checkBlock: !checkable ? 'not_open' : !rested ? 'too_soon' : null }
+    receipt: read.receipt, liveCheck, canCheck: checkable && rested, checkBlock: !checkable ? 'not_open' : !rested ? 'too_soon' : null }
 }
 
 async function sessionScope(clientId: string, itemId: string, versionId: string): Promise<{ scope: HandoffScope; entitled: boolean }> {
@@ -152,6 +153,8 @@ export async function checkAuthenticatedLivePage(clientId: string, itemId: strin
     if (written.kind === 'denied') throw new HandoffError('HANDOFF_DENIED')
     if (written.kind === 'not_found') throw new HandoffError('HANDOFF_NOT_FOUND')
     if (written.kind === 'ineligible') throw new HandoffError('LIVE_CHECK_NOT_OPEN')
+    if (written.kind === 'domain_unverified') throw new HandoffError('HANDOFF_DOMAIN_UNVERIFIED')
+    if (written.kind === 'too_soon') throw new HandoffError('LIVE_CHECK_TOO_SOON')
     const after = await load(scope)
     return json({ handoff: view(after, handoffConfig() !== null, new Date(), true, scope.actorId),
       check: { outcome: written.outcome, attested: written.attested, alreadyAttested: written.alreadyAttested } }, 201)
@@ -164,7 +167,7 @@ async function runLiveCheck(scope: HandoffScope, read: Extract<Awaited<ReturnTyp
   const domain = await checkEditSpecDomainPinned(scope.accountId, scope.clientId, spec)
   if (domain.result !== 'ok') throw new HandoffError('HANDOFF_DOMAIN_UNVERIFIED')
   const fetched = await fetchLivePage(spec.targetUrl, spec)
-  return recordLiveCheck(scope, read.version.contentHash, { ...fetched, targetUrl: spec.targetUrl, kind: spec.kind, trigger })
+  return recordLiveCheck(scope, read.version.contentHash, { ...fetched, targetUrl: spec.targetUrl, kind: spec.kind, trigger, pin: domain.pin })
 }
 
 /**
@@ -183,6 +186,8 @@ export async function autoCheckAfterReceipt(jobId: string, accountId: string): P
     const read = await readHandoff(scope)
     if (read.kind !== 'ok' || read.job?.id !== jobId) return
     if (view(read, handoffConfig() !== null, new Date()).checkBlock) return
+    // A concurrent check may have started the cooldown after this read. A
+    // refused write is an expected no-op for the receipt callback.
     await runLiveCheck(scope, read, 'receipt')
   } catch (error) {
     console.error('[site-edit] automatic live check skipped', { name: error instanceof Error ? error.name : typeof error,
