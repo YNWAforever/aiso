@@ -12,6 +12,7 @@ import { DeliveryVerification } from '@/components/delivery/DeliveryVerification
 import { DeliveryWorkspace } from '@/components/delivery/DeliveryWorkspace'
 import { HandoffPanel } from '@/components/site-edit/HandoffPanel'
 import { OutcomeWorkspace } from '@/components/outcomes/OutcomeWorkspace'
+import { AnswerRecheck } from '@/components/pulse/AnswerRecheck'
 export type VersionPageDTO = {
   versions: VersionSummary[]
   nextCursor: string | null
@@ -26,6 +27,7 @@ export type VersionWorkspaceProps = {
   initialError?: string
   smeCopilot?: boolean
   deliveryVerificationEnabled?: boolean
+  answerRecheckEnabled?: boolean
   viewerProfileId?: string
   /** Local outcome read identity; independent of SME review-help presentation and never sent as authority. */
   outcomeViewerKey: string
@@ -77,7 +79,8 @@ export function VersionWorkspace(props: VersionWorkspaceProps) {
 }
 function ScopedVersionWorkspace({
   clientId, workItemId, initialDraft, initial, initialVersion = null,
-  initialError = '', smeCopilot = false, deliveryVerificationEnabled = false, viewerProfileId, outcomeViewerKey,
+  initialError = '', smeCopilot = false, deliveryVerificationEnabled = false, answerRecheckEnabled = false,
+  viewerProfileId, outcomeViewerKey,
 }: VersionWorkspaceProps) {
   const t = useTranslations('changeSets'), lang = useLocale()
   const [seed] = useState(() => {
@@ -397,6 +400,8 @@ function ScopedVersionWorkspace({
     </div> : <>{handoff}{manualDelivery}</>}
     {deliveryVerificationEnabled && selected.editSpec && selected.decision?.decision === 'approved' &&
       <DeliveryVerification clientId={clientId} version={selected} refreshKey={verificationRefresh} onRecordedChange={refreshDeliveryAndOutcome} />}
+    {answerRecheckEnabled && selected.decision?.decision === 'approved' && selected.editSpec &&
+      <AnswerRecheck clientId={clientId} version={selected} viewerKey={outcomeViewerKey} refreshKey={outcomeRefresh} />}
     <OutcomeWorkspace clientId={clientId} itemId={workItemId} version={selected} viewerKey={outcomeViewerKey} refreshKey={outcomeRefresh} smeCopilot={smeCopilot} />
   </>
   const stage = !historyAvailable ? 'unavailable' : canFreeze ? 'sme.prepare' : historical ? 'sme.historical'

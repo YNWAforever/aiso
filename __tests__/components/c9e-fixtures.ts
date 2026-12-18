@@ -66,6 +66,7 @@ export const smeWebsiteHistoricalProps: VersionWorkspaceProps = { ...smeWebsiteP
   initial: { versions: [smeWebsiteProps.initialVersion!, nextWebsiteVersion], latestVersionId: nextWebsiteVersion.id, nextCursor: null } }
 export const smeSingleV2Props = smeDeliveryProps(approvedMultiSourceVersion(editSpecs[0], [multiVersion.evidenceSnapshots[0]]))
 export const hydratedVariants = { smeWebsite: smeWebsiteProps, smeVerification: { ...smeWebsiteProps, deliveryVerificationEnabled: true },
+  smeAnswerRecheck: { ...smeWebsiteProps, answerRecheckEnabled: true },
   smeRemoval: smeRemovalProps, smeV2Removal: smeV2RemovalProps, smeSingleV2: smeSingleV2Props,
   smeOtherScope: smeOtherScopeProps, smeWebsitePending: smeWebsitePendingProps, smeWebsitePrepare: smeWebsitePrepareProps,
   smeWebsiteHistorical: smeWebsiteHistoricalProps, legacyWebsite: { ...smeWebsiteProps, smeCopilot: false } }

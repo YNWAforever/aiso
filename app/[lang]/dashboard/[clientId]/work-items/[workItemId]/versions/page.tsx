@@ -60,5 +60,6 @@ export default async function VersionsPage({ params }: {
   return <VersionWorkspace key={`${clientId}:${workItemId}`} clientId={clientId} workItemId={workItemId}
     initialDraft={draft} initial={initial} initialVersion={initialVersion} initialError={initialError} smeCopilot={smeCopilot} outcomeViewerKey={profile.id}
     deliveryVerificationEnabled={isFeatureEnabled('delivery_verification')}
+    answerRecheckEnabled={isFeatureEnabled('pulse_answer_recheck')}
     {...(smeCopilot ? { viewerProfileId: profile.id } : {})} />
 }

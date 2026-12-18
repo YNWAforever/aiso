@@ -6,12 +6,14 @@ import { currentScanWeek,selectPendingClientPage,type CandidateCursor } from '@/
 import { pulseManifestFor } from '@/lib/pulse/manifest'
 import { outreachManifestFor } from '@/lib/outreach/manifest'
 import { isOutreachEntitled } from '@/lib/outreach/allowance'
+import { isFeatureEnabled } from '@/lib/flags'
 import { checkOutreachPages } from '@/lib/outreach/page-checks'
 import { computeWeeklySummary } from '@/lib/pulse/summary'
 import { claimDueItems,commitAttempt,createOrResumeRun,readRunCoverage } from './store'
 import { processLeasedItem } from './service'
 import {classifySavedAnswers} from './classification'
 import { hasDueItems,listPendingRunPage,readPulseTarget,unblockConfiguredItems,type DueRun } from './queue'
+import { hasReservedRecheckRun } from './recheck-guard'
 import type { LeasedItem,RunCoverage } from './schema'
 import type { WeeklyEnqueue } from './dispatch'
 
@@ -30,6 +32,8 @@ export type PulseWorkerPorts={
   due:(run:DueRun)=>Promise<boolean>
   /** Called once when an outreach run is terminal (instead of summarize), with the worker's deadline. Absent: nothing to do. */
   checkOutreachPages?:(run:DueRun,deadlineAt:number)=>Promise<unknown>
+  /** Recheck runs only: whether the run has a valid immutable header and reservation. */
+  authorized?:(run:DueRun)=>Promise<boolean>
 }
 /**
  * How far past the worker's deadline the after() page check may still read. The cron
@@ -84,10 +88,10 @@ async function initializeWeekly(deadlineAt:number,enqueue?:WeeklyEnqueue){
   }
   return {runs,exhausted,failures,enqueue:{scanWeek,after,failedClientIds:[...new Set(failedClientIds)],complete:exhausted&&!failedClientIds.length}}
 }
-const defaultPorts:PulseWorkerPorts={refresh:async run=>{const target=await readPulseTarget(run.clientId);return target?.accountId===run.accountId&&(run.purpose!=='outreach'||isOutreachEntitled(target))?target.allowedPlatforms:[]},now:()=>Date.now(),initialize:initializeWeekly,page:listPendingRunPage,unblock:unblockConfiguredItems,
+const defaultPorts:PulseWorkerPorts={refresh:async run=>{if(run.purpose==='recheck'&&!isFeatureEnabled('pulse_answer_recheck'))return [];const target=await readPulseTarget(run.clientId);return target?.accountId===run.accountId&&(run.purpose!=='outreach'||isOutreachEntitled(target))?target.allowedPlatforms:[]},now:()=>Date.now(),initialize:initializeWeekly,page:listPendingRunPage,unblock:unblockConfiguredItems,
   claim:(run,owner,deadlineAt)=>claimDueItems(run,run.id,{owner,leaseUntil:new Date(deadlineAt),limit:5}),
   process:processLeasedItem,classify:(run,deadlineAt)=>classifySavedAnswers(run,run.id,deadlineAt),block:item=>commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'}),
-  coverage:run=>readRunCoverage(run,run.id),summarize:run=>computeWeeklySummary(db(),{accountId:run.accountId,clientId:run.clientId,scanWeek:run.scanWeek}),due:hasDueItems,
+  coverage:run=>readRunCoverage(run,run.id),summarize:run=>computeWeeklySummary(db(),{accountId:run.accountId,clientId:run.clientId,scanWeek:run.scanWeek}),due:hasDueItems,authorized:run=>hasReservedRecheckRun(run,run.id),
   checkOutreachPages:async (run,workerDeadlineAt)=>{
     if(run.purpose!=='outreach')return
     const scope={accountId:run.accountId,clientId:run.clientId},runId=run.id
@@ -113,30 +117,43 @@ export async function consumeDuePulseWork(options:{deadlineAt:number;owner:strin
   }
   let after:string|null=options.afterRunId??null,runTraversalComplete=false
   const processRun=async(run:DueRun)=>{
+    const purpose=run.purpose??'canonical'
+    // Rollback stops future recheck claims/continuation without touching evidence.
+    if(purpose==='recheck'&&!isFeatureEnabled('pulse_answer_recheck'))return
+    if(purpose==='recheck'&&ports.authorized&&!(await ports.authorized(run)))return
     if(seen.has(run.id))return
     seen.add(run.id)
     try{
       await ports.unblock(run)
+      // Authorized unblock runs first so restored provider config can resume
+      // the original run; skip only when no exact eligible work remains.
+      if(purpose==='recheck'&&!(await ports.due(run)))return
       while(ports.now()+10_000<options.deadlineAt){
+        if(purpose==='recheck'&&!isFeatureEnabled('pulse_answer_recheck'))break
         const items=await ports.claim(run,options.owner,options.deadlineAt)
         if(!items.length)break
         run.allowedPlatforms=await ports.refresh?.(run)??run.allowedPlatforms
-        const allowed=new Set((run.purpose==='outreach'?outreachManifestFor:pulseManifestFor)(run.allowedPlatforms).map(v=>v.model))
-        const outcomes=await Promise.allSettled(items.map(item=>allowed.has(currentPulseModel(item.model))?ports.process(item,options.deadlineAt):ports.block(item)))
+        const manifest=(purpose==='outreach'?outreachManifestFor:pulseManifestFor)(run.allowedPlatforms)
+        const allowed=new Set(manifest.map(v=>v.model))
+        // Rechecks replay the exact baseline platform/model request: never remap
+        // a legacy Google model or substitute a different one.
+        const canProcess=(item:LeasedItem)=>purpose==='recheck'
+          ? isFeatureEnabled('pulse_answer_recheck')&&manifest.some(v=>v.platform===item.platform&&v.model===item.model)
+          : allowed.has(currentPulseModel(item.model))
+        const outcomes=await Promise.allSettled(items.map(item=>canProcess(item)?ports.process(item,options.deadlineAt):ports.block(item)))
         processed+=outcomes.filter(r=>r.status==='fulfilled' && r.value==='committed').length
         if(outcomes.some(r=>r.status==='rejected')){errors++;break}
       }
+      if(purpose==='recheck'&&!isFeatureEnabled('pulse_answer_recheck'))return
       run.allowedPlatforms=await ports.refresh?.(run)??run.allowedPlatforms
       if(run.allowedPlatforms.length)await ports.classify?.(run,options.deadlineAt)
       const coverage=await ports.coverage(run)
       coverages[run.id]=coverage;remaining+=coverage.pending;failed+=coverage.failed;blocked+=coverage.blocked
       unclassified+=coverage.succeeded-coverage.classified
-      // Outreach runs feed no brand number: no weekly summary, only their cited-page check,
-      // once nothing is left to collect or classify. Failed or blocked items (a spent search
-      // allowance is terminal) never finish it as `completed`, but its saved answers still
-      // have citations to check. No saved answer, no check.
-      if(run.purpose==='outreach'){if(isOutreachRunTerminal(coverage))await ports.checkOutreachPages?.(run,options.deadlineAt)}
-      else if(coverage.status==='completed'&&coverage.succeeded>0&&run.purpose!=='retest')await ports.summarize(run)
+      // Only canonical runs feed weekly brand numbers. Outreach runs get their
+      // cited-page check once terminal; retests and rechecks get neither.
+      if(purpose==='outreach'){if(isOutreachRunTerminal(coverage))await ports.checkOutreachPages?.(run,options.deadlineAt)}
+      else if(purpose==='canonical'&&coverage.status==='completed'&&coverage.succeeded>0)await ports.summarize(run)
       hasDue=await ports.due(run)||hasDue
     }catch{errors++;hasDue=true}
   }

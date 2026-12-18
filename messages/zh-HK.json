@@ -3876,6 +3876,79 @@
       "unsaved": "未保存的審批或交付內容會遺失。確定離開此頁面？"
     }
   },
+  "answerRecheck": {
+    "title": "答案複查",
+    "intro": "將此變更儲存的答案與線上確認後的一次新檢查作比較。",
+    "loading": "正在讀取答案複查…",
+    "unavailable": "暫時無法讀取答案複查，請稍後再試。",
+    "refresh": "重新整理",
+    "start": "執行答案複查",
+    "starting": "正在啟動答案複查…",
+    "confirmTitle": "確認此次答案複查",
+    "confirmWorkload": "將再次檢查 {count} 個已儲存的基線答案。此確認不會啟動自動或排程複查。",
+    "confirmNotice": "這可能使用供應商額度。只會啟動此次有限複查。",
+    "confirm": "確認並執行複查",
+    "cancel": "取消",
+    "changed": "確認內容已變更，請重新檢視。",
+    "progressLabel": "已複查的儲存答案",
+    "summary": "{matched} 項與基線一致 · {changed} 項已改變 · {awaiting} 項等待中 · {incomplete} 項未完成 · {notComparable} 項無法比較",
+    "expected": "{count} 個已儲存的基線答案",
+    "limitations": "答案複查只比較相同已凍結問題及平台的已儲存答案，不能證明變更導致了結果。",
+    "liveConfirmedAt": "已於 {time} 確認線上頁面",
+    "status": {
+      "queued": "複查已排隊",
+      "running": "複查進行中",
+      "partial": "複查部分完成",
+      "completed": "複查完成",
+      "failed": "複查失敗",
+      "blocked": "複查受阻"
+    },
+    "block": {
+      "not_approved": "此版本尚未批准。",
+      "superseded": "此版本不是最新版本，因此無法複查。",
+      "no_pulse_baseline": "此版本沒有可複查的已儲存 Pulse 答案。",
+      "scope_too_large": "此版本引用的已儲存答案過多，無法一次複查。",
+      "no_comparable_baseline": "已儲存的答案缺少足夠的可重現內容作比較。",
+      "not_live_confirmed": "執行答案複查前，請先確認線上頁面。",
+      "no_platforms": "目前的方案平台無法重新查詢這些已儲存的問題。",
+      "quota_exceeded": "此帳戶已用完本週的答案複查額度。"
+    },
+    "state": {
+      "matched": "與基線一致",
+      "changed": "與基線不同",
+      "awaiting": "等待複查",
+      "incomplete": "複查未完成",
+      "not_comparable": "無法比較"
+    },
+    "reason": {
+      "baseline_not_reproducible": "儲存的基線缺少可重現的執行內容。",
+      "conflicting_baseline": "此問題及平台的已儲存基線答案互相矛盾。",
+      "platform_unavailable": "此已儲存問題的平台不包含在目前方案中。",
+      "baseline_model_unknown": "未能確定儲存基線所使用的模型。",
+      "recheck_model_unknown": "未能確定複查所使用的模型。",
+      "actual_model_changed": "複查使用了與基線不同的模型。",
+      "identity_changed": "複查使用的品牌身分與儲存的基線不一致。",
+      "question_scope_changed": "複查的問題內容與儲存的基線不一致。",
+      "collection_context_changed": "複查使用了與基線不同的收集設定。",
+      "no_overview": "平台沒有傳回 AI 摘要。",
+      "collection_failed": "複查未能收集此答案。",
+      "collection_blocked": "此平台無法執行複查。",
+      "classification_pending": "正在審核複查答案。",
+      "classification_unknown": "無法分類複查答案。",
+      "mention_needs_review": "複查答案需要品牌提及審核。",
+      "evidence_missing": "無法讀取已儲存的複查答案。"
+    },
+    "errors": {
+      "unauthenticated": "請重新登入以複查答案。",
+      "denied": "你已無權複查答案。",
+      "not_found": "找不到此版本。",
+      "not_open": "此版本目前無法進行答案複查。請重新整理以查看原因。",
+      "conflict": "此版本或線上確認已變更。請重新整理後再開始複查。",
+      "quota_exceeded": "此帳戶已用完本週的答案複查額度。",
+      "invalid": "答案複查請求無效。",
+      "unavailable": "答案複查暫時不可用，請稍後再試。"
+    }
+  },
   "approverAccess": {
     "title": "帳戶審核員",
     "scope": "為現有帳戶成員授予或撤銷審核權限。管理員身分不會授予客戶審核權限。",

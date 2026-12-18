@@ -4,7 +4,7 @@ import { enterpriseFixture,ids as i } from './fixture'
 const h=vi.hoisted(()=>({pg:null as PGlite|null}))
 vi.mock('server-only',()=>({}))
 vi.mock('@/lib/db',()=>{const sql=(parts:TemplateStringsArray,...values:unknown[])=>{const text=parts.reduce((out,part,index)=>out+(index?`$${index}`:'')+part,'');return{text,values,then:(ok:(rows:unknown[])=>unknown,bad:(error:unknown)=>unknown)=>h.pg!.query(text,values).then(r=>r.rows).then(ok,bad)}};sql.transaction=(queries:{text:string;values:unknown[]}[])=>h.pg!.transaction(async tx=>{const results=[];for(const q of queries)results.push((await tx.query(q.text,q.values)).rows);return results});return{db:()=>sql}})
-import { createEnterpriseAdapter,createAdapterRun,ingestAdapterObservation } from '@/lib/enterprise/adapters'
+import { createEnterpriseAdapter,createAdapterRun,ingestAdapterObservation,readMarketBenchmarks } from '@/lib/enterprise/adapters'
 import { saveEnterpriseArtifact,decideEnterpriseArtifact,createExecutiveReport,publishEnterprisePortal,revokeEnterpriseResource,saveEnterpriseBranding,readEnterpriseArtifact } from '@/lib/enterprise/store'
 import { discoverEnterprisePeriods,claimEnterprisePeriod,generateEnterprisePeriod,discoverEnterpriseEvents,repairEnterpriseLeases } from '@/lib/enterprise/cron'
 import { createEnterpriseKey,authenticateEnterpriseApi,consumeEnterpriseApi } from '@/lib/enterprise/credentials'
@@ -126,5 +126,15 @@ describe('inherited defaults and historical executive evidence',()=>{
   await h.pg!.query("insert into ai_observations(id,account_id,client_id,finished_at,snapshot,classification,classification_status,platform,actual_model,raw_answer,provider_citations,brand,purpose) values(gen_random_uuid(),$1,$2,clock_timestamp(),$3,$4,'classified','perplexity-sonar','model','Other is the pick',$5,$6,'outreach')",[i.account,i.client,JSON.stringify({question:'Best?',language:'en',market:'HK'}),JSON.stringify({brandMentioned:false,competitorsMentioned:['Other']}),JSON.stringify([{url:'https://list.example/a'}]),JSON.stringify({name:'Brand',domain:'example.com'})])
   const after=await createExecutiveReport(scope,i.manager,{start:date,end:date},'en')
   expect((after.payload as {visibility:unknown}).visibility).toEqual((before.payload as {visibility:unknown}).visibility)
+ })
+ it('leaves recheck evidence out of executive reports and market benchmarks while keeping canonical and retest reads',async()=>{
+  const date=new Date().toISOString().slice(0,10),insert=(purpose:'retest'|'recheck',question:string)=>h.pg!.query("insert into ai_observations(id,account_id,client_id,finished_at,snapshot,classification,classification_status,platform,actual_model,raw_answer,provider_citations,brand,purpose) values(gen_random_uuid(),$1,$2,clock_timestamp(),$3,$4,'classified','gpt-4o','model',$5,$6,$7,$8)",[i.account,i.client,JSON.stringify({question,language:'en',market:'HK'}),JSON.stringify({brandMentioned:true,competitorsMentioned:['Other']}),`${purpose} answer`,JSON.stringify([{url:'https://other.example/'+purpose}]),JSON.stringify({name:'Brand',domain:'example.com'}),purpose])
+  await insert('retest','Which retest?')
+  const reportBefore=await createExecutiveReport(scope,i.manager,{start:date,end:date},'en'),benchmarksBefore=await readMarketBenchmarks(scope)
+  expect((reportBefore.payload as {visibility:{observations:number}}).visibility.observations).toBeGreaterThanOrEqual(2)
+  await insert('recheck','Which recheck?')
+  const reportAfter=await createExecutiveReport(scope,i.manager,{start:date,end:date},'en')
+  expect((reportAfter.payload as {visibility:unknown}).visibility).toEqual((reportBefore.payload as {visibility:unknown}).visibility)
+  expect(await readMarketBenchmarks(scope)).toEqual(benchmarksBefore)
  })
 })

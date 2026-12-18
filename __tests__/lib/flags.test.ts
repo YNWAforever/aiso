@@ -138,6 +138,22 @@ describe('pulse_competitor_trust flag', () => {
   })
 })
 
+describe('pulse_answer_recheck flag', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it.each([undefined, '', '0', 'true', ' 1', '1 ', '1'])('requires its own exact value 1 (%s)', value => {
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '1')
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', value)
+    expect(isFeatureEnabled('pulse_answer_recheck')).toBe(value === '1')
+  })
+
+  it.each([undefined, '', '0', 'true', ' 1', '1 '])('stays off when pulse_attempts is off (%s)', value => {
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', value)
+    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
+    expect(isFeatureEnabled('pulse_answer_recheck')).toBe(false)
+  })
+})
+
 describe('delivery_verification flag', () => {
   afterEach(() => vi.unstubAllEnvs())
 

@@ -62,6 +62,15 @@ describe('loadObservationSnapshot', () => {
     expect(text).not.toContain(ACCOUNT)
   })
 
+  it('keeps explicit canonical/retest/outreach selected-run scope and quarantines only recheck', async () => {
+    sqlMock.mockResolvedValue([snapshot({ selected_run: { id: ID, week: '2026-08-31', purpose: 'outreach' } })])
+    const result = await loadObservationSnapshot(ACCOUNT, CLIENT, query('run=' + ID))
+    const { text, values } = captured()
+    expect(text).toContain("selected_run as ( select id, scan_week, purpose from pulse_runs where id = ?::uuid and client_id = ? and account_id = ? and purpose in ('canonical','retest','outreach')")
+    expect(result?.selectedRun).toEqual({ id: ID, week: '2026-08-31', purpose: 'outreach' })
+    expect(values).toContain(ID)
+  })
+
   it('bounds independent week and question menus and parameterizes exact filter text', async () => {
     const platform = "x' OR true --"
     sqlMock.mockResolvedValue([snapshot({ questions: Array.from({ length: MAX_PROMPTS + 1 }, () => ({ ...question, account_id: ACCOUNT })) })])

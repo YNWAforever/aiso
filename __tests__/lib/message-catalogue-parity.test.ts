@@ -152,7 +152,7 @@ describe('the parity check cannot pass vacuously', () => {
     // catalogues at once is exactly what set equality misses.
     expect(Object.keys(load(DEFAULT)).sort()).toEqual([
       'accountUnlock', 'activation', 'adminBilling', 'adminDirectory',
-      'alertFeedback', 'approverAccess', 'assets', 'auth', 'authFlow', 'billing', 'brandAssistant', 'changeSets', 'checkItem', 'checks', 'citations', 'closedLoopVisibility', 'combinedReport', 'competitors', 'conversationStudio', 'dashboard',
+      'alertFeedback', 'answerRecheck', 'approverAccess', 'assets', 'auth', 'authFlow', 'billing', 'brandAssistant', 'changeSets', 'checkItem', 'checks', 'citations', 'closedLoopVisibility', 'combinedReport', 'competitors', 'conversationStudio', 'dashboard',
       'delivery', 'deliveryVerification', 'designSystem', 'enterpriseOS', 'entities', 'errorPage', 'generatedWork', 'geoDetail', 'home', 'landing', 'maintenance', 'members', 'mentionReview', 'methodologyPage', 'month', 'monthQueue', 'monthlyReport', 'monthlyReview', 'nav',
       'notFound', 'notificationBell', 'observations', 'onboardingSetup', 'onboardingWizard', 'opportunities', 'outcomeIntegrations', 'outcomes', 'pillarCards', 'planNames', 'portfolio', 'pricing',
       'publicPages', 'pulse', 'pulseView', 'reportBranding', 'reportPage', 'reports', 'result', 'resultPage', 'runProgress',

@@ -313,3 +313,25 @@ describe('owner-confirmed identity recheck',()=>{
   expect((await state.pg!.query('select brand_mentioned from pulse_metrics')).rows).toEqual([{brand_mentioned:false}])
  })
 })
+
+describe('saved-run repair purpose fence',()=>{
+ it('rejects recheck and outreach runs before finalization while preserving retest behavior',async()=>{
+  const [{conname}]=(await state.pg!.query<{conname:string}>("select conname from pg_constraint where conrelid='public.pulse_runs'::regclass and contype='c' and pg_get_constraintdef(oid) like '%canonical%retest%' and pg_get_constraintdef(oid) not like '%intent_key%' limit 1")).rows as {conname:string}[]
+  await state.pg!.exec(`alter table public.pulse_runs drop constraint "${conname}"`)
+  for(const purpose of ['recheck','outreach'] as const){
+   await state.pg!.query('update pulse_runs set purpose=$1 where id=$2',[purpose,run])
+   const before=await collectionEvidence()
+   const repair=(observationIds:string[])=>repairLegacyClassifications(scope,{runId:run,observationIds,intentKey:'saved-repair-purpose',deadlineAt:Date.now()+45000})
+   await expect(repair([])).rejects.toThrow('LEGACY_REPAIR_NOT_FOUND')
+   await expect(repair([observation])).rejects.toThrow('LEGACY_REPAIR_NOT_FOUND')
+   expect((await state.pg!.query('select purpose,status from pulse_runs where id=$1',[run])).rows).toEqual([{purpose,status:'partial'}])
+   expect((await state.pg!.query('select count(*)::int as n from pulse_legacy_classification_attempts')).rows).toEqual([{n:0}])
+   expect(await collectionEvidence()).toEqual(before)
+  }
+  await state.pg!.query("update pulse_runs set purpose='retest',intent_key='saved-repair-retest' where id=$1",[run])
+  await state.pg!.query("update pulse_run_items set classification_status='classified' where id=$1",[item])
+  expect(await repairLegacyClassifications(scope,{runId:run,observationIds:[],intentKey:'saved-repair-retest-final',deadlineAt:Date.now()+45000}))
+   .toEqual({classified:0,unchanged:0,failed:0})
+  expect((await state.pg!.query('select status from pulse_runs where id=$1',[run])).rows).toEqual([{status:'completed'}])
+ })
+})
