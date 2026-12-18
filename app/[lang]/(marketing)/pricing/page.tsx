@@ -271,12 +271,12 @@ export default function PricingPage() {
                   <p className="text-xs text-muted-foreground mt-1 mb-5 leading-snug">{plan.tag}</p>
 
                   {/* Price */}
-                  <div className="mb-6 pb-6 border-b border-border">
-                    <span className="text-4xl font-black text-foreground">{plan.price}</span>
+                  <div className="mb-6 flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 border-b border-border pb-6">
+                    <span className="min-w-0 max-w-full text-4xl font-black text-foreground [overflow-wrap:anywhere]">{plan.price}</span>
                     {plan.key !== 'enterprise' ? (
-                      <span className="text-sm text-muted-foreground ml-1">{plan.priceSub}</span>
+                      <span className="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">{plan.priceSub}</span>
                     ) : (
-                      <p className="text-xs text-muted-foreground mt-1">{plan.priceSub}</p>
+                      <p className="w-full min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{plan.priceSub}</p>
                     )}
                   </div>
 
