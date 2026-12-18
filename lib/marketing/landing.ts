@@ -62,10 +62,10 @@ export function sampleSummary() {
 export type PricingCell = boolean | { kind: 'scans' | 'brands'; count: number | null }
 
 /**
- * No history row: that allowance is AI Pulse history, and Monitor is hidden
- * until Pulse is scheduled in production (decision 2026-10-22).
+ * No history row: that allowance is detailed AI visibility history, which the
+ * compact landing table leaves to the full pricing comparison.
  */
-export interface PricingRow { key: 'checks' | 'fixpack' | 'scans' | 'brands' | 'client_report' | 'csv'; cells: Record<CheckoutPlanId, PricingCell> }
+export interface PricingRow { key: 'checks' | 'fixpack' | 'monitoring' | 'scans' | 'brands' | 'client_report' | 'csv'; cells: Record<CheckoutPlanId, PricingCell> }
 
 export function landingPricingRows(): readonly PricingRow[] {
   const per = <T extends PricingCell>(pick: (plan: CheckoutPlanId) => T) =>
@@ -73,6 +73,7 @@ export function landingPricingRows(): readonly PricingRow[] {
   return [
     { key: 'checks', cells: per(() => true) },
     { key: 'fixpack', cells: per(() => true) },
+    { key: 'monitoring', cells: per(plan => PLAN_CATALOG[plan].release.monitoring === 'available' && PLAN_CATALOG[plan].monitoringCadence === 'weekly') },
     { key: 'scans', cells: per(plan => ({ kind: 'scans', count: PLAN_CATALOG[plan].monthlyScanLimit })) },
     { key: 'brands', cells: per(plan => ({ kind: 'brands', count: PLAN_CATALOG[plan].maxBrands })) },
     { key: 'client_report', cells: per(plan => PLAN_CATALOG[plan].features.client_reports_online && PLAN_CATALOG[plan].release.clientReports === 'available') },

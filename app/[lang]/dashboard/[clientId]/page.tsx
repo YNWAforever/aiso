@@ -75,10 +75,10 @@ async function StepHeader({ step, features }: { step: string; features: PlanFeat
   const i = info[step] ?? info.scan!
 
   return (
-    <div className="mb-6 pt-6 px-6">
-      <h1 className="text-lg font-bold text-dash-text mb-1.5">{i.title}</h1>
-      <p className="text-[12px] text-dash-muted leading-relaxed max-w-2xl">{i.body}</p>
-    </div>
+    <header className="mb-6 pt-8">
+      <h1 className="text-2xl font-bold tracking-tight text-foreground">{i.title}</h1>
+      <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{i.body}</p>
+    </header>
   )
 }
 
@@ -399,25 +399,24 @@ export default async function DashboardPage({
   }
 
   return (
-    <>
+    <main className="mx-auto w-full max-w-3xl px-4 pb-10 sm:px-6">
       <StepHeader step={step} features={features} />
-
-      <div className="px-6 pt-5">
+      {!smeCopilot && <div className="mb-5">
         <Link
           href={`/${lang}/dashboard/${clientId}/reports${scan ? `?scanId=${encodeURIComponent(scan.id)}` : ''}`}
-          className="flex min-h-11 items-center justify-between gap-4 rounded-xl border border-dash-border bg-dash-surface px-4 py-3 text-sm transition-colors hover:bg-dash-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-h-11 items-center justify-between gap-4 rounded-xl border border-border bg-card px-4 py-3 text-sm shadow-e1 transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <span>
-            <span className="block font-semibold text-dash-text">{reportT('list_title')}</span>
-            <span className="block text-xs text-dash-muted">{reportT('dashboard_entry_body')}</span>
+            <span className="block font-semibold text-foreground">{reportT('list_title')}</span>
+            <span className="block text-xs text-muted-foreground">{reportT('dashboard_entry_body')}</span>
           </span>
-          <span className="shrink-0 font-semibold text-primary">
+          <span className="shrink-0 font-semibold text-primary-accessible">
             {features.client_reports_online ? reportT('open_reports') : reportT('upgrade_badge')}
           </span>
         </Link>
-      </div>
+      </div>}
 
-      <main className="flex-1 px-6 pb-10 max-w-3xl">
+      <div>
         {step === 'scan' && <ScanStep key={scan?.id ?? clientId} lang={lang} clientId={clientId} client={workspace.typedClient} scan={scan} scanHistory={scanHistory} quota={scanQuota} />}
 
         {(step === 'results' || step === 'improve') && <ScanPicker lang={lang} action={`/${lang}/dashboard/${clientId}`} step={step} scans={scanHistory} selectedScanId={scan?.id} />}
@@ -475,7 +474,7 @@ export default async function DashboardPage({
             competitors={localTrustCompetitors}
           />
         )}
-      </main>
-    </>
+      </div>
+    </main>
   )
 }

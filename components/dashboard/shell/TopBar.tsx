@@ -1,15 +1,16 @@
 'use client'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useParams, usePathname, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { Check, ChevronDown, ChevronRight, CircleHelp, LogOut, Search, Wrench } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, CircleHelp, LogOut, Menu, Search, Wrench } from 'lucide-react'
 import { planDisplayName } from '@/lib/format/plan-name'
 import type { CommandItem } from '@/components/ui/command-palette'
 import { NotificationBell } from '@/components/dashboard/NotificationBell'
 import { MenuButton } from '@/components/dashboard/shell/MenuButton'
 import { brandHomeHref, buildDashboardNav, isAccountTodayPath, locateDashboard, smeBrandListHref, type NavFeatures } from '@/lib/dashboard-nav'
+import { useDashboardMobileNav } from '@/components/dashboard/shell/dashboard-shell-context'
 
 // The palette (Radix Dialog) loads on first use, not with every dashboard page.
 const CommandPalette = dynamic(() => import('@/components/ui/command-palette').then(m => m.CommandPalette), { ssr: false })
@@ -50,6 +51,7 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
   const searchParams = useSearchParams()
   const accountToday = isAccountTodayPath(lang, pathname, searchParams?.get('view') ?? null, smeCopilot)
   const clientId = params?.clientId ?? (accountToday && brands?.length === 1 ? brands[0]!.id : null)
+  const { open: mobileNavOpen, toggle: toggleMobileNav } = useDashboardMobileNav()
   const [paletteOpen, setPaletteOpen] = useState(false)
   // Until the palette has loaded, ? / Ctrl+K is caught here; afterwards the
   // palette's own listener owns the shortcut, so it is never toggled twice.
@@ -80,9 +82,9 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
   const homeHref = useCallback((id: string) => brandHomeHref({ lang, clientId: id, conversationStudio, smeCopilot }), [lang, conversationStudio, smeCopilot])
   const signOutHref = `/${lang}/auth/logout?next=${encodeURIComponent(`${pathname}${searchParams?.size ? `?${searchParams}` : ''}`)}`
 
-  // Brands › Brand › Section › Page. The last crumb is the current page.
-  const crumbs: { label: string; href: string }[] = [{ label: shell('brands'), href: portfolioHref }]
-  if (clientId) crumbs.push({ label: brand?.name ?? shell('brands'), href: homeHref(clientId) })
+  const crumbs: { label: string; href: string }[] = []
+  if (!smeCopilot || !clientId) crumbs.push({ label: shell('brands'), href: portfolioHref })
+  if (clientId && !smeCopilot) crumbs.push({ label: brand?.name ?? shell('brands'), href: homeHref(clientId) })
   // Resolve against every section, so a hidden one's pages (legacy Monitor's
   // question bank, the SME account pages) still get a trail; the hidden section
   // itself gets no crumb, because a link to it would advertise it.
@@ -95,9 +97,9 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
     if (item && item.href !== section.href) crumbs.push({ label: t(item.labelKey), href: item.href })
     if (here.item === 'roi') crumbs.push({ label: t('local_visibility'), href: `${root}/${clientId}?step=roi` })
   }
-  if (!clientId && (here.section === 'overview' || here.section === 'today')) crumbs.splice(1)
+  if (!clientId && !smeCopilot && (here.section === 'overview' || here.section === 'today')) crumbs.splice(1)
 
-  const commands = useMemo<CommandItem[]>(() => [
+  const commands: CommandItem[] = [
     ...nav.flatMap(s => [
       { id: `section-${s.key}`, label: t(s.labelKey), group: shell('group_go'), href: s.href },
       ...s.items.filter(i => i.href !== s.href).map(i => ({ id: `item-${s.key}-${i.key}`, label: `${t(s.labelKey)} › ${t(i.labelKey)}`, group: shell('group_go'), href: i.href })),
@@ -106,14 +108,28 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
     ...(brands ?? []).map(b => ({ id: `brand-${b.id}`, label: b.name, keywords: b.domain ? [b.domain] : [], group: shell('group_brands'), href: homeHref(b.id) })),
     { id: 'action-scan', label: shell('action_scan'), group: shell('group_actions'), href: clientId ? `${root}/${clientId}?step=scan${scanId ? `&scanId=${encodeURIComponent(scanId)}` : ''}` : `/${lang}#scan` },
     ...(clientId ? [{ id: 'action-report', label: shell('action_report'), group: shell('group_actions'), href: `${root}/${clientId}/reports/new${scanQuery}` }] : []),
-  ], [nav, accountSection, brands, clientId, homeHref, lang, root, shell, t, scanId, scanQuery])
+  ]
 
   return (
-    <header className="print:hidden flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 py-2 sm:px-6">
+    <header className="relative flex min-h-14 shrink-0 flex-nowrap items-center gap-1 border-b border-border bg-card px-3 py-2 sm:gap-2 sm:px-6 print:hidden">
+      <button
+        id="dashboard-mobile-nav-toggle"
+        type="button"
+        onClick={toggleMobileNav}
+        aria-label={t('toggle_navigation')}
+        aria-expanded={mobileNavOpen}
+        aria-haspopup="dialog"
+        aria-controls="dashboard-sidebar"
+        className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg border border-border text-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary md:hidden"
+      >
+        <Menu aria-hidden="true" className="size-5" />
+      </button>
       {clientId && (
         <MenuButton
-          label={shell('brand_menu', { name: brand?.name ?? clientId })}
-          button={<><span className="max-w-[12rem] truncate">{brand?.name ?? shell('switch_brand')}</span><ChevronDown aria-hidden="true" className="size-4 shrink-0" /></>}
+          label={shell('brand_menu', { name: brand?.name ?? shell('switch_brand') })}
+          className="min-w-0 flex-1 md:flex-none"
+          triggerClassName="w-full min-w-0 justify-between gap-1 px-1.5 sm:gap-1.5 sm:px-2 md:w-auto"
+          button={<><span className="min-w-0 text-left text-xs leading-tight [overflow-wrap:anywhere] sm:text-sm md:max-w-56">{brand?.name ?? shell('switch_brand')}</span><ChevronDown aria-hidden="true" className="size-3.5 shrink-0 sm:size-4" /></>}
         >
           {close => (
             <div className="flex flex-col">
@@ -129,8 +145,8 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
                       className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm text-foreground hover:bg-secondary"
                     >
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium">{b.name}</span>
-                        {b.domain && <span className="block truncate text-xs text-muted-foreground">{b.domain}</span>}
+                        <span className="block font-medium [overflow-wrap:anywhere]">{b.name}</span>
+                        {b.domain && <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">{b.domain}</span>}
                       </span>
                       {b.id === clientId && <Check aria-hidden="true" className="size-4 shrink-0 text-primary-accessible" />}
                     </Link>
@@ -145,7 +161,7 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
         </MenuButton>
       )}
 
-      <nav aria-label={ui('breadcrumbs')} className="hidden min-w-0 flex-1 md:block">
+      {crumbs.length > 0 && <nav aria-label={ui('breadcrumbs')} className="hidden min-w-0 flex-1 lg:block">
         <ol className="flex min-w-0 items-center gap-1 text-sm">
           {crumbs.map((crumb, index) => {
             const last = index === crumbs.length - 1
@@ -159,13 +175,13 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
             )
           })}
         </ol>
-      </nav>
+      </nav>}
 
-      <div className="ml-auto flex items-center gap-1">
+      <div className="ml-auto flex shrink-0 items-center gap-0.5">
         <button
           type="button"
           onClick={() => { setPaletteLoaded(true); setPaletteOpen(true) }}
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-2.5 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="hidden size-11 items-center justify-center rounded-lg border border-border text-sm text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary min-[360px]:inline-flex sm:w-auto sm:gap-2 sm:px-2.5"
         >
           <Search aria-hidden="true" className="size-4" />
           <span className="sr-only sm:not-sr-only">{shell('search')}</span>
@@ -205,7 +221,7 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
             </div>
           )}
         </MenuButton>}
-        <MenuButton label={shell('help')} align="end" button={<CircleHelp aria-hidden="true" className="size-5" />}>
+        <MenuButton className="hidden sm:block" label={shell('help')} align="end" button={<CircleHelp aria-hidden="true" className="size-5" />}>
           {close => (
             <ul className="flex flex-col">
               {[

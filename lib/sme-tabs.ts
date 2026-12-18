@@ -57,10 +57,13 @@ function improveTabs(base: string, scanId?: string | null): SmeTab[] {
  * home), `step` is `?step=` when present, `accountBase` is the account-level
  * Reports queue (no brand id).
  */
-export function smeTabState(input: { base: string; segment: string; step: string | null; accountBase?: string; scanId?: string | null; month?: string | null }): SmeTabState | null {
+export function smeTabState(input: { base: string; segment: string; step: string | null; accountBase?: string; scanId?: string | null; month?: string | null; reportKind?: string | null }): SmeTabState | null {
   const { base, segment, step, accountBase, scanId } = input
   if (segment.startsWith('result/')) return { section: 'improve', active: 'results', tabs: improveTabs(base, scanId) }
-  if (segment === 'reports' || segment.startsWith('reports/')) return { section: 'reports', active: 'shareable', tabs: reportsTabs(base, accountBase, scanId) }
+  if (segment === 'reports' || segment.startsWith('reports/')) {
+    const monthly = segment === 'reports' && input.reportKind === 'monthly'
+    return { section: 'reports', active: monthly ? 'monthly' : 'shareable', tabs: reportsTabs(base, accountBase, scanId) }
+  }
   if (segment === 'month' || segment === 'month/report') return { section: 'reports', active: 'monthly', tabs: reportsTabs(base, accountBase, scanId, input.month) }
   if (segment === '') {
     if (step === 'monitor') return { section: 'what_ai_says', active: 'visibility', tabs: whatAiSaysTabs(base) }
@@ -80,11 +83,13 @@ export function smeTabState(input: { base: string; segment: string; step: string
 }
 
 function reportsTabs(base: string, accountBase?: string, scanId?: string | null, month?: string | null): SmeTab[] {
-  const monthQuery = month && isViewableMonth(month, new Date()) ? `?m=${month}` : ''
   const selected = scanId ? `?scanId=${encodeURIComponent(scanId)}` : ''
+  const monthly = month && isViewableMonth(month, new Date())
+    ? `${base}/month?m=${month}`
+    : `${base}/reports?kind=monthly${scanId ? `&scanId=${encodeURIComponent(scanId)}` : ''}`
   return [
     { id: 'shareable', labelKey: 'shareableReports', href: `${base}/reports${selected}` },
-    { id: 'monthly', labelKey: 'monthlyReport', href: `${base}/month${monthQuery}` },
+    { id: 'monthly', labelKey: 'monthlyReport', href: monthly },
     { id: 'allBrands', labelKey: 'allBrands', href: accountBase ?? `${base}/reports` },
   ]
 }

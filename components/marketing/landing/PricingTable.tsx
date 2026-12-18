@@ -13,7 +13,8 @@ export function PricingTable({ lang }: { lang: string }) {
   const t = useTranslations('landing.pricing')
   const p = useTranslations('pricing')
   const rows = landingPricingRows()
-  const money = new Intl.NumberFormat(lang === 'zh-HK' ? 'zh-HK' : 'en', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
+  const number = new Intl.NumberFormat(lang === 'zh-HK' ? 'zh-HK' : 'en', { maximumFractionDigits: 0 })
+  const usd = (amount: number) => `US$${number.format(amount)}`
   const planName = { basic: p('basic_name'), pro: p('pro_name'), enterprise: p('enterprise_name') } as const
   const rowLabel = (key: string) => p(`row_${key}`)
 
@@ -37,7 +38,7 @@ export function PricingTable({ lang }: { lang: string }) {
               {CHECKOUT_PLAN_IDS.map(plan => (
                 <th key={plan} scope="col" className="px-5 py-4 text-center">
                   <span className="block text-base font-black text-foreground">{planName[plan]}</span>
-                  <span className="block text-sm font-semibold text-muted-foreground">{money.format(planPriceUsd(plan))}{p('per_month')}</span>
+                  <span className="block text-sm font-semibold text-muted-foreground">{usd(planPriceUsd(plan))}{p('per_month')}</span>
                 </th>
               ))}
             </tr>
@@ -58,7 +59,7 @@ export function PricingTable({ lang }: { lang: string }) {
           <li key={plan} className="rounded-2xl border border-border bg-card p-5 shadow-e1">
             <p className="flex items-baseline justify-between gap-3">
               <span className="text-lg font-black text-foreground">{planName[plan]}</span>
-              <span className="text-sm font-semibold text-muted-foreground">{money.format(planPriceUsd(plan))}{p('per_month')}</span>
+              <span className="text-sm font-semibold text-muted-foreground">{usd(planPriceUsd(plan))}{p('per_month')}</span>
             </p>
             <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 text-sm">
               {rows.map(row => (
@@ -72,7 +73,7 @@ export function PricingTable({ lang }: { lang: string }) {
         ))}
       </ul>
 
-      <p className="mt-4 text-sm text-muted-foreground">{t('free_note')}</p>
+      <p className="mt-4 text-sm text-muted-foreground">{t('free_note')} {t('paid_note')}</p>
       <Link href={`/${lang}/pricing`} className="mt-2 inline-flex min-h-11 items-center rounded-lg px-1 text-sm font-semibold text-primary-accessible underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
         {t('link')}
       </Link>

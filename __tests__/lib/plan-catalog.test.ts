@@ -51,8 +51,8 @@ describe('Plan Catalog', () => {
       supportLevel: 'standard',
     })
     expect(PLAN_CATALOG.pro.release).toMatchObject({
-      monitoring: 'planned',
-      competitorSummary: 'planned',
+      monitoring: 'available',
+      competitorSummary: 'available',
       clientReports: 'available',
     })
     expect(PLAN_CATALOG.enterprise).toMatchObject({

@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PulseReportView } from '@/components/pulse/PulseReportView'
+import { VisibilityView } from '@/components/pulse/VisibilityView'
+import { renderWithIntl } from '@/__tests__/helpers/intl'
 import { SovChart } from '@/components/pulse/SovChart'
 import type { PulseView } from '@/lib/view-models/pulse'
 import type { SavedTaskRead } from '@/lib/conversation-studio/saved-task'
@@ -79,3 +81,13 @@ it.each(['en','zh-HK'])('shows partial coverage and keeps sample charts in %s',l
  const v=fixture('ready');v.observations.state='partial';v.observations.coverage={expected:null,recorded:40,collected:40,declined:0,classified:31,mentioned:3,settled:40,collectionRate:null,classificationRate:31/40,mentionRate:3/31,provenance:'legacy'};v.observations.latestKpi={sovScore:300/31,brandMentions:3,totalQueries:31,platformCount:1,scanWeek:'2026-10-05'};
  const html=renderToStaticMarkup(<PulseReportView view={v} lang={lang}/>);const c=(lang==='en'?en:zh).pulseView;expect(html).toContain(c.partial);expect(html).toContain(c.legacyCoverage);expect(html).toContain('result=incomplete');expect(html).toContain('9.7%');
 });
+
+it.each(['en','zh-HK'])('shows the saved visibility summary before the platform details in %s',lang=>{
+ const html=renderWithIntl(<VisibilityView view={fixture('ready')} lang={lang} now={new Date('2026-09-07T00:00:00Z')}/>,lang)
+ const headline=html.indexOf('id="visibility-headline"')
+ const grid=html.indexOf('id="platform-grid-heading"')
+ expect(headline).toBeGreaterThan(-1)
+ expect(grid).toBeGreaterThan(headline)
+ expect(html.slice(headline,grid)).toContain('0%')
+ expect(html).not.toContain('data-testid="monitor-status"')
+})

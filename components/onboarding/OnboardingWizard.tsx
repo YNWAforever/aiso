@@ -886,7 +886,7 @@ function WizardForm({
               </button>
             </div>
             {(partial || recoveredReady) && clientId && clientVerified && <button type="button" onClick={() => navigateToWorkspace(clientId, partial, confirmedScanId)} className={`${btnBack} mt-3 w-full`}>{t('openWorkspace')}</button>}
-            {!partial && !recoveredReady && <button onClick={() => void complete(true)} disabled={loading || (continuity && !brand.trim())} className="w-full text-xs text-muted-foreground hover:text-foreground mt-3 transition">
+            {!partial && !recoveredReady && <button type="button" onClick={() => void complete(true)} disabled={loading || (continuity && !brand.trim())} className="mt-2 min-h-11 w-full rounded-lg text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60">
               {t('s4Skip')}
             </button>}
           </fieldset>

@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { build } from 'vite'
 import type { ReactElement } from 'react'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 
@@ -19,6 +20,7 @@ vi.mock('@/lib/db', () => ({ db: () => vi.fn() }))
 
 import { DashboardSidebar } from '@/components/dashboard/DashboardSidebar'
 import { TopBar } from '@/components/dashboard/shell/TopBar'
+import { DashboardChrome } from '@/components/dashboard/shell/DashboardChrome'
 import { TaskList } from '@/components/tasks/TaskList'
 import { PageHeader } from '@/components/ui/page-header'
 import { MonitorSignals } from '@/components/pulse/MonitorSignals'
@@ -134,15 +136,12 @@ function shell(lang: string, pathname: string, clientId: string | undefined, con
   nav.pathname = pathname
   nav.step = null
   return renderWithIntl(
-    <div className="flex h-screen flex-col overflow-hidden bg-background">
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
-        <DashboardSidebar profile={{ display_name: 'Fixture Owner' }} entitlement={entitlement} smeCopilot={singleBrandToday} singleBrandId={singleBrandToday ? CLIENT : undefined} />
-        <div className="flex w-full min-w-0 flex-1 flex-col overflow-auto">
-          <TopBar lang={lang} brands={singleBrandToday ? brands.slice(0, 1) : brands} unreadCount={2} features={entitlement.features} smeCopilot={singleBrandToday} />
-          {content}
-        </div>
-      </div>
-    </div>,
+    <DashboardChrome
+      conversationStudio={false}
+      smeCopilot={singleBrandToday}
+      sidebar={<DashboardSidebar profile={{ display_name: 'Fixture Owner' }} entitlement={entitlement} smeCopilot={singleBrandToday} singleBrandId={singleBrandToday ? CLIENT : undefined} />}
+      topbar={<TopBar lang={lang} brands={singleBrandToday ? brands.slice(0, 1) : brands} unreadCount={2} features={entitlement.features} smeCopilot={singleBrandToday} />}
+    >{content}</DashboardChrome>,
     lang,
   )
 }
@@ -242,11 +241,24 @@ describe('app shell fixtures', () => {
   })
 })
 
-afterAll(() => {
+afterAll(async () => {
   const directory = process.env.AISO_SHELL_HTML_DIR
   if (!directory) return
   mkdirSync(directory, { recursive: true })
   for (const lang of ['en', 'zh-HK']) {
     for (const [state, render] of Object.entries(STATES)) writeFileSync(join(directory, `${lang}-${state}.html`), render(lang), 'utf8')
   }
+  await build({
+    configFile: false, envDir: false, oxc: { jsx: { development: false } },
+    resolve: { alias: {
+      'next/navigation': resolve('tests/fixtures/dashboard-navigation.ts'),
+      'next/link': resolve('tests/fixtures/fixture-link.tsx'),
+      '@': resolve('.'),
+    } },
+    define: { 'process.env.NODE_ENV': '"production"' },
+    build: {
+      outDir: resolve(directory), emptyOutDir: false,
+      lib: { entry: resolve('tests/fixtures/dashboard-journey.tsx'), name: 'DashboardJourney', formats: ['iife'], fileName: () => 'journey.js' },
+    },
+  })
 })

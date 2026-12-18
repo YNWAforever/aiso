@@ -109,7 +109,6 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
       </div>
       <h1 className="mt-2 text-3xl font-black tracking-tight text-foreground">{view.brandName}</h1>
       {view.domain && <p className="mt-1 text-sm font-medium text-muted-foreground">{view.domain}</p>}
-      <p className="mt-3 max-w-3xl text-sm leading-relaxed text-muted-foreground">{t('summary')}</p>
     </header>
 
     <section aria-labelledby="today-action-heading" className="rounded-2xl border border-primary/30 bg-primary/5 p-5 shadow-e2 sm:p-6">
@@ -125,7 +124,7 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
         {action.kind !== 'none' && <Link
           href={action.href}
           prefetch={action.kind === 'saved_work' || workspace.activationGuidance ? false : undefined}
-          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary-accessible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-center text-sm font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary-accessible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:max-w-[45%] sm:shrink-0"
         >
           {action.kind === 'saved_work' ? t('savedWork.open') : action.kind === 'fix' ? w('nextAction.fixCta') : w(`nextStep.${action.labelKey}`)}
           <ArrowRight aria-hidden="true" className="size-4" />
@@ -198,7 +197,7 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
           {/* A real number is the headline; a missing-data state is quieter, so
               "Could not read" never shouts louder than an actual result. */}
           {metric.value != null
-            ? <span className="mt-1 block truncate text-2xl font-black tabular-nums text-foreground">{metric.value}</span>
+            ? <span className="mt-1 block text-2xl font-black tabular-nums text-foreground">{metric.value}{metric.key === 'score' && <span className="text-base font-bold text-muted-foreground"> / 100</span>}</span>
             : <span className="mt-2 block text-base font-semibold text-muted-foreground group-hover:text-foreground">{stateCopy ?? t('metrics.empty')}</span>}
           {metric.state === 'partial' && metric.value && <span className="mt-0.5 block text-xs text-muted-foreground">{stateCopy}</span>}
           {metric.key === 'report' && metric.value && statusLabel && <span className="mt-0.5 block text-xs text-muted-foreground">{statusLabel}</span>}
@@ -206,7 +205,7 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
       })}
     </section>
 
-    {chatEnabled && <nav aria-label={t('askLabel')} className="flex flex-wrap gap-2">
+    {chatEnabled && <nav aria-label={t('quickLinks')} className="flex flex-wrap gap-2">
       {([
         { key: 'visibility', href: view.links.monitor, Icon: Radio },
         { key: 'improve', href: view.links.improve, Icon: Sparkles },

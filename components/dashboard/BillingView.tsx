@@ -156,6 +156,7 @@ export function BillingView({ lang }: { lang: string }) {
                         <a
                           href={invoice.hostedInvoiceUrl}
                           className="inline-flex min-h-11 items-center underline text-primary-accessible"
+                          target="_blank"
                           rel="noreferrer"
                         >
                           {t('invoice_view')}
