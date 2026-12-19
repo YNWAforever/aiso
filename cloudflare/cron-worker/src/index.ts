@@ -18,6 +18,37 @@ export const ROUTES: Record<string, readonly string[]> = {
   '17 16 * * *': ['/api/cron/brand-months'],
 }
 
+// Each Pulse hop is its own request. The app no longer calls itself, because
+// Vercel rejects a self-fetch chain after a few hops. Eighteen hops stay inside
+// the scheduled handler's 15 minute wall clock when a hop uses most of its 60s.
+const PULSE_HOP_LIMIT = 18
+
+function pulseContinuation(path: string, hop: number, cursor: string | null): string {
+  const url = new URL(path, 'https://pulse.invalid')
+  url.searchParams.set('hop', String(hop))
+  if (cursor) url.searchParams.set('runAfter', cursor)
+  return `${url.pathname}${url.search}`
+}
+
+async function runPulse(path: string, env: Env): Promise<void> {
+  let hop = 0
+  let cursor: string | null = null
+  while (hop < PULSE_HOP_LIMIT) {
+    const route: string = hop === 0 && !cursor ? path : pulseContinuation(path, hop, cursor)
+    const res: Response = await fetch(`${env.APP_BASE_URL}${route}`, {
+      headers: { Authorization: `Bearer ${env.CRON_SECRET}` },
+    })
+    if (!res.ok) throw new Error(`[cron-worker] ${route} responded ${res.status}`)
+    const body: { hasDue?: unknown; nextRunCursor?: unknown } | null = typeof res.json === 'function'
+      ? await res.json().catch(() => null) as { hasDue?: unknown; nextRunCursor?: unknown } | null
+      : null
+    console.info({event:'cron_worker_response',route,status:res.status,outcome:res.headers?.get('x-aiso-outcome')??'unknown'})
+    if (body?.hasDue !== true) return
+    hop += 1
+    cursor = typeof body.nextRunCursor === 'string' && body.nextRunCursor ? body.nextRunCursor : null
+  }
+}
+
 export default {
   async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
     // A downstream request can finish with an unknown external outcome.
@@ -31,6 +62,10 @@ export default {
 
     // Independent calls: one route failing must never skip another.
     const results = await Promise.allSettled(paths.map(async path => {
+      if (path === '/api/cron/pulse' || path.startsWith('/api/cron/pulse?')) {
+        await runPulse(path, env)
+        return
+      }
       const res = await fetch(`${env.APP_BASE_URL}${path}`, {
         headers: { Authorization: `Bearer ${env.CRON_SECRET}` },
       })

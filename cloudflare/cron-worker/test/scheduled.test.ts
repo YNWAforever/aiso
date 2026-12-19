@@ -32,6 +32,25 @@ describe('scheduled', () => {
     )
   })
 
+  it('continues a Pulse chain from the scheduler until no work remains', async () => {
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'x-aiso-outcome': url.includes('hop=1') ? 'complete' : 'partial' }),
+      json: async () => url === 'https://app.example.com/api/cron/pulse'
+        ? { hasDue: true, nextRunCursor: '1917e0ea-5bb9-4326-b552-288ec89a5d85' }
+        : { hasDue: false, nextRunCursor: null },
+    }))
+
+    await worker.scheduled(controller('17 4 * * *'), env, ctx)
+
+    expect(fetchMock.mock.calls.map(call => call[0]).sort()).toEqual([
+      'https://app.example.com/api/cron/pulse',
+      'https://app.example.com/api/cron/pulse?hop=1&runAfter=1917e0ea-5bb9-4326-b552-288ec89a5d85',
+      'https://app.example.com/api/cron/pulse?mode=repair',
+    ].sort())
+  })
+
   it('calls cron/evaluate-alerts for the alerts schedule', async () => {
     await worker.scheduled(controller('47 7 * * 1'), env, ctx)
 

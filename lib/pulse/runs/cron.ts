@@ -1,5 +1,4 @@
-import {after,NextResponse} from 'next/server'
-import {appOrigin} from '@/lib/app-origin'
+import {NextResponse} from 'next/server'
 import {startCronRun,finishCronRun} from '@/lib/cron/recordRun'
 import {currentScanWeek} from '@/lib/pulse/schedule'
 import {consumeDuePulseWork} from './worker'
@@ -40,12 +39,9 @@ export async function runLedgerCron(url:URL,secret:string){
     const {enqueue,...safeResult}=result
     const payload={...safeResult,...(mode==='repair'?{outreachPageChecks}:{}),mode,hop,done:result.outcome==='complete',...(newIntent?{enqueue}:{enqueueRootId:master?.id??null})}
     await finishCronRun(runId,result.outcome==='complete'?'ok':'error',payload)
-    if(result.hasDue&&hop+1<200){
-      const next=new URL('/api/cron/pulse',appOrigin());next.searchParams.set('mode',mode);next.searchParams.set('hop',String(hop+1))
-      if(result.nextRunCursor)next.searchParams.set('runAfter',result.nextRunCursor)
-      after(async()=>{try{await fetch(next,{headers:{authorization:`Bearer ${secret}`},signal:AbortSignal.timeout(5_000)})}
-        catch{console.error('[cron/pulse] acceleration failed; persisted repair remains due')}})
-    }
+    // Continuation belongs to the scheduler. A function that calls its own URL
+    // is stopped by Vercel's recursion guard after a few hops, which left the
+    // daily Pulse chain unfinished while the ledger still showed work due.
     return NextResponse.json(payload,{status:result.outcome==='failed'?502:200,headers:{'x-aiso-outcome':result.outcome}})
   }catch{
     const payload={error:'Pulse consumer failed',outcome:'partial',done:false,mode,hop,nextRunCursor:cursor}
