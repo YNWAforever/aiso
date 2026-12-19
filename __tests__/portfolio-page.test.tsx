@@ -69,6 +69,18 @@ it('passes no scan when the intent cookie is absent or unverifiable',async()=>{
   const page=await render()
   expect(page.props.firstRunScanId).toBeNull()
 })
+it('continues the specific saved scan when the successful claim has cleared its cookie',async()=>{
+  const portfolio=mocks.project()
+  mocks.project.mockReturnValue({...portfolio,history:{state:'ready',data:[{id:'newer'},{id:'saved'}]}})
+  const page=await Page({params:Promise.resolve({lang:'en'}),searchParams:Promise.resolve({scan:'saved'})})
+  expect(page.props.firstRunScanId).toBe('saved')
+})
+it.each([{scan:'foreign'},{scan:['saved','other']}])('ignores a handoff outside the owned history or with ambiguous IDs (%j)',async({scan})=>{
+  const portfolio=mocks.project()
+  mocks.project.mockReturnValue({...portfolio,history:{state:'ready',data:[{id:'saved'}]}})
+  const page=await Page({params:Promise.resolve({lang:'en'}),searchParams:Promise.resolve({scan})})
+  expect(page.props.firstRunScanId).toBeNull()
+})
 it('keeps an authoritative read outage distinct from an empty portfolio',async()=>{
   mocks.load.mockRejectedValue(new Error('private-database-details'))
   const page=await render()

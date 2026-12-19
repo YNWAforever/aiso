@@ -264,7 +264,7 @@ export function ClaimScanOnReturn({
       ) : null}
       {isSaved ? (
         <Link
-          href={`/${lang}/dashboard`}
+          href={`/${lang}/dashboard?scan=${encodeURIComponent(scanId)}`}
           className="mt-2 inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-bold text-primary underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           {t('go_to_dashboard')}

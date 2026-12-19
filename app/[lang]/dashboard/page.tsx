@@ -31,7 +31,7 @@ async function pendingClaimScanId(): Promise<string | null> {
 
 export default async function DashboardPage({ params, searchParams }: {
   params: Promise<{ lang: string }>
-  searchParams?: Promise<{ view?: string | string[] }>
+  searchParams?: Promise<{ view?: string | string[]; scan?: string | string[] }>
 }) {
   const {lang} = await params
   const profile = await requireAuth(lang)
@@ -48,7 +48,7 @@ export default async function DashboardPage({ params, searchParams }: {
   // of a portfolio wall of one card. Two or more brands keep the portfolio.
   // Loads happen before any JSX so a failed read renders an error, never a
   // half-built tree (react-hooks/error-boundaries).
-  const view = (await searchParams)?.view
+  const {view, scan} = await searchParams ?? {}
   const showBrandList = (Array.isArray(view) ? view[0] : view) === 'brands'
   if (isSmeCopilotUiEnabled() && portfolio.clients.length === 1 && !showBrandList) {
     const client = portfolio.clients[0]!
@@ -87,6 +87,9 @@ export default async function DashboardPage({ params, searchParams }: {
     }
   }
   const activation = await readActivation(profile.account_id).catch(() => null)
+  const savedScanId = portfolio.capacity.count === 0 && typeof scan === 'string'
+    ? portfolio.history.data?.find(entry => entry.id === scan)?.id
+    : undefined
   return <PortfolioView portfolio={portfolio} lang={lang} creationControl={creationControl}
-    activation={buildActivationProgress(activation)} firstRunScanId={await pendingClaimScanId()}/>
+    activation={buildActivationProgress(activation)} firstRunScanId={savedScanId ?? await pendingClaimScanId()}/>
 }
