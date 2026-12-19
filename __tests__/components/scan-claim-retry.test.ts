@@ -266,6 +266,7 @@ describe('scan claim retry after a consumed attempt', () => {
     ])
     expect(state.attempts.size).toBe(1)
     expect(state.replace).toHaveBeenCalledWith(`/${lang}/result/${scanId}`)
+    expect(view.linkHrefs()).toContain(`/${lang}/dashboard?scan=${scanId}`)
   })
 
   it('lets a signed-in owner retry explicitly after a forbidden claim without replaying the spent intent', async () => {
