@@ -119,6 +119,14 @@ describe('GET /api/cron/pulse — authentication', () => {
     expect(durable.saveWeekly).toHaveBeenCalledWith('weekly-intent',original,{...original,complete:true})
     expect(finishCronRun).toHaveBeenLastCalledWith('test-run-id','error',expect.objectContaining({outcome:'partial'}))
   })
+  it('leaves Pulse continuation to the scheduler instead of calling its own URL',async()=>{
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS','1')
+    durable.consume.mockResolvedValue({outcome:'partial',remaining:4,hasDue:true,nextRunCursor:'1917e0ea-5bb9-4326-b552-288ec89a5d85',enqueue:undefined})
+    const response=await GET(new Request('http://localhost/api/cron/pulse?mode=repair',{headers:{authorization:`Bearer ${CRON_SECRET}`}}) as never)
+    expect(await response.json()).toMatchObject({hasDue:true,nextRunCursor:'1917e0ea-5bb9-4326-b552-288ec89a5d85'})
+    expect(afterCallbacks).toHaveLength(0)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
   it('accepts the Authorization: Bearer header Vercel Cron actually sends', async () => {
     // Vercel Cron sends GET with `Authorization: Bearer $CRON_SECRET` and no
     // body. The producer wants POST and x-cron-secret. This route exists to
