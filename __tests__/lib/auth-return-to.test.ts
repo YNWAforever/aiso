@@ -15,6 +15,12 @@ describe('validated return destination', () => {
     expect(safeReturnTo(`${path}&ignored=1`, 'en')).toBe(path)
     expect(safeReturnTo('/en/dashboard/settings?view=team&view=integrations', 'en')).toBe('/en/dashboard/settings')
   })
+  it('keeps an allow-listed brand picker destination after sign-in', () => {
+    const root = '/en/dashboard'
+    expect(safeReturnTo(`${root}?view=brands&destination=monitor#portfolio-brands`, 'en')).toBe(`${root}?view=brands&destination=monitor#portfolio-brands`)
+    expect(safeReturnTo(`${root}?view=brands&destination=https://example.com`, 'en')).toBe(root)
+    expect(safeReturnTo(`${root}?view=brands&destination=monitor&destination=reports`, 'en')).toBe(root)
+  })
   it.each([
     ['en', ''], ['en', '&scanId=scan_older-123'],
     ['zh-HK', ''], ['zh-HK', '&scanId=scan_older-123'],

@@ -17,6 +17,7 @@ import { BrandToday } from '@/components/dashboard/today/BrandToday'
 import { LoadError } from '@/components/dashboard/states/LoadError'
 import { isConversationStudioEnabled, isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
 import { resolveCommercialEntitlement } from '@/lib/tier'
+import { readOperatingPickerDestination } from '@/lib/operating-nav'
 
 /**
  * The scan this visitor ran before signing up, if the signed intent is still
@@ -31,7 +32,7 @@ async function pendingClaimScanId(): Promise<string | null> {
 
 export default async function DashboardPage({ params, searchParams }: {
   params: Promise<{ lang: string }>
-  searchParams?: Promise<{ view?: string | string[]; scan?: string | string[] }>
+  searchParams?: Promise<{ view?: string | string[]; scan?: string | string[]; destination?: string | string[] }>
 }) {
   const {lang} = await params
   const profile = await requireAuth(lang)
@@ -48,7 +49,7 @@ export default async function DashboardPage({ params, searchParams }: {
   // of a portfolio wall of one card. Two or more brands keep the portfolio.
   // Loads happen before any JSX so a failed read renders an error, never a
   // half-built tree (react-hooks/error-boundaries).
-  const {view, scan} = await searchParams ?? {}
+  const {view, scan, destination} = await searchParams ?? {}
   const showBrandList = (Array.isArray(view) ? view[0] : view) === 'brands'
   if (isSmeCopilotUiEnabled() && portfolio.clients.length === 1 && !showBrandList) {
     const client = portfolio.clients[0]!
@@ -91,5 +92,6 @@ export default async function DashboardPage({ params, searchParams }: {
     ? portfolio.history.data?.find(entry => entry.id === scan)?.id
     : undefined
   return <PortfolioView portfolio={portfolio} lang={lang} creationControl={creationControl}
-    activation={buildActivationProgress(activation)} firstRunScanId={savedScanId ?? await pendingClaimScanId()}/>
+    activation={buildActivationProgress(activation)} firstRunScanId={savedScanId ?? await pendingClaimScanId()}
+    destination={isFeatureEnabled('guided_operating_loop') && view === 'brands' ? readOperatingPickerDestination(destination) : undefined}/>
 }

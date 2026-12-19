@@ -1,14 +1,18 @@
 import type { DashboardLocation, NavOptions, NavSection } from './dashboard-nav'
 
 export type OperatingSection = 'home' | 'monitor' | 'actions' | 'reports' | 'account'
+export type OperatingPickerDestination = 'monitor' | 'actions' | 'reports'
 
-export function operatingBrandListHref(lang: string): string {
-  return `/${lang}/dashboard?view=brands#portfolio-brands`
+export function readOperatingPickerDestination(value: unknown): OperatingPickerDestination | undefined {
+  return value === 'monitor' || value === 'actions' || value === 'reports' ? value : undefined
+}
+
+export function operatingBrandListHref(lang: string, destination?: OperatingPickerDestination): string {
+  return `/${lang}/dashboard?view=brands${destination ? `&destination=${destination}` : ''}#portfolio-brands`
 }
 
 export function buildOperatingNav({ lang, clientId, features, scanId }: NavOptions): NavSection[] {
   const root = `/${lang}/dashboard`
-  const portfolio = operatingBrandListHref(lang)
   const brand = clientId ? `${root}/${clientId}` : null
   const scan = scanId ? `&scanId=${encodeURIComponent(scanId)}` : ''
   const reportScan = scanId ? `?scanId=${encodeURIComponent(scanId)}` : ''
@@ -16,21 +20,21 @@ export function buildOperatingNav({ lang, clientId, features, scanId }: NavOptio
   const accountView = (view: string) => `${root}/settings?view=${view}${clientId ? `&brand=${encodeURIComponent(clientId)}` : ''}`
   return [
     { key: 'home', labelKey: 'operating.home', descKey: 'nav_home_desc', href: brand ?? root, needsBrand: false, items: [] },
-    { key: 'monitor', labelKey: 'operating.monitor', descKey: 'nav_monitor_desc', href: brand ? `${brand}?step=monitor` : portfolio, needsBrand: true, items: brand ? [
+    { key: 'monitor', labelKey: 'operating.monitor', descKey: 'nav_monitor_desc', href: brand ? `${brand}?step=monitor` : operatingBrandListHref(lang, 'monitor'), needsBrand: true, items: brand ? [
       { key: 'monitor', labelKey: 'operating.visibility', href: `${brand}?step=monitor` },
       { key: 'observations', labelKey: 'operating.answers', href: `${brand}/observations` },
       { key: 'competitors', labelKey: 'competitors', href: `${brand}/competitors` },
       { key: 'prompts', labelKey: 'question_bank', href: `${brand}/prompts`, badge: features.edit_prompts ? undefined : 'Pro' },
       { key: 'citations', labelKey: 'cited_sources', href: `${brand}/citations` },
     ] : [] },
-    { key: 'actions', labelKey: 'operating.actions', descKey: 'nav_improve_desc', href: brand ? `${brand}/tasks` : portfolio, needsBrand: true, items: brand ? [
+    { key: 'actions', labelKey: 'operating.actions', descKey: 'nav_improve_desc', href: brand ? `${brand}/tasks` : operatingBrandListHref(lang, 'actions'), needsBrand: true, items: brand ? [
       { key: 'tasks', labelKey: 'operating.work', href: `${brand}/tasks` },
       { key: 'opportunities', labelKey: 'opportunities', href: `${brand}/opportunities` },
       { key: 'scan', labelKey: 'nav_scan', href: `${brand}?step=scan${scan}` },
       { key: 'results', labelKey: 'nav_results', href: `${brand}?step=results${scan}` },
       { key: 'improve', labelKey: 'nav_fixes', href: `${brand}?step=improve${scan}`, locked: !features.agent_recs },
     ] : [] },
-    { key: 'reports', labelKey: 'operating.reports', descKey: 'nav_reports_desc', href: brand ? `${brand}/reports${reportScan}` : portfolio, needsBrand: true, items: brand ? [
+    { key: 'reports', labelKey: 'operating.reports', descKey: 'nav_reports_desc', href: brand ? `${brand}/reports${reportScan}` : operatingBrandListHref(lang, 'reports'), needsBrand: true, items: brand ? [
       { key: 'reports', labelKey: 'nav_shared_reports', href: `${brand}/reports${reportScan}` },
       { key: 'month', labelKey: 'nav_monthly_reports', href: `${brand}/reports?kind=monthly${scan}` },
       { key: 'this-month', labelKey: 'nav_all_brands', href: `${root}/this-month${brandQuery}` },
@@ -55,7 +59,8 @@ export function operatingBrandId(
   brands: readonly { id: string }[] | null,
 ): string | undefined {
   const location = locateOperatingRoute(pathname, query)
-  const selected = location.clientId ?? (query.getAll('brand').length === 1 ? query.get('brand') : null)
+  const accountContext = location.section === 'account' || location.item === 'this-month'
+  const selected = location.clientId ?? (accountContext && query.getAll('brand').length === 1 ? query.get('brand') : null)
   if (selected) return brands?.find(brand => brand.id.toLowerCase() === selected.toLowerCase())?.id
   if (location.section === 'home' && !location.clientId && query.get('view') !== 'brands' && brands?.length === 1) {
     return brands[0].id
@@ -83,7 +88,12 @@ const SEGMENTS: Record<string, [OperatingSection, string]> = {
 export function locateOperatingRoute(pathname: string, query: Pick<URLSearchParams, 'get' | 'getAll'>): DashboardLocation {
   const [, dashboard, clientId, segment] = pathname.split('/').filter(Boolean)
   if (dashboard !== 'dashboard') return { section: null, item: null, clientId: null }
-  if (!clientId) return { section: 'home', item: null, clientId: null }
+  if (!clientId) {
+    const destination = query.get('view') === 'brands' && query.getAll('view').length === 1 && query.getAll('destination').length === 1
+      ? readOperatingPickerDestination(query.get('destination'))
+      : undefined
+    return { section: destination ?? 'home', item: null, clientId: null }
+  }
   if (clientId === 'settings' || clientId === 'billing') {
     const view = query.getAll('view').length === 1 ? query.get('view') : null
     const item = clientId === 'billing' ? 'billing' : view === 'team' || view === 'integrations' ? view : 'account'

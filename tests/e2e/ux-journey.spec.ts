@@ -210,4 +210,18 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
       await expectNoHorizontalOverflow(page)
     })
   }
+
+  test(`guided shell brand selection preserves the chosen destination · ${lang}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await journey(page, `/${lang}/dashboard?guided=1`)
+    const labels = copy.dashboard
+    const navigation = page.getByRole('navigation', { name: labels.workspace_navigation, exact: true })
+    await navigation.getByRole('link', { name: labels.operating.monitor, exact: true }).click()
+    await expect(page).toHaveURL(`${origin}/${lang}/dashboard?view=brands&destination=monitor#portfolio-brands`)
+    await expect(navigation.getByRole('link', { name: labels.operating.monitor, exact: true })).toHaveAttribute('aria-current', 'page')
+    const selected = page.getByRole('link', { name: new RegExp(longName) })
+    await expect(selected).toHaveAttribute('href', `/${lang}/dashboard/${brand}?step=monitor`)
+    await selected.click()
+    await expect(page).toHaveURL(`${origin}/${lang}/dashboard/${brand}?step=monitor`)
+  })
 }

@@ -1,4 +1,5 @@
 import { readStudioAsk, readStudioTask } from './conversation-studio/task-handoff'
+import { readOperatingPickerDestination } from './operating-nav'
 
 export const AUTH_RETURN_TO_HEADER = 'x-aiso-return-to'
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
@@ -29,6 +30,11 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
     if (path !== dashboard && !accountPage && !onboarding && !clientRoot.test(path) && !tools.test(path) && !nested.test(path) && !studio && !scanClaim.test(path)) return dashboard
     const kept = new URLSearchParams()
     const single = (key: string) => url.searchParams.getAll(key).length === 1 ? url.searchParams.get(key) : null
+    const destination = readOperatingPickerDestination(single('destination'))
+    if (path === dashboard && single('view') === 'brands' && destination) {
+      kept.set('view', 'brands')
+      kept.set('destination', destination)
+    }
     const accountView = single('view')
     if (path === `${dashboard}/settings` && accountView && ['overview', 'team', 'integrations'].includes(accountView)) kept.set('view', accountView)
     const brandContext = single('brand')

@@ -7,6 +7,7 @@ import { TopBar } from '@/components/dashboard/shell/TopBar'
 import { ScanStep } from '@/components/dashboard/ScanStep'
 import { SettingsView } from '@/components/dashboard/SettingsView'
 import { OperatingSectionTabs } from '@/components/dashboard/shell/OperatingSectionTabs'
+import { readOperatingPickerDestination } from '@/lib/operating-nav'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import type { Portfolio } from '@/lib/view-models/portfolio'
 import { portfolioFixture } from './portfolio'
@@ -63,7 +64,8 @@ createRoot(document.getElementById('root')!).render(
       : brand ? <main className="mx-auto w-full max-w-3xl space-y-5 px-4 py-8 sm:px-6">
         <h1 className="text-2xl font-bold">{profilePage && guided ? messages.dashboard.nav_brand_profile : scan ? messages.dashboard.run_new_scan : brand.brand_name}</h1>
         {scan && <ScanStep lang={lang} clientId={brand.id} client={brand} scan={null} scanHistory={base.history.data ?? []} />}
-      </main> : <PortfolioView portfolio={portfolio} lang={lang} creationControl={null} activation={{ state: 'unavailable' }} firstRunScanId={null} />}
+      </main> : <PortfolioView portfolio={portfolio} lang={lang} creationControl={null} activation={{ state: 'unavailable' }} firstRunScanId={null}
+        destination={guided && params.get('view') === 'brands' ? readOperatingPickerDestination(params.get('destination')) : undefined} />}
     </DashboardChrome>
   </NextIntlClientProvider>,
 )

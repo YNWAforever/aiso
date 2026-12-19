@@ -20,6 +20,18 @@ describe('guided operating navigation', () => {
     expect(nav.map(section => section.labelKey)).toEqual(['operating.home', 'operating.monitor', 'operating.actions', 'operating.reports', 'operating.account'])
   })
 
+  it.each([['monitor', '?step=monitor'], ['actions', '/tasks'], ['reports', '/reports']] as const)(
+    'preserves %s when selecting an account brand',
+    (destination, suffix) => {
+      const nav = buildOperatingNav({ lang: 'en', features: {} })
+      const href = nav.find(section => section.key === destination)!.href
+      expect(href).toBe(`/en/dashboard?view=brands&destination=${destination}#portfolio-brands`)
+      const location = locate(href)
+      expect(location.section).toBe(destination)
+      expect(operatingBrandHref('en', brand, location)).toBe(`${base}${suffix}`)
+    },
+  )
+
   it.each([
     ['', 'home', null], ['?step=monitor', 'monitor', 'monitor'],
     ['/observations', 'monitor', 'observations'], ['/competitors', 'monitor', 'competitors'],
@@ -71,6 +83,7 @@ describe('guided operating navigation', () => {
   it('uses the only brand on Home while respecting the portfolio link', () => {
     expect(operatingBrandId('/en/dashboard', new URLSearchParams(), [{ id: brand }])).toBe(brand)
     expect(operatingBrandId('/en/dashboard', new URLSearchParams('view=brands'), [{ id: brand }])).toBeUndefined()
+    expect(operatingBrandId('/en/dashboard', new URLSearchParams(`view=brands&destination=monitor&brand=${brand}`), brands)).toBeUndefined()
   })
 
   it('preserves a scan in the source brand but discards it on a brand switch', () => {

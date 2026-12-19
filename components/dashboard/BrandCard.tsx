@@ -12,9 +12,10 @@ type Props = {
   signal: ReturnType<typeof portfolioSignal>
   lang: string
   compact: boolean
+  href?: string
 }
 
-export function BrandCard({ client, signal, lang, compact }: Props) {
+export function BrandCard({ client, signal, lang, compact, href }: Props) {
   const copy = (lang === 'zh-HK' ? zhHK : en).portfolio
   const { group, status, result } = signal
   const week = client.visibility.observedAt
@@ -24,7 +25,7 @@ export function BrandCard({ client, signal, lang, compact }: Props) {
     .replace('{answers}', String(result.totalQueries))
 
   return <Link
-    href={`/${lang}/dashboard/${encodeURIComponent(client.id)}`}
+    href={href ?? `/${lang}/dashboard/${encodeURIComponent(client.id)}`}
     prefetch={false}
     className={cn(
       'group flex h-full min-w-0 flex-col gap-4 bg-card p-5 transition-colors hover:bg-neutral-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary',

@@ -8,6 +8,7 @@ import { BrandCard } from '@/components/dashboard/BrandCard'
 import { PortfolioBrandGrid } from '@/components/dashboard/PortfolioBrandGrid'
 import { RecentScans } from '@/components/dashboard/RecentScans'
 import { UpgradeCard } from '@/components/dashboard/UpgradeCard'
+import { operatingBrandHref, type OperatingPickerDestination } from '@/lib/operating-nav'
 import en from '@/messages/en.json'
 import zhHK from '@/messages/zh-HK.json'
 
@@ -17,9 +18,10 @@ type Props = {
   creationControl: ReactNode
   activation: Progress
   firstRunScanId: string | null
+  destination?: OperatingPickerDestination
 }
 
-export function PortfolioView({ portfolio, lang, creationControl, activation, firstRunScanId }: Props) {
+export function PortfolioView({ portfolio, lang, creationControl, activation, firstRunScanId, destination }: Props) {
   const messages = lang === 'zh-HK' ? zhHK : en
   const copy = messages.portfolio
   const upgrade = messages.dashboard.upgrade
@@ -34,7 +36,9 @@ export function PortfolioView({ portfolio, lang, creationControl, activation, fi
     const signal = portfolioSignal(client.visibility)
     return {
       id: client.id, name: client.brand_name, domain: client.domain, group: signal.group,
-      card: <BrandCard client={client} signal={signal} lang={lang} compact={compact} />,
+      card: <BrandCard client={client} signal={signal} lang={lang} compact={compact} href={destination
+        ? operatingBrandHref(lang, client.id, { section: destination, item: null, clientId: null })
+        : undefined} />,
     }
   })
 
