@@ -52,6 +52,7 @@ export function brandHomeHref({ lang, clientId, conversationStudio = false, smeC
 export type SectionKey =
   | 'overview' | 'studio' | 'scan' | 'monitor' | 'reports' | 'settings'
   | 'today' | 'chat' | 'what_ai_says' | 'improve' | 'account'
+  | 'home' | 'actions'
 
 export interface NavItem {
   key: string

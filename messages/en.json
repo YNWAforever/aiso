@@ -2424,6 +2424,29 @@
     "nav_pages": "Pages",
     "nav_billing": "Billing",
     "nav_account_menu": "Account menu",
+    "operating": {
+      "home": "Home",
+      "monitor": "Monitor",
+      "actions": "Actions",
+      "reports": "Reports",
+      "account": "Account",
+      "accountOverview": "Overview",
+      "team": "Team",
+      "integrations": "Integrations",
+      "noIntegrations": "No account integrations are enabled.",
+      "assistantConnections": "Assistant connections",
+      "assistant": "Assistant",
+      "visibility": "Visibility",
+      "answers": "AI answers",
+      "work": "Work",
+      "evidence": {
+        "measured": "Measured",
+        "partial": "Partial",
+        "not_measured": "Not yet measured",
+        "unavailable": "Couldn’t check",
+        "asOf": "As of {date} (UTC)"
+      }
+    },
     "step_monitor_sme_body": "How often AI answers mention your brand each week, by platform and question."
   },
   "reports": {

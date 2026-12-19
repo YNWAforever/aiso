@@ -10,6 +10,7 @@ import { planDisplayName } from '@/lib/format/plan-name'
 import type { CommercialEntitlement } from '@/lib/tier'
 import { ThemeToggle } from '@/components/dashboard/ThemeToggle'
 import { buildDashboardNav, isAccountTodayPath, locateDashboard, type SectionKey } from '@/lib/dashboard-nav'
+import { buildOperatingNav, locateOperatingRoute, operatingBrandId } from '@/lib/operating-nav'
 import { useDashboardMobileNav } from '@/components/dashboard/shell/dashboard-shell-context'
 import { cn } from '@/lib/utils'
 import { Wordmark } from '@/components/brand/Wordmark'
@@ -17,6 +18,7 @@ import { Wordmark } from '@/components/brand/Wordmark'
 const SECTION_ICONS: Record<SectionKey, LucideIcon> = {
   overview: LayoutDashboard, studio: MessageSquare, scan: ScanSearch, monitor: Radio, reports: FileText, settings: Settings2,
   today: Home, chat: MessageSquare, what_ai_says: Radio, improve: ScanSearch, account: Settings2,
+  home: Home, actions: Wrench,
 }
 
 type Props = {
@@ -33,6 +35,8 @@ type Props = {
   conversationStudio?: boolean
   /** Approved SME copilot IA: five destinations, account pages in the avatar menu. */
   smeCopilot?: boolean
+  guided?: boolean
+  guidedBrands?: readonly { id: string }[] | null
 }
 
 /**
@@ -44,7 +48,7 @@ type Props = {
  * limit shows a lock but never blocks the link, because the page itself
  * carries the upgrade path.
  */
-export function DashboardSidebar({ profile, entitlement, singleBrandId, conversationStudio = false, smeCopilot = false }: Props) {
+export function DashboardSidebar({ profile, entitlement, singleBrandId, conversationStudio = false, smeCopilot = false, guided = false, guidedBrands = null }: Props) {
   const t = useTranslations('dashboard')
   const { open: mobileNavOpen, close: closeMobileNav } = useDashboardMobileNav()
   const closeButton = useRef<HTMLButtonElement>(null)
@@ -63,11 +67,11 @@ export function DashboardSidebar({ profile, entitlement, singleBrandId, conversa
   const pathname = usePathname()
   const lang = params?.lang ?? 'en'
   const accountToday = isAccountTodayPath(lang, pathname, searchParams?.get('view') ?? null, smeCopilot)
-  const clientId = params?.clientId ?? (accountToday ? singleBrandId : undefined)
+  const clientId = guided ? operatingBrandId(pathname ?? '', searchParams, guidedBrands) : params?.clientId ?? (accountToday ? singleBrandId : undefined)
   const { plan, features } = entitlement
   const scanId = params?.scanId ?? searchParams?.get('scanId')
-  const nav = buildDashboardNav({ lang, clientId, features, scanId, conversationStudio, smeCopilot })
-  const here = locateDashboard(pathname ?? '', clientId ? (searchParams?.get('step') ?? 'home') : null, smeCopilot)
+  const nav = (guided ? buildOperatingNav : buildDashboardNav)({ lang, clientId, features, scanId, conversationStudio, smeCopilot })
+  const here = guided ? locateOperatingRoute(pathname ?? '', searchParams) : locateDashboard(pathname ?? '', clientId ? (searchParams?.get('step') ?? 'home') : null, smeCopilot)
 
   const navigation = (
     <aside id="dashboard-sidebar" className={cn(
@@ -94,7 +98,7 @@ export function DashboardSidebar({ profile, entitlement, singleBrandId, conversa
             // The section page itself is current only when no item of it is. The
             // copilot has tabs inside the destination instead of sidebar children, so
             // the destination itself is always the current link there.
-            const current = smeCopilot ? inSection : inSection && (section.items.length === 0 || here.item === null || section.items.every(item => item.key !== here.item))
+            const current = guided || smeCopilot ? inSection : inSection && (section.items.length === 0 || here.item === null || section.items.every(item => item.key !== here.item))
             return (
               <div key={section.key}>
                 <Link
@@ -109,7 +113,7 @@ export function DashboardSidebar({ profile, entitlement, singleBrandId, conversa
                   <Icon className="size-4 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 flex-1 text-sm font-semibold">{t(section.labelKey)}</span>
                 </Link>
-                {inSection && !smeCopilot && section.items.length > 0 && (
+                {inSection && !guided && !smeCopilot && section.items.length > 0 && (
                   <ul className="mt-1 mb-2 ml-5 space-y-0.5 border-l border-border pl-3">
                     {section.items.map(item => {
                       const active = here.item === item.key
@@ -142,7 +146,7 @@ export function DashboardSidebar({ profile, entitlement, singleBrandId, conversa
           <ThemeToggle />
         </div>
 
-        {!smeCopilot && <div className="px-3 pb-3">
+        {!guided && !smeCopilot && <div className="px-3 pb-3">
           <div className="rounded-xl border border-border bg-neutral-2 p-3">
             <div className="mb-1.5 flex items-center justify-between">
               <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">{t('plan_label')}</p>
@@ -157,7 +161,7 @@ export function DashboardSidebar({ profile, entitlement, singleBrandId, conversa
           </div>
         </div>}
 
-        {!smeCopilot && <div className="border-t border-border px-3 pb-4 pt-2">
+        {!guided && !smeCopilot && <div className="border-t border-border px-3 pb-4 pt-2">
           <div className="flex items-center gap-2 px-2">
             <div className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10">
               <span className="text-[10px] font-bold text-primary-accessible">

@@ -10,8 +10,9 @@ import { TopBar } from '@/components/dashboard/shell/TopBar'
 import { listOwnedBrands, type OwnedBrand } from '@/lib/workspace/list-owned-brands'
 import { getTrialStatus } from '@/lib/trial'
 import { resolveCommercialEntitlement } from '@/lib/tier'
-import { conversationStudioNavEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { conversationStudioNavEnabled, isConversationStudioEnabled, isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
 import { DashboardChrome } from '@/components/dashboard/shell/DashboardChrome'
+import { OperatingSectionTabs } from '@/components/dashboard/shell/OperatingSectionTabs'
 
 export default async function DashboardLayout({
   children,
@@ -31,6 +32,7 @@ export default async function DashboardLayout({
   // menu. Evaluated on the server and passed down; client components never read
   // FEATURE_* env vars.
   const smeCopilot = isSmeCopilotUiEnabled()
+  const guided = isFeatureEnabled('guided_operating_loop')
 
   let unreadCount: number | null = null
   try {
@@ -56,13 +58,15 @@ export default async function DashboardLayout({
   return (
     <ToastProvider>
       <SessionRefresh />
-      <DashboardChrome conversationStudio={conversationStudio} smeCopilot={smeCopilot}
+      <DashboardChrome conversationStudio={conversationStudio} smeCopilot={smeCopilot} guided={guided}
+      sectionTabs={guided ? <OperatingSectionTabs lang={lang} brands={brands} features={entitlement.features} /> : undefined}
       banner={entitlement.source === 'trial' && trial.isTrial && !trial.isExpired && (
         <TrialBanner daysRemaining={trial.daysRemaining} lang={lang} />
       )}
-      sidebar={<DashboardSidebar profile={profile} entitlement={entitlement} conversationStudio={conversationStudio} smeCopilot={smeCopilot}
+      sidebar={<DashboardSidebar profile={profile} entitlement={entitlement} conversationStudio={conversationStudio} smeCopilot={smeCopilot} guided={guided} guidedBrands={brands}
         singleBrandId={brands?.length === 1 ? brands[0]?.id : undefined} />}
-      topbar={<TopBar lang={lang} brands={brands} unreadCount={unreadCount} features={entitlement.features} conversationStudio={conversationStudio} smeCopilot={smeCopilot}
+      topbar={<TopBar lang={lang} brands={brands} unreadCount={unreadCount} features={entitlement.features} conversationStudio={conversationStudio} smeCopilot={smeCopilot} guided={guided}
+        guidedAssistantBrands={guided ? (brands ?? []).filter(brand => isConversationStudioEnabled(brand.id)).map(brand => brand.id) : undefined}
         profile={{ displayName: profile.display_name ?? null, email: profile.email ?? null, isAdmin: profile.is_admin === true, plan: entitlement.plan }} />}>
         {children}
       </DashboardChrome>

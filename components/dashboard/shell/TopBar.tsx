@@ -4,12 +4,13 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useParams, usePathname, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { Check, ChevronDown, ChevronRight, CircleHelp, LogOut, Menu, Search, Wrench } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, CircleHelp, LogOut, Menu, Search, Sparkles, Wrench } from 'lucide-react'
 import { planDisplayName } from '@/lib/format/plan-name'
 import type { CommandItem } from '@/components/ui/command-palette'
 import { NotificationBell } from '@/components/dashboard/NotificationBell'
 import { MenuButton } from '@/components/dashboard/shell/MenuButton'
 import { brandHomeHref, buildDashboardNav, isAccountTodayPath, locateDashboard, smeBrandListHref, type NavFeatures } from '@/lib/dashboard-nav'
+import { buildOperatingNav, locateOperatingRoute, operatingBrandHref, operatingBrandId, operatingBrandListHref } from '@/lib/operating-nav'
 import { useDashboardMobileNav } from '@/components/dashboard/shell/dashboard-shell-context'
 
 // The palette (Radix Dialog) loads on first use, not with every dashboard page.
@@ -34,6 +35,8 @@ interface Props {
   /** Approved SME copilot IA: account pages live behind the avatar menu. */
   smeCopilot?: boolean
   profile?: ShellProfile
+  guided?: boolean
+  guidedAssistantBrands?: readonly string[]
 }
 
 /**
@@ -42,7 +45,7 @@ interface Props {
  * Everything is derived from the route and lib/dashboard-nav.ts, so it always
  * agrees with the sidebar.
  */
-export function TopBar({ lang, brands, unreadCount, features, conversationStudio = false, smeCopilot = false, profile }: Props) {
+export function TopBar({ lang, brands, unreadCount, features, conversationStudio = false, smeCopilot = false, profile, guided = false, guidedAssistantBrands = [] }: Props) {
   const t = useTranslations('dashboard')
   const shell = useTranslations('dashboard.shell')
   const ui = useTranslations('ui')
@@ -50,7 +53,7 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
   const pathname = usePathname() ?? ''
   const searchParams = useSearchParams()
   const accountToday = isAccountTodayPath(lang, pathname, searchParams?.get('view') ?? null, smeCopilot)
-  const clientId = params?.clientId ?? (accountToday && brands?.length === 1 ? brands[0]!.id : null)
+  const clientId = guided ? operatingBrandId(pathname, searchParams, brands) : params?.clientId ?? (accountToday && brands?.length === 1 ? brands[0]!.id : null)
   const { open: mobileNavOpen, toggle: toggleMobileNav } = useDashboardMobileNav()
   const [paletteOpen, setPaletteOpen] = useState(false)
   // Until the palette has loaded, ? / Ctrl+K is caught here; afterwards the
@@ -70,33 +73,34 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
   }, [paletteLoaded])
   const scanId = params?.scanId ?? searchParams?.get('scanId')
   const scanQuery = scanId ? `?scanId=${encodeURIComponent(scanId)}` : ''
-  const nav = buildDashboardNav({ lang, clientId, features, scanId, conversationStudio, smeCopilot })
+  const nav = (guided ? buildOperatingNav : buildDashboardNav)({ lang, clientId, features, scanId, conversationStudio, smeCopilot })
   // Account pages are hidden from the sidebar but must still resolve in the
   // palette and the breadcrumb trail.
-  const allSections = buildDashboardNav({ lang, clientId, features, scanId, conversationStudio, smeCopilot, includeHidden: true })
-  const accountSection = smeCopilot ? allSections.find(section => section.key === 'account') ?? null : null
-  const here = locateDashboard(pathname, clientId ? (searchParams?.get('step') ?? 'home') : null, smeCopilot)
+  const allSections = guided ? nav : buildDashboardNav({ lang, clientId, features, scanId, conversationStudio, smeCopilot, includeHidden: true })
+  const accountSection = guided || smeCopilot ? allSections.find(section => section.key === 'account') ?? null : null
+  const here = guided ? locateOperatingRoute(pathname, searchParams) : locateDashboard(pathname, clientId ? (searchParams?.get('step') ?? 'home') : null, smeCopilot)
   const brand = clientId ? brands?.find(b => b.id === clientId) ?? null : null
   const root = `/${lang}/dashboard`
-  const portfolioHref = smeCopilot ? smeBrandListHref(lang) : root
+  const portfolioHref = guided ? operatingBrandListHref(lang) : smeCopilot ? smeBrandListHref(lang) : root
   const homeHref = useCallback((id: string) => brandHomeHref({ lang, clientId: id, conversationStudio, smeCopilot }), [lang, conversationStudio, smeCopilot])
   const signOutHref = `/${lang}/auth/logout?next=${encodeURIComponent(`${pathname}${searchParams?.size ? `?${searchParams}` : ''}`)}`
 
   const crumbs: { label: string; href: string }[] = []
-  if (!smeCopilot || !clientId) crumbs.push({ label: shell('brands'), href: portfolioHref })
-  if (clientId && !smeCopilot) crumbs.push({ label: brand?.name ?? shell('brands'), href: homeHref(clientId) })
+  if (!guided && (!smeCopilot || !clientId)) crumbs.push({ label: shell('brands'), href: portfolioHref })
+  if (!guided && clientId && !smeCopilot) crumbs.push({ label: brand?.name ?? shell('brands'), href: homeHref(clientId) })
   // Resolve against every section, so a hidden one's pages (legacy Monitor's
   // question bank, the SME account pages) still get a trail; the hidden section
   // itself gets no crumb, because a link to it would advertise it.
   const section = allSections.find(s => s.key === here.section)
   const sectionHidden = !!section && !nav.some(s => s.key === section.key)
   const sectionVisible = !!section && (!sectionHidden || (smeCopilot && section.key === 'account'))
-  if (section && !(section.key === 'overview' && !here.item) && !(section.key === 'today' && !here.item)) {
+  if (section && !(section.key === 'overview' && !here.item) && !(section.key === 'today' && !here.item) && !(guided && here.item === 'assistant')) {
     if (sectionVisible) crumbs.push({ label: t(section.labelKey), href: section.href })
     const item = section.items.find(i => i.key === here.item)
     if (item && item.href !== section.href) crumbs.push({ label: t(item.labelKey), href: item.href })
     if (here.item === 'roi') crumbs.push({ label: t('local_visibility'), href: `${root}/${clientId}?step=roi` })
   }
+  if (guided && here.item === 'assistant') crumbs.push({ label: t('operating.assistant'), href: `${pathname}` })
   if (!clientId && !smeCopilot && (here.section === 'overview' || here.section === 'today')) crumbs.splice(1)
 
   const commands: CommandItem[] = [
@@ -105,7 +109,8 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
       ...s.items.filter(i => i.href !== s.href).map(i => ({ id: `item-${s.key}-${i.key}`, label: `${t(s.labelKey)} › ${t(i.labelKey)}`, group: shell('group_go'), href: i.href })),
     ]),
     ...(nav.some(s => s.key === 'account') ? [] : accountSection?.items ?? []).map(i => ({ id: `account-${i.key}`, label: `${t('nav_account')} › ${t(i.labelKey)}`, group: shell('group_go'), href: i.href })),
-    ...(brands ?? []).map(b => ({ id: `brand-${b.id}`, label: b.name, keywords: b.domain ? [b.domain] : [], group: shell('group_brands'), href: homeHref(b.id) })),
+    ...(brands ?? []).map(b => ({ id: `brand-${b.id}`, label: b.name, keywords: b.domain ? [b.domain] : [], group: shell('group_brands'), href: guided ? operatingBrandHref(lang, b.id, here, guidedAssistantBrands.includes(b.id)) : homeHref(b.id) })),
+    ...(guided && clientId && guidedAssistantBrands.includes(clientId) ? [{ id: 'assistant', label: t('operating.assistant'), group: shell('group_actions'), href: `${root}/${clientId}/studio` }] : []),
     { id: 'action-scan', label: shell('action_scan'), group: shell('group_actions'), href: clientId ? `${root}/${clientId}?step=scan${scanId ? `&scanId=${encodeURIComponent(scanId)}` : ''}` : `/${lang}#scan` },
     ...(clientId ? [{ id: 'action-report', label: shell('action_report'), group: shell('group_actions'), href: `${root}/${clientId}/reports/new${scanQuery}` }] : []),
   ]
@@ -124,7 +129,7 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
       >
         <Menu aria-hidden="true" className="size-5" />
       </button>
-      {clientId && (
+      {(clientId || guided) && (
         <MenuButton
           label={shell('brand_menu', { name: brand?.name ?? shell('switch_brand') })}
           className="min-w-0 flex-1 md:flex-none"
@@ -139,7 +144,7 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
                 {(brands ?? []).map(b => (
                   <li key={b.id}>
                     <Link
-                      href={homeHref(b.id)}
+                      href={guided ? operatingBrandHref(lang, b.id, here, guidedAssistantBrands.includes(b.id)) : homeHref(b.id)}
                       onClick={close}
                       aria-current={b.id === clientId ? 'true' : undefined}
                       className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm text-foreground hover:bg-secondary"
@@ -188,7 +193,15 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
           <kbd aria-hidden="true" className="hidden rounded border border-border px-1 text-[11px] font-medium sm:inline pointer-coarse:hidden">⌘K</kbd>
         </button>
         <NotificationBell key={unreadCount ?? 'unknown'} initialCount={unreadCount} lang={lang} />
-        {smeCopilot && profile && <MenuButton
+        {guided && clientId && guidedAssistantBrands.includes(clientId) && <Link
+          href={`${root}/${clientId}/studio`}
+          aria-label={t('operating.assistant')}
+          aria-current={here.item === 'assistant' ? 'page' : undefined}
+          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-lg px-2 text-sm font-semibold text-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        >
+          <Sparkles aria-hidden="true" className="size-4" /><span className="hidden xl:inline">{t('operating.assistant')}</span>
+        </Link>}
+        {(guided || smeCopilot) && profile && <MenuButton
           label={t('nav_account_menu')}
           align="end"
           button={<span className="inline-flex size-9 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary-accessible" aria-hidden="true">

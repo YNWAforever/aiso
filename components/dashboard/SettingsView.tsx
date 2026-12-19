@@ -19,17 +19,18 @@ export function normalizeSettingsStatus(value: unknown): SettingsStatus {
   return value === 'active' || value === 'trialing' || value === 'past_due' || value === 'cancelled' ? value : 'unknown'
 }
 /** Pure localized billing presentation; the server page retains report-branding access. */
-export function SettingsView({lang,plan,status,hasStripe,billingDetails,children}: {
+export function SettingsView({lang,plan,status,hasStripe,billingDetails,children,heading}: {
   lang:string;plan:PlanId;status:SettingsStatus;hasStripe:boolean
   /** One Billing section: the fix-pack/invoice page link lives with the Stripe portal link. */
   billingDetails?:{href:string;label:string;body:string}
   children?:ReactNode
+  heading?:string
 }) {
   const copy=(lang==='zh-HK'?zhHK:en).settings
   const label=planDisplayName(plan,lang)
   const price=getPlanDefinition(plan).monthlyPriceUsd
   return <main className="mx-auto w-full min-w-0 max-w-5xl space-y-8 break-words px-4 py-8 sm:px-6">
-    <header><h1 className="text-2xl font-bold text-foreground">{copy.title}</h1><p className="mt-3 text-sm text-muted-foreground">{copy.intro}</p></header>
+    <header><h1 className="text-2xl font-bold text-foreground">{heading ?? copy.title}</h1><p className="mt-3 text-sm text-muted-foreground">{copy.intro}</p></header>
     <section className="space-y-6 rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-6" aria-labelledby="settings-plan">
       <div><h2 id="settings-plan" className="text-lg font-bold text-foreground">{copy.currentPlan}</h2><p className="mt-2 text-2xl font-black tracking-tight text-foreground">{label}</p>
         {plan!=='free'&&<p className="mt-2 text-sm text-muted-foreground">{copy.cataloguePrice}: {copy.currencyUsd} {price} / {copy.perMonth}</p>}

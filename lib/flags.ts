@@ -4,7 +4,7 @@
  * from client components ??flags gate server-rendered behavior only, per
  * ADR-011's dark-launch requirement.
  */
-export type FeatureFlag = 'donor_ui_shell' | 'search_console' | 'pulse_attempts' | 'pulse_answer_recheck' | 'pulse_grounding' | 'outcome_integrations' | 'closed_loop_visibility' | 'enterprise_os' | 'conversation_studio' | 'conversation_studio_live' | 'conversation_studio_mcp' | 'studio_streaming' | 'sme_copilot_ui' | 'citation_outreach' | 'activation_continuity' | 'pulse_first_answer' | 'pulse_competitor_trust' | 'delivery_verification' | 'admin_activation_health' | 'admin_activation_cohorts'
+export type FeatureFlag = 'donor_ui_shell' | 'search_console' | 'pulse_attempts' | 'pulse_answer_recheck' | 'pulse_grounding' | 'outcome_integrations' | 'closed_loop_visibility' | 'enterprise_os' | 'conversation_studio' | 'conversation_studio_live' | 'conversation_studio_mcp' | 'studio_streaming' | 'sme_copilot_ui' | 'guided_operating_loop' | 'citation_outreach' | 'activation_continuity' | 'pulse_first_answer' | 'pulse_competitor_trust' | 'delivery_verification' | 'admin_activation_health' | 'admin_activation_cohorts'
 
 export function isFeatureEnabled(flag: FeatureFlag): boolean {
   if (flag === 'pulse_answer_recheck' && !isFeatureEnabled('pulse_attempts')) return false
@@ -64,5 +64,5 @@ export function conversationStudioNavEnabled(): boolean {
  * result down, client components never read FEATURE_* env vars themselves.
  */
 export function isSmeCopilotUiEnabled(): boolean {
-  return isFeatureEnabled('sme_copilot_ui')
+  return isFeatureEnabled('guided_operating_loop') || isFeatureEnabled('sme_copilot_ui')
 }

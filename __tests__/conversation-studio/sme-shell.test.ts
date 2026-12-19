@@ -8,7 +8,7 @@ describe('SME copilot single shell wiring', () => {
   it('renders Studio inside the dashboard chrome only under the flag', () => {
     const chrome = read('components/dashboard/shell/DashboardChrome.tsx')
     expect(chrome).toContain('smeCopilot = false')
-    expect(chrome).toContain('if (studio && !smeCopilot)')
+    expect(chrome).toContain('if (studio && !smeCopilot && !guided)')
     const layout = read('app/[lang]/dashboard/layout.tsx')
     expect(layout).toContain('<DashboardChrome conversationStudio={conversationStudio} smeCopilot={smeCopilot}')
   })
@@ -31,8 +31,8 @@ describe('SME copilot single shell wiring', () => {
 
   it('keeps destination tabs out of the sidebar as well (no duplicate child list)', () => {
     const sidebar = read('components/dashboard/DashboardSidebar.tsx')
-    expect(sidebar).toContain('smeCopilot ? inSection')
-    expect(sidebar).toContain('!smeCopilot && section.items.length > 0')
+    expect(sidebar).toContain('guided || smeCopilot ? inSection')
+    expect(sidebar).toContain('!guided && !smeCopilot && section.items.length > 0')
   })
 
   it('does not add a second sidebar or nav to the Chat landing', () => {

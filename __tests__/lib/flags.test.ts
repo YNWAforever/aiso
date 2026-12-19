@@ -98,6 +98,22 @@ describe('sme_copilot_ui flag', () => {
   })
 })
 
+describe('guided operating loop successor', () => {
+  afterEach(() => vi.unstubAllEnvs())
+  it.each([
+    ['0', '0', false, false],
+    ['1', '0', true, false],
+    ['0', '1', true, true],
+    ['1', '1', true, true],
+    ['0', 'true', false, false],
+  ])('chooses shared compact presentation for SME %s and guided %s', (sme, guided, compact, successor) => {
+    vi.stubEnv('FEATURE_SME_COPILOT_UI', sme)
+    vi.stubEnv('FEATURE_GUIDED_OPERATING_LOOP', guided)
+    expect(isSmeCopilotUiEnabled()).toBe(compact)
+    expect(isFeatureEnabled('guided_operating_loop')).toBe(successor)
+  })
+})
+
 describe('activation_continuity flag', () => {
   afterEach(() => vi.unstubAllEnvs())
 

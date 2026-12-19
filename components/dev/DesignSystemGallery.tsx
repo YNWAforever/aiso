@@ -11,6 +11,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DataTable } from '@/components/ui/data-table'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { EmptyState } from '@/components/ui/empty-state'
+import { EvidenceBadge } from '@/components/ui/evidence-badge'
 import { PageHeader } from '@/components/ui/page-header'
 import { Progress } from '@/components/ui/progress'
 import { ScoreBadge } from '@/components/ui/score-badge'
@@ -158,6 +159,14 @@ function Gallery({ reduced, onReducedChange }: { reduced: boolean; onReducedChan
       </Section>
 
       <Section title={t('sections.visuals')}>
+        <Sub title="EvidenceBadge">
+          <div className="flex flex-wrap gap-2">
+            <EvidenceBadge evidence={{ state: 'measured', asOf: '2026-12-19T00:00:00Z' }} />
+            <EvidenceBadge evidence={{ state: 'partial', asOf: '2026-12-19T00:00:00Z' }} />
+            <EvidenceBadge evidence={{ state: 'not_measured' }} />
+            <EvidenceBadge evidence={{ state: 'unavailable' }} />
+          </div>
+        </Sub>
         <Sub title="ScoreRing · ScoreBadge">
           <div className="flex flex-wrap items-end gap-8">
             <ScoreRing score={38} grade="F" size="sm" />

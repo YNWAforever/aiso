@@ -175,5 +175,7 @@ describe('design-system gallery', () => {
     expect(en).toContain('Design system')
     expect(zh).toContain('設計系統')
     expect(zh).not.toContain('Design system')
+    for (const label of ['Measured', 'Partial', 'Not yet measured', 'Couldn’t check']) expect(en).toContain(label)
+    for (const label of ['已量度', '部分結果', '尚未量度', '無法檢查']) expect(zh).toContain(label)
   })
 })

@@ -25,9 +25,14 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
     // Existing public scan claim is a separate, already-used login continuation.
     const scanClaim = new RegExp(`^/${lang}/result/${OPAQUE}$`)
     const onboarding = path === `/${lang}/onboarding`
-    if (path !== dashboard && path !== `${dashboard}/settings` && !onboarding && !clientRoot.test(path) && !tools.test(path) && !nested.test(path) && !studio && !scanClaim.test(path)) return dashboard
+    const accountPage = [`${dashboard}/settings`, `${dashboard}/billing`, `${dashboard}/this-month`].includes(path)
+    if (path !== dashboard && !accountPage && !onboarding && !clientRoot.test(path) && !tools.test(path) && !nested.test(path) && !studio && !scanClaim.test(path)) return dashboard
     const kept = new URLSearchParams()
     const single = (key: string) => url.searchParams.getAll(key).length === 1 ? url.searchParams.get(key) : null
+    const accountView = single('view')
+    if (path === `${dashboard}/settings` && accountView && ['overview', 'team', 'integrations'].includes(accountView)) kept.set('view', accountView)
+    const brandContext = single('brand')
+    if (accountPage && brandContext && uuid.test(brandContext)) kept.set('brand', brandContext)
     if (studio && !studio[1]) {
       const ask = readStudioAsk(single('ask')), task = readStudioTask(single('task')), thread = single('thread')
       if (ask) kept.set('ask', ask)

@@ -12,6 +12,8 @@ vi.mock('next-intl/server',()=>({getTranslations:async()=>(key:string)=>key}))
 import Page from '@/app/[lang]/dashboard/settings/page'
 import { GoogleConnectionsPanel } from '@/components/integrations/GoogleConnectionsPanel'
 import { StaffAccessPanel } from '@/components/dashboard/StaffAccessPanel'
+import { MembersPanel } from '@/components/dashboard/MembersPanel'
+import { PageHeader } from '@/components/ui/page-header'
 const render=()=>Page({params:Promise.resolve({lang:'zh-HK'}),searchParams:Promise.resolve({})})
 const elements=(node:unknown,out:Array<{props:Record<string,unknown>;type?:unknown}> = []):Array<{props:Record<string,unknown>;type?:unknown}> => {
   for (const child of Array.isArray(node) ? node.flat(Infinity) : [node]) {
@@ -91,5 +93,36 @@ describe('Fimmick staff access on Settings',()=>{
     expect(panel?.props.loadFailed).toBe(true);expect(panel?.props.grants).toEqual([])
     expect(JSON.stringify(spy.mock.calls)).not.toContain('studio_staff_grants')
     spy.mockRestore()
+  })
+})
+
+describe('guided Account views', () => {
+  afterEach(() => vi.unstubAllEnvs())
+  const view = (name: string) => Page({ params: Promise.resolve({ lang: 'en' }), searchParams: Promise.resolve({ view: name }) })
+
+  it('reuses the membership and staff panels on Team, scoped to the session account', async () => {
+    vi.stubEnv('FEATURE_GUIDED_OPERATING_LOOP', '1')
+    const page = await view('team')
+    const rendered = elements(page.props.children)
+    expect(rendered.find(element => element.type === PageHeader)?.props.title).toBe('team')
+    expect(rendered.some(element => element.type === MembersPanel)).toBe(true)
+    expect(rendered.some(element => element.type === StaffAccessPanel)).toBe(true)
+    expect(mocks.members).toHaveBeenCalledWith('account-a')
+    expect(mocks.staffGrants).toHaveBeenCalledWith('account-a')
+    expect(mocks.connections).not.toHaveBeenCalled()
+  })
+
+  it('shows connection settings and skips membership reads on Integrations', async () => {
+    vi.stubEnv('FEATURE_GUIDED_OPERATING_LOOP', '1')
+    vi.stubEnv('FEATURE_SEARCH_CONSOLE', '1')
+    mocks.auth.mockResolvedValue({ id: 'profile-a', account_id: 'account-a', accounts: { plan: 'pro', status: 'active', stripe_subscription_id: 'sub' } })
+    mocks.connections.mockResolvedValue([])
+    const page = await view('integrations')
+    const rendered = elements(page.props.children)
+    expect(rendered.find(element => element.type === PageHeader)?.props.title).toBe('integrations')
+    expect(rendered.some(element => element.type === GoogleConnectionsPanel)).toBe(true)
+    expect(mocks.connections).toHaveBeenCalledWith('account-a')
+    expect(mocks.members).not.toHaveBeenCalled()
+    expect(mocks.staffGrants).not.toHaveBeenCalled()
   })
 })
