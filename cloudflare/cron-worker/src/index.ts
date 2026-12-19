@@ -3,24 +3,22 @@ export interface Env {
   APP_BASE_URL: string
 }
 
-// Scheduled keys match both wrangler configs. `0 9 * * *` runs the trial drip
-// and Search Console daily (approved and deployed 2026-11-11); it sends real
-// customer email.
+// Scheduled keys match both wrangler configs. Pulse (`17 4 * * *`) is paused:
+// it has no trigger and no ROUTES entry until an explicit re-enable. `0 9 * * *`
+// runs the trial drip and Search Console daily (approved and deployed
+// 2026-11-11); it sends real customer email.
 // `17 16 * * *` is 16:17 UTC, which is 00:17 in Hong Kong and Singapore
 // (UTC+8), and calls brand-months only.
 export const ROUTES: Record<string, readonly string[]> = {
-  // Daily verified-live baseline: pulse plus saved-raw repair. The driver only
-  // picks clients whose week is not yet rolled up, so Tuesday–Sunday firings
-  // finish weeks a failed hop left incomplete. Search Console and outcomes stay off.
-  '17 4 * * *': ['/api/cron/pulse', '/api/cron/pulse?mode=repair'],
   '47 7 * * 1': ['/api/cron/evaluate-alerts'],
   '0 9 * * *': ['/api/cron/trial-emails', '/api/cron/search-console'],
   '17 16 * * *': ['/api/cron/brand-months'],
 }
 
-// Each Pulse hop is its own request. The app no longer calls itself, because
-// Vercel rejects a self-fetch chain after a few hops. Eighteen hops stay inside
-// the scheduled handler's 15 minute wall clock when a hop uses most of its 60s.
+// Preserved for the deliberate Pulse re-enable. Each hop is its own request:
+// the app no longer calls itself, because Vercel rejects a self-fetch chain
+// after a few hops. At the observed ~40s per hop, 18 hops stay inside the
+// scheduled handler's wall clock; re-check that budget before restoring 17 4.
 const PULSE_HOP_LIMIT = 18
 
 function pulseContinuation(path: string, hop: number, cursor: string | null): string {
@@ -30,7 +28,7 @@ function pulseContinuation(path: string, hop: number, cursor: string | null): st
   return `${url.pathname}${url.search}`
 }
 
-async function runPulse(path: string, env: Env): Promise<void> {
+export async function runPulse(path: string, env: Env): Promise<void> {
   let hop = 0
   let cursor: string | null = null
   while (hop < PULSE_HOP_LIMIT) {
@@ -62,6 +60,8 @@ export default {
 
     // Independent calls: one route failing must never skip another.
     const results = await Promise.allSettled(paths.map(async path => {
+      // The branch remains ready for an explicit Pulse ROUTES re-enable. With
+      // Pulse paused, no scheduled path reaches it.
       if (path === '/api/cron/pulse' || path.startsWith('/api/cron/pulse?')) {
         await runPulse(path, env)
         return

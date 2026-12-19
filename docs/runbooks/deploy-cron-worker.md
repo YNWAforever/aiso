@@ -1,5 +1,15 @@
 # Runbook: activate the dedicated AISO cron Worker
 
+## 2026-12-19: Pulse schedule paused — three schedules live
+
+The Pulse trigger (`17 4 * * *`) and its Worker `ROUTES` entry are intentionally
+removed. Production was redeployed without that trigger as Worker version
+`23e6cd8c-8629-4e86-a0d8-7a06e3b5ec2a`; live readback lists only `47 7 * * 1`,
+`0 9 * * *` and `17 16 * * *`. The Pulse application route and continuation code
+remain in place, but nothing schedules them. Do not restore `17 4 * * *` without
+an explicit approval and a fresh readback of schedules and the `CRON_SECRET`
+binding. The sections below are retained as historical deployment records.
+
 ## 2026-11-11: trial-drip tick deployed — four schedules live
 
 Both Worker configs listed a fourth schedule, `0 9 * * *` →

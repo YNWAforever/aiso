@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import worker, { type Env, ROUTES } from '../src/index'
+import worker, { runPulse, type Env, ROUTES } from '../src/index'
 
 const env: Env = { CRON_SECRET: 'secret-123', APP_BASE_URL: 'https://app.example.com' }
 const ctx = { waitUntil: (p: Promise<unknown>) => p, passThroughOnException: () => {} } as never
@@ -18,36 +18,34 @@ describe('scheduled', () => {
     globalThis.fetch = fetchMock as never
   })
 
-  it('T07 daily trigger repairs original runs independently of email and search jobs',async()=>{
-    await worker.scheduled(controller('17 4 * * *'),env,ctx)
-    expect(fetchMock.mock.calls.map(call=>call[0])).toContain('https://app.example.com/api/cron/pulse?mode=repair')
-  })
-
-  it('calls cron/pulse for the pulse schedule', async () => {
-    await worker.scheduled(controller('17 4 * * *'), env, ctx)
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      'https://app.example.com/api/cron/pulse',
-      { headers: { Authorization: 'Bearer secret-123' } },
+  it('keeps Pulse paused: no scheduled mapping or request for its cron', async () => {
+    expect('17 4 * * *' in ROUTES).toBe(false)
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    await expect(worker.scheduled(controller('17 4 * * *'), env, ctx)).rejects.toThrow(
+      '[cron-worker] no route mapped for cron "17 4 * * *"',
     )
+    expect(fetchMock).not.toHaveBeenCalled()
+    consoleError.mockRestore()
   })
 
-  it('continues a Pulse chain from the scheduler until no work remains', async () => {
+  it('retains the explicit Pulse continuation handshake for a future re-enable', async () => {
     fetchMock.mockImplementation(async (url: string) => ({
       ok: true,
       status: 200,
       headers: new Headers({ 'x-aiso-outcome': url.includes('hop=1') ? 'complete' : 'partial' }),
-      json: async () => url === 'https://app.example.com/api/cron/pulse'
+      json: async () => !url.includes('hop=')
         ? { hasDue: true, nextRunCursor: '1917e0ea-5bb9-4326-b552-288ec89a5d85' }
         : { hasDue: false, nextRunCursor: null },
     }))
 
-    await worker.scheduled(controller('17 4 * * *'), env, ctx)
+    await runPulse('/api/cron/pulse', env)
+    await runPulse('/api/cron/pulse?mode=repair', env)
 
     expect(fetchMock.mock.calls.map(call => call[0]).sort()).toEqual([
       'https://app.example.com/api/cron/pulse',
       'https://app.example.com/api/cron/pulse?hop=1&runAfter=1917e0ea-5bb9-4326-b552-288ec89a5d85',
       'https://app.example.com/api/cron/pulse?mode=repair',
+      'https://app.example.com/api/cron/pulse?mode=repair&hop=1&runAfter=1917e0ea-5bb9-4326-b552-288ec89a5d85',
     ].sort())
   })
 
@@ -85,8 +83,8 @@ describe('scheduled', () => {
   it('propagates a downstream failure without retrying in this invocation', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 500 })
 
-    await expect(worker.scheduled(controller('17 4 * * *'), env, ctx)).rejects.toThrow(
-      '[cron-worker] /api/cron/pulse responded 500',
+    await expect(worker.scheduled(controller('0 9 * * *'), env, ctx)).rejects.toThrow(
+      '[cron-worker] /api/cron/trial-emails responded 500',
     )
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
@@ -109,10 +107,10 @@ function parseWranglerJsonc(raw: string): { triggers?: { crons?: string[] } } {
   return JSON.parse(withoutComments)
 }
 
-const SCHEDULED_CRONS = ['17 4 * * *', '47 7 * * 1', '0 9 * * *', '17 16 * * *'] as const
+const SCHEDULED_CRONS = ['47 7 * * 1', '0 9 * * *', '17 16 * * *'] as const
 
 describe('ROUTES stays in sync with wrangler.jsonc', () => {
-  it('schedules the approved daily, weekly, trial-drip and brand-months ticks', () => {
+  it('schedules only the approved non-Pulse ticks while Pulse is paused', () => {
     const template = parseWranglerJsonc(readFileSync(join(import.meta.dirname, '..', 'wrangler.jsonc'), 'utf8'))
     const deployed = parseWranglerJsonc(readFileSync(join(import.meta.dirname, '..', '..', 'aiso-worker', 'wrangler.jsonc'), 'utf8'))
 
@@ -122,7 +120,7 @@ describe('ROUTES stays in sync with wrangler.jsonc', () => {
       expect(cron in ROUTES, `${cron} has no ROUTES entry`).toBe(true)
     }
 
-    expect(ROUTES['17 4 * * *']).toEqual(['/api/cron/pulse', '/api/cron/pulse?mode=repair'])
+    expect(ROUTES['17 4 * * *']).toBeUndefined()
     expect(ROUTES['47 7 * * 1']).toEqual(['/api/cron/evaluate-alerts'])
     expect(ROUTES['17 16 * * *']).toEqual(['/api/cron/brand-months'])
     expect(ROUTES['0 9 * * *']).toEqual(['/api/cron/trial-emails', '/api/cron/search-console'])
