@@ -179,3 +179,49 @@ test('desktop sidebar stays visible and names long brands without clipping', asy
   await expect(page.getByRole('link', { name: labels.shell.all_brands, exact: true })).toHaveAttribute('href', '/en/dashboard?view=brands#portfolio-brands')
   await expectTouchTargets(page)
 })
+
+for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
+  for (const width of [320, 1440]) {
+    test(`guided shell Account and Brand profile navigation · ${lang} · ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await journey(page, `/${lang}/dashboard/${brand}/entities?guided=1`, width === 320 ? 'dark' : 'light')
+      const labels = copy.dashboard
+      const expected = ['home', 'monitor', 'actions', 'reports', 'account'].map(key => labels.operating[key as 'home' | 'monitor' | 'actions' | 'reports' | 'account'])
+      const navigation = page.getByRole('navigation', { name: labels.workspace_navigation, exact: true })
+      if (width === 320) await page.getByRole('button', { name: labels.toggle_navigation }).click()
+      await expect(navigation.getByRole('link')).toHaveText(expected)
+      if (width === 320) await page.keyboard.press('Escape')
+      await expect(page.getByRole('heading', { level: 1, name: labels.nav_brand_profile })).toBeVisible()
+      await expect(page.getByRole('link', { name: labels.operating.assistant })).toHaveCount(1)
+      await expect(page.getByRole('navigation', { name: labels.operating.account, exact: true }).getByRole('link', { name: labels.nav_brand_profile })).toHaveAttribute('aria-current', 'page')
+      await expectNoHorizontalOverflow(page)
+      expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
+      const account = page.getByRole('navigation', { name: labels.operating.account, exact: true }).getByRole('link', { name: labels.operating.accountOverview, exact: true })
+      await account.click()
+      await expect(page).toHaveURL(`${origin}/${lang}/dashboard/settings?view=overview&brand=${brand}`)
+      await expect(page.getByRole('heading', { level: 1, name: labels.operating.account, exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: labels.shell.brand_menu.replace('{name}', longName) })).toBeVisible()
+      await expectNoHorizontalOverflow(page)
+      expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
+      await page.getByRole('navigation', { name: labels.operating.account, exact: true }).getByRole('link', { name: labels.operating.team, exact: true }).click()
+      await expect(page.getByRole('heading', { level: 1, name: labels.operating.team, exact: true })).toBeVisible()
+      await page.getByRole('navigation', { name: labels.operating.account, exact: true }).getByRole('link', { name: labels.operating.integrations, exact: true }).click()
+      await expect(page.getByRole('heading', { level: 1, name: labels.operating.integrations, exact: true })).toBeVisible()
+      await expectNoHorizontalOverflow(page)
+    })
+  }
+
+  test(`guided shell brand selection preserves the chosen destination · ${lang}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await journey(page, `/${lang}/dashboard?guided=1`)
+    const labels = copy.dashboard
+    const navigation = page.getByRole('navigation', { name: labels.workspace_navigation, exact: true })
+    await navigation.getByRole('link', { name: labels.operating.monitor, exact: true }).click()
+    await expect(page).toHaveURL(`${origin}/${lang}/dashboard?view=brands&destination=monitor#portfolio-brands`)
+    await expect(navigation.getByRole('link', { name: labels.operating.monitor, exact: true })).toHaveAttribute('aria-current', 'page')
+    const selected = page.getByRole('link', { name: new RegExp(longName) })
+    await expect(selected).toHaveAttribute('href', `/${lang}/dashboard/${brand}?step=monitor`)
+    await selected.click()
+    await expect(page).toHaveURL(`${origin}/${lang}/dashboard/${brand}?step=monitor`)
+  })
+}

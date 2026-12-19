@@ -4,6 +4,23 @@ import { safeReturnTo } from '@/lib/auth-return-to'
 import { workspaceAfterSetup } from '@/lib/onboarding/continuation'
 const client = '11111111-1111-4111-8111-111111111111'
 describe('validated return destination', () => {
+  it.each(['settings', 'billing', 'this-month'])('retains valid brand context on %s without unrelated query values', path => {
+    const route = `/en/dashboard/${path}`
+    expect(safeReturnTo(`${route}?brand=${client}&next=//example.com`, 'en')).toBe(`${route}?brand=${client}`)
+    expect(safeReturnTo(`${route}?brand=${client}&brand=${client}`, 'en')).toBe(route)
+    expect(safeReturnTo(`${route}?brand=invalid`, 'en')).toBe(route)
+  })
+  it('keeps the selected Account view after sign-in', () => {
+    const path = `/en/dashboard/settings?view=team&brand=${client}`
+    expect(safeReturnTo(`${path}&ignored=1`, 'en')).toBe(path)
+    expect(safeReturnTo('/en/dashboard/settings?view=team&view=integrations', 'en')).toBe('/en/dashboard/settings')
+  })
+  it('keeps an allow-listed brand picker destination after sign-in', () => {
+    const root = '/en/dashboard'
+    expect(safeReturnTo(`${root}?view=brands&destination=monitor#portfolio-brands`, 'en')).toBe(`${root}?view=brands&destination=monitor#portfolio-brands`)
+    expect(safeReturnTo(`${root}?view=brands&destination=https://example.com`, 'en')).toBe(root)
+    expect(safeReturnTo(`${root}?view=brands&destination=monitor&destination=reports`, 'en')).toBe(root)
+  })
   it.each([
     ['en', ''], ['en', '&scanId=scan_older-123'],
     ['zh-HK', ''], ['zh-HK', '&scanId=scan_older-123'],

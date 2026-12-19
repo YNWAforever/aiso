@@ -30,8 +30,19 @@ import DashboardLayout from '@/app/[lang]/dashboard/layout'
 import { TrialBanner } from '@/components/dashboard/TrialBanner'
 import { TopBar } from '@/components/dashboard/shell/TopBar'
 import { DashboardSidebar } from '@/components/dashboard/DashboardSidebar'
+import { DashboardChrome } from '@/components/dashboard/shell/DashboardChrome'
 
 afterEach(() => vi.unstubAllEnvs())
+it.each([['0','0'],['1','0'],['0','1'],['1','1']])('passes the server-selected shell mode with SME %s and guided %s', async (sme, guided) => {
+  vi.stubEnv('FEATURE_SME_COPILOT_UI', sme)
+  vi.stubEnv('FEATURE_GUIDED_OPERATING_LOOP', guided)
+  headersMock.mockResolvedValue(new Headers())
+  const layout = await renderLayout(account())
+  for (const type of [TopBar, DashboardSidebar, DashboardChrome]) {
+    const props = findElementOfType<{ guided: boolean; smeCopilot: boolean }>(layout, type)?.props
+    expect(props).toMatchObject({ guided: guided === '1', smeCopilot: guided === '1' || sme === '1' })
+  }
+})
 it.each([undefined, 'true', '1'])('passes the server studio flag %s to both navigation consumers', async value => {
   vi.stubEnv('FEATURE_CONVERSATION_STUDIO', value)
   headersMock.mockResolvedValue(new Headers())

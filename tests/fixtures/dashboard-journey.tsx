@@ -5,6 +5,9 @@ import { DashboardChrome } from '@/components/dashboard/shell/DashboardChrome'
 import { DashboardSidebar } from '@/components/dashboard/DashboardSidebar'
 import { TopBar } from '@/components/dashboard/shell/TopBar'
 import { ScanStep } from '@/components/dashboard/ScanStep'
+import { SettingsView } from '@/components/dashboard/SettingsView'
+import { OperatingSectionTabs } from '@/components/dashboard/shell/OperatingSectionTabs'
+import { readOperatingPickerDestination } from '@/lib/operating-nav'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import type { Portfolio } from '@/lib/view-models/portfolio'
 import { portfolioFixture } from './portfolio'
@@ -39,19 +42,30 @@ const brands = clients.map(client => ({ id: client.id, name: client.brand_name, 
 const brand = clients.find(client => location.pathname.split('/')[3] === client.id)
 const params = new URLSearchParams(location.search)
 const scan = params.get('step') === 'scan'
+if (params.get('guided') === '1') sessionStorage.setItem('fixture-guided', '1')
+const guided = sessionStorage.getItem('fixture-guided') === '1'
+const account = location.pathname.endsWith('/settings')
+const profilePage = location.pathname.endsWith('/entities')
+const accountView = params.get('view')
 
 createRoot(document.getElementById('root')!).render(
   <NextIntlClientProvider locale={lang} messages={messages} timeZone="UTC">
     <DashboardChrome
-      smeCopilot conversationStudio
-      sidebar={<DashboardSidebar smeCopilot conversationStudio entitlement={entitlement} profile={{ display_name: 'Fixture Owner' }} />}
+      smeCopilot conversationStudio guided={guided}
+      sectionTabs={guided ? <OperatingSectionTabs lang={lang} brands={brands} features={entitlement.features} /> : undefined}
+      sidebar={<DashboardSidebar smeCopilot conversationStudio guided={guided} guidedBrands={brands} entitlement={entitlement} profile={{ display_name: 'Fixture Owner' }} />}
       topbar={<TopBar lang={lang} brands={brands} unreadCount={0} features={entitlement.features} conversationStudio smeCopilot
+        guided={guided} guidedAssistantBrands={[brand?.id ?? clients[1]!.id]}
         profile={{ displayName: 'Fixture Owner', email: null, plan: 'pro', isAdmin: false }} />}
     >
-      {brand ? <main className="mx-auto w-full max-w-3xl space-y-5 px-4 py-8 sm:px-6">
-        <h1 className="text-2xl font-bold">{scan ? messages.dashboard.run_new_scan : brand.brand_name}</h1>
+      {guided && account ? accountView === 'team' || accountView === 'integrations'
+        ? <main className="mx-auto max-w-5xl p-6"><h1 className="text-2xl font-bold">{messages.dashboard.operating[accountView]}</h1></main>
+        : <SettingsView lang={lang} plan="pro" status="active" hasStripe={false} heading={messages.dashboard.operating.account} />
+      : brand ? <main className="mx-auto w-full max-w-3xl space-y-5 px-4 py-8 sm:px-6">
+        <h1 className="text-2xl font-bold">{profilePage && guided ? messages.dashboard.nav_brand_profile : scan ? messages.dashboard.run_new_scan : brand.brand_name}</h1>
         {scan && <ScanStep lang={lang} clientId={brand.id} client={brand} scan={null} scanHistory={base.history.data ?? []} />}
-      </main> : <PortfolioView portfolio={portfolio} lang={lang} creationControl={null} activation={{ state: 'unavailable' }} firstRunScanId={null} />}
+      </main> : <PortfolioView portfolio={portfolio} lang={lang} creationControl={null} activation={{ state: 'unavailable' }} firstRunScanId={null}
+        destination={guided && params.get('view') === 'brands' ? readOperatingPickerDestination(params.get('destination')) : undefined} />}
     </DashboardChrome>
   </NextIntlClientProvider>,
 )

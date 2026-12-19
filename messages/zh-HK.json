@@ -2426,6 +2426,29 @@
     "nav_pages": "頁面",
     "nav_billing": "帳單",
     "nav_account_menu": "帳戶選單",
+    "operating": {
+      "home": "首頁",
+      "monitor": "監測",
+      "actions": "行動",
+      "reports": "報告",
+      "account": "帳戶",
+      "accountOverview": "總覽",
+      "team": "團隊",
+      "integrations": "整合服務",
+      "noIntegrations": "尚未啟用任何帳戶整合服務。",
+      "assistantConnections": "AI 助理連接設定",
+      "assistant": "AI 助理",
+      "visibility": "能見度",
+      "answers": "AI 回答",
+      "work": "工作",
+      "evidence": {
+        "measured": "已量度",
+        "partial": "部分結果",
+        "not_measured": "尚未量度",
+        "unavailable": "無法檢查",
+        "asOf": "截至 {date}（UTC）"
+      }
+    },
     "step_monitor_sme_body": "每週 AI 回答提及你品牌的比例，以及各平台的表現。"
   },
   "reports": {
