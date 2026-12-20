@@ -6877,6 +6877,208 @@
     "upgrade_body": "升級後可結合網站掃描同 Pulse 可見度。",
     "upgrade_cta": "查看方案"
   },
+  "operatingLoop": {
+    "status": {
+      "suggested": "建議",
+      "drafting": "進行中",
+      "awaiting_review": "待審閱",
+      "changes_requested": "要求修改",
+      "approved": "已批准",
+      "delivered": "已交付",
+      "outcome_recorded": "已記錄結果",
+      "dismissed": "已略過"
+    },
+    "why": {
+      "suggested": "判斷要唔要將呢項證據變成工作。",
+      "drafting": "完成草稿，然後提交畀獨立審閱者。",
+      "awaiting_review": "已提交版本正等待合資格審閱者。",
+      "changes_requested": "查看審閱者意見並修改草稿。",
+      "approved": "版本已批准，可以安排交付。",
+      "delivered": "已記錄交付；跟住檢查有咩改變。",
+      "outcome_recorded": "呢項工作已記錄結果觀察。",
+      "dismissed": "呢項工作已唔再喺目前佇列。"
+    },
+    "taskAction": {
+      "draft": "繼續草稿",
+      "in_review": "開啟審閱",
+      "changes_requested": "查看意見並修改",
+      "approved": "安排交付",
+      "delivered": "查看交付與證據",
+      "saveDraft": "儲存為草稿",
+      "continueDraft": "繼續草稿",
+      "limitedEvidence": "證據有限"
+    },
+    "loop": {
+      "label": "營運循環",
+      "allStages": "所有階段",
+      "stages": {
+        "monitor": "監察",
+        "decide": "決定",
+        "act": "執行",
+        "deliver": "交付",
+        "measure": "量度"
+      },
+      "state": {
+        "active": "目前步驟",
+        "complete": "完成",
+        "idle": "等待",
+        "blocked": "需要處理",
+        "unavailable": "未能使用"
+      }
+    },
+    "groups": {
+      "attention": "需要處理",
+      "progress": "進行中",
+      "review": "待審閱",
+      "approved": "已批准",
+      "delivered": "已交付",
+      "results": "結果"
+    },
+    "filters": {
+      "attention": "需要處理",
+      "progress": "進行中",
+      "review": "待審閱",
+      "approved": "已批准",
+      "delivered": "已交付",
+      "results": "結果",
+      "all": "全部"
+    },
+    "home": {
+      "nextMove": "下一步",
+      "openAction": "開啟下一步",
+      "whyNext": "根據呢個品牌最新儲存嘅證據。",
+      "whyNoAction": "目前未有儲存證據顯示需要改變。",
+      "recentTitle": "最近變動",
+      "recentEmpty": "未有任何已儲存工作或交付。",
+      "recentUnavailable": "暫時未能載入最近變動。",
+      "viewAll": "查看所有工作",
+      "metricsLabel": "主要指標",
+      "moreDetail": "更多詳情與設定",
+      "setupTitle": "設定清單",
+      "moreLinks": "更多目的地",
+      "promptsUnlocked": "呢個計劃包括問題編輯。",
+      "promptsLocked": "問題編輯需要 Pro 計劃。",
+      "asOf": "最近證據更新：{date}（UTC）",
+      "noAsOf": "未記錄證據新鮮度。"
+    },
+    "evidence": {
+      "drawerDescription": "呢個狀態背後嘅來源、覆蓋率同限制。",
+      "noSources": "呢個狀態暫時未有來源詳情。",
+      "limitations": "限制",
+      "openRecord": "開啟來源記錄",
+      "kind": {
+        "answer": "AI 回答",
+        "scan-check": "掃描檢查",
+        "pulse-metric": "監察指標",
+        "source": "報告來源",
+        "delivery": "交付",
+        "outcome": "結果"
+      },
+      "taskSummary": "呢項工作嘅已儲存記錄。",
+      "scanSummary": "根據最新儲存嘅掃描檢查。",
+      "visibilitySummary": "最新記錄提及率：{rate}。",
+      "notMeasuredSummary": "暫時未有可用量度。",
+      "scoreSummary": "最新記錄掃描分數：{score} / 100。",
+      "reportSummary": "呢個品牌已儲存一份月報。"
+    },
+    "monitor": {
+      "rawDetail": "原始平台圖表、問題同工具"
+    },
+    "actions": {
+      "title": "行動",
+      "subtitle": "由證據到交付嘅單一佇列。開啟一行處理佢嘅單一記錄。",
+      "opportunitiesSubtitle": "根據最新證據嘅建議工作。儲存為草稿就可以開始。",
+      "resultsTitle": "結果",
+      "resultsSubtitle": "呢個品牌已記錄嘅可見度同結果。",
+      "resultsLayers": "結果層",
+      "resultsUnavailable": "呢個工作區未啟用任何結果層。",
+      "layerVisibility": "可見度",
+      "layerOutcomes": "成果",
+      "filters": "按狀態篩選工作",
+      "emptyTitle": "目前冇需要處理嘅項目",
+      "emptyBody": "新嘅建議或審閱意見會顯示喺呢度。",
+      "emptyAction": "執行掃描",
+      "emptyOpportunitiesTitle": "目前冇建議工作",
+      "emptyOpportunitiesBody": "執行掃描或新增監察問題以更新證據。",
+      "emptyFilterTitle": "呢個檢視冇項目",
+      "emptyFilterBody": "試下另一個狀態篩選或查看全部工作。",
+      "unavailable": "暫時未能載入工作。",
+      "retry": "再試一次",
+      "suggestionsUnavailable": "暫時未能載入建議機會。",
+      "saveError": "未能將呢項建議儲存為草稿，請稍後再試。",
+      "saveConflict": "準備建議之後證據有變。請重新整理以查看最新證據。",
+      "refresh": "重新整理",
+      "scansTitle": "掃描",
+      "startScan": "開始掃描",
+      "noScans": "未有已完成掃描。",
+      "scanUnknown": "未能取得分數",
+      "scanContext": "顯示所選掃描嘅工作。"
+    },
+    "work": {
+      "viewLabel": "工作部分",
+      "views": {
+        "overview": "概覽",
+        "evidence": "證據",
+        "draft": "草稿",
+        "review": "審閱",
+        "delivery": "交付",
+        "outcome": "成果"
+      },
+      "backToActions": "返回行動",
+      "nextMoveTitle": "下一步",
+      "next": {
+        "draft": "繼續草稿",
+        "waiting": "等待獨立審閱者",
+        "review": "審閱呢個版本",
+        "revise": "查看意見並修改",
+        "deliver": "安排交付",
+        "measure": "檢查有咩改變"
+      },
+      "nextWhy": {
+        "draft": "編輯已儲存草稿，然後提交畀獨立審閱。",
+        "waiting": "已提交版本正等待合資格審閱者。",
+        "review": "查看凍結版本，然後記錄批准或要求修改。",
+        "revise": "查看要求修改嘅原因，然後更新草稿。",
+        "deliver": "版本已批准，記錄交付方式。",
+        "measure": "已記錄交付，檢查量度成果。"
+      },
+      "timelineTitle": "記錄",
+      "submitTitle": "提交審閱",
+      "noUnsubmittedChanges": "呢個版本已涵蓋儲存草稿。編輯草稿以建立更新版本。",
+      "evidenceEmpty": "呢項工作暫時未有證據。",
+      "noSubmittedVersion": "未有已提交版本。請先提交草稿作審閱。",
+      "selectVersion": "選擇版本以查看。",
+      "deliveryNeedsReview": "版本批准後先可以交付。"
+    },
+    "timeline": {
+      "draftSaved": "已建立草稿",
+      "draftUpdated": "已儲存草稿",
+      "versionSubmitted": "已提交版本 {number}",
+      "approved": "已批准版本 {number}",
+      "changesRequested": "要求修改版本 {number}",
+      "loading": "正在載入記錄…",
+      "unavailable": "暫時未能載入記錄。",
+      "empty": "未有已記錄事件。",
+      "label": "工作記錄",
+      "open": "開啟記錄"
+    },
+    "review": {
+      "label": "審閱決定",
+      "unknownActor": "團隊成員",
+      "submittedBy": "由 {name} 提交 · {date}",
+      "decidedBy": "由 {name} 決定 · {date}",
+      "decisionApproved": "已批准",
+      "decisionChanges": "要求修改",
+      "reason": {
+        "submitter": "你提交咗呢個版本，必須由獨立審閱者決定。",
+        "not_latest": "呢個係較早版本，只有最新版本可以決定。",
+        "no_grant": "你嘅帳戶未有呢項工作嘅審閱權限。",
+        "already_decided": "呢個版本已有審閱決定。",
+        "inactive": "你嘅帳戶審閱權限目前未啟用。",
+        "unavailable": "暫時未能確認審閱權限。"
+      }
+    }
+  },
   "planNames": {
     "free": "免費",
     "basic": "基本版",

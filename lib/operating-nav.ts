@@ -13,30 +13,29 @@ export function operatingBrandListHref(lang: string, destination?: OperatingPick
 
 export function buildOperatingNav({ lang, clientId, features, scanId }: NavOptions): NavSection[] {
   const root = `/${lang}/dashboard`
-  const brand = clientId ? `${root}/${clientId}` : null
-  const scan = scanId ? `&scanId=${encodeURIComponent(scanId)}` : ''
-  const reportScan = scanId ? `?scanId=${encodeURIComponent(scanId)}` : ''
+  const brand = clientId ? `${root}/${encodeURIComponent(clientId)}` : null
+  const src = scanId ? encodeURIComponent(scanId) : ''
+  const reportScan = scanId ? `?scanId=${src}` : ''
   const brandQuery = clientId ? `?brand=${encodeURIComponent(clientId)}` : ''
   const accountView = (view: string) => `${root}/settings?view=${view}${clientId ? `&brand=${encodeURIComponent(clientId)}` : ''}`
   return [
     { key: 'home', labelKey: 'operating.home', descKey: 'nav_home_desc', href: brand ?? root, needsBrand: false, items: [] },
-    { key: 'monitor', labelKey: 'operating.monitor', descKey: 'nav_monitor_desc', href: brand ? `${brand}?step=monitor` : operatingBrandListHref(lang, 'monitor'), needsBrand: true, items: brand ? [
-      { key: 'monitor', labelKey: 'operating.visibility', href: `${brand}?step=monitor` },
-      { key: 'observations', labelKey: 'operating.answers', href: `${brand}/observations` },
-      { key: 'competitors', labelKey: 'competitors', href: `${brand}/competitors` },
-      { key: 'prompts', labelKey: 'question_bank', href: `${brand}/prompts`, badge: features.edit_prompts ? undefined : 'Pro' },
-      { key: 'citations', labelKey: 'cited_sources', href: `${brand}/citations` },
+    { key: 'monitor', labelKey: 'operating.monitor', descKey: 'nav_monitor_desc', href: brand ? `${brand}/monitor` : operatingBrandListHref(lang, 'monitor'), needsBrand: true, items: brand ? [
+      { key: 'monitor', labelKey: 'operating.visibility', href: `${brand}/monitor` },
+      { key: 'observations', labelKey: 'operating.answers', href: `${brand}/monitor/answers` },
+      { key: 'competitors', labelKey: 'competitors', href: `${brand}/monitor/competitors` },
+      { key: 'prompts', labelKey: 'question_bank', href: `${brand}/monitor/questions`, badge: features.edit_prompts ? undefined : 'Pro' },
+      { key: 'citations', labelKey: 'cited_sources', href: `${brand}/monitor/citations` },
     ] : [] },
-    { key: 'actions', labelKey: 'operating.actions', descKey: 'nav_improve_desc', href: brand ? `${brand}/tasks` : operatingBrandListHref(lang, 'actions'), needsBrand: true, items: brand ? [
-      { key: 'tasks', labelKey: 'operating.work', href: `${brand}/tasks` },
-      { key: 'opportunities', labelKey: 'opportunities', href: `${brand}/opportunities` },
-      { key: 'scan', labelKey: 'nav_scan', href: `${brand}?step=scan${scan}` },
-      { key: 'results', labelKey: 'nav_results', href: `${brand}?step=results${scan}` },
-      { key: 'improve', labelKey: 'nav_fixes', href: `${brand}?step=improve${scan}`, locked: !features.agent_recs },
+    { key: 'actions', labelKey: 'operating.actions', descKey: 'nav_improve_desc', href: brand ? `${brand}/actions` : operatingBrandListHref(lang, 'actions'), needsBrand: true, items: brand ? [
+      { key: 'tasks', labelKey: 'operating.work', href: `${brand}/actions` },
+      { key: 'opportunities', labelKey: 'opportunities', href: `${brand}/actions?view=opportunities` },
+      { key: 'scan', labelKey: 'nav_scan', href: `${brand}/actions/scan${src ? `?scanId=${src}` : ''}` },
+      { key: 'results', labelKey: 'nav_results', href: `${brand}/actions?view=results` },
     ] : [] },
     { key: 'reports', labelKey: 'operating.reports', descKey: 'nav_reports_desc', href: brand ? `${brand}/reports${reportScan}` : operatingBrandListHref(lang, 'reports'), needsBrand: true, items: brand ? [
       { key: 'reports', labelKey: 'nav_shared_reports', href: `${brand}/reports${reportScan}` },
-      { key: 'month', labelKey: 'nav_monthly_reports', href: `${brand}/reports?kind=monthly${scan}` },
+      { key: 'month', labelKey: 'nav_monthly_reports', href: `${brand}/reports?kind=monthly${src ? `&scanId=${src}` : ''}` },
       { key: 'this-month', labelKey: 'nav_all_brands', href: `${root}/this-month${brandQuery}` },
     ] : [] },
     { key: 'account', labelKey: 'operating.account', descKey: 'nav_account_desc', href: accountView('overview'), needsBrand: false, items: [
@@ -77,16 +76,19 @@ const STEPS: Record<string, [OperatingSection, string | null]> = {
 const SEGMENTS: Record<string, [OperatingSection, string]> = {
   observations: ['monitor', 'observations'], competitors: ['monitor', 'competitors'],
   prompts: ['monitor', 'prompts'], citations: ['monitor', 'citations'],
-  // These remain deep links until the core-loop pages are redesigned.
-  visibility: ['actions', 'visibility'], outcomes: ['actions', 'outcomes'],
+  visibility: ['actions', 'results'], outcomes: ['actions', 'results'],
   opportunities: ['actions', 'opportunities'], tasks: ['actions', 'tasks'],
   'work-items': ['actions', 'tasks'], result: ['actions', 'results'],
   reports: ['reports', 'reports'], month: ['reports', 'month'], enterprise: ['reports', 'enterprise'],
   entities: ['account', 'entities'], sources: ['account', 'sources'], assets: ['account', 'assets'],
 }
 
+const MONITOR_SUBVIEWS: Record<string, string> = {
+  answers: 'observations', competitors: 'competitors', questions: 'prompts', citations: 'citations',
+}
+
 export function locateOperatingRoute(pathname: string, query: Pick<URLSearchParams, 'get' | 'getAll'>): DashboardLocation {
-  const [, dashboard, clientId, segment] = pathname.split('/').filter(Boolean)
+  const [, dashboard, clientId, ...rest] = pathname.split('/').filter(Boolean)
   if (dashboard !== 'dashboard') return { section: null, item: null, clientId: null }
   if (!clientId) {
     const destination = query.get('view') === 'brands' && query.getAll('view').length === 1 && query.getAll('destination').length === 1
@@ -100,14 +102,38 @@ export function locateOperatingRoute(pathname: string, query: Pick<URLSearchPara
     return { section: 'account', item, clientId: null }
   }
   if (clientId === 'this-month') return { section: 'reports', item: 'this-month', clientId: null }
-  if (segment === 'studio') return { section: null, item: 'assistant', clientId }
-  const table = segment ? SEGMENTS : STEPS
-  const key = segment ?? (query.getAll('step').length === 1 ? query.get('step') ?? 'home' : 'home')
-  const [section, item] = (Object.hasOwn(table, key) ? table[key] : undefined) ?? [null, null]
-  return {
-    section, clientId,
-    item: segment === 'reports' && !pathname.split('/').filter(Boolean)[4] && query.getAll('kind').length === 1 && query.get('kind') === 'monthly' ? 'month' : item,
+  if (rest[0] === 'studio') return { section: null, item: 'assistant', clientId }
+  if (rest[0] === 'monitor') {
+    if (rest.length === 1) return { section: 'monitor', item: 'monitor', clientId }
+    const item = rest.length === 2 ? MONITOR_SUBVIEWS[rest[1]!] ?? null : null
+    return { section: item ? 'monitor' : null, item, clientId }
   }
+  if (rest[0] === 'actions') {
+    if (rest[1] === 'scan' && rest.length === 2) return { section: 'actions', item: 'scan', clientId }
+    if (rest[1] === 'scans' && rest.length === 3) return { section: 'actions', item: 'results', clientId }
+    if (rest.length === 1) {
+      const view = query.getAll('view').length === 1 ? query.get('view') : null
+      return { section: 'actions', item: view === 'opportunities' ? 'opportunities' : view === 'results' ? 'results' : 'tasks', clientId }
+    }
+    if (rest.length === 2) return { section: 'actions', item: 'tasks', clientId }
+    return { section: null, item: null, clientId }
+  }
+  const [segment, sub] = rest
+  if (!segment) {
+    const key = query.getAll('step').length === 1 ? query.get('step') ?? 'home' : 'home'
+    const [section, item] = (Object.hasOwn(STEPS, key) ? STEPS[key] : undefined) ?? [null, null]
+    return { section, clientId, item }
+  }
+  if (segment === 'reports' && query.getAll('kind').length === 1 && query.get('kind') === 'monthly') {
+    return { section: 'reports', item: 'month', clientId }
+  }
+  if (segment === 'month' && sub === 'report') return { section: 'reports', item: 'month', clientId }
+  if (segment === 'reports') return { section: 'reports', item: 'reports', clientId }
+  if (segment === 'work-items' && rest[2] === 'versions') return { section: 'actions', item: 'tasks', clientId }
+  if (segment === 'result' && rest.length === 2) return { section: 'actions', item: 'results', clientId }
+  if (rest.length !== 1) return { section: null, item: null, clientId }
+  const entry = Object.hasOwn(SEGMENTS, segment) ? SEGMENTS[segment] : undefined
+  return { section: entry?.[0] ?? null, item: entry?.[1] ?? null, clientId }
 }
 
 /** Switching brands keeps the destination, with a fresh scope for record selections. */

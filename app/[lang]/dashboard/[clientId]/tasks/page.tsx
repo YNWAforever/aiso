@@ -6,6 +6,7 @@ import { listTasks, TASK_LIMIT, type TaskRow } from '@/lib/tasks/list'
 import { PageHeader } from '@/components/ui/page-header'
 import { TaskList } from '@/components/tasks/TaskList'
 import { isSmeCopilotUiEnabled } from '@/lib/flags'
+import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
 
 /**
  * Every work item for this brand as one task list: approvals, change-sets and
@@ -16,6 +17,7 @@ import { isSmeCopilotUiEnabled } from '@/lib/flags'
 export default async function TasksPage({ params }: { params: Promise<{ lang: string; clientId: string }> }) {
   const { lang: requestedLang, clientId } = await params
   const lang = requestedLang === 'zh-HK' ? 'zh-HK' : 'en'
+  serveGuidedMigration(lang, clientId, 'tasks')
   const profile = await requireAuth(lang)
   const smeCopilot = isSmeCopilotUiEnabled()
   const t = await getTranslations({ locale: lang, namespace: 'dashboard.tasks' })

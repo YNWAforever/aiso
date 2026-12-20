@@ -18,12 +18,13 @@ async function journey(page: Page, path: string, theme: 'light' | 'dark' = 'ligh
   const lang = path.startsWith('/zh-HK/') ? 'zh-HK' : 'en'
   const js = readFileSync(join(directory!, 'journey.js'), 'utf8')
   const css = readFileSync(cssPath!, 'utf8')
+  const safeJs = js.replace(/<\/script/gi, '<\\/script')
   await page.unroute('**/*')
   await page.route('**/*', route => {
     if (new URL(route.request().url()).origin !== origin) return route.abort('blockedbyclient')
     return route.fulfill({
       contentType: 'text/html',
-      body: `<!doctype html><html lang="${lang}" class="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Journey component acceptance</title><style>${css}</style></head><body><div id="root"></div><script>${js}</script></body></html>`,
+      body: `<!doctype html><html lang="${lang}" class="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Journey component acceptance</title><style>${css}</style></head><body><div id="root"></div><script>${safeJs}</script></body></html>`,
     })
   })
   await page.goto(`${origin}${path}`)
@@ -220,8 +221,8 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
     await expect(page).toHaveURL(`${origin}/${lang}/dashboard?view=brands&destination=monitor#portfolio-brands`)
     await expect(navigation.getByRole('link', { name: labels.operating.monitor, exact: true })).toHaveAttribute('aria-current', 'page')
     const selected = page.getByRole('link', { name: new RegExp(longName) })
-    await expect(selected).toHaveAttribute('href', `/${lang}/dashboard/${brand}?step=monitor`)
+    await expect(selected).toHaveAttribute('href', `/${lang}/dashboard/${brand}/monitor`)
     await selected.click()
-    await expect(page).toHaveURL(`${origin}/${lang}/dashboard/${brand}?step=monitor`)
+    await expect(page).toHaveURL(`${origin}/${lang}/dashboard/${brand}/monitor`)
   })
 }

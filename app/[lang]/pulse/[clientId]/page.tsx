@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import {notFound} from 'next/navigation'
+import {notFound,redirect} from 'next/navigation'
 import {requireAuth} from '@/lib/auth'
 import {loadOwnedPulse} from '@/lib/workspace/load-owned-pulse'
 import {buildPulseView} from '@/lib/view-models/pulse'
@@ -7,12 +7,13 @@ import {PulseReportView} from '@/components/pulse/PulseReportView'
 import {ShareOfVoiceBenchmark} from '@/components/pulse/ShareOfVoiceBenchmark'
 import {db} from '@/lib/db'
 import {readShareOfVoice,type ShareOfVoiceView} from '@/lib/pulse/share-of-voice'
-import {isConversationStudioEnabled} from '@/lib/flags'
+import {isConversationStudioEnabled,isFeatureEnabled} from '@/lib/flags'
 import {loadSavedTaskThread,type SavedTaskRead} from '@/lib/conversation-studio/saved-task'
 import en from '@/messages/en.json'
 import zhHK from '@/messages/zh-HK.json'
 export default async function PulsePage({params}:{params:Promise<{lang:string;clientId:string}>}){
  const {lang,clientId}=await params;const profile=await requireAuth(lang);const copy=(lang==='zh-HK'?zhHK:en).pulseView
+ if(isFeatureEnabled('guided_operating_loop'))redirect(`/${lang==='zh-HK'?'zh-HK':'en'}/dashboard/${encodeURIComponent(clientId)}/monitor`)
  let owned
  try{owned=await loadOwnedPulse({clientId,profile})}catch{return <main className="px-6 py-12"><h1 className="text-xl font-bold">{copy.loadError}</h1><p className="mt-3">{copy.error}</p></main>}
  if(!owned)notFound()

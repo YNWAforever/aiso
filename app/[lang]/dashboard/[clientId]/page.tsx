@@ -35,6 +35,8 @@ import type { ScanQuota } from '@/components/dashboard/ScanStep'
 import { readAuthenticatedScanQuota } from '@/lib/security/authenticated-scan-quota'
 import { LocalTrustStep } from '@/components/dashboard/local-trust/LocalTrustStep'
 import { getLocalTrustProfile, getOrCreateLocalTrustSnapshot } from '@/lib/localTrust/store'
+import { GuidedBrandHome } from '@/components/operating/GuidedBrandHome'
+import { guidedStepRedirect, type RawSearchParams } from '@/lib/operating-loop/redirects'
 import type {
   Scan, AgentRecommendation, AgentProgress as AgentProgressType,
   AgentCompetitor, PulseWeeklySummary, PulseMetric, Client, LocalTrustProfile,
@@ -102,13 +104,21 @@ export default async function DashboardPage({
   searchParams,
 }: {
   params: Promise<{ lang: string; clientId: string }>
-  searchParams: Promise<{ step?: string; scanId?: string; run?: string | string[] }>
+  searchParams: Promise<{ step?: string; scanId?: string; run?: string | string[]; view?: string | string[] }>
 }) {
   const { lang, clientId } = await params
   // Read the raw step before defaulting: FEATURE ON must tell an absent/home
   // landing apart from the explicit `?step=overview` WorkspaceHome alias.
-  const { step: rawStep, scanId, run } = await searchParams
-  const step = rawStep === 'overview' ? 'home' : rawStep ?? 'home'
+  const rawSearch = await searchParams
+  const { step: rawStep, scanId, run } = rawSearch
+  const guided = isFeatureEnabled('guided_operating_loop')
+  if (guided) {
+    const target = guidedStepRedirect(lang, clientId, rawSearch as RawSearchParams)
+    if (target) redirect(target)
+  }
+  const viewParam = typeof rawSearch.view === 'string' ? rawSearch.view : undefined
+  const guidedRoi = guided && viewParam === 'roi' && rawStep === undefined
+  const step = guidedRoi ? 'roi' : rawStep === 'overview' ? 'home' : rawStep ?? 'home'
   const t = await getTranslations('dashboard')
   const reportT = await getTranslations('reports')
   const portfolioT = await getTranslations('portfolio')
@@ -138,6 +148,9 @@ export default async function DashboardPage({
     // never turn the workspace home into an error page.
     const monthlyReport = features.client_reports_online ? await readCurrentMonthReportEntry(profile.account_id, clientId) : null
     const workspace = buildWorkspaceHome(owned, monthlyReport)
+    if (guided) {
+      return <GuidedBrandHome workspace={workspace} lang={lang} clientReportsOnline={features.client_reports_online} canEditPrompts={features.edit_prompts} />
+    }
     if (smeCopilot) {
       const chatEnabled = isConversationStudioEnabled(clientId)
       let savedDiscussion: SavedTaskRead | null = null

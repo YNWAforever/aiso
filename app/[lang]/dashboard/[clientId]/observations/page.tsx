@@ -8,6 +8,7 @@ import { isSmeCopilotUiEnabled } from '@/lib/flags'
 import { observationQueryKeys, observationSelection, observationsHref } from '@/lib/observations/links'
 import { loadRunTroubleshooting } from '@/lib/observations/run-troubleshooting'
 import { loadAuthenticatedObservations, ObservationServiceError } from '@/lib/observations/service'
+import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const runFilters = ['all', 'failed', 'pending', 'unclassified'] as const
@@ -18,6 +19,7 @@ export default async function ObservationsPage({ params, searchParams }: {
 }) {
   const { lang: requestedLang, clientId } = await params
   const lang = requestedLang === 'zh-HK' ? 'zh-HK' : 'en'
+  serveGuidedMigration(lang, clientId, 'observations', [], await searchParams)
   const profile = await requireAuth(lang)
   const raw = await searchParams
   const query = new URLSearchParams()

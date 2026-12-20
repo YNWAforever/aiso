@@ -9,6 +9,7 @@ import { listCompetitors } from '@/lib/competitors/store'
 import { db } from '@/lib/db'
 import { buildCompetitorBars } from '@/lib/view-models/monitor-signals'
 import { loadOwnedPulse } from '@/lib/workspace/load-owned-pulse'
+import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,6 +29,7 @@ export default async function CompetitorsPage({
 }) {
   const { lang, clientId } = await params
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
+  serveGuidedMigration(locale, clientId, 'competitors')
   const t = await getTranslations('competitors')
   const profile = await requireAuth(locale)
 

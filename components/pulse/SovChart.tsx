@@ -9,7 +9,7 @@ export function SovChart({data,lang='en',label}:{data:PulsePoint[];lang?:string;
  return <div className="min-w-0">
   <p className="mb-3 text-xs text-muted-foreground">{copy.gaps}</p>
   <div aria-hidden="true"><ResponsiveContainer width="100%" height={180}>
-   <LineChart data={data}><XAxis dataKey="week" tick={{fontSize:10}} tickFormatter={week => formatDisplayDate(week, lang)}/><YAxis domain={[0,100]} unit="%"/>
+   <LineChart data={data} accessibilityLayer={false}><XAxis dataKey="week" tick={{fontSize:10}} tickFormatter={week => formatDisplayDate(week, lang)}/><YAxis domain={[0,100]} unit="%"/>
     <Tooltip labelFormatter={week => formatDisplayDate(week, lang)} formatter={value=>[`${value}%`,copy.value]}/><Line type="linear" dataKey="sov" stroke="var(--primary)" strokeWidth={2} dot={({cx,cy,payload})=><circle cx={cx} cy={cy} r={payload?.state==='partial'?5:3} fill={payload?.state==='partial'?'var(--background)':'var(--primary)'} stroke="var(--primary)"><title>{payload?.state==='partial'?copy.partial:copy.value}</title></circle>} connectNulls={false} isAnimationActive={false}/>
    </LineChart>
   </ResponsiveContainer></div>

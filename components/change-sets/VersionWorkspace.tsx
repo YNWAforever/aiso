@@ -13,6 +13,24 @@ import { DeliveryWorkspace } from '@/components/delivery/DeliveryWorkspace'
 import { HandoffPanel } from '@/components/site-edit/HandoffPanel'
 import { OutcomeWorkspace } from '@/components/outcomes/OutcomeWorkspace'
 import { AnswerRecheck } from '@/components/pulse/AnswerRecheck'
+import { DraftEditor } from '@/components/work-items/DraftEditor'
+import { EvidenceBadge } from '@/components/ui/evidence-badge'
+import { EvidenceDetails } from '@/components/opportunities/EvidenceDetails'
+import { ActionCard } from '@/components/operating/ActionCard'
+import { LoopSummary } from '@/components/operating/LoopSummary'
+import { ReviewDecisionPanel } from '@/components/operating/ReviewDecisionPanel'
+import { WorkStatusPill } from '@/components/operating/WorkStatusPill'
+import { WorkTimeline } from '@/components/operating/WorkTimeline'
+import {
+  guidedActionsHref, guidedMonitorHref, guidedWorkHref,
+} from '@/lib/operating-loop/links'
+import {
+  GUIDED_WORK_VIEWS, type EvidenceSummary, type GuidedWorkView, type LoopStage, type LoopStageView, type WorkSummary,
+} from '@/lib/operating-loop/contracts'
+import {
+  buildWorkTimeline, evidenceForSnapshot, evidenceForVersion, stageForWorkState, workStateFromVersion,
+  type GuidedTranslate,
+} from '@/lib/operating-loop/work'
 export type VersionPageDTO = {
   versions: VersionSummary[]
   nextCursor: string | null
@@ -31,6 +49,8 @@ export type VersionWorkspaceProps = {
   viewerProfileId?: string
   /** Local outcome read identity; independent of SME review-help presentation and never sent as authority. */
   outcomeViewerKey: string
+  guided?: boolean
+  initialView?: GuidedWorkView
 }
 
 function sameVersion(left: VersionSummary, right: VersionSummary): boolean {
@@ -80,9 +100,10 @@ export function VersionWorkspace(props: VersionWorkspaceProps) {
 function ScopedVersionWorkspace({
   clientId, workItemId, initialDraft, initial, initialVersion = null,
   initialError = '', smeCopilot = false, deliveryVerificationEnabled = false, answerRecheckEnabled = false,
-  viewerProfileId, outcomeViewerKey,
+  viewerProfileId, outcomeViewerKey, guided = false, initialView = 'overview',
 }: VersionWorkspaceProps) {
   const t = useTranslations('changeSets'), lang = useLocale()
+  const tLoop = useTranslations('operatingLoop')
   const [seed] = useState(() => {
     let error = initialError
     let page: VersionPageDTO | null = null, selected: VersionDetail | null = null, draft: WorkItem | null = null
@@ -110,6 +131,7 @@ function ScopedVersionWorkspace({
     [deliveryDirty, setDeliveryDirty] = useState(false), [outcomeRefresh, setOutcomeRefresh] = useState(0),
     [deliveryRefresh, setDeliveryRefresh] = useState(0), [mutationFloor, setMutationFloor] = useState(0)
   const [verificationRefresh, setVerificationRefresh] = useState(0)
+  const [view, setView] = useState<GuidedWorkView>(initialView)
   const alive = useRef(true), lock = useRef(false), versionReadGeneration = useRef(0)
   const pageRef = useRef(page), selectedRef = useRef(selected), draftRef = useRef(draft)
   // Per-scope positive knowledge: validated terminal reads must survive moving
@@ -124,6 +146,14 @@ function ScopedVersionWorkspace({
   const statusRef = useRef<HTMLParagraphElement>(null)
   const manualDetailsRef = useRef<HTMLDetailsElement>(null)
   const anyDirty = dirty || deliveryDirty
+  const switchView = (next: GuidedWorkView) => {
+    setView(next)
+    if (typeof window === 'undefined') return
+    const url = new URL(window.location.href)
+    if (next === 'overview') url.searchParams.delete('view')
+    else url.searchParams.set('view', next)
+    window.history.replaceState(window.history.state, '', url)
+  }
   useEffect(() => {
     alive.current = true
     const generation = versionReadGeneration
@@ -360,19 +390,21 @@ function ScopedVersionWorkspace({
     </li>)}</ul>
     {page?.nextCursor && <button className={button} disabled={busy || anyDirty} onClick={() => history(true)}>{t('moreVersions')}</button>}
   </>
+  const handleDecisionDirty = (next: boolean) => {
+    if (!alive.current) return
+    decisionDirtyRef.current = next; dirtyRef.current = next || deliveryDirtyRef.current; setDirty(next)
+  }
+  const handleDecisionCompleted = (value: VersionDetail) => {
+    if (!alive.current || !selectedRef.current || !decisionVersion || !sameVersion(selectedRef.current, value)) return
+    const confirmedValue = parseVersionDetail(value, workItemId, { id: decisionVersion.id, contentHash: decisionVersion.contentHash, draftRevision: decisionVersion.draftRevision })
+    upsert(confirmedValue); setStatus('decisionRecorded')
+    requestAnimationFrame(() => { if (alive.current) statusRef.current?.focus() })
+  }
   const decisionForm = decisionVersion && (dirty || (!decisionVersion.decision && decisionVersion.capabilities.canDecide)) && <DecisionForm
     key={`${endpoint}:${decisionVersion.id}:${decisionVersion.contentHash}`} version={decisionVersion} smeCopilot={smeCopilot}
     emphasize={!canFreeze && !historical} endpoint={endpoint + '/' + encodeURIComponent(decisionVersion.id) + '/decision'}
-    onDirty={next => {
-      if (!alive.current) return
-      decisionDirtyRef.current = next; dirtyRef.current = next || deliveryDirtyRef.current; setDirty(next)
-    }}
-    onCompleted={value => {
-      if (!alive.current || !selectedRef.current || !sameVersion(selectedRef.current, value)) return
-      const confirmedValue = parseVersionDetail(value, workItemId, { id: decisionVersion.id, contentHash: decisionVersion.contentHash, draftRevision: decisionVersion.draftRevision })
-      upsert(confirmedValue); setStatus('decisionRecorded')
-      requestAnimationFrame(() => { if (alive.current) statusRef.current?.focus() })
-    }}
+    onDirty={handleDecisionDirty}
+    onCompleted={handleDecisionCompleted}
   />
   const deliveryEmphasize = latestIsCurrent && !canFreeze && !historical && selected?.decision?.decision === 'approved'
   const handoff = selected?.editSpec && <HandoffPanel key={'handoff' + selected.id + selected.contentHash + (selected.decision?.decision ?? 'pending')} clientId={clientId} version={selected} smeCopilot={smeCopilot} emphasize={deliveryEmphasize} onRecordedChange={handoffRecordedChange}
@@ -384,7 +416,7 @@ function ScopedVersionWorkspace({
   const manualDelivery = selected && <DeliveryWorkspace key={selected.id + selected.contentHash} clientId={clientId} version={selected} onDirtyChange={deliveryDirtyChange} onDeliveryChange={deliveryChanged}
     onExportRecorded={deliveryVerificationEnabled ? exportRecorded : undefined} smeCopilot={smeCopilot} emphasize={deliveryEmphasize} refreshKey={deliveryRefresh} />
   const deliveryChoice = `${clientId}:${workItemId}:${selected?.id ?? ''}:delivery`
-  const downstream = selected && <>
+  const deliveryPanels = selected && <>
     {smeCopilot ? <div className="space-y-3">
       <details ref={manualDetailsRef} name={deliveryChoice} className="min-w-0 space-y-3">
         <summary className="min-h-11 cursor-pointer rounded-lg border border-border px-3 py-2 font-semibold">{t('sme.manualPath')}</summary>
@@ -400,13 +432,198 @@ function ScopedVersionWorkspace({
     </div> : <>{handoff}{manualDelivery}</>}
     {deliveryVerificationEnabled && selected.editSpec && selected.decision?.decision === 'approved' &&
       <DeliveryVerification clientId={clientId} version={selected} refreshKey={verificationRefresh} onRecordedChange={refreshDeliveryAndOutcome} />}
+  </>
+  const outcomePanels = selected && <>
     {answerRecheckEnabled && selected.decision?.decision === 'approved' && selected.editSpec &&
       <AnswerRecheck clientId={clientId} version={selected} viewerKey={outcomeViewerKey} refreshKey={outcomeRefresh} />}
     <OutcomeWorkspace clientId={clientId} itemId={workItemId} version={selected} viewerKey={outcomeViewerKey} refreshKey={outcomeRefresh} smeCopilot={smeCopilot} />
   </>
+  const downstream = selected && <>{deliveryPanels}{outcomePanels}</>
   const stage = !historyAvailable ? 'unavailable' : canFreeze ? 'sme.prepare' : historical ? 'sme.historical'
     : latest?.decision?.decision === 'approved' ? 'sme.approved' : latest?.decision?.decision === 'changes_requested' ? 'sme.revise'
       : currentDecision || (!selected && latestIsCurrent) ? 'sme.review' : 'sme.wait'
+  if (guided) {
+    const translate: GuidedTranslate = (key, values) => tLoop(key, values)
+    const workTitle = draft?.title ?? selected?.title ?? t('sme.title')
+    const workState = workStateFromVersion({
+      hasDraft: Boolean(draft),
+      latestDecision: latest?.decision?.decision ?? null,
+      latestSubmitted: Boolean(page?.latestVersionId),
+    })
+    const workEvidence: EvidenceSummary = selected
+      ? evidenceForVersion(selected)
+      : draft ? evidenceForSnapshot(draft.evidenceSnapshot) : { state: 'not_measured' }
+    const timelineEvents = buildWorkTimeline({
+      draft: draft ? { createdAt: draft.createdAt, updatedAt: draft.updatedAt } : null,
+      versions: page?.versions ?? (selected ? [selected] : []),
+      translate, lang, clientId,
+    })
+    const activeStage = stageForWorkState(workState)
+    const stageState = (key: LoopStage): LoopStageView['state'] => {
+      if (key === activeStage) return 'active'
+      if (key === 'decide') return 'complete'
+      if (key === 'act') return ['awaiting_review', 'approved', 'delivered', 'outcome_recorded'].includes(workState) ? 'complete' : 'idle'
+      if (key === 'deliver') return ['delivered', 'outcome_recorded'].includes(workState) ? 'complete' : 'idle'
+      return 'idle'
+    }
+    const loopStages: LoopStageView[] = (['monitor', 'decide', 'act', 'deliver', 'measure'] as const).map(key => {
+      const state = stageState(key)
+      const href = key === 'monitor' ? guidedMonitorHref(lang, clientId)
+        : key === 'decide' ? guidedActionsHref(lang, clientId, { view: 'opportunities' })
+          : key === 'measure' ? guidedActionsHref(lang, clientId, { view: 'results' })
+            : key === 'act' ? guidedWorkHref(lang, clientId, workItemId, 'draft')
+              : guidedWorkHref(lang, clientId, workItemId, 'review')
+      return { key, href, state, statusLabel: tLoop(`loop.state.${state}`) }
+    })
+    let nextView: GuidedWorkView = 'draft'
+    let nextKey: 'draft' | 'waiting' | 'review' | 'revise' | 'deliver' | 'measure' = 'draft'
+    if (workState === 'awaiting_review') {
+      nextView = 'review'
+      nextKey = decisionVersion?.capabilities.canDecide ? 'review' : 'waiting'
+    } else if (workState === 'changes_requested') {
+      nextView = 'review'
+      nextKey = 'revise'
+    } else if (workState === 'approved') {
+      nextView = 'delivery'
+      nextKey = 'deliver'
+    } else if (workState === 'delivered' || workState === 'outcome_recorded') {
+      nextView = 'outcome'
+      nextKey = 'measure'
+    }
+    const nextItem: WorkSummary = {
+      id: workItemId,
+      title: workTitle,
+      whyItMatters: tLoop(`work.nextWhy.${nextKey}`),
+      stage: activeStage,
+      status: workState,
+      evidence: workEvidence,
+      primaryAction: { label: tLoop(`work.next.${nextKey}`), href: `#view-${nextView}` },
+      href: `#view-${nextView}`,
+      brandId: clientId,
+      owner: null,
+    }
+    const noVersion = <p className="rounded-xl border border-dashed border-border bg-card p-4 text-sm text-muted-foreground">{tLoop('work.noSubmittedVersion')}</p>
+    return <main className="mx-auto max-w-5xl space-y-5 p-4 text-foreground sm:p-8" aria-busy={busy}>
+      <a href={guidedActionsHref(lang, clientId)} className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline underline-offset-4">{tLoop('work.backToActions')}</a>
+      <header className="min-w-0">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <h1 className="min-w-0 break-words text-2xl font-black tracking-tight text-foreground sm:text-3xl">{workTitle}</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <WorkStatusPill state={workState} />
+            <EvidenceBadge evidence={workEvidence} />
+          </div>
+        </div>
+      </header>
+      <nav aria-label={tLoop('work.viewLabel')} className="flex flex-wrap gap-1.5 rounded-xl border border-border bg-card p-1.5">
+        {GUIDED_WORK_VIEWS.map(key => <button
+          key={key}
+          type="button"
+          aria-current={view === key ? 'page' : undefined}
+          onClick={() => switchView(key)}
+          className={`inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${view === key ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-secondary hover:text-foreground'}`}
+        >{tLoop(`work.views.${key}`)}</button>)}
+      </nav>
+      {error && <p role="alert" className="rounded-xl border border-tone-danger/40 bg-tone-danger-soft p-3 text-sm text-tone-danger-fg">{t(error)}</p>}
+      <p role="status" tabIndex={-1} ref={statusRef} className="text-sm text-muted-foreground">{busy ? t('loading') : status ? t(status) : ''}</p>
+      {dirty && <p className="rounded-xl border border-tone-warning/40 bg-tone-warning-soft p-3 text-sm text-tone-warning-fg">{t('sme.finishReview')}</p>}
+
+      <section hidden={view !== 'overview'} className="min-w-0 space-y-5">
+        <LoopSummary activeStage={activeStage} stages={loopStages} />
+        <section aria-labelledby="work-next-move-heading" className="min-w-0">
+          <h2 id="work-next-move-heading" className="sr-only">{tLoop('work.nextMoveTitle')}</h2>
+          <ActionCard item={nextItem} variant="hero" onPrimaryAction={() => switchView(nextView)} />
+        </section>
+        <section aria-labelledby="work-timeline-heading" className="min-w-0 space-y-3">
+          <h2 id="work-timeline-heading" className="text-lg font-bold text-foreground">{tLoop('work.timelineTitle')}</h2>
+          <WorkTimeline currentStage={activeStage} events={timelineEvents} state={timelineEvents.length ? 'ready' : 'empty'} emptyMessage={tLoop('timeline.empty')} />
+        </section>
+      </section>
+
+      <section hidden={view !== 'evidence'} className="min-w-0 space-y-4">
+        {selected
+          ? <VersionDetails version={selected} latestVersionId={latestIsCurrent ? page?.latestVersionId ?? null : null} smeCopilot={smeCopilot} />
+          : draft
+            ? <div className="min-w-0 space-y-3 rounded-2xl border border-border bg-card p-4 sm:p-6">
+                <EvidenceBadge evidence={evidenceForSnapshot(draft.evidenceSnapshot)} />
+                <p className="text-sm text-muted-foreground">{t('notDelivery')}</p>
+                <EvidenceDetails evidence={draft.evidenceSnapshot.evidence} limitations={draft.evidenceSnapshot.limitations} />
+              </div>
+            : <p className="rounded-xl border border-dashed border-border bg-card p-4 text-sm text-muted-foreground">{tLoop('work.evidenceEmpty')}</p>}
+      </section>
+
+      <section hidden={view !== 'draft'} className="min-w-0 space-y-4">
+        {draft ? <>
+          <DraftEditor
+            key={`${clientId}:${workItemId}`}
+            clientId={clientId}
+            item={draft}
+            smeCopilot={smeCopilot}
+            onSaved={item => {
+              if (!alive.current) return
+              draftRef.current = item
+              setDraft(item)
+            }}
+          />
+          <div className="min-w-0 space-y-2 rounded-2xl border border-border bg-card p-4 sm:p-6">
+            <h2 className="text-lg font-bold text-foreground">{tLoop('work.submitTitle')}</h2>
+            {canFreeze ? <p className="text-sm text-muted-foreground">{t('sme.newerDraft')}</p>
+              : latest ? <p className="text-sm text-muted-foreground">{tLoop('work.noUnsubmittedChanges')}</p> : null}
+            <div className="flex flex-wrap items-center gap-3">
+              {canFreeze && <form onSubmit={submit}><button className={primary + ' min-h-11'} disabled={busy || anyDirty} type="submit">{t('submitVersion')}</button></form>}
+              {!historyAvailable && <button type="button" className={button + ' min-h-11'} disabled={busy} onClick={() => void history()}>{t('reloadHistory')}</button>}
+              {latestIsCurrent && latest && <button type="button" className={button + ' min-h-11'} disabled={busy || anyDirty} onClick={() => { void select(latest.id); switchView('review') }}>{t('sme.review')} · {t('versionNumber', { number: latest.versionNumber })}</button>}
+              <button type="button" className={button + ' min-h-11'} disabled={busy} onClick={() => void reload()}>{t('reloadDraft')}</button>
+            </div>
+          </div>
+        </> : <p className="rounded-xl border border-dashed border-border bg-card p-4 text-sm text-muted-foreground">{t('draftUnavailable')}</p>}
+      </section>
+
+      <section hidden={view !== 'review'} className="min-w-0 space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-lg font-bold text-foreground">{t('sme.history')}</h2>
+          {(!smeCopilot || historyAvailable) && <button type="button" className={button + ' min-h-11'} disabled={busy} onClick={() => void history()}>{t('reloadHistory')}</button>}
+        </div>
+        {emptyHistory && <p className="text-sm text-muted-foreground">{t('noVersions')}</p>}
+        {page?.versions.length ? <ul className="flex flex-wrap gap-2">{page.versions.map(v => <li key={v.id}>
+          <button type="button" className={button + ' min-h-11'} disabled={busy || anyDirty} aria-pressed={selected?.id === v.id} onClick={() => void select(v.id)}>
+            {t('versionNumber', { number: v.versionNumber })} · {t(v.decision?.decision ?? 'pending')}
+          </button>
+        </li>)}</ul> : null}
+        {page?.nextCursor && <button type="button" className={button + ' min-h-11'} disabled={busy || anyDirty} onClick={() => void history(true)}>{t('moreVersions')}</button>}
+        {!historyAvailable && <p className="text-sm text-muted-foreground">{t('unavailable')}</p>}
+        {selected && latestIsCurrent && (
+          <ReviewDecisionPanel
+            endpoint={endpoint}
+            version={decisionVersion ?? selected}
+            latest={selected.id === page?.latestVersionId}
+            canDecide={Boolean(decisionVersion?.capabilities.canDecide)}
+            busy={busy}
+            onCompleted={handleDecisionCompleted}
+            onDirty={handleDecisionDirty}
+            viewerProfileId={viewerProfileId}
+          />
+        )}
+        {selected && viewerProfileId && latestIsCurrent && selected.id === page?.latestVersionId && !selected.decision && !selected.capabilities.canDecide && <ReviewHelp
+          clientId={clientId} workItemId={workItemId} versionId={selected.id} contentHash={selected.contentHash}
+          viewerProfileId={viewerProfileId} submittedBy={selected.submittedBy.profileId} />}
+        {!selected && !emptyHistory && <p className="text-sm text-muted-foreground">{tLoop('work.selectVersion')}</p>}
+        {selected && <div className="flex flex-wrap gap-3">
+          <button type="button" className={button + ' min-h-11'} onClick={() => switchView('evidence')}>{tLoop('work.views.evidence')}</button>
+        </div>}
+      </section>
+
+      <section hidden={view !== 'delivery'} className="min-w-0 space-y-4">
+        {selected ? <>
+          {selected.decision?.decision !== 'approved' && <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">{tLoop('work.deliveryNeedsReview')}</p>}
+          {deliveryPanels}
+        </> : noVersion}
+      </section>
+
+      <section hidden={view !== 'outcome'} className="min-w-0 space-y-4">
+        {selected ? outcomePanels : noVersion}
+      </section>
+    </main>
+  }
   return <main className="mx-auto max-w-5xl space-y-6 p-4 text-foreground sm:p-8" aria-busy={busy}>
     <a className="inline-flex min-h-11 items-center underline" href={`/${lang}/dashboard/${encodeURIComponent(clientId)}/opportunities`}>{t('backToDrafts')}</a>
     <h1 className="text-2xl font-semibold">{t(smeCopilot ? 'sme.title' : 'title')}</h1>

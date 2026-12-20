@@ -46,11 +46,16 @@ export async function writeC9cFixture(
   )
   const navigationShim=component==='SourcePackWorkspace'?join(resolve(dir),'navigation-shim.js'):null
   if(navigationShim)writeFileSync(navigationShim,"export function useRouter(){return {refresh(){window.dispatchEvent(new Event('fixture-refresh'))}}}")
+  // Browser fixtures render components that link to other routes; a plain anchor
+  // avoids bundling Next's client router (and its process.env reads) into the
+  // standalone HTML fixture.
+  const linkShim=join(resolve(dir),'link-shim.js')
+  writeFileSync(linkShim,"import React from 'react';export default function Link({href,prefetch,children,...props}){return React.createElement('a',{href,...props},children)}")
   await build({
     configFile: false,
     envDir: false,
     oxc: { jsx: { development: false } },
-    resolve: { alias: { '@': resolve('.'),...(navigationShim?{'next/navigation':navigationShim}:{}) } },
+    resolve: { alias: { '@': resolve('.'),'next/link':linkShim,...(navigationShim?{'next/navigation':navigationShim}:{}) } },
     define: { 'process.env.NODE_ENV': '"production"' },
     build: {
       outDir: resolve(dir),
@@ -65,4 +70,5 @@ export async function writeC9cFixture(
   })
   unlinkSync(entry)
   if(navigationShim)unlinkSync(navigationShim)
+  unlinkSync(linkShim)
 }

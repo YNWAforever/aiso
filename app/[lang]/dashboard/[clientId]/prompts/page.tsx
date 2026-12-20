@@ -15,6 +15,7 @@ import { db } from '@/lib/db'
 import { MAX_PROMPTS } from '@/lib/pulse/limits'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import type { PromptBankItem } from '@/lib/types'
+import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,6 +44,7 @@ export default async function PromptsPage({
   // layout passes lang raw; the reports page normalises, and this follows it.
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
   const t = await getTranslations('pulse')
+  serveGuidedMigration(locale, clientId, 'prompts', [], await searchParams)
 
   const profile = await requireAuth(locale)
   const entitlement = resolveCommercialEntitlement(profile.accounts)

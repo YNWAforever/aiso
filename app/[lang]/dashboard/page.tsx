@@ -1,5 +1,6 @@
 import { cookies } from 'next/headers'
 import { getTranslations } from 'next-intl/server'
+import { redirect } from 'next/navigation'
 import { requireAuth } from '@/lib/auth'
 import { loadOwnedPortfolio } from '@/lib/workspace/load-owned-portfolio'
 import { loadOwnedWorkspace } from '@/lib/workspace/load-owned-workspace'
@@ -51,6 +52,10 @@ export default async function DashboardPage({ params, searchParams }: {
   // half-built tree (react-hooks/error-boundaries).
   const {view, scan, destination} = await searchParams ?? {}
   const showBrandList = (Array.isArray(view) ? view[0] : view) === 'brands'
+  const guided = isFeatureEnabled('guided_operating_loop')
+  if (guided && portfolio.clients.length === 1 && !showBrandList) {
+    redirect(`/${lang}/dashboard/${encodeURIComponent(portfolio.clients[0]!.id)}`)
+  }
   if (isSmeCopilotUiEnabled() && portfolio.clients.length === 1 && !showBrandList) {
     const client = portfolio.clients[0]!
     const entitlement = resolveCommercialEntitlement(profile.accounts)
@@ -93,5 +98,5 @@ export default async function DashboardPage({ params, searchParams }: {
     : undefined
   return <PortfolioView portfolio={portfolio} lang={lang} creationControl={creationControl}
     activation={buildActivationProgress(activation)} firstRunScanId={savedScanId ?? await pendingClaimScanId()}
-    destination={isFeatureEnabled('guided_operating_loop') && view === 'brands' ? readOperatingPickerDestination(destination) : undefined}/>
+    destination={guided && view === 'brands' ? readOperatingPickerDestination(destination) : undefined}/>
 }
