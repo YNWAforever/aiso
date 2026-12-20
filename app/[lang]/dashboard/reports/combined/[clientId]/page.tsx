@@ -1,8 +1,7 @@
 import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
-import { ReportDocument } from '@/components/reports/ReportDocument'
-import { CombinedReport } from '@/components/reports/CombinedReport'
+import { CombinedReportDocument } from '@/components/reports/CombinedReport'
 import { requireAuth } from '@/lib/auth'
 import { isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
 import { resolveCommercialEntitlement } from '@/lib/tier'
@@ -41,22 +40,18 @@ export default async function GuidedCombinedReportPage({
   if (!report) notFound()
   return (
     <main className="mx-auto min-h-dvh w-full overflow-x-clip bg-background px-4 py-6 text-foreground sm:px-6 sm:py-10 print:min-h-0 print:bg-white print:p-0">
-      <ReportDocument
+      <CombinedReportDocument
+        report={report}
+        clientId={clientId}
         locale={lang}
         mode="print"
-        reportType="combined"
         telemetry={guided}
-        title={t('title')}
-        brand={{ name: report.client.name, domain: report.client.domain ?? null }}
-        state="ready"
         returnHref={guidedReportsHref(lang, { brand: clientId })}
         actions={[{
           label: docT('reports.actions.monthly'),
           href: guidedMonthlyReportHref(lang, clientId, hongKongMonthKey()),
         }]}
-      >
-        <CombinedReport report={report} clientId={clientId} embedded />
-      </ReportDocument>
+      />
     </main>
   )
 }

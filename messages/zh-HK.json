@@ -7140,7 +7140,8 @@
       "noBrandBody": "報告屬於品牌。請先喺引導流程新增第一個品牌。",
       "noBrandAction": "設定品牌",
       "shortcutsLabel": "報告快捷方式",
-      "backToReports": "返回報告",
+    "backToReports": "返回報告",
+    "preparedBy": "由 {agency} 準備",
       "sampleWatermark": "範例",
       "filters": {
         "brand": "品牌",

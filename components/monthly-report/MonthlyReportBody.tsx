@@ -18,7 +18,7 @@ export type MonthlyReportCopy = {
  * the visibility section shows a direction only where the movement rule
  * produced one.
  */
-export function MonthlyReportView({ snapshot, lang, copy }: {
+export function MonthlyReportBody({ snapshot, lang, copy }: {
   snapshot: Pick<MonthlyReportSnapshotV2, 'executiveSummary' | 'delivered' | 'aiOverview' | 'visibility' | 'search' | 'nextMonth'>; lang: 'en' | 'zh-HK'; copy: MonthlyReportCopy
 }) {
   const number = new Intl.NumberFormat(lang)
@@ -100,7 +100,7 @@ export function MonthlyReportView({ snapshot, lang, copy }: {
     )
   }
   return (
-    <article className="space-y-6">
+    <div className="min-w-0 space-y-6">
       <p className="whitespace-pre-line text-sm leading-6">{snapshot.executiveSummary}</p>
       <section className="space-y-4 rounded-lg border border-border p-5">
         <h2 className="text-lg font-semibold">{copy.delivered}</h2>
@@ -132,6 +132,6 @@ export function MonthlyReportView({ snapshot, lang, copy }: {
           ? <ul className="list-disc space-y-1 pl-5 text-sm">{snapshot.nextMonth.openWorkItems.map((w, i) => <li key={i}>{w.title}</li>)}</ul>
           : <p className="text-sm text-muted-foreground">{copy.none}</p>}
       </section>
-    </article>
+    </div>
   )
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { NextIntlClientProvider } from 'next-intl'
-import { CombinedReport } from '@/components/reports/CombinedReport'
+import { CombinedReportDocument } from '@/components/reports/CombinedReport'
 import type { CombinedReportData } from '@/lib/reports/combined'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
@@ -56,12 +56,12 @@ const report: CombinedReportData = {
 function render(data: CombinedReportData, locale: 'en' | 'zh-HK' = 'en') {
   return renderToStaticMarkup(
     <NextIntlClientProvider locale={locale} messages={locale === 'en' ? en : zh} timeZone="Asia/Hong_Kong">
-      <CombinedReport report={data} clientId="client-1" />
+      <CombinedReportDocument report={data} clientId="client-1" locale={locale} mode="print" />
     </NextIntlClientProvider>,
   )
 }
 
-describe('CombinedReport', () => {
+describe('CombinedReportDocument', () => {
   it.each([
     ['en', 'Some saved mentions use a name shared by more than one competitor. They are not assigned to either competitor.'],
     ['zh-HK', '部分已儲存的提及使用了多於一名競爭對手的共用名稱，因此未計入任何一方。'],

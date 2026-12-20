@@ -7127,7 +7127,8 @@
       "noBrandBody": "Reports belong to a brand. Add your first brand from onboarding to start.",
       "noBrandAction": "Set up a brand",
       "shortcutsLabel": "Report shortcuts",
-      "backToReports": "Back to Reports",
+    "backToReports": "Back to Reports",
+    "preparedBy": "Prepared by {agency}",
       "sampleWatermark": "Sample",
       "filters": {
         "brand": "Brand",

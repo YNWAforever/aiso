@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { NextIntlClientProvider } from 'next-intl'
-import { OnePageReport } from '@/components/reports/OnePageReport'
+import { ReportDocument } from '@/components/reports/ReportDocument'
+import { OnePageReportBody } from '@/components/reports/OnePageReport'
 import { CHECK_SLOTS } from '@/lib/result/view-model'
-import { buildReportPage, reportFixView } from '@/lib/view-models/report-page'
+import { buildReportPage, reportFixView, reportPrintLayout } from '@/lib/view-models/report-page'
 import type { ClientReportSnapshotV1 } from '@/lib/reports/types'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
@@ -39,6 +40,28 @@ function render(node: React.ReactNode, locale: 'en' | 'zh-HK' = 'en') {
   )
 }
 
+function scanDocument(snapshotValue: ClientReportSnapshotV1, options: { mode?: 'print' | 'preview' | 'public'; publishedAt?: string; printable?: boolean } = {}) {
+  const mode = options.mode ?? 'print'
+  return (
+    <ReportDocument
+      locale={snapshotValue.locale}
+      mode={mode}
+      reportType="scan"
+      telemetry={false}
+      printable={options.printable ?? true}
+      printZoom={reportPrintLayout(snapshotValue).zoom}
+      title="Client report"
+      brand={{ name: snapshotValue.client.name, domain: snapshotValue.client.domain }}
+      preparedBy={{ name: snapshotValue.branding.agencyName }}
+      publishedAt={options.publishedAt}
+      evidenceAt={snapshotValue.evidence.evidenceTimestamp}
+      state={mode === 'public' ? 'published' : 'draft'}
+    >
+      <OnePageReportBody snapshot={snapshotValue} />
+    </ReportDocument>
+  )
+}
+
 describe('report page view-model', () => {
   it('keeps three fixes and re-words only the scan-derived ones', () => {
     const view = buildReportPage(snapshot)
@@ -57,17 +80,17 @@ describe('report page view-model', () => {
   })
 })
 
-describe('OnePageReport', () => {
+describe('OnePageReportBody inside ReportDocument', () => {
   it.each(['en', 'zh-HK'] as const)('displays a fractional score change to score precision in %s', locale => {
     const current = 80.3, previous = 80.1
     const score = { ...snapshot.score, current, previous, delta: current - previous }
-    const html = render(<OnePageReport variant="page" snapshot={{ ...snapshot, locale, score }} />, locale)
+    const html = render(scanDocument({ ...snapshot, locale, score }), locale)
     const messages = locale === 'en' ? en : zh
     expect(html).toContain(messages.reports.comparison_delta.replace('{delta}', '+0.2'))
     expect(html).not.toContain(String(score.delta))
   })
   it('renders the ring, trend, heatmap and top three fixes', () => {
-    const html = render(<OnePageReport variant="page" printable snapshot={snapshot} publishedAt="2026-07-22T08:00:00.000Z" />)
+    const html = render(scanDocument(snapshot, { publishedAt: '2026-07-22T08:00:00.000Z' }))
     expect(html).toContain('Score 72 out of 100, grade B')
     expect(html).toContain('4 scans, from 60 to 72')
     expect(html).toContain('stroke-dasharray="6 5"')
@@ -87,7 +110,7 @@ describe('OnePageReport', () => {
   it.each(['en', 'zh-HK'] as const)('localizes native check titles and preserves recommendation text in %s', locale => {
     const messages = locale === 'en' ? en : zh
     const fix = { key: 'c11_faq', title: 'c11_faq', rationale: 'Answer service questions.', nextStep: 'Review the draft.', expectedImpact: 'medium' as const }
-    const html = render(<OnePageReport variant="page" snapshot={{ ...snapshot, priorityFixes: [fix] }} />, locale)
+    const html = render(scanDocument({ ...snapshot, priorityFixes: [fix] }), locale)
     expect(html).toContain(`>${messages.checks.c11_faq}</h3>`)
     expect(html).toContain(fix.rationale)
     expect(html).toContain(fix.nextStep)
@@ -100,22 +123,25 @@ describe('OnePageReport', () => {
       ...snapshot,
       branding: { ...snapshot.branding, attribution: 'Powered by Fimmick AISO' },
     }
-    const html = render(<OnePageReport variant="page" snapshot={legacy as typeof snapshot} />)
+    const html = render(scanDocument(legacy as typeof snapshot))
     expect(html).not.toContain('Powered by Fimmick AISO')
     expect(html).not.toMatch(/AISO/i)
   })
 
   it('words the report in Traditional Chinese', () => {
-    const html = render(<OnePageReport variant="page" snapshot={snapshot} />, 'zh-HK')
+    const html = render(scanDocument(snapshot), 'zh-HK')
     expect(html).toContain('首 3 項改善')
     expect(html).toContain('分數走勢')
     expect(html).toContain('所有檢查一覽')
     expect(html).not.toContain('Download PDF')
   })
 
-  it('sits under the page heading when embedded', () => {
-    const html = render(<OnePageReport variant="embedded" snapshot={snapshot} />)
+  it('renders sections only — no h1, no print control and no state or brand chrome', () => {
+    const html = render(<OnePageReportBody snapshot={snapshot} />)
     expect(html).not.toContain('<h1')
     expect(html).toContain('<h2')
+    expect(html).not.toContain('Download PDF')
+    expect(html).not.toContain('data-report-document')
+    expect(html).not.toContain('data-testid="report-document"')
   })
 })

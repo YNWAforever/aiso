@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { buildMonthlyReportSnapshot, defaultNarrative, normalizeNarrative, parseMonthlyReportSnapshot, MONTHLY_DELIVERED_MAX, MONTHLY_OPEN_ITEMS_MAX, MONTHLY_SNAPSHOT_MAX_BYTES } from '@/lib/monthly-report/snapshot'
 import { readFileSync } from 'node:fs'
-import { MonthlyReportView, type MonthlyReportCopy } from '@/components/monthly-report/MonthlyReportView'
+import { MonthlyReportBody, type MonthlyReportCopy } from '@/components/monthly-report/MonthlyReportBody'
 import { periodOf } from '@/lib/brand-month/period'
 import type { MonthActivity, MonthSnapshot } from '@/lib/brand-month/store'
 import en from '@/messages/en.json'
@@ -84,9 +84,9 @@ describe('monthly report snapshot', () => {
   })
 })
 
-describe('MonthlyReportView', () => {
+describe('MonthlyReportBody', () => {
   it('renders delivered first, visibility held back, dated search figures, then next month', () => {
-    const t = text(renderToStaticMarkup(<MonthlyReportView snapshot={build()} lang="en" copy={copyFrom(en.monthlyReport)} />))
+    const t = text(renderToStaticMarkup(<MonthlyReportBody snapshot={build()} lang="en" copy={copyFrom(en.monthlyReport)} />))
     const order = ['Delivered this month', 'Visibility', 'Search demand', 'Next month'].map(h => t.indexOf(`|${h}|`))
     expect(order.every(i => i > 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
@@ -103,7 +103,7 @@ describe('MonthlyReportView', () => {
   ] as const)('shows the coverage of partial search totals in %s', (lang, copy, coverage) => {
     const partial: MonthSnapshot = { ...opening, figures: { ...opening.figures,
       search: { state: 'ok', from: '2026-10-04', through: '2026-10-31', days: 2, clicks: 120, impressions: 4500 } } }
-    const t = text(renderToStaticMarkup(<MonthlyReportView snapshot={build({ snapshots: [partial] })} lang={lang} copy={copyFrom(copy)} />))
+    const t = text(renderToStaticMarkup(<MonthlyReportBody snapshot={build({ snapshots: [partial] })} lang={lang} copy={copyFrom(copy)} />))
     expect(t).toContain(`|${coverage}|120|4,500|`)
   })
 
@@ -117,17 +117,17 @@ describe('MonthlyReportView', () => {
       ({ platform: 'gpt-4o', week, sov: week === '2026-11-02' ? 10 : week === '2026-11-09' ? 11 : week === '2026-11-16' ? 12 : 13, answers: 8 }))
     const s = build({ snapshots: [pulseSnapshot('opening', 10), pulseSnapshot('closing', 14)], pulseWeeks: weeks })
     expect(s.visibility).toMatchObject({ state: 'recorded', platforms: [{ platform: 'gpt-4o', opening: 10, closing: 14, delta: 4, direction: 'up' }] })
-    const t = text(renderToStaticMarkup(<MonthlyReportView snapshot={s} lang="en" copy={copyFrom(en.monthlyReport)} />))
+    const t = text(renderToStaticMarkup(<MonthlyReportBody snapshot={s} lang="en" copy={copyFrom(en.monthlyReport)} />))
     expect(t).toContain('|Change (percentage points)|')
     expect(t).toContain('|ChatGPT|10%|14%|+4|Rising|')
     expect(t).toContain('at least 5 answers')
     // No Pulse weeks at all stays honest rather than drawing an empty table.
-    expect(text(renderToStaticMarkup(<MonthlyReportView snapshot={build()} lang="en" copy={copyFrom(en.monthlyReport)} />))).toContain('|Not enough data yet.|')
+    expect(text(renderToStaticMarkup(<MonthlyReportBody snapshot={build()} lang="en" copy={copyFrom(en.monthlyReport)} />))).toContain('|Not enough data yet.|')
   })
 
   it('uses the zh-HK honesty vocabulary', () => {
     const s = build({ locale: 'zh-HK', snapshots: [], activity: { ...activity, verifiedLive: [], selfReported: [] }, openWorkItems: [] })
-    const t = text(renderToStaticMarkup(<MonthlyReportView snapshot={s} lang="zh-HK" copy={copyFrom(zh.monthlyReport)} />))
+    const t = text(renderToStaticMarkup(<MonthlyReportBody snapshot={s} lang="zh-HK" copy={copyFrom(zh.monthlyReport)} />))
     expect(t).toContain('未有'); expect(t).toContain('未記錄'); expect(t).toContain('數據尚未足夠。')
   })
 })

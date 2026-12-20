@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { isValidElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { CombinedReport } from '@/components/reports/CombinedReport'
+import { CombinedReportDocument } from '@/components/reports/CombinedReport'
 import type { CombinedReportData } from '@/lib/reports/combined'
 
 const h = vi.hoisted(() => ({
@@ -46,7 +46,7 @@ beforeEach(() => {
 describe('combined report page', () => {
   it('loads the owned report and renders it with the client id', async () => {
     const page = await render()
-    expect(find(page, CombinedReport)?.props).toMatchObject({ report, clientId: 'client-1' })
+    expect(find(page, CombinedReportDocument)?.props).toMatchObject({ report, clientId: 'client-1', mode: 'print' })
     expect(h.load).toHaveBeenCalledWith({ accountId: 'account-1', clientId: 'client-1', locale: 'en' })
   })
 

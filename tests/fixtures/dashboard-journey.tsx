@@ -401,7 +401,7 @@ const accountReportsRoute = location.pathname.split('/')[3] === 'reports'
 if (guided && location.pathname.endsWith('/sample-report')) {
   createRoot(document.getElementById('root')!).render(
     <NextIntlClientProvider locale={lang} messages={messages} timeZone="UTC">
-      <SampleReport lang={lang} guided />
+      <main><SampleReport lang={lang} /></main>
     </NextIntlClientProvider>,
   )
 } else {

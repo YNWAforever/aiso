@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
 import { notFound } from 'next/navigation'
-import { MonthlyReportView } from '@/components/monthly-report/MonthlyReportView'
+import { MonthlyReportBody } from '@/components/monthly-report/MonthlyReportBody'
 import { RecordSnapshotsButton } from '@/components/brand-month/RecordSnapshotsButton'
 import { MonthlyReportEditor } from '@/components/monthly-report/MonthlyReportEditor'
 import { MonthlyReportPublish } from '@/components/monthly-report/MonthlyReportPublish'
@@ -115,7 +115,7 @@ export default async function MonthlyReportPage({ params, searchParams, canonica
         </section>
       ) : null}
       {report ? (() => {
-        const view = <div lang={reportLang}><MonthlyReportView snapshot={report.snapshot} lang={reportLang} copy={{
+        const view = <MonthlyReportBody snapshot={report.snapshot} lang={reportLang} copy={{
         delivered: r('delivered'), verifiedLive: r('verified_live'), selfReported: r('self_reported'), none: r('none'),
         aioCoverage: r.raw('aio_coverage'), aioNoSearches: r('aio_no_searches'),
         visibility: r('visibility'), visibilityPending: r('visibility_pending'),
@@ -125,7 +125,7 @@ export default async function MonthlyReportPage({ params, searchParams, canonica
         visibilityPlatform: r('visibility_platform'), visibilityRuleNote: r.raw('visibility_rule_note'),
         search: r('search'), before: r('before'), searchCoverage: r.raw('search_coverage'), endOfMonth: r('end_of_month'),
         clicks: r('clicks'), impressions: r('impressions'), notConnected: r('not_connected'), notRecorded: r('not_recorded'), nextMonth: r('next_month'),
-      }} /></div>
+        }} />
         return canonical
           ? <ReportDocument
               locale={reportLang}
@@ -134,8 +134,10 @@ export default async function MonthlyReportPage({ params, searchParams, canonica
               telemetry={isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })}
               title={`${t('title')} · ${monthLabel(locale, period)}`}
               brand={{ name: brandName, domain: brandDomain }}
+              preparedBy={{ name: report.snapshot.branding.agencyName, logoUrl: report.snapshot.branding.logoUrl }}
               periodLabel={period.month}
               state={latestIsPublished ? 'published' : 'draft'}
+              accentColor={report.snapshot.branding.primaryColor}
               returnHref={guidedMonthlyReportHref(locale, clientId, key)}
             >{view}</ReportDocument>
           : view

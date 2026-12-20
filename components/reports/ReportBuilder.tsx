@@ -28,7 +28,6 @@ import {
 import { installReportNavigationBlocker } from '@/lib/reports/navigation-blocker'
 import type { ClientReportSnapshotV1 } from '@/lib/reports/types'
 import { ReportPreview } from './ReportPreview'
-import { PrintButton } from './PrintButton'
 import { CopyButton } from '@/components/ui/copy-button'
 import { useToast } from '@/components/ui/toast'
 import { trackFunnelEvent } from '@/lib/funnel-client'
@@ -529,6 +528,7 @@ export function ReportBuilder({
             messages={previewMessages}
             logoProxyUrl={previewAssets?.logoProxyUrl}
             contactProxyUrl={previewAssets?.contactProxyUrl}
+            printable
           />
           <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between print:hidden">
             <Button type="button" variant="outline" className="min-h-11" onClick={returnToCompose}>
@@ -536,7 +536,6 @@ export function ReportBuilder({
               {t('back_to_compose')}
             </Button>
             <div className="flex flex-col-reverse gap-3 sm:flex-row">
-              <PrintButton />
               <Button type="button" className="min-h-11" onClick={() => setStep('publish')}>
                 {t('continue_publish')}
                 <ArrowRight aria-hidden="true" />

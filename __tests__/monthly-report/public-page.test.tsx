@@ -46,7 +46,7 @@ describe('public report page: review links (Phase 3, advisory)', () => {
     h.review.mockResolvedValue(reviewPayload)
     const html = await render('en', { review: 'token' })
     expect(h.review).toHaveBeenCalledWith({ slug, review: 'token' })
-    for (const text of ['Client review', 'Approve', 'Request changes', 'Send decision', 'Bakery · Monthly report']) {
+    for (const text of ['Client review', 'Approve', 'Request changes', 'Send decision', 'Bakery', en.monthlyReport.title]) {
       expect(html).toContain(text)
     }
     expect(html).not.toContain(' · Published')
@@ -72,7 +72,8 @@ describe('public report page: review links (Phase 3, advisory)', () => {
   it('falls back to the published share resolution when the review token does not resolve', async () => {
     const html = await render('en', { review: 'expired-token' })
     expect(h.monthly).toHaveBeenCalled()
-    expect(html).toContain('Bakery · Monthly report')
+    expect(html).toContain('Bakery')
+    expect(html).toContain(en.monthlyReport.title)
   })
 })
 
@@ -81,11 +82,11 @@ describe('public report page: monthly reports', () => {
     const html = await render()
     expect(h.monthly).toHaveBeenCalledWith({ slug, version: '3', signature: 'b'.repeat(43) })
     expect(h.view).toHaveBeenCalledWith({ publicSlug: slug, shareVersion: 3 })
-    for (const text of ['Fimmick', 'Bakery · Monthly report', 'A good month.', 'Add FAQ schema', 'Not enough data yet.']) {
+    for (const text of ['Fimmick', 'Bakery', en.monthlyReport.title, 'A good month.', 'Add FAQ schema', 'Not enough data yet.']) {
       expect(html).toContain(text)
     }
     expect(html).not.toContain('Powered by Fimmick AISO')
-    expect(html).toContain('border-color:#123ABC')
+    expect(html).toMatch(/border-top-color:\s*#123ABC/i)
   })
 
   it('offers the same Download PDF affordance as the scan report, hidden from the printout itself', async () => {
