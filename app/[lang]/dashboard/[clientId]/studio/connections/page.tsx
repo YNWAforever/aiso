@@ -2,6 +2,7 @@ import { StudioConnections, type StudioDriveNotice } from '@/components/dashboar
 import { requireStudioBrand, loadStudioConnection } from '@/lib/conversation-studio/secondary'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
 
 type SearchParams = Record<string, string | string[] | undefined>
 
@@ -15,9 +16,11 @@ function driveNotice(search: SearchParams): StudioDriveNotice | undefined {
 export default async function StudioConnectionsPage({ params, searchParams }: {
   params: Promise<{ lang: string; clientId: string }>
   searchParams?: Promise<SearchParams>
+  assistant?: boolean
 }) {
   const { lang, clientId } = await params
   const search = (await searchParams) ?? {}
+  serveGuidedMigration(lang === 'zh-HK' ? 'zh-HK' : 'en', clientId, 'studio', ['connections'], search)
   const { profile, staff } = await requireStudioBrand(lang, clientId)
   const gscAccess = !isFeatureEnabled('search_console') ? 'disabled'
     : resolveCommercialEntitlement(profile.accounts).features.search_console ? 'available' : 'plan'

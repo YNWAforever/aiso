@@ -4,11 +4,13 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useParams, usePathname, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { Check, ChevronDown, ChevronRight, CircleHelp, LogOut, Menu, Search, Sparkles, Wrench } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, CircleHelp, LogOut, Menu, Search, Wrench } from 'lucide-react'
 import { planDisplayName } from '@/lib/format/plan-name'
 import type { CommandItem } from '@/components/ui/command-palette'
 import { NotificationBell } from '@/components/dashboard/NotificationBell'
 import { MenuButton } from '@/components/dashboard/shell/MenuButton'
+import { AssistantDock } from '@/components/operating/AssistantDock'
+import { assistantContextFromLocation } from '@/lib/operating-loop/assistant'
 import { brandHomeHref, buildDashboardNav, isAccountTodayPath, locateDashboard, smeBrandListHref, type NavFeatures } from '@/lib/dashboard-nav'
 import { buildOperatingNav, locateOperatingRoute, operatingBrandHref, operatingBrandId, operatingBrandListHref } from '@/lib/operating-nav'
 import { useDashboardMobileNav } from '@/components/dashboard/shell/dashboard-shell-context'
@@ -79,6 +81,9 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
   const allSections = guided ? nav : buildDashboardNav({ lang, clientId, features, scanId, conversationStudio, smeCopilot, includeHidden: true })
   const accountSection = guided || smeCopilot ? allSections.find(section => section.key === 'account') ?? null : null
   const here = guided ? locateOperatingRoute(pathname, searchParams) : locateDashboard(pathname, clientId ? (searchParams?.get('step') ?? 'home') : null, smeCopilot)
+  const assistantContext = guided && clientId
+    ? assistantContextFromLocation(pathname, searchParams ?? new URLSearchParams()) ?? { brandId: clientId, surface: 'home' as const }
+    : null
   const brand = clientId ? brands?.find(b => b.id === clientId) ?? null : null
   const root = `/${lang}/dashboard`
   const portfolioHref = guided ? operatingBrandListHref(lang) : smeCopilot ? smeBrandListHref(lang) : root
@@ -110,7 +115,7 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
     ]),
     ...(nav.some(s => s.key === 'account') ? [] : accountSection?.items ?? []).map(i => ({ id: `account-${i.key}`, label: `${t('nav_account')} › ${t(i.labelKey)}`, group: shell('group_go'), href: i.href })),
     ...(brands ?? []).map(b => ({ id: `brand-${b.id}`, label: b.name, keywords: b.domain ? [b.domain] : [], group: shell('group_brands'), href: guided ? operatingBrandHref(lang, b.id, here, guidedAssistantBrands.includes(b.id)) : homeHref(b.id) })),
-    ...(guided && clientId && guidedAssistantBrands.includes(clientId) ? [{ id: 'assistant', label: t('operating.assistant'), group: shell('group_actions'), href: `${root}/${clientId}/studio` }] : []),
+...(guided && clientId && guidedAssistantBrands.includes(clientId) ? [{ id: 'assistant', label: t('operating.assistant'), group: shell('group_actions'), href: `${root}/${clientId}/assistant` }] : []),
     { id: 'action-scan', label: shell('action_scan'), group: shell('group_actions'), href: clientId ? `${root}/${clientId}?step=scan${scanId ? `&scanId=${encodeURIComponent(scanId)}` : ''}` : `/${lang}#scan` },
     ...(clientId ? [{ id: 'action-report', label: shell('action_report'), group: shell('group_actions'), href: `${root}/${clientId}/reports/new${scanQuery}` }] : []),
   ]
@@ -193,14 +198,11 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
           <kbd aria-hidden="true" className="hidden rounded border border-border px-1 text-[11px] font-medium sm:inline pointer-coarse:hidden">⌘K</kbd>
         </button>
         <NotificationBell key={unreadCount ?? 'unknown'} initialCount={unreadCount} lang={lang} />
-        {guided && clientId && guidedAssistantBrands.includes(clientId) && <Link
-          href={`${root}/${clientId}/studio`}
-          aria-label={t('operating.assistant')}
-          aria-current={here.item === 'assistant' ? 'page' : undefined}
-          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-lg px-2 text-sm font-semibold text-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-        >
-          <Sparkles aria-hidden="true" className="size-4" /><span className="hidden xl:inline">{t('operating.assistant')}</span>
-        </Link>}
+        {guided && clientId && guidedAssistantBrands.includes(clientId) && assistantContext && <AssistantDock
+          lang={lang}
+          context={assistantContext}
+          brandName={brands?.find(brand => brand.id === clientId)?.name}
+        />}
         {(guided || smeCopilot) && profile && <MenuButton
           label={t('nav_account_menu')}
           align="end"

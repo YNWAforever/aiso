@@ -1,8 +1,11 @@
 import { citationQueryParams, parseCitationQuery } from '@/lib/citations/query'
+import { readStudioAsk, readStudioTask } from '@/lib/conversation-studio/task-handoff'
 import type { GuidedWorkView } from './contracts'
 import {
-  brandBase, filterObservationQuery, guidedActionsHref, guidedMonitorAnswersHref, guidedMonitorHref,
-  guidedMonitorSubHref, guidedScanHref, guidedScanResultHref, guidedWorkHref, isOpaqueId, isUuid,
+  brandBase, filterObservationQuery, guidedActionsHref, guidedAssistantConnectionsHref, guidedAssistantHref,
+  guidedExecutiveReportHref, guidedMonitorAnswersHref, guidedMonitorHref,
+  guidedMonitorSubHref, guidedMonthlyReportHref, guidedReportHref, guidedReportNewHref, guidedReportsHref,
+  guidedScanHref, guidedScanResultHref, guidedWorkHref, hongKongMonthKey, isMonthKey, isOpaqueId, isUuid,
 } from './links'
 
 export type RawSearchParams = Record<string, string | string[] | undefined>
@@ -99,7 +102,63 @@ export function guidedLegacyRedirect(
   }
   if (segment === 'visibility') return guidedActionsHref(lang, clientId, { view: 'results', layer: 'visibility' })
   if (segment === 'outcomes') return guidedActionsHref(lang, clientId, { view: 'results', layer: 'outcomes' })
-  if (segment === 'studio' && rest[0] === 'improvements') return guidedActionsHref(lang, clientId, { view: 'opportunities' })
+  if (segment === 'reports') {
+    if (rest[0] === 'new') {
+      const scanId = single(raw, 'scanId')
+      return guidedReportNewHref(lang, { brand: clientId, ...(scanId && isOpaqueId(scanId) ? { scanId } : {}) })
+    }
+    if (rest[0] && isUuid(rest[0])) return guidedReportHref(lang, rest[0])
+    const scanId = single(raw, 'scanId')
+    return guidedReportsHref(lang, {
+      brand: clientId,
+      ...(single(raw, 'kind') === 'monthly' ? { type: 'monthly' as const } : {}),
+      ...(scanId && isOpaqueId(scanId) ? { scanId } : {}),
+    })
+  }
+  if (segment === 'month') {
+    const asked = single(raw, 'm')
+    const month = asked && isMonthKey(asked) ? asked : hongKongMonthKey()
+    return guidedMonthlyReportHref(lang, clientId, month, rest[0] === 'report' ? { view: 'report' } : {})
+  }
+  if (segment === 'enterprise') {
+    const report = single(raw, 'report')
+    return guidedExecutiveReportHref(lang, clientId, report && isUuid(report) ? report : undefined)
+  }
+  if (segment === 'studio') {
+    const sub = rest[0]
+    if (sub === 'improvements') return guidedActionsHref(lang, clientId, { view: 'opportunities' })
+    if (sub === 'connections') {
+      const drive = single(raw, 'drive')
+      return guidedAssistantConnectionsHref(lang, clientId, drive === 'connected'
+        ? { drive: 'connected' }
+        : drive === 'error'
+          ? { drive: 'error', ...(single(raw, 'reason') === 'scope_missing' ? { reason: 'scope_missing' as const } : {}) }
+          : {})
+    }
+    const thread = single(raw, 'thread')
+    const shared = thread && isUuid(thread) ? { thread } : {}
+    if (sub === 'overview' || !sub) {
+      const ask = readStudioAsk(single(raw, 'ask'))
+      const task = readStudioTask(single(raw, 'task'))
+      return guidedAssistantHref(lang, clientId, {
+        ...shared,
+        ...(ask ? { ask } : {}),
+        ...(task ? { task } : {}),
+      })
+    }
+    if (sub === 'threads') return guidedAssistantHref(lang, clientId, {
+      panel: 'history', ...shared, ...(single(raw, 'archived') === '1' ? { archived: true } : {}),
+    })
+    if (sub === 'weekly') {
+      const week = single(raw, 'week')
+      return guidedAssistantHref(lang, clientId, {
+        panel: 'weekly', ...(week && /^\d{4}-\d{2}-\d{2}$/.test(week) ? { week } : {}),
+      })
+    }
+    if (sub === 'documents') return guidedAssistantHref(lang, clientId, { panel: 'documents' })
+    if (sub === 'tools') return guidedAssistantHref(lang, clientId, { panel: 'tools' })
+    return guidedAssistantHref(lang, clientId, shared)
+  }
   return null
 }
 

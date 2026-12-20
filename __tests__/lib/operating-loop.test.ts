@@ -73,7 +73,13 @@ describe('guided operating links', () => {
     expect(toGuidedHref('en', clientId, `${base}/visibility`)).toBe(`${base}/actions?view=results&layer=visibility`)
     expect(toGuidedHref('en', clientId, `${base}/outcomes`)).toBe(`${base}/actions?view=results&layer=outcomes`)
     expect(toGuidedHref('en', clientId, `/en/dashboard/${other}/opportunities`)).toBe(`/en/dashboard/${other}/opportunities`)
-    expect(toGuidedHref('en', clientId, `${base}/reports?kind=monthly`)).toBe(`${base}/reports?kind=monthly`)
+    expect(toGuidedHref('en', clientId, `${base}/reports?kind=monthly`)).toBe(`/en/dashboard/reports?brand=${clientId}&type=monthly`)
+    expect(toGuidedHref('en', clientId, `${base}/month?m=2026-12`)).toBe(`/en/dashboard/reports/monthly/${clientId}?m=2026-12`)
+    expect(toGuidedHref('en', clientId, `${base}/month/report?m=2026-12`)).toBe(`/en/dashboard/reports/monthly/${clientId}?m=2026-12&view=report`)
+    expect(toGuidedHref('en', clientId, `${base}/studio?thread=${versionId}`)).toBe(`${base}/assistant?thread=${versionId}`)
+    expect(toGuidedHref('en', clientId, `${base}/studio/threads`)).toBe(`${base}/assistant?panel=history`)
+    expect(toGuidedHref('en', clientId, `${base}/studio/connections`)).toBe(`${base}/assistant/connections`)
+    expect(toGuidedHref('en', clientId, `/en/report/${clientId}/combined`)).toBe(`/en/dashboard/reports/combined/${clientId}`)
   })
 
   it('drops invalid observation query values', () => {

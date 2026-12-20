@@ -225,6 +225,9 @@ export default function PricingPage() {
           <p className="text-muted-foreground text-lg max-w-xl mx-auto leading-relaxed">
             {t('subheadline')}
           </p>
+          <p className="mt-3 text-sm font-medium text-foreground/80 max-w-xl mx-auto leading-relaxed">
+            {t('loop_fit')}
+          </p>
         </section>
 
         {/* ── Pricing Cards ────────────────────────────────────── */}

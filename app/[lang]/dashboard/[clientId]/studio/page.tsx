@@ -21,15 +21,18 @@ import { bindingMatchesDomain } from '@/lib/integrations/search-console/binding'
 import type { StudioSourceStatus } from '@/lib/conversation-studio/home'
 import { loadImprovementHome } from '@/lib/conversation-studio/improvement-starts'
 import { readStudioAsk, readStudioTask } from '@/lib/conversation-studio/task-handoff'
+import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
 
-export default async function StudioPage({ params, searchParams }: {
+export default async function StudioPage({ params, searchParams, assistant = false }: {
   params: Promise<{ lang: string; clientId: string }>
   searchParams: Promise<{ ask?: string; task?: string; thread?: string }>
+  assistant?: boolean
 }) {
   const { lang, clientId } = await params
   // Action cards carry one question and the task it is about. Both only prefill;
   // the user still presses Send, so quota and writes keep their existing path.
   const { ask, task, thread } = await searchParams
+  if (!assistant) serveGuidedMigration(lang === 'zh-HK' ? 'zh-HK' : 'en', clientId, 'studio', [], { ask, task, thread })
   // A discussion link renders its loading state, not Studio home, until the client opens it.
   const linkedThread = typeof thread === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(thread)
   const initialDraft = readStudioAsk(ask)
@@ -58,7 +61,7 @@ export default async function StudioPage({ params, searchParams }: {
       {brands?.[0]?.status === 'active' && brands[0].domain && <StudioImprovementStart lang={lang} clientId={clientId}
         home={await loadImprovementHome({ accountId: profile.account_id, clientId }, String(brands[0].domain),
           isFeatureEnabled('search_console') && resolveCommercialEntitlement(profile.accounts).features.search_console)} />}
-      <a href={`/${lang}/dashboard/${encodeURIComponent(clientId)}/studio`} className="inline-flex min-h-11 items-center rounded-lg border border-border px-4 underline">{t('retry')}</a>
+      <a href={`/${lang}/dashboard/${encodeURIComponent(clientId)}${assistant ? '/assistant' : '/studio'}`} className="inline-flex min-h-11 items-center rounded-lg border border-border px-4 underline">{t('retry')}</a>
     </main>
   }
   const brand = brands[0]

@@ -1743,6 +1743,7 @@
     "paid_plans_title": "Paid Plans",
     "paid_plans_body": "Choose a subscription when you need ongoing scans, tracking, and team features.",
     "billing_note": "Prices are in US dollars (USD), billed monthly. You will see the total before paying. The free scan and saved report need no card.",
+    "loop_fit": "Every paid plan runs the same loop: Monitor what AI answers, decide the next move in Actions, and show what changed in Reports.",
     "comparison_label": "Compare paid plan features",
     "comparison_feature": "Feature",
     "included": "Included",
@@ -2439,6 +2440,8 @@
       "visibility": "Visibility",
       "answers": "AI answers",
       "work": "Work",
+      "reportsLibrary": "Report library",
+      "thisMonth": "This month",
       "evidence": {
         "measured": "Measured",
         "partial": "Partial",
@@ -7063,6 +7066,157 @@
         "already_decided": "A decision is already recorded for this version.",
         "inactive": "Review authority is not active for your account.",
         "unavailable": "Review capability could not be confirmed right now."
+      }
+    },
+    "assistantDock": {
+      "open": "Open Assistant for {brand}",
+      "shortcut": "Open the Assistant (Alt+Shift+A)",
+      "trigger": "Assistant",
+      "title": "Assistant",
+      "description": "Ask about this page. Drafts stay reviewable in Actions.",
+      "start": "Start a conversation",
+      "history": "Conversation history",
+      "connections": "Connections",
+      "linksLabel": "Assistant links",
+      "sideEffectNote": "The Assistant never publishes or approves work. Turn any output into a draft and review it in Actions.",
+      "context": {
+        "work": "Open work item",
+        "report": "Report context",
+        "scan": "Scan context"
+      },
+      "surfaces": {
+        "home": "Home",
+        "monitor": "Monitor",
+        "actions": "Actions",
+        "reports": "Reports",
+        "work": "Work detail"
+      },
+      "panelNavLabel": "Assistant sections",
+      "panels": {
+        "chat": "Chat",
+        "history": "History",
+        "weekly": "Weekly",
+        "documents": "Documents",
+        "tools": "Tools",
+        "connections": "Connections"
+      },
+      "backToAssistant": "Back to Assistant"
+    },
+    "acquisition": {
+      "loop": {
+        "title": "One loop from answer to outcome",
+        "intro": "See what AI answers, choose the next move, deliver it and measure what changed.",
+        "stages": {
+          "monitor": "See what AI says about your brand.",
+          "decide": "Pick the next move from evidence.",
+          "act": "Draft, review and approve the change.",
+          "deliver": "Record how it was delivered.",
+          "measure": "Check what changed afterwards."
+        }
+      }
+    },
+    "reports": {
+      "title": "Reports",
+      "subtitle": "One library for every brand report. Open a report or create a new one from the latest evidence.",
+      "create": "Create report",
+      "forBrand": "Reports for {brand}",
+      "emptyTitle": "No reports yet",
+      "emptyBody": "Create a report from a saved scan, a month record or the combined evidence.",
+      "unavailable": "Some report data could not be loaded right now.",
+      "noBrandTitle": "Add a brand first",
+      "noBrandBody": "Reports belong to a brand. Add your first brand from onboarding to start.",
+      "noBrandAction": "Set up a brand",
+      "shortcutsLabel": "Report shortcuts",
+      "backToReports": "Back to Reports",
+      "sampleWatermark": "Sample",
+      "filters": {
+        "brand": "Brand",
+        "type": "Type",
+        "period": "Period",
+        "allTypes": "All types",
+        "apply": "Apply filters"
+      },
+      "types": {
+        "scan": "Scan report",
+        "monthly": "Monthly report",
+        "combined": "Combined report",
+        "executive": "Executive report"
+      },
+      "typeDescriptions": {
+        "scan": "Evidence-backed issues and fixes from one saved scan.",
+        "monthly": "The month record and saved deliverable for one HK month.",
+        "combined": "Latest scan evidence and visibility together.",
+        "executive": "A leadership summary built from saved activities."
+      },
+      "rows": {
+        "scanTitle": "{brand} scan report",
+        "monthlyTitle": "{brand} monthly report · {month}",
+        "combinedTitle": "{brand} combined report",
+        "executiveTitle": "{brand} executive report"
+      },
+      "states": {
+        "draft": "Draft",
+        "ready": "Ready",
+        "published": "Published",
+        "shared": "Shared",
+        "approved": "Approved"
+      },
+      "actions": {
+        "monthly": "Open monthly report"
+      },
+      "sections": {
+        "summary": "Summary",
+        "visibility": "Visibility",
+        "competitors": "Competitors",
+        "actions": "Actions",
+        "delivery": "Delivery",
+        "outcomes": "Outcomes",
+        "methodology": "Methodology"
+      },
+      "wizard": {
+        "progressLabel": "Report steps",
+        "title": "Create report",
+        "subtitle": "Four short steps: choose the report, brand and period, then confirm what to include.",
+        "back": "Back",
+        "continue": "Continue",
+        "create": "Create report",
+        "creating": "Creating…",
+        "steps": {
+          "type": "Report type",
+          "brand": "Brand and period",
+          "sections": "Contents",
+          "preview": "Preview"
+        },
+        "headings": {
+          "type": "What kind of report do you need?",
+          "brand": "Which brand and period?",
+          "sections": "What should it include?",
+          "preview": "Check the report before creating it"
+        },
+        "errors": {
+          "reportType": "Choose a report type.",
+          "reportBrand": "Choose an owned brand.",
+          "reportPeriod": "Choose a valid month.",
+          "reportScan": "Choose a completed scan for this brand.",
+          "reportSections": "Choose at least one section.",
+          "reportCreate": "Could not create this report. Try again."
+        },
+        "brandLabel": "Brand",
+        "periodLabel": "Month",
+        "scanLabel": "Saved scan",
+        "scanPlaceholder": "Choose a scan",
+        "noScans": "No completed scan for this brand yet. Run a scan first.",
+        "latestDataNote": "This report uses the latest saved data for the brand when it opens.",
+        "titleLabel": "Report title (optional)",
+        "sectionsLabel": "Sections",
+        "previewNote": "Preview only. The saved data loads when the report opens.",
+        "previewBody": "Saved data will load from this brand when the report opens.",
+        "defaultTitle": {
+          "scan": "{brand} scan report",
+          "monthly": "{brand} monthly report",
+          "combined": "{brand} combined report",
+          "executive": "{brand} executive report"
+        }
       }
     }
   },

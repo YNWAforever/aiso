@@ -18,17 +18,22 @@ import {
 } from '@/lib/reports/store'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { normalizeReportDomain } from '@/lib/reports/comparison'
+import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
+import { guidedScanHref } from '@/lib/operating-loop/links'
 
 export default async function NewClientReportPage({
   params,
   searchParams,
+  canonical = false,
 }: {
   params: Promise<{ lang: string; clientId: string }>
-  searchParams: Promise<{ scanId?: string | string[] }>
+  searchParams?: Promise<{ scanId?: string | string[] }>
+  canonical?: boolean
 }) {
   const { lang, clientId } = await params
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
-  const query = await searchParams
+  const query = (await searchParams) ?? {}
+  if (!canonical) serveGuidedMigration(locale, clientId, 'reports', ['new'], query)
   const scanId = typeof query.scanId === 'string' ? query.scanId : null
   const t = await getTranslations('reports')
   const profile = await requireAuth(locale)
@@ -71,7 +76,7 @@ export default async function NewClientReportPage({
             <p className="mt-2 text-sm text-muted-foreground">{t(!scanId ? 'scan_required_body' : selectedScanAvailable ? 'scan_domain_mismatch' : 'scan_collection_unavailable')}</p>
             <div className="mt-6 text-left">{picker}</div>
             {!scans.length && <Button asChild variant="outline" className="mt-6 min-h-11">
-              <Link href={`/${locale}/dashboard/${clientId}?step=scan&url=${encodeURIComponent(`https://${normalizeReportDomain(client.domain)}`)}`}>{t('run_scan')}</Link>
+              <Link href={canonical ? guidedScanHref(locale, clientId) : `/${locale}/dashboard/${clientId}?step=scan&url=${encodeURIComponent(`https://${normalizeReportDomain(client.domain)}`)}`}>{t('run_scan')}</Link>
             </Button>}
           </CardContent>
         </Card>

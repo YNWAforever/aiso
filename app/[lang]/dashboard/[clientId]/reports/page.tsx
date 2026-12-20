@@ -14,6 +14,7 @@ import { resolveCommercialEntitlement } from '@/lib/tier'
 import { listMonthlyReports, type MonthlyReportListItem } from '@/lib/monthly-report/store'
 import { monthlyShareUrl } from '@/lib/monthly-report/service'
 import { isViewableMonth } from '@/lib/brand-month/period'
+import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
 
 function isNullableNonNegativeInteger(value: unknown): value is number | null {
   return value === null
@@ -71,11 +72,12 @@ export default async function ClientReportsPage({
 }) {
   const { lang, clientId } = await params
   const query = await searchParams
+  const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
+  serveGuidedMigration(locale, clientId, 'reports', [], query ?? {})
   const scanId = typeof query?.scanId === 'string' ? query.scanId : null
   const scanQuery = scanId ? `?scanId=${encodeURIComponent(scanId)}` : ''
   const requestedKind = typeof query?.kind === 'string' ? query.kind : ''
   const kind: ListKind = requestedKind === 'monthly' ? 'monthly' : 'scan'
-  const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
   const smeCopilot = isSmeCopilotUiEnabled()
   const t = await getTranslations('reports')
   const m = await getTranslations('month')

@@ -9,6 +9,8 @@ import { PublicMonthlyReport } from '@/components/monthly-report/PublicMonthlyRe
 import { MonthlyReviewForm } from '@/components/monthly-report/MonthlyReviewForm'
 import en from '@/messages/en.json'
 import zhHK from '@/messages/zh-HK.json'
+import { ReportDocument } from '@/components/reports/ReportDocument'
+import { isFeatureEnabled } from '@/lib/flags'
 
 type PublicReportPageProps = {
   params: Promise<{ lang: string; slug: string }>
@@ -38,6 +40,7 @@ export default async function PublicReportPage({
   searchParams,
 }: PublicReportPageProps) {
   const [{ lang, slug }, query] = await Promise.all([params, searchParams])
+  const guided = isFeatureEnabled('guided_operating_loop')
   const reviewParam = Array.isArray(query.review) ? query.review[0] : query.review
   if (typeof reviewParam === 'string' && reviewParam.length > 0) {
     // Phase 3: a review link resolves the LATEST version (draft or published) by
@@ -47,6 +50,18 @@ export default async function PublicReportPage({
     if (review) {
       const messages = review.locale === 'zh-HK' ? zhHK : en
       const m = messages.monthlyReport, rc = messages.monthlyReview
+      const reviewReport = <PublicMonthlyReport report={review.report} publishedAt={review.publishedAt} title={m.title} publishedLabel={m.published}
+        logoProxyUrl={review.logoProxyUrl} contactProxyUrl={review.contactProxyUrl}
+        copy={{ delivered: m.delivered, verifiedLive: m.verified_live, selfReported: m.self_reported, none: m.none,
+          aioCoverage: m.aio_coverage, aioNoSearches: m.aio_no_searches,
+          visibility: m.visibility, visibilityPending: m.visibility_pending,
+          visibilityOpening: m.visibility_opening, visibilityClosing: m.visibility_closing,
+          visibilityChange: m.visibility_change, visibilityVerdict: m.visibility_verdict,
+          visibilityRising: m.visibility_rising, visibilityFalling: m.visibility_falling,
+          visibilityPlatform: m.visibility_platform, visibilityRuleNote: m.visibility_rule_note,
+          search: m.search, before: m.before, searchCoverage: m.search_coverage,
+          endOfMonth: m.end_of_month, clicks: m.clicks, impressions: m.impressions, notConnected: m.not_connected,
+          notRecorded: m.not_recorded, nextMonth: m.next_month }} />
       return (
         <main className="min-h-dvh w-full overflow-x-clip bg-background px-4 py-6 text-foreground sm:px-6 sm:py-10 print:min-h-0 print:bg-white print:p-0">
           <PrintThemeGuard />
@@ -64,18 +79,15 @@ export default async function PublicReportPage({
                   recordedByChanges: rc.recorded_by_changes, failed: rc.failed, linkUnavailable: rc.link_unavailable, already: rc.already }} />
             )}
           </div>
-          <PublicMonthlyReport report={review.report} publishedAt={review.publishedAt} title={m.title} publishedLabel={m.published}
-            logoProxyUrl={review.logoProxyUrl} contactProxyUrl={review.contactProxyUrl}
-            copy={{ delivered: m.delivered, verifiedLive: m.verified_live, selfReported: m.self_reported, none: m.none,
-              aioCoverage: m.aio_coverage, aioNoSearches: m.aio_no_searches,
-              visibility: m.visibility, visibilityPending: m.visibility_pending,
-              visibilityOpening: m.visibility_opening, visibilityClosing: m.visibility_closing,
-              visibilityChange: m.visibility_change, visibilityVerdict: m.visibility_verdict,
-              visibilityRising: m.visibility_rising, visibilityFalling: m.visibility_falling,
-              visibilityPlatform: m.visibility_platform, visibilityRuleNote: m.visibility_rule_note,
-              search: m.search, before: m.before, searchCoverage: m.search_coverage,
-              endOfMonth: m.end_of_month, clicks: m.clicks, impressions: m.impressions, notConnected: m.not_connected,
-              notRecorded: m.not_recorded, nextMonth: m.next_month }} />
+          {guided ? (
+            <ReportDocument
+              locale={review.locale}
+              mode="public"
+              title={m.title}
+              brand={{ name: review.report.client.name, domain: review.report.client.domain }}
+              state={review.status === 'published' ? 'published' : 'draft'}
+            >{reviewReport}</ReportDocument>
+          ) : reviewReport}
         </main>
       )
     }
@@ -96,25 +108,34 @@ export default async function PublicReportPage({
       // Aggregate engagement is best-effort and must never block a valid report.
     }
     const m = (monthly.report.locale === 'zh-HK' ? zhHK : en).monthlyReport
+    const monthlyReportView = <PublicMonthlyReport report={monthly.report} publishedAt={monthly.publishedAt} title={m.title} publishedLabel={m.published}
+      logoProxyUrl={monthly.logoProxyUrl} contactProxyUrl={monthly.contactProxyUrl}
+      copy={{ delivered: m.delivered, verifiedLive: m.verified_live, selfReported: m.self_reported, none: m.none,
+        aioCoverage: m.aio_coverage, aioNoSearches: m.aio_no_searches,
+        visibility: m.visibility, visibilityPending: m.visibility_pending,
+        visibilityOpening: m.visibility_opening, visibilityClosing: m.visibility_closing,
+        visibilityChange: m.visibility_change, visibilityVerdict: m.visibility_verdict,
+        visibilityRising: m.visibility_rising, visibilityFalling: m.visibility_falling,
+        visibilityPlatform: m.visibility_platform, visibilityRuleNote: m.visibility_rule_note,
+        search: m.search, before: m.before, searchCoverage: m.search_coverage,
+        endOfMonth: m.end_of_month, clicks: m.clicks, impressions: m.impressions, notConnected: m.not_connected,
+        notRecorded: m.not_recorded, nextMonth: m.next_month }} />
     return (
       <main className="min-h-dvh w-full overflow-x-clip bg-background px-4 py-6 text-foreground sm:px-6 sm:py-10 print:min-h-0 print:bg-white print:p-0">
         {/* Same "Download PDF" affordance as the scan report's one-page view. */}
         <PrintThemeGuard />
-        <div className="mx-auto mb-4 flex w-full max-w-3xl justify-end print:hidden">
+        {!guided && <div className="mx-auto mb-4 flex w-full max-w-3xl justify-end print:hidden">
           <PrintButton />
-        </div>
-        <PublicMonthlyReport report={monthly.report} publishedAt={monthly.publishedAt} title={m.title} publishedLabel={m.published}
-          logoProxyUrl={monthly.logoProxyUrl} contactProxyUrl={monthly.contactProxyUrl}
-          copy={{ delivered: m.delivered, verifiedLive: m.verified_live, selfReported: m.self_reported, none: m.none,
-            aioCoverage: m.aio_coverage, aioNoSearches: m.aio_no_searches,
-              visibility: m.visibility, visibilityPending: m.visibility_pending,
-            visibilityOpening: m.visibility_opening, visibilityClosing: m.visibility_closing,
-            visibilityChange: m.visibility_change, visibilityVerdict: m.visibility_verdict,
-            visibilityRising: m.visibility_rising, visibilityFalling: m.visibility_falling,
-            visibilityPlatform: m.visibility_platform, visibilityRuleNote: m.visibility_rule_note,
-            search: m.search, before: m.before, searchCoverage: m.search_coverage,
-            endOfMonth: m.end_of_month, clicks: m.clicks, impressions: m.impressions, notConnected: m.not_connected,
-            notRecorded: m.not_recorded, nextMonth: m.next_month }} />
+        </div>}
+        {guided ? (
+          <ReportDocument
+            locale={monthly.report.locale}
+            mode="public"
+            title={m.title}
+            brand={{ name: monthly.report.client.name, domain: monthly.report.client.domain }}
+            state="published"
+          >{monthlyReportView}</ReportDocument>
+        ) : monthlyReportView}
       </main>
     )
   }
@@ -136,14 +157,33 @@ export default async function PublicReportPage({
 
   return (
     <main className="min-h-dvh w-full overflow-x-clip bg-background px-4 py-6 text-foreground sm:px-6 sm:py-10 print:min-h-0 print:bg-white print:p-0">
-      <OnePageReport
-        variant="page"
-        printable
-        snapshot={report}
-        publishedAt={publishedAt}
-        logoProxyUrl={logoProxyUrl}
-        contactProxyUrl={contactProxyUrl}
-      />
+      {guided ? (
+        <ReportDocument
+          locale={lang}
+          mode="public"
+          title={(lang === 'zh-HK' ? zhHK : en).reportPage.meta_title}
+          brand={{ name: report.client.name, domain: report.client.domain }}
+          state="published"
+        >
+          <OnePageReport
+            variant="embedded"
+            printable
+            snapshot={report}
+            publishedAt={publishedAt}
+            logoProxyUrl={logoProxyUrl}
+            contactProxyUrl={contactProxyUrl}
+          />
+        </ReportDocument>
+      ) : (
+        <OnePageReport
+          variant="page"
+          printable
+          snapshot={report}
+          publishedAt={publishedAt}
+          logoProxyUrl={logoProxyUrl}
+          contactProxyUrl={contactProxyUrl}
+        />
+      )}
     </main>
   )
 }

@@ -15,7 +15,7 @@ import type { CombinedReportData, CombinedScan, CombinedPulse } from '@/lib/repo
  * and read-only; the browser's print dialog is the PDF path. Missing data stays
  * an explicit empty/unavailable state, never a zero.
  */
-export function CombinedReport({ report, clientId }: { report: CombinedReportData; clientId: string }) {
+export function CombinedReport({ report, clientId, embedded = false }: { report: CombinedReportData; clientId: string; embedded?: boolean }) {
   const t = useTranslations('combinedReport')
   const locale = useLocale()
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' })
@@ -24,12 +24,14 @@ export function CombinedReport({ report, clientId }: { report: CombinedReportDat
 
   return (
     <article
-      className="combined-report mx-auto w-full max-w-5xl overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-e2 print:max-w-none print:rounded-none print:border-0 print:shadow-none"
+      className={embedded
+        ? 'combined-report min-w-0 text-card-foreground'
+        : 'combined-report mx-auto w-full max-w-5xl overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-e2 print:max-w-none print:rounded-none print:border-0 print:shadow-none'}
       data-testid="combined-report"
     >
       <style>{`@media print { @page { size: A4; margin: 12mm; } .combined-report { break-inside: auto; } }`}</style>
       <PrintThemeGuard />
-      <header className="border-b border-border p-5 sm:p-8 print:px-0 print:pb-4 print:pt-0">
+      {!embedded && <header className="border-b border-border p-5 sm:p-8 print:px-0 print:pb-4 print:pt-0">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <p className="text-sm font-semibold">{preparedBy}</p>
@@ -39,14 +41,14 @@ export function CombinedReport({ report, clientId }: { report: CombinedReportDat
         </div>
         <h1 className="mt-5 text-2xl font-bold tracking-tight sm:text-3xl print:text-2xl">{t('title')}</h1>
         <p className="mt-1 break-all text-sm text-muted-foreground">{report.client.domain}</p>
-      </header>
+      </header>}
 
-      <div className="space-y-5 p-5 sm:p-8 print:space-y-4 print:px-0 print:py-4">
+      <div className={embedded ? 'space-y-5 print:space-y-4' : 'space-y-5 p-5 sm:p-8 print:space-y-4 print:px-0 print:py-4'}>
         <ScanSection scan={report.scan} clientName={report.client.name} locale={locale} />
         <PulseSection pulse={report.pulse} activeQuestions={report.activeQuestions} clientId={clientId} locale={locale} />
       </div>
 
-      <footer className="border-t border-border px-5 py-5 sm:px-8 print:px-0 print:py-3">
+      <footer className={embedded ? 'border-t border-border pt-5 print:py-3' : 'border-t border-border px-5 py-5 sm:px-8 print:px-0 print:py-3'}>
         <p className="text-xs leading-5 text-muted-foreground">{t('methodology')}</p>
         <p className="mt-3 text-xs text-muted-foreground">{t('prepared_by', { agency: preparedBy })}</p>
       </footer>

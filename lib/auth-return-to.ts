@@ -21,7 +21,9 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
     if (url.origin !== 'https://auth.invalid') return dashboard
     const path = url.pathname
     const studio = new RegExp(`^${dashboard}/${UUID}/studio(?:/(improvements|threads|documents|overview|tools|connections|weekly))?$`).exec(path)
-    if (raw.length > 2048 && !path.endsWith('/observations') && !path.endsWith('/monitor/answers') && !(studio && !studio[1])) return dashboard
+    const assistant = new RegExp(`^${dashboard}/${UUID}/assistant(?:/(connections))?$`, 'i').exec(path)
+    const reportsRoot = new RegExp(`^${dashboard}/reports(?:/(?:new|${UUID}|combined/${UUID}|monthly/${UUID}|executive/${UUID}))?$`, 'i')
+    if (raw.length > 2048 && !path.endsWith('/observations') && !path.endsWith('/monitor/answers') && !(studio && !studio[1]) && !(assistant && !assistant[1])) return dashboard
     const clientRoot = new RegExp(`^${dashboard}/${UUID}$`, 'i')
     const tools = new RegExp(`^${dashboard}/${UUID}/(?:entities|sources|observations|opportunities|prompts|reports|tasks)$`, 'i')
     const nested = new RegExp(`^${dashboard}/${UUID}/(?:reports/(?:new|${UUID})|result/${OPAQUE}|work-items/${UUID}/versions)$`, 'i')
@@ -31,7 +33,7 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
     const scanClaim = new RegExp(`^/${lang}/result/${OPAQUE}$`)
     const onboarding = path === `/${lang}/onboarding`
     const accountPage = [`${dashboard}/settings`, `${dashboard}/billing`, `${dashboard}/this-month`].includes(path)
-    if (path !== dashboard && !accountPage && !onboarding && !clientRoot.test(path) && !tools.test(path) && !nested.test(path) && !monitor.test(path) && !actions.test(path) && !studio && !scanClaim.test(path)) return dashboard
+    if (path !== dashboard && !accountPage && !onboarding && !clientRoot.test(path) && !tools.test(path) && !nested.test(path) && !monitor.test(path) && !actions.test(path) && !assistant && !reportsRoot.test(path) && !studio && !scanClaim.test(path)) return dashboard
     const kept = new URLSearchParams()
     const single = (key: string) => url.searchParams.getAll(key).length === 1 ? url.searchParams.get(key) : null
     const destination = readOperatingPickerDestination(single('destination'))
@@ -43,6 +45,38 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
     if (path === `${dashboard}/settings` && accountView && ['overview', 'team', 'integrations'].includes(accountView)) kept.set('view', accountView)
     const brandContext = single('brand')
     if (accountPage && brandContext && uuid.test(brandContext)) kept.set('brand', brandContext)
+    if (reportsRoot.test(path)) {
+      if (brandContext && uuid.test(brandContext)) kept.set('brand', brandContext)
+      const reportType = single('type')
+      if (reportType && ['scan', 'monthly', 'combined', 'executive'].includes(reportType)) kept.set('type', reportType)
+      const period = single('period')
+      if (period && /^\d{4}-(0[1-9]|1[0-2])$/.test(period)) kept.set('period', period)
+      const reportView = single('view')
+      if (reportView === 'this-month' || reportView === 'report') kept.set('view', reportView)
+      const month = single('m')
+      if (month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month)) kept.set('m', month)
+      const report = single('report')
+      if (report && uuid.test(report)) kept.set('report', report)
+    }
+    if (assistant) {
+      const panel = single('panel')
+      if (panel && ['history', 'weekly', 'documents', 'tools'].includes(panel)) kept.set('panel', panel)
+      const assistantThread = single('thread')
+      if (assistantThread && uuid.test(assistantThread)) kept.set('thread', assistantThread)
+      if (!assistant[1]) {
+        const ask = readStudioAsk(single('ask')), task = readStudioTask(single('task'))
+        if (ask) kept.set('ask', ask)
+        if (task) kept.set('task', task)
+      }
+      if (single('archived') === '1') kept.set('archived', '1')
+      const week = single('week')
+      if (week && /^\d{4}-\d{2}-\d{2}$/.test(week)) kept.set('week', week)
+      if (assistant[1] === 'connections') {
+        const drive = single('drive')
+        if (drive === 'connected' || drive === 'error') kept.set('drive', drive)
+        if (drive === 'error' && single('reason') === 'scope_missing') kept.set('reason', 'scope_missing')
+      }
+    }
     if (studio && !studio[1]) {
       const ask = readStudioAsk(single('ask')), task = readStudioTask(single('task')), thread = single('thread')
       if (ask) kept.set('ask', ask)
@@ -71,7 +105,8 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
     const monitorRun = single('run')
     if (clientRoot.test(path) && step === 'monitor' && monitorRun && uuid.test(monitorRun)) kept.set('run', monitorRun)
     const scanId = single('scanId')
-    if ((clientRoot.test(path) || new RegExp(`^${dashboard}/${UUID}/reports(?:/(?:new|${UUID}))?$`, 'i').test(path))
+    if ((clientRoot.test(path) || new RegExp(`^${dashboard}/${UUID}/reports(?:/(?:new|${UUID}))?$`, 'i').test(path)
+      || (reportsRoot.test(path) && path.toLowerCase().endsWith('/new')))
       && scanId && new RegExp(`^${OPAQUE}$`).test(scanId)) kept.set('scanId', scanId)
     const recoveryUrl = single('url')
     if (clientRoot.test(path) && step === 'scan' && recoveryUrl) kept.set('url', recoveryUrl)
