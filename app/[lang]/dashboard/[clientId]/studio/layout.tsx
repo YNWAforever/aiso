@@ -1,6 +1,6 @@
 import { StudioShell } from '@/components/dashboard/StudioShell'
 import { StudioSessionProvider } from '@/components/dashboard/StudioSession'
-import { isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isGuidedOperatingLoopEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
 import { auditStudioStaffOpen, requireStudioBrand } from '@/lib/conversation-studio/secondary'
 import { listOwnedBrands } from '@/lib/workspace/list-owned-brands'
 import { resolveCommercialEntitlement } from '@/lib/tier'
@@ -20,8 +20,8 @@ export default async function StudioLayout({ children, params }: { children: Rea
   // rail is not rendered. The dashboard chrome (one sidebar + one top bar) already
   // surrounds this layout; #aiso-studio keeps the Studio token scope without the
   // full-bleed `.as-shell` grid. Staff view keeps its rail for the R3 banner.
-  const smeCopilot = !staff && isSmeCopilotUiEnabled()
-  const guided = isFeatureEnabled('guided_operating_loop')
+  const smeCopilot = !staff && isSmeCopilotUiEnabled({ clientId, accountId })
+  const guided = isGuidedOperatingLoopEnabled({ clientId, accountId })
   const t = guided && staff ? await getTranslations('conversationStudio') : null
   const base = `/${lang}/dashboard/${clientId}/studio`
   const content = guided && staff && t

@@ -56,8 +56,8 @@ export default async function StudioImprovementsPage({
 }) {
   const { lang, clientId } = await params,
     { id, reviewUpdated, from, observation, history: historyPage } = await searchParams
-  serveGuidedMigration(lang === 'zh-HK' ? 'zh-HK' : 'en', clientId, 'studio', ['improvements'])
   const gate = await requireStudioBrand(lang, clientId, { activeOnly: true })
+  await serveGuidedMigration(lang === 'zh-HK' ? 'zh-HK' : 'en', clientId, 'studio', ['improvements'], {}, { accountId: gate.accountId })
   if (gate.staff || (id && !UUID.test(id)) || (observation !== undefined && (typeof observation !== 'string' || !UUID.test(observation)))) notFound()
   const t = await getTranslations({ locale: lang, namespace: 'studioImprovements' })
   const scope = { accountId: gate.accountId, clientId },

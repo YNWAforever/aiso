@@ -26,8 +26,8 @@ export default async function BrandMonthPage({ params, searchParams, canonical =
   const { lang, clientId } = await params
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
   const rawSearch = (await searchParams) ?? {}
-  if (!canonical) serveGuidedMigration(locale, clientId, 'month', [], rawSearch)
   const profile = await requireAuth(locale)
+  if (!canonical) await serveGuidedMigration(locale, clientId, 'month', [], rawSearch, { accountId: profile.account_id })
   const t = await getTranslations('month')
   if (!resolveCommercialEntitlement(profile.accounts).features.client_reports_online) {
     const r = await getTranslations('reports')

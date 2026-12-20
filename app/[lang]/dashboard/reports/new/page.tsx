@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
+import { redirect } from 'next/navigation'
 import { LockKeyhole } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -12,7 +13,7 @@ import { listOwnedBrands } from '@/lib/workspace/list-owned-brands'
 import { loadOwnedScanChoices } from '@/lib/workspace/scan-choices'
 import { isMonthKey, isOpaqueId } from '@/lib/operating-loop/links'
 import { readReportType } from '@/lib/operating-loop/reports'
-import { isFeatureEnabled } from '@/lib/flags'
+import { isFeatureEnabled, isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
 import type { ReportType } from '@/lib/operating-loop/reports'
 
 export const dynamic = 'force-dynamic'
@@ -46,6 +47,16 @@ export default async function GuidedNewReportPage({
     owned = await listOwnedBrands(profile.account_id)
   } catch {
     owned = null
+  }
+  const guided = isGuidedOperatingLoopEnabled({ accountId: profile.account_id, ownedClientIds: owned?.map(item => item.id) })
+  if (!guided && isGuidedRolloutRestricted()) {
+    const brandParam = single(raw.brand)
+    const legacyBrand = owned?.find(item => item.id.toLowerCase() === brandParam?.toLowerCase()) ?? owned?.[0]
+    if (legacyBrand) {
+      const scan = single(raw.scanId)
+      redirect(`/${lang}/dashboard/${encodeURIComponent(legacyBrand.id)}/reports/new${scan && isOpaqueId(scan) ? `?scanId=${encodeURIComponent(scan)}` : ''}`)
+    }
+    redirect(`/${lang}/dashboard`)
   }
   if (owned !== null && owned.length === 0) {
     return (
@@ -124,6 +135,7 @@ export default async function GuidedNewReportPage({
         initialPeriod={periodParam && isMonthKey(periodParam) ? periodParam : undefined}
         initialType={initialType}
         availableTypes={availableTypes}
+        telemetry={guided}
       />
     </main>
   )

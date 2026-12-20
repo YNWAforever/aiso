@@ -1,6 +1,6 @@
 import { StudioSessionProvider } from '@/components/dashboard/StudioSession'
 import { auditStudioStaffOpen, requireStudioBrand } from '@/lib/conversation-studio/secondary'
-import { isFeatureEnabled } from '@/lib/flags'
+import { isGuidedOperatingLoopEnabled } from '@/lib/flags'
 import { getTranslations } from 'next-intl/server'
 
 export default async function AssistantLayout({
@@ -13,7 +13,7 @@ export default async function AssistantLayout({
   const { profile, brand, accountId, staff } = await requireStudioBrand(lang, clientId, { allowStaff: true })
   if (staff) await auditStudioStaffOpen({ actorId: profile.id, accountId, clientId })
   const scope = `${accountId}:${clientId}:${profile.id}`
-  const t = isFeatureEnabled('guided_operating_loop') && staff ? await getTranslations('conversationStudio') : null
+  const t = isGuidedOperatingLoopEnabled({ clientId, accountId }) && staff ? await getTranslations('conversationStudio') : null
   return (
     <StudioSessionProvider key={scope} historyScope={scope} clientId={clientId}>
       <div id="aiso-studio">

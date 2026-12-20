@@ -20,9 +20,9 @@ export default async function EditClientReportPage({
 }) {
   const { lang, clientId, reportId } = await params
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
-  if (!canonical) serveGuidedMigration(locale, clientId, 'reports', [reportId])
   const t = await getTranslations('reports')
   const profile = await requireAuth(locale)
+  if (!canonical) await serveGuidedMigration(locale, clientId, 'reports', [reportId], {}, { accountId: profile.account_id })
   const entitlement = resolveCommercialEntitlement(profile.accounts)
   if (!entitlement.features.client_reports_online) notFound()
 

@@ -16,7 +16,8 @@ import { projectScanStatus } from '@/lib/view-models/scan-status'
 import { notFound, redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { requireAuth } from '@/lib/auth'
-import { isConversationStudioEnabled, isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isConversationStudioEnabled, isFeatureEnabled, isGuidedOperatingLoopEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { logLegacyRedirect } from '@/lib/operating-loop/redirect-telemetry'
 import { STUDIO_DEFAULT_HOME } from '@/lib/dashboard-nav'
 import { BrandToday } from '@/components/dashboard/today/BrandToday'
 import { db } from '@/lib/db'
@@ -111,10 +112,14 @@ export default async function DashboardPage({
   // landing apart from the explicit `?step=overview` WorkspaceHome alias.
   const rawSearch = await searchParams
   const { step: rawStep, scanId, run } = rawSearch
-  const guided = isFeatureEnabled('guided_operating_loop')
+  const profile  = await requireAuth(lang)
+  const guided = isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })
   if (guided) {
     const target = guidedStepRedirect(lang, clientId, rawSearch as RawSearchParams)
-    if (target) redirect(target)
+    if (target) {
+      logLegacyRedirect({ locale: lang === 'zh-HK' ? 'zh-HK' : 'en', legacySegment: 'step', target })
+      redirect(target)
+    }
   }
   const viewParam = typeof rawSearch.view === 'string' ? rawSearch.view : undefined
   const guidedRoi = guided && viewParam === 'roi' && rawStep === undefined
@@ -122,10 +127,9 @@ export default async function DashboardPage({
   const t = await getTranslations('dashboard')
   const reportT = await getTranslations('reports')
   const portfolioT = await getTranslations('portfolio')
-  const profile  = await requireAuth(lang)
   // The approved SME copilot IA makes Today the brand home; the Studio
   // default-home redirect is retired only while that flag is on.
-  const smeCopilot = isSmeCopilotUiEnabled()
+  const smeCopilot = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })
   if (!smeCopilot && STUDIO_DEFAULT_HOME && isConversationStudioEnabled(clientId) && (rawStep === undefined || rawStep === '' || rawStep === 'home')) {
     redirect(`/${lang}/dashboard/${encodeURIComponent(clientId)}/studio`)
   }
@@ -189,7 +193,7 @@ export default async function DashboardPage({
       description={smeCopilot ? t('step_monitor_sme_body') : t('step_monitor_body')}
     >
       <MonitorStep features={features} lang={lang} clientId={clientId} view={view} now={now} requestedRun={requestedRun}
-        brandIdentity={owned.brandIdentity ?? { name: owned.client.brand_name, aliases: [] }} />
+        brandIdentity={owned.brandIdentity ?? { name: owned.client.brand_name, aliases: [] }} smeCopilot={smeCopilot} guided={guided} />
     </WhatAiSaysPage>
   }
 

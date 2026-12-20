@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
 import { buildLocalizedMetadata } from '@/lib/seo'
 import { ScanForm } from '@/components/home/ScanForm'
-import { isFeatureEnabled } from '@/lib/flags'
+import { isGuidedOperatingLoopGloballyEnabled } from '@/lib/flags'
 import { getTranslations as getLoopTranslations } from 'next-intl/server'
 
 type Props = { params: Promise<{ lang: string }> }
@@ -15,7 +15,7 @@ export async function generateMetadata({ params }: Props) {
 export default async function Page({ params }: Props) {
   const { lang } = await params
   const t = await getTranslations({ locale: lang, namespace: 'scanPage' })
-  const guided = isFeatureEnabled('guided_operating_loop')
+  const guided = isGuidedOperatingLoopGloballyEnabled()
   const loopT = guided ? await getLoopTranslations({ locale: lang, namespace: 'operatingLoop' }) : null
   return (
     <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-20">

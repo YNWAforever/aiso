@@ -1,28 +1,21 @@
 'use client'
 
-export const ONBOARDING_EVENTS = ['onboarding_started','brand_draft_requested','brand_draft_reviewed','onboarding_manual_selected','onboarding_completed'] as const
+import {
+  FUNNEL_EVENTS,
+  FUNNEL_LOCALES,
+  GUIDED_EVENTS,
+  ONBOARDING_EVENTS,
+  isCoreFunnelEventName,
+  isGuidedEventName,
+  sanitizeGuidedClientEvent,
+  type FunnelEventInput,
+  type FunnelEventName,
+  type GuidedFunnelEventInput,
+} from '@/lib/funnel-schema'
 
-export const FUNNEL_EVENTS = [
-  ...ONBOARDING_EVENTS,
-  'scan_completed', 'scan_result_viewed', 'signup_cta_viewed',
-  'signup_started', 'signup_succeeded', 'scan_claim_succeeded',
-  'scan_claim_failed', 'scan_retry_clicked',
-  // Phase 7: what happens after the result. Same redacted fields, no new ones.
-  'fix_opened', 'report_published', 'report_link_copied', 'report_pdf_downloaded',
-  // Slice 4 skills. Names only; nothing brand-specific is sent.
-  'skill_action_confirmed', 'skill_action_completed', 'skill_action_failed',
-  'upgrade_prompt_viewed', 'upgrade_prompt_clicked',
-] as const
-
-export type FunnelEventName = typeof FUNNEL_EVENTS[number]
-export type FunnelEventInput = {
-  name: FunnelEventName
-  attemptId: string
-  locale: 'en' | 'zh-HK'
-  scanId?: string
-  provider?: 'google' | 'magic_link'
-  errorCode?: 'not_found' | 'conflict' | 'unauthorized' | 'rate_limited' | 'temporary'
-}
+export { FUNNEL_EVENTS, GUIDED_EVENTS, ONBOARDING_EVENTS }
+export { guidedDurationBucket } from '@/lib/funnel-schema'
+export type { FunnelEventInput, FunnelEventName, GuidedFunnelEventInput }
 
 const ATTEMPT_ID_KEY = 'fimmick_funnel_attempt_id'
 
@@ -53,12 +46,33 @@ function getAttemptId() {
 }
 
 export function trackFunnelEvent(input: Omit<FunnelEventInput, 'attemptId'>): void {
-  if (typeof window === 'undefined' || !FUNNEL_EVENTS.includes(input.name) || !['en','zh-HK'].includes(input.locale)) return
+  if (typeof window === 'undefined' || isGuidedEventName(input.name) || !isCoreFunnelEventName(input.name) || !(FUNNEL_LOCALES as readonly string[]).includes(input.locale)) return
   try {
     void fetch('/api/funnel-events', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(ONBOARDING_EVENTS.includes(input.name as typeof ONBOARDING_EVENTS[number])?{name:input.name,locale:input.locale,attemptId:getAttemptId()}:{name:input.name,locale:input.locale,attemptId:getAttemptId(),...(input.scanId?{scanId:input.scanId}:{}),...(input.provider?{provider:input.provider}:{}),...(input.errorCode?{errorCode:input.errorCode}:{})}),
+      keepalive: true,
+    }).catch(() => undefined)
+  } catch {
+    // Analytics must never interrupt the user journey.
+  }
+}
+
+/**
+ * Guided journey beacon. The sealed payload is validated again on the client
+ * boundary before the request is built: unknown names, missing/out-of-range
+ * enum values and extra properties are dropped without sending anything.
+ */
+export function trackGuidedEvent(input: GuidedFunnelEventInput): void {
+  if (typeof window === 'undefined') return
+  try {
+    const sanitized = sanitizeGuidedClientEvent(input)
+    if (!sanitized) return
+    void fetch('/api/funnel-events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...sanitized, attemptId: getAttemptId() }),
       keepalive: true,
     }).catch(() => undefined)
   } catch {

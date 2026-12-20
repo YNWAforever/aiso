@@ -1,6 +1,7 @@
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import EditClientReportPage from '@/app/[lang]/dashboard/[clientId]/reports/[reportId]/page'
 import { requireAuth } from '@/lib/auth'
+import { isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
 import { loadOwnedClientReport } from '@/lib/reports/store'
 import { listOwnedBrands } from '@/lib/workspace/list-owned-brands'
 import { isUuid } from '@/lib/operating-loop/links'
@@ -24,6 +25,9 @@ export default async function GuidedReportDetailPage({
       reportId,
     }).catch(() => null)
     if (report) {
+      if (isGuidedRolloutRestricted() && !isGuidedOperatingLoopEnabled({ clientId: brand.id, accountId: profile.account_id })) {
+        redirect(`/${lang}/dashboard/${encodeURIComponent(brand.id)}/reports/${encodeURIComponent(reportId)}`)
+      }
       return EditClientReportPage({
         params: Promise.resolve({ lang, clientId: brand.id, reportId }),
         canonical: true,

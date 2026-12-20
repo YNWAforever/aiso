@@ -45,6 +45,7 @@ const params = Promise.resolve({ lang: 'zh-HK', clientId: 'client-a' }),
 beforeEach(() => {
   load.mockReset()
   h.auth.mockReset()
+  h.auth.mockResolvedValue({ id: 'profile-a', account_id: 'account-a', accounts: {} })
 })
 describe('observation page boundary', () => {
   it('authenticates independently before loading observations', async () => {

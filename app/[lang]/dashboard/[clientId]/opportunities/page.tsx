@@ -18,9 +18,9 @@ export default async function OpportunitiesPage({
   const { lang: requestedLang, clientId } = await params
   const lang = requestedLang === 'zh-HK' ? 'zh-HK' : 'en'
   const raw = searchParams ? await searchParams : {}
-  serveGuidedMigration(lang, clientId, 'opportunities', [], raw)
   const profile = await requireAuth(lang)
-  const smeCopilot = isSmeCopilotUiEnabled()
+  await serveGuidedMigration(lang, clientId, 'opportunities', [], raw, { accountId: profile.account_id })
+  const smeCopilot = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })
   const t = await getTranslations({ locale: lang, namespace: 'opportunities' })
   const href = `/${lang}/dashboard/${encodeURIComponent(clientId)}/opportunities`
   let initial

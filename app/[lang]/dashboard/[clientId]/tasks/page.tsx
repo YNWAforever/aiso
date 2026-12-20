@@ -17,9 +17,9 @@ import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
 export default async function TasksPage({ params }: { params: Promise<{ lang: string; clientId: string }> }) {
   const { lang: requestedLang, clientId } = await params
   const lang = requestedLang === 'zh-HK' ? 'zh-HK' : 'en'
-  serveGuidedMigration(lang, clientId, 'tasks')
   const profile = await requireAuth(lang)
-  const smeCopilot = isSmeCopilotUiEnabled()
+  await serveGuidedMigration(lang, clientId, 'tasks', [], {}, { accountId: profile.account_id })
+  const smeCopilot = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })
   const t = await getTranslations({ locale: lang, namespace: 'dashboard.tasks' })
 
   // A failed ownership lookup is "unavailable", not "not yours".

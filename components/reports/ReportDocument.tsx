@@ -1,10 +1,11 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import Link from 'next/link'
 import { ArrowLeft, FileText } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { PrintButton } from '@/components/reports/PrintButton'
+import { trackGuidedEvent } from '@/lib/funnel-client'
 import type { ActionLink } from '@/lib/operating-loop/contracts'
 import type { ReportDocumentState, ReportSection } from '@/lib/operating-loop/reports'
 
@@ -62,10 +63,14 @@ function SectionBody({ section }: { section: ReportSection }) {
 }
 
 export function ReportDocument({
-  locale, mode, title, brand, periodLabel, state, sections = [], actions, watermark, returnHref, printable = true, children,
+  locale, mode, reportType, telemetry = true, title, brand, periodLabel, state, sections = [], actions, watermark, returnHref, printable = true, children,
 }: {
   locale: string
   mode: 'preview' | 'edit' | 'public' | 'print'
+  /** When provided, emits the redacted guided report-document view beacon. */
+  reportType?: 'scan' | 'monthly' | 'combined' | 'executive'
+  /** False when the document renders for a non-guided (flag-off) visitor. */
+  telemetry?: boolean
   title: string
   brand: { name: string; domain?: string | null }
   periodLabel?: string
@@ -80,6 +85,19 @@ export function ReportDocument({
   const t = useTranslations('operatingLoop')
   const isPublic = mode === 'public'
   const showPrint = printable && mode !== 'edit'
+  const trackedDocumentView = useRef<string | null>(null)
+  useEffect(() => {
+    if (!telemetry || !reportType) return
+    const key = `${reportType}:${mode}`
+    if (trackedDocumentView.current === key) return
+    trackedDocumentView.current = key
+    trackGuidedEvent({
+      name: 'guided_report_document_viewed',
+      locale: locale === 'zh-HK' ? 'zh-HK' : 'en',
+      reportType,
+      mode,
+    })
+  }, [locale, mode, reportType, telemetry])
   void locale
   return (
     <article

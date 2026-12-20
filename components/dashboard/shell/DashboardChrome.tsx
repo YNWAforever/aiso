@@ -4,16 +4,21 @@ import { usePathname } from 'next/navigation'
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { SmeSectionTabs } from '@/components/dashboard/shell/SmeSectionTabs'
 import { DashboardMobileNavProvider } from '@/components/dashboard/shell/dashboard-shell-context'
+import { resolveGuidedShellMode, type GuidedShellScope } from '@/lib/operating-loop/scope'
 
 /** Route-aware presentation only. Server layouts/pages retain all authorization. */
-export function DashboardChrome({ children, sidebar, topbar, banner, conversationStudio, smeCopilot = false, guided = false, sectionTabs }: {
+export function DashboardChrome({ children, sidebar, topbar, banner, conversationStudio, smeCopilot: smeCopilotProp = false, guided: guidedProp = false, guidedScope, sectionTabs }: {
   children: ReactNode; sidebar: ReactNode; topbar: ReactNode; banner?: ReactNode; conversationStudio: boolean
   /** Approved SME copilot IA: Chat lives inside the one dashboard shell, so no full-bleed branch. */
   smeCopilot?: boolean
   guided?: boolean
+  guidedScope?: GuidedShellScope | null
   sectionTabs?: ReactNode
 }) {
   const pathname = usePathname() ?? ''
+  const resolved = resolveGuidedShellMode(guidedScope, pathname, { guided: guidedProp, smeCopilot: smeCopilotProp })
+  const guided = resolved.guided
+  const smeCopilot = resolved.smeCopilot
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const mobileNav = useMemo(() => ({
     open: mobileNavOpen,

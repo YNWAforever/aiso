@@ -6,6 +6,9 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { MonthQueue } from '@/components/brand-month/MonthQueue'
 import { requireAuth } from '@/lib/auth'
+import { isFeatureEnabled, isGuidedOperatingLoopEnabled, guidedRolloutConfigured } from '@/lib/flags'
+import { listOwnedBrands } from '@/lib/workspace/list-owned-brands'
+import { logLegacyRedirect } from '@/lib/operating-loop/redirect-telemetry'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { readMonthQueue } from '@/lib/brand-month/queue'
 import { SITE_EDIT_MONTHLY_SENDS_PER_BRAND } from '@/lib/site-edit/handoff'
@@ -17,10 +20,19 @@ export const dynamic = 'force-dynamic'
 export default async function MonthQueuePage({ params, canonical = false }: { params: Promise<{ lang: string }>; canonical?: boolean }) {
   const { lang } = await params
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
-  if (!canonical && process.env.FEATURE_GUIDED_OPERATING_LOOP === '1') {
-    redirect(guidedReportsHref(locale, { view: 'this-month' }))
-  }
   const profile = await requireAuth(locale)
+  if (!canonical && isFeatureEnabled('guided_operating_loop')) {
+    let guided = true
+    if (guidedRolloutConfigured()) {
+      const owned = await listOwnedBrands(profile.account_id).catch(() => null)
+      guided = isGuidedOperatingLoopEnabled({ accountId: profile.account_id, ownedClientIds: owned?.map(brand => brand.id) })
+    }
+    if (guided) {
+      const target = guidedReportsHref(locale, { view: 'this-month' })
+      logLegacyRedirect({ locale, legacySegment: 'this-month', target })
+      redirect(target)
+    }
+  }
   if (!resolveCommercialEntitlement(profile.accounts).features.client_reports_online) {
     const r = await getTranslations('reports')
     return (

@@ -8,13 +8,17 @@ import { useEffect, useRef } from 'react'
 import { buildOperatingNav, locateOperatingRoute, operatingBrandId } from '@/lib/operating-nav'
 import type { NavFeatures } from '@/lib/dashboard-nav'
 import { cn } from '@/lib/utils'
+import { resolveGuidedShellMode, type GuidedShellScope } from '@/lib/operating-loop/scope'
 
-export function OperatingSectionTabs({ lang, brands, features }: {
+export function OperatingSectionTabs({ lang, brands, features, guided = true, guidedScope }: {
   lang: string
   brands: readonly { id: string }[] | null
   features: NavFeatures
+  guided?: boolean
+  guidedScope?: GuidedShellScope | null
 }) {
   const pathname = usePathname() ?? ''
+  const mode = resolveGuidedShellMode(guidedScope, pathname, { guided, smeCopilot: false })
   const query = useSearchParams()
   const t = useTranslations('dashboard')
   const scroller = useRef<HTMLElement>(null)
@@ -32,7 +36,7 @@ export function OperatingSectionTabs({ lang, brands, features }: {
     if (link.right > bounds.right) bar.scrollLeft += link.right - bounds.right + 12
     else if (link.left < bounds.left) bar.scrollLeft -= bounds.left - link.left + 12
   }, [pathname, queryString])
-  if (!section?.items.length || here.item === 'assistant') return null
+  if (!mode.guided || !section?.items.length || here.item === 'assistant') return null
   return <nav ref={scroller} aria-label={t(section.labelKey)} className="min-w-0 shrink-0 overflow-x-auto border-b border-border bg-background print:hidden">
     <ul className="mx-auto flex w-max min-w-full max-w-6xl gap-1 px-4 py-1.5 text-sm">
       {section.items.map(item => <li key={item.key}>

@@ -73,15 +73,15 @@ export default async function ClientReportsPage({
   const { lang, clientId } = await params
   const query = await searchParams
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
-  serveGuidedMigration(locale, clientId, 'reports', [], query ?? {})
+  const profile = await requireAuth(locale)
+  await serveGuidedMigration(locale, clientId, 'reports', [], query ?? {}, { accountId: profile.account_id })
   const scanId = typeof query?.scanId === 'string' ? query.scanId : null
   const scanQuery = scanId ? `?scanId=${encodeURIComponent(scanId)}` : ''
   const requestedKind = typeof query?.kind === 'string' ? query.kind : ''
   const kind: ListKind = requestedKind === 'monthly' ? 'monthly' : 'scan'
-  const smeCopilot = isSmeCopilotUiEnabled()
+  const smeCopilot = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })
   const t = await getTranslations('reports')
   const m = await getTranslations('month')
-  const profile = await requireAuth(locale)
   const entitlement = resolveCommercialEntitlement(profile.accounts)
   const client = await loadOwnedReportClient({ accountId: profile.account_id, clientId })
   if (!client) notFound()

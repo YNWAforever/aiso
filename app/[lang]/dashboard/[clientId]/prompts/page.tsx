@@ -44,9 +44,8 @@ export default async function PromptsPage({
   // layout passes lang raw; the reports page normalises, and this follows it.
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
   const t = await getTranslations('pulse')
-  serveGuidedMigration(locale, clientId, 'prompts', [], await searchParams)
-
   const profile = await requireAuth(locale)
+  await serveGuidedMigration(locale, clientId, 'prompts', [], await searchParams, { accountId: profile.account_id })
   const entitlement = resolveCommercialEntitlement(profile.accounts)
 
   const sql = db()
@@ -119,7 +118,7 @@ export default async function PromptsPage({
     limit ${MAX_PROMPTS}
   `
   const prompts = promptRows as unknown as PromptBankItem[]
-  const guided = isSmeCopilotUiEnabled() ? await getTranslations('runProgress.sme') : null
+  const guided = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id }) ? await getTranslations('runProgress.sme') : null
 
   return (
     <WhatAiSaysPage

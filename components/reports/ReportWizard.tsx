@@ -1,10 +1,11 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { ArrowLeft, ArrowRight, Check, FileText } from 'lucide-react'
 import { ReportDocument } from '@/components/reports/ReportDocument'
+import { guidedDurationBucket, trackGuidedEvent } from '@/lib/funnel-client'
 import {
   guidedCombinedReportHref, guidedExecutiveReportHref, guidedMonthlyReportHref,
   guidedReportNewHref, hongKongMonthKey, isUuid,
@@ -32,7 +33,7 @@ type Step = (typeof STEPS)[number]
 
 export function ReportWizard({
   locale, brands, scansByBrand = {}, initialBrandId, initialScanId, initialPeriod, initialType,
-  availableTypes = REPORT_TYPES, onSubmit,
+  availableTypes = REPORT_TYPES, onSubmit, telemetry = true,
 }: {
   locale: string
   brands: readonly ReportWizardBrand[]
@@ -43,6 +44,7 @@ export function ReportWizard({
   initialType?: ReportType
   availableTypes?: readonly ReportType[]
   onSubmit?: (input: ReportDraftInput) => Promise<void> | void
+  telemetry?: boolean
 }) {
   const t = useTranslations('operatingLoop')
   const router = useRouter()
@@ -57,6 +59,26 @@ export function ReportWizard({
   const [sectionIds, setSectionIds] = useState<string[]>(() => defaultSectionIds(type))
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const funnelLocale = locale === 'zh-HK' ? 'zh-HK' : 'en'
+  const lastTrackedStep = useRef<Step | null>(null)
+  const stepStartedAt = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (!telemetry || lastTrackedStep.current === step) return
+    const previous = lastTrackedStep.current
+    lastTrackedStep.current = step
+    const now = Date.now()
+    const startedAt = stepStartedAt.current
+    const durationBucket = previous && startedAt !== null ? guidedDurationBucket(now - startedAt) : undefined
+    stepStartedAt.current = now
+    trackGuidedEvent({
+      name: 'guided_report_wizard_step',
+      locale: funnelLocale,
+      step,
+      reportType: type,
+      ...(durationBucket ? { durationBucket } : {}),
+    })
+  }, [step, type, funnelLocale, telemetry])
 
   const brand = brands.find(item => item.id === brandId)
   const brandScans = scansByBrand[brandId] ?? []
@@ -115,6 +137,14 @@ export function ReportWizard({
     try {
       if (onSubmit) {
         await onSubmit(checked.value)
+        if (telemetry) {
+          trackGuidedEvent({
+            name: 'guided_report_wizard_completed',
+            locale: funnelLocale,
+            reportType: checked.value.type,
+            durationBucket: guidedDurationBucket(stepStartedAt.current === null ? 0 : Date.now() - stepStartedAt.current),
+          })
+        }
         return
       }
       const input = checked.value
@@ -126,6 +156,14 @@ export function ReportWizard({
             ? guidedCombinedReportHref(locale, input.brandId)
             : guidedExecutiveReportHref(locale, input.brandId)
       router.push(target)
+      if (telemetry) {
+        trackGuidedEvent({
+          name: 'guided_report_wizard_completed',
+          locale: funnelLocale,
+          reportType: input.type,
+          durationBucket: guidedDurationBucket(stepStartedAt.current === null ? 0 : Date.now() - stepStartedAt.current),
+        })
+      }
     } catch {
       setError('reportCreate')
     } finally {
@@ -252,6 +290,8 @@ export function ReportWizard({
             <ReportDocument
               locale={locale}
               mode="preview"
+              reportType={type}
+              telemetry={telemetry}
               title={previewTitle}
               brand={{ name: brand?.name ?? '', domain: brand?.domain }}
               periodLabel={type === 'monthly' ? period : undefined}

@@ -9,7 +9,9 @@ const sources = readFileSync('app/[lang]/dashboard/[clientId]/sources/page.tsx',
 
 describe('account and brand setup (slice 7)', () => {
   it('shows plan and members first, with staff/Google/report branding behind one Advanced disclosure', () => {
-    expect(settings).toContain("isFeatureEnabled, isSmeCopilotUiEnabled")
+    expect(settings).toContain('isGuidedOperatingLoopEnabled, isSmeCopilotUiEnabled')
+    expect(settings).toContain('isSmeCopilotUiEnabled(guidedScopeInput)')
+    expect(settings).toContain('isGuidedOperatingLoopEnabled(guidedScopeInput)')
     expect(settings).toContain("advancedT('advancedTitle')")
     expect(settings).toContain("advancedT('advancedBody')")
     // The advanced panels are defined once and rendered in both branches.
@@ -25,7 +27,7 @@ describe('account and brand setup (slice 7)', () => {
   })
 
   it('gives verified facts a plain-language intro while keeping the workspace', () => {
-    expect(sources).toContain('isSmeCopilotUiEnabled()')
+    expect(sources).toContain('isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })')
     expect(sources).toContain("t('smeIntroTitle')")
     expect(sources).toContain('<SourcePackWorkspace')
   })

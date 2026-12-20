@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { ArrowRight, CheckCircle2, ChevronDown, Circle } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { ActionCard } from '@/components/operating/ActionCard'
 import { LoopSummary } from '@/components/operating/LoopSummary'
@@ -20,6 +21,7 @@ import {
 import { buildTodayView } from '@/lib/view-models/today'
 import type { WorkspaceHome } from '@/lib/view-models/workspace-home'
 import { gettingStartedHref } from '@/lib/view-models/getting-started'
+import { consumeOneTimeFunnelEvent, trackGuidedEvent } from '@/lib/funnel-client'
 import { cn } from '@/lib/utils'
 
 type Translate = (key: string, values?: Record<string, string | number>) => string
@@ -77,6 +79,10 @@ export function GuidedBrandHome({ workspace, lang, clientReportsOnline, canEditP
   const scanEv = scanEvidence(workspace)
   const repEvidence = reportEvidence(workspace, clientReportsOnline)
   const translate: Translate = (key, values) => tLoop(key, values)
+  const homeViewed = useRef(false)
+  useEffect(() => {
+    if (consumeOneTimeFunnelEvent(homeViewed)) trackGuidedEvent({ name: 'guided_home_viewed', locale, surface: 'home' })
+  }, [locale])
 
   const actionReason = action.kind === 'next' && action.reasonKey && action.reasonKey !== 'unknown'
     ? tReasons(action.reasonKey)
@@ -85,8 +91,10 @@ export function GuidedBrandHome({ workspace, lang, clientReportsOnline, canEditP
   let nextMove: WorkSummary
   let evidenceSources: EvidenceSource[] = []
   let activeStage: LoopStage
+  let nextMoveKind: 'work' | 'fix' | 'next_step' | 'start_scan' = 'work'
 
   if (action.kind === 'saved_work' && primaryTask) {
+    nextMoveKind = 'work'
     nextMove = taskWorkSummary(primaryTask, { lang, clientId, translate })
     evidenceSources = primaryTask.verification?.state === 'confirmed'
       ? [{
@@ -100,6 +108,7 @@ export function GuidedBrandHome({ workspace, lang, clientReportsOnline, canEditP
       : []
     activeStage = stageForWorkState(nextMove.status)
   } else if (action.kind === 'fix') {
+    nextMoveKind = 'fix'
     const priority = workspace.priorities.state === 'ready'
       ? workspace.priorities.priorities.find(item => item.checkKey === action.checkKey)
       : undefined
@@ -130,6 +139,7 @@ export function GuidedBrandHome({ workspace, lang, clientReportsOnline, canEditP
     }]
     activeStage = 'decide'
   } else if (action.kind === 'next') {
+    nextMoveKind = 'next_step'
     const href = canonical(action.href)
     const label = tHome(`nextStep.${action.labelKey}`)
     const firstTask = view.firstTask
@@ -165,6 +175,7 @@ export function GuidedBrandHome({ workspace, lang, clientReportsOnline, canEditP
         }]
       : []
   } else {
+    nextMoveKind = 'start_scan'
     const href = guidedScanHref(lang, clientId)
     nextMove = {
       id: 'next:none',
@@ -291,6 +302,12 @@ export function GuidedBrandHome({ workspace, lang, clientReportsOnline, canEditP
         <ActionCard
           item={nextMove}
           variant="hero"
+          onActionOpened={() => trackGuidedEvent({
+            name: 'guided_next_move_opened',
+            locale,
+            actionKind: nextMoveKind,
+            evidenceState: nextMove.evidence.state,
+          })}
           evidenceDetails={{ title: nextMove.title, sources: evidenceSources }}
         />
       </section>

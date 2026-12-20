@@ -11,6 +11,7 @@ export function DecisionForm({
   version,
   onCompleted,
   onDirty,
+  onInteract,
   smeCopilot = false,
   emphasize = true,
 }: {
@@ -20,6 +21,8 @@ export function DecisionForm({
   version: VersionDetail
   onCompleted: (value: VersionDetail) => void
   onDirty: (dirty: boolean) => void
+  /** Optional beacon hook fired on the first form interaction. */
+  onInteract?: () => void
 }) {
   const t = useTranslations('changeSets'),
     id = useId(),
@@ -100,6 +103,8 @@ export function DecisionForm({
   return (
     <form
       onSubmit={submit}
+      onFocusCapture={() => onInteract?.()}
+      onInputCapture={() => onInteract?.()}
       className="space-y-3 rounded-lg border border-border p-4"
       aria-busy={busy}
     >

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { consumeOneTimeFunnelEvent, trackFunnelEvent } from '@/lib/funnel-client'
+import { consumeOneTimeFunnelEvent, guidedDurationBucket, trackFunnelEvent, trackGuidedEvent } from '@/lib/funnel-client'
 
 describe('trackFunnelEvent', () => {
   it('consumes a mount-scoped event guard only once', () => {
@@ -62,4 +62,75 @@ it('T35 rejected telemetry never throws or retries',async()=>{
  vi.stubGlobal('window',{sessionStorage:{getItem:()=>null,setItem:()=>{}}})
  const send=vi.fn(async()=>{throw Error('Synthetic diagnostics outage')});vi.stubGlobal('fetch',send)
  expect(()=>trackFunnelEvent({name:'onboarding_manual_selected',locale:'en'} as never)).not.toThrow();await Promise.resolve();expect(send).toHaveBeenCalledOnce()
+})
+
+describe('guided journey beacon (Phase 4.0)', () => {
+  function stubBrowser() {
+    const storage = new Map<string, string>()
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+      () => Promise.resolve(new Response()),
+    )
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    })
+    vi.stubGlobal('window', { sessionStorage: globalThis.sessionStorage })
+    vi.stubGlobal('fetch', fetchMock)
+    return { storage, fetchMock }
+  }
+
+  it('sends only the sealed enum fields plus locale and the session attempt id', () => {
+    const { fetchMock, storage } = stubBrowser()
+    trackGuidedEvent({
+      name: 'guided_report_wizard_step', locale: 'zh-HK', step: 'brand', reportType: 'monthly', durationBucket: '10_60s',
+    })
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(fetchMock.mock.calls[0]![0]).toBe('/api/funnel-events')
+    expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string)).toEqual({
+      name: 'guided_report_wizard_step', locale: 'zh-HK', step: 'brand', reportType: 'monthly',
+      durationBucket: '10_60s', attemptId: storage.get('fimmick_funnel_attempt_id'),
+    })
+    trackGuidedEvent({ name: 'guided_decision_recorded', locale: 'en', decision: 'approved' })
+    expect(JSON.parse(fetchMock.mock.calls[1]![1]!.body as string)).toEqual({
+      name: 'guided_decision_recorded', locale: 'en', decision: 'approved', attemptId: storage.get('fimmick_funnel_attempt_id'),
+    })
+  })
+
+  it('rejects unknown names, missing or out-of-range enums and any extra property without sending', () => {
+    const { fetchMock } = stubBrowser()
+    trackGuidedEvent({ name: 'guided_report_wizard_step', locale: 'en', step: 'unknown-step', reportType: 'monthly' } as never)
+    trackGuidedEvent({ name: 'guided_report_wizard_step', locale: 'en', reportType: 'monthly' } as never)
+    trackGuidedEvent({ name: 'guided_report_wizard_step', locale: 'en', step: 'brand', reportType: 'pdf' } as never)
+    trackGuidedEvent({ name: 'guided_report_wizard_step', locale: 'en', step: 'brand', reportType: 'monthly', email: 'person@example.com' } as never)
+    trackGuidedEvent({ name: 'guided_home_viewed', locale: 'en', surface: 'home', brandId: 'secret-brand-id' } as never)
+    trackGuidedEvent({ name: 'guided_home_viewed', locale: 'en', surface: 'home', question: 'private prompt' } as never)
+    trackGuidedEvent({ name: 'guided_home_viewed', locale: 'fr', surface: 'home' } as never)
+    trackGuidedEvent({ name: 'guided_unknown_event', locale: 'en' } as never)
+    trackGuidedEvent({ name: 'guided_home_viewed', locale: 'en', surface: 'home', durationBucket: '5s' } as never)
+    trackGuidedEvent({ name: 'guided_legacy_redirect', locale: 'en', legacyRoute: 'tasks', targetRoute: 'actions', durationBucket: '10_60s' } as never)
+    trackGuidedEvent({ name: 'guided_legacy_redirect', locale: 'en', legacyRoute: '/en/dashboard/x', targetRoute: 'actions' } as never)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('does not send guided events through the legacy trackFunnelEvent path, and never throws on a failed beacon', async () => {
+    const { fetchMock } = stubBrowser()
+    trackFunnelEvent({ name: 'guided_home_viewed', locale: 'en', surface: 'home' } as never)
+    expect(fetchMock).not.toHaveBeenCalled()
+    fetchMock.mockRejectedValue(new Error('Synthetic diagnostics outage'))
+    expect(() => trackGuidedEvent({ name: 'guided_home_viewed', locale: 'en', surface: 'home' })).not.toThrow()
+    await Promise.resolve()
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('derives coarse duration buckets only', () => {
+    expect(guidedDurationBucket(-1)).toBe('under_10s')
+    expect(guidedDurationBucket(0)).toBe('under_10s')
+    expect(guidedDurationBucket(9_999)).toBe('under_10s')
+    expect(guidedDurationBucket(10_000)).toBe('10_60s')
+    expect(guidedDurationBucket(59_999)).toBe('10_60s')
+    expect(guidedDurationBucket(60_000)).toBe('1_5m')
+    expect(guidedDurationBucket(5 * 60_000)).toBe('5_30m')
+    expect(guidedDurationBucket(30 * 60_000)).toBe('over_30m')
+    expect(guidedDurationBucket(Number.NaN)).toBe('under_10s')
+  })
 })

@@ -12,11 +12,11 @@ import type {PlanFeatures} from '@/lib/types'
 import type {PulseView} from '@/lib/view-models/pulse'
 import en from '@/messages/en.json'
 import zhHK from '@/messages/zh-HK.json'
-type Props={features:PlanFeatures;lang: string;clientId:string;view:PulseView;now:Date;requestedRun?:string;brandIdentity:{name:string;aliases:string[]}}
-export function MonitorStep({features,lang,clientId,view,now,brandIdentity,requestedRun}:Props){
+type Props={features:PlanFeatures;lang: string;clientId:string;view:PulseView;now:Date;requestedRun?:string;brandIdentity:{name:string;aliases:string[]};guided?:boolean;smeCopilot?:boolean}
+export function MonitorStep({features,lang,clientId,view,now,brandIdentity,requestedRun,guided: guidedProp, smeCopilot: smeCopilotProp}:Props){
  const t=useTranslations('dashboard');const tp=useTranslations('pulse');const copy=(lang==='zh-HK'?zhHK:en).pulseView
- const sme=isSmeCopilotUiEnabled()
- const guided=isFeatureEnabled('guided_operating_loop')
+ const sme = smeCopilotProp ?? isSmeCopilotUiEnabled()
+ const guided = guidedProp ?? isFeatureEnabled('guided_operating_loop')
  const recognized=[brandIdentity.name,...brandIdentity.aliases].filter(Boolean).join(lang==='zh-HK'?'、':', ')
  const identity=<section className="rounded-xl border border-border bg-card p-5" aria-labelledby="brand-mention-names">
    <h2 id="brand-mention-names" className="font-semibold text-foreground">{copy.brandNamesTitle}</h2>

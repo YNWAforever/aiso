@@ -4,7 +4,7 @@ import { ObservationWorkspace } from '@/components/observations/ObservationWorks
 import { WhatAiSaysPage } from '@/components/dashboard/sme/WhatAiSaysPage'
 import { observationCopyKeys, type ObservationCopy } from '@/components/observations/copy'
 import { requireAuth } from '@/lib/auth'
-import { isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted, isSmeCopilotUiEnabled } from '@/lib/flags'
 import { observationQueryKeys, observationSelection, observationsHref } from '@/lib/observations/links'
 import { loadRunTroubleshooting } from '@/lib/observations/run-troubleshooting'
 import { loadAuthenticatedObservations, ObservationServiceError } from '@/lib/observations/service'
@@ -35,6 +35,8 @@ export default async function MonitorAnswersPage({ params, searchParams }: {
   }
   const href = observationsHref(lang, clientId, selection, runFilter ? '#run-status' : '')
     .replace(/\/observations(?=\?|#|$)/, '/monitor/answers')
+  const guided = isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })
+  if (!guided && isGuidedRolloutRestricted()) redirect(observationsHref(lang, clientId, selection, runFilter ? '#run-status' : ''))
   const t = await getTranslations({ locale: lang, namespace: 'observations' })
   let initial
   try {
@@ -60,7 +62,7 @@ export default async function MonitorAnswersPage({ params, searchParams }: {
     profile.account_id, clientId, initial.selectedRun.id, runFilter ?? 'all', selection.runCursor ?? null, !!runFilter,
   ).catch(() => null) : undefined
   const copy = Object.fromEntries(observationCopyKeys.map(key => [key, t.raw(key)])) as ObservationCopy
-  const smeCopilot = isSmeCopilotUiEnabled()
+  const smeCopilot = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })
   const workspace = <ObservationWorkspace
     key={href}
     clientId={clientId}

@@ -5,13 +5,13 @@ import { GuidedActions, type GuidedScanRow } from '@/components/operating/Guided
 import { OutcomeWorkspace } from '@/components/integrations/OutcomeWorkspace'
 import { VisibilityWorkspace } from '@/components/integrations/VisibilityWorkspace'
 import { requireAuth } from '@/lib/auth'
-import { isFeatureEnabled } from '@/lib/flags'
+import { isFeatureEnabled, isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
 import { loadOwnedDraftClient } from '@/lib/work-items/store'
 import { listTasks } from '@/lib/tasks/list'
 import { loadAuthenticatedOpportunities, OpportunityServiceError } from '@/lib/opportunities/service'
 import { loadOwnedScanChoices } from '@/lib/workspace/scan-choices'
 import { loadOwnedWorkspace } from '@/lib/workspace/load-owned-workspace'
-import { guidedActionsHref, isOpaqueId } from '@/lib/operating-loop/links'
+import { brandBase, guidedActionsHref, isOpaqueId } from '@/lib/operating-loop/links'
 import { readActionStatusFilter } from '@/lib/operating-loop/work'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import en from '@/messages/en.json'
@@ -42,6 +42,22 @@ export default async function ActionsPage({
   const raw = await searchParams
   const viewParam = single(raw.view)
   const view = viewParam === 'opportunities' || viewParam === 'results' ? viewParam : 'queue'
+  const guided = isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })
+  if (!guided && isGuidedRolloutRestricted()) {
+    const base = brandBase(lang, clientId)
+    if (view === 'opportunities') redirect(`${base}/opportunities`)
+    if (view === 'results') {
+      const layer = single(raw.layer)
+      const visibilityOn = isFeatureEnabled('closed_loop_visibility')
+      const outcomesOn = isFeatureEnabled('outcome_integrations')
+      if (layer === 'outcomes' && outcomesOn) redirect(`${base}/outcomes`)
+      if (layer === 'visibility' && visibilityOn) redirect(`${base}/visibility`)
+      if (visibilityOn) redirect(`${base}/visibility`)
+      if (outcomesOn) redirect(`${base}/outcomes`)
+      redirect(`${base}?step=results`)
+    }
+    redirect(`${base}/tasks`)
+  }
   const t = await getTranslations({ locale: lang, namespace: 'operatingLoop' })
   const copy = lang === 'zh-HK' ? zhHK : en
   const entitlement = resolveCommercialEntitlement(profile.accounts)
@@ -164,6 +180,7 @@ export default async function ActionsPage({
         scans={scans}
         view={view}
         initialStatus={status}
+        telemetry={guided}
       />
     </main>
   )

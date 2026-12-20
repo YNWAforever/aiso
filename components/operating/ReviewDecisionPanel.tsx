@@ -9,7 +9,7 @@ import type { VersionDetail } from '@/lib/change-sets/types'
 import { evidenceForVersion } from '@/lib/operating-loop/work'
 
 export function ReviewDecisionPanel({
-  endpoint, version, latest, canDecide, busy = false, onCompleted, onDirty, viewerProfileId,
+  endpoint, version, latest, canDecide, busy = false, onCompleted, onDirty, onReviewStarted, viewerProfileId,
 }: {
   endpoint: string
   version: VersionDetail
@@ -18,6 +18,7 @@ export function ReviewDecisionPanel({
   busy?: boolean
   onCompleted: (value: VersionDetail) => void
   onDirty: (dirty: boolean) => void
+  onReviewStarted?: () => void
   viewerProfileId?: string
 }) {
   const t = useTranslations('operatingLoop')
@@ -73,6 +74,7 @@ export function ReviewDecisionPanel({
           emphasize
           onCompleted={onCompleted}
           onDirty={onDirty}
+          onInteract={onReviewStarted}
         />
       )}
       {busy && <p role="status" className="text-sm text-muted-foreground">{cs('loading')}</p>}

@@ -8,11 +8,11 @@ import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
 
 export default async function StudioOverviewPage({ params }: { params: Promise<{ lang: string; clientId: string }> }) {
   const { lang, clientId } = await params
-  serveGuidedMigration(lang === 'zh-HK' ? 'zh-HK' : 'en', clientId, 'studio', ['overview'])
   const { profile, brand, accountId, staff } = await requireStudioBrand(lang, clientId, { allowStaff: true })
+  await serveGuidedMigration(lang === 'zh-HK' ? 'zh-HK' : 'en', clientId, 'studio', ['overview'], {}, { accountId })
   // Approved SME IA: the old Studio "Overview" is the brand Today now. The staff
   // view keeps this page (it has no dashboard of its own to land on).
-  if (!staff && isSmeCopilotUiEnabled()) redirect(`/${lang}/dashboard/${encodeURIComponent(clientId)}`)
+  if (!staff && isSmeCopilotUiEnabled({ clientId, accountId })) redirect(`/${lang}/dashboard/${encodeURIComponent(clientId)}`)
   // Saved data only: no model, provider or Google call on this page. A staff view
   // reads the brand's own account; opportunities and Search Console resolve through
   // the viewer's session, so they read as unavailable there rather than as empty.

@@ -33,10 +33,10 @@ export default async function NewClientReportPage({
   const { lang, clientId } = await params
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
   const query = (await searchParams) ?? {}
-  if (!canonical) serveGuidedMigration(locale, clientId, 'reports', ['new'], query)
   const scanId = typeof query.scanId === 'string' ? query.scanId : null
   const t = await getTranslations('reports')
   const profile = await requireAuth(locale)
+  if (!canonical) await serveGuidedMigration(locale, clientId, 'reports', ['new'], query, { accountId: profile.account_id })
   const entitlement = resolveCommercialEntitlement(profile.accounts)
   const client = await loadOwnedReportClient({ accountId: profile.account_id, clientId })
   if (!client) notFound()
