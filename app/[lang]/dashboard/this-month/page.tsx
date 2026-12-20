@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
+import { redirect } from 'next/navigation'
 import { LockKeyhole } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -8,13 +9,17 @@ import { requireAuth } from '@/lib/auth'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { readMonthQueue } from '@/lib/brand-month/queue'
 import { SITE_EDIT_MONTHLY_SENDS_PER_BRAND } from '@/lib/site-edit/handoff'
+import { guidedMonthlyReportHref, guidedReportsHref } from '@/lib/operating-loop/links'
 
 export const dynamic = 'force-dynamic'
 
 /** Retainer OS Slice B: this Hong Kong month's open items across the account's brands. Reads only. */
-export default async function MonthQueuePage({ params }: { params: Promise<{ lang: string }> }) {
+export default async function MonthQueuePage({ params, canonical = false }: { params: Promise<{ lang: string }>; canonical?: boolean }) {
   const { lang } = await params
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
+  if (!canonical && process.env.FEATURE_GUIDED_OPERATING_LOOP === '1') {
+    redirect(guidedReportsHref(locale, { view: 'this-month' }))
+  }
   const profile = await requireAuth(locale)
   if (!resolveCommercialEntitlement(profile.accounts).features.client_reports_online) {
     const r = await getTranslations('reports')
@@ -33,7 +38,7 @@ export default async function MonthQueuePage({ params }: { params: Promise<{ lan
   const rows = await readMonthQueue(profile.account_id)
   return (
     <MonthQueue lang={locale} rows={rows} sendCap={SITE_EDIT_MONTHLY_SENDS_PER_BRAND}
-      monthHref={clientId => `/${locale}/dashboard/${clientId}/month`}
+      monthHref={clientId => canonical ? guidedMonthlyReportHref(locale, clientId) : `/${locale}/dashboard/${clientId}/month`}
       copy={{ title: t('title'), brand: t('brand'), approvals: t('approvals'), editsUnverified: t('edits_unverified'), sends: t('sends'),
         pulse: t('pulse'), searchConsole: t('search_console'), monthRecord: t('month_record'), overdue: t('overdue'), notEnabled: t('not_enabled'),
         notConnected: t('not_connected'), stale: t('stale'), recorded: t('recorded'), notRecorded: t('not_recorded'), none: t('none'), allClear: t('all_clear'), empty: t('empty') }} />

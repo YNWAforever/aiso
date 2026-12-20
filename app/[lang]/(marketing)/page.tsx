@@ -14,6 +14,8 @@ import { PricingTable } from '@/components/marketing/landing/PricingTable'
 import { Faq } from '@/components/marketing/landing/Faq'
 import { FinalCta } from '@/components/marketing/landing/FinalCta'
 import { RevealObserver } from '@/components/visuals/reveal/RevealObserver'
+import { GuidedLoopExplainer } from '@/components/marketing/GuidedLoopExplainer'
+import { isFeatureEnabled } from '@/lib/flags'
 
 type HomePageProps = {
   params: Promise<{ lang: string }>
@@ -63,6 +65,7 @@ export default async function HomePage({ params }: HomePageProps) {
       />
       <ScanFormProvider>
         <Hero lang={lang} />
+        {isFeatureEnabled('guided_operating_loop') && <GuidedLoopExplainer lang={lang} />}
         <ProofStrip />
         <HowItWorks />
         <WhatWeCheck />

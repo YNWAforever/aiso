@@ -4,9 +4,11 @@ import { isSmeCopilotUiEnabled } from '@/lib/flags'
 import { requireStudioBrand } from '@/lib/conversation-studio/secondary'
 import { loadStudioOpportunities } from '@/lib/conversation-studio/opportunities'
 import { loadStudioOverview } from '@/lib/conversation-studio/overview'
+import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
 
 export default async function StudioOverviewPage({ params }: { params: Promise<{ lang: string; clientId: string }> }) {
   const { lang, clientId } = await params
+  serveGuidedMigration(lang === 'zh-HK' ? 'zh-HK' : 'en', clientId, 'studio', ['overview'])
   const { profile, brand, accountId, staff } = await requireStudioBrand(lang, clientId, { allowStaff: true })
   // Approved SME IA: the old Studio "Overview" is the brand Today now. The staff
   // view keeps this page (it has no dashboard of its own to land on).

@@ -9,14 +9,18 @@ import {
   loadOwnedClientReport,
 } from '@/lib/reports/store'
 import { resolveCommercialEntitlement } from '@/lib/tier'
+import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
 
 export default async function EditClientReportPage({
   params,
+  canonical = false,
 }: {
   params: Promise<{ lang: string; clientId: string; reportId: string }>
+  canonical?: boolean
 }) {
   const { lang, clientId, reportId } = await params
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
+  if (!canonical) serveGuidedMigration(locale, clientId, 'reports', [reportId])
   const t = await getTranslations('reports')
   const profile = await requireAuth(locale)
   const entitlement = resolveCommercialEntitlement(profile.accounts)

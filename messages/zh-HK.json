@@ -1745,6 +1745,7 @@
     "paid_plans_title": "付費方案",
     "paid_plans_body": "如需持續掃描、追蹤及團隊功能，請選擇合適的訂閱方案。",
     "billing_note": "價格以美元（USD）計算，按月收費。付款前會顯示總額。免費掃描及儲存報告無需信用卡。",
+    "loop_fit": "所有付費方案都運行同一個循環：在 Monitor 監察 AI 回答，在 Actions 決定下一步，並在 Reports 展示有咩改變。",
     "comparison_label": "比較付費方案功能",
     "comparison_feature": "功能",
     "included": "包括",
@@ -2441,6 +2442,8 @@
       "visibility": "能見度",
       "answers": "AI 回答",
       "work": "工作",
+      "reportsLibrary": "報告庫",
+      "thisMonth": "今個月",
       "evidence": {
         "measured": "已量度",
         "partial": "部分結果",
@@ -7076,6 +7079,157 @@
         "already_decided": "呢個版本已有審閱決定。",
         "inactive": "你嘅帳戶審閱權限目前未啟用。",
         "unavailable": "暫時未能確認審閱權限。"
+      }
+    },
+    "assistantDock": {
+      "open": "為 {brand} 開啟 Assistant",
+      "shortcut": "開啟 Assistant（Alt+Shift+A）",
+      "trigger": "Assistant",
+      "title": "Assistant",
+      "description": "就呢一頁提問。草稿會保留喺 Actions 供審閱。",
+      "start": "開始對話",
+      "history": "對話記錄",
+      "connections": "連線",
+      "linksLabel": "Assistant 連結",
+      "sideEffectNote": "Assistant 永遠唔會發佈或批准工作。任何輸出都要變成草稿並喺 Actions 審閱。",
+      "context": {
+        "work": "開啟嘅工作項目",
+        "report": "報告內容",
+        "scan": "掃描內容"
+      },
+      "surfaces": {
+        "home": "首頁",
+        "monitor": "監察",
+        "actions": "行動",
+        "reports": "報告",
+        "work": "工作詳情"
+      },
+      "panelNavLabel": "Assistant 部分",
+      "panels": {
+        "chat": "對話",
+        "history": "記錄",
+        "weekly": "每週",
+        "documents": "文件",
+        "tools": "工具",
+        "connections": "連線"
+      },
+      "backToAssistant": "返回 Assistant"
+    },
+    "acquisition": {
+      "loop": {
+        "title": "由答案到成果嘅同一個循環",
+        "intro": "睇下 AI 點答，揀選下一步，交付並量度有咩改變。",
+        "stages": {
+          "monitor": "睇下 AI 點講你嘅品牌。",
+          "decide": "根據證據揀選下一步。",
+          "act": "起草、審閱並批准改變。",
+          "deliver": "記錄交付方式。",
+          "measure": "之後檢查有咩改變。"
+        }
+      }
+    },
+    "reports": {
+      "title": "報告",
+      "subtitle": "所有品牌報告集中喺一個庫。開啟現有報告，或根據最新證據建立新報告。",
+      "create": "建立報告",
+      "forBrand": "{brand} 嘅報告",
+      "emptyTitle": "暫時未有報告",
+      "emptyBody": "根據已儲存掃描、月度記錄或合併證據建立報告。",
+      "unavailable": "暫時未能載入部分報告資料。",
+      "noBrandTitle": "先新增品牌",
+      "noBrandBody": "報告屬於品牌。請先喺引導流程新增第一個品牌。",
+      "noBrandAction": "設定品牌",
+      "shortcutsLabel": "報告快捷方式",
+      "backToReports": "返回報告",
+      "sampleWatermark": "範例",
+      "filters": {
+        "brand": "品牌",
+        "type": "類型",
+        "period": "期間",
+        "allTypes": "所有類型",
+        "apply": "套用篩選"
+      },
+      "types": {
+        "scan": "掃描報告",
+        "monthly": "月報",
+        "combined": "合併報告",
+        "executive": "管理層報告"
+      },
+      "typeDescriptions": {
+        "scan": "根據一次已儲存掃描嘅證據問題與修正。",
+        "monthly": "一個香港月份嘅月度記錄及已儲存交付報告。",
+        "combined": "最新掃描證據與能見度合併睇。",
+        "executive": "根據已儲存活動建立嘅管理層摘要。"
+      },
+      "rows": {
+        "scanTitle": "{brand} 掃描報告",
+        "monthlyTitle": "{brand} 月報 · {month}",
+        "combinedTitle": "{brand} 合併報告",
+        "executiveTitle": "{brand} 管理層報告"
+      },
+      "states": {
+        "draft": "草稿",
+        "ready": "準備好",
+        "published": "已發佈",
+        "shared": "已分享",
+        "approved": "已批准"
+      },
+      "actions": {
+        "monthly": "開啟月報"
+      },
+      "sections": {
+        "summary": "摘要",
+        "visibility": "能見度",
+        "competitors": "競爭對手",
+        "actions": "行動",
+        "delivery": "交付",
+        "outcomes": "成果",
+        "methodology": "方法"
+      },
+      "wizard": {
+        "progressLabel": "報告步驟",
+        "title": "建立報告",
+        "subtitle": "四個簡單步驟：選擇報告、品牌及期間，然後確認內容。",
+        "back": "返回",
+        "continue": "繼續",
+        "create": "建立報告",
+        "creating": "建立中…",
+        "steps": {
+          "type": "報告類型",
+          "brand": "品牌及期間",
+          "sections": "內容",
+          "preview": "預覽"
+        },
+        "headings": {
+          "type": "你需要邊種報告？",
+          "brand": "邊個品牌同邊段期間？",
+          "sections": "報告應包括咩？",
+          "preview": "建立前先檢查報告"
+        },
+        "errors": {
+          "reportType": "請選擇報告類型。",
+          "reportBrand": "請選擇你擁有嘅品牌。",
+          "reportPeriod": "請選擇有效月份。",
+          "reportScan": "請選擇呢個品牌已完成嘅掃描。",
+          "reportSections": "請至少選擇一項內容。",
+          "reportCreate": "未能建立報告，請再試。"
+        },
+        "brandLabel": "品牌",
+        "periodLabel": "月份",
+        "scanLabel": "已儲存掃描",
+        "scanPlaceholder": "選擇掃描",
+        "noScans": "呢個品牌暫時未有已完成掃描，請先執行掃描。",
+        "latestDataNote": "報告開啟時會使用品牌最新儲存資料。",
+        "titleLabel": "報告標題（可選）",
+        "sectionsLabel": "內容",
+        "previewNote": "只供預覽。儲存資料會喺報告開啟時載入。",
+        "previewBody": "報告開啟時會載入呢個品牌嘅儲存資料。",
+        "defaultTitle": {
+          "scan": "{brand} 掃描報告",
+          "monthly": "{brand} 月報",
+          "combined": "{brand} 合併報告",
+          "executive": "{brand} 管理層報告"
+        }
       }
     }
   },

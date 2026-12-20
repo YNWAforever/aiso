@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client'
+import Link from 'next/link'
 import { NextIntlClientProvider } from 'next-intl'
 import { PortfolioView } from '@/components/dashboard/PortfolioView'
 import { DashboardChrome } from '@/components/dashboard/shell/DashboardChrome'
@@ -11,9 +12,17 @@ import { GuidedBrandHome } from '@/components/operating/GuidedBrandHome'
 import { GuidedActions } from '@/components/operating/GuidedActions'
 import { VisibilityView } from '@/components/pulse/VisibilityView'
 import { VersionWorkspace } from '@/components/change-sets/VersionWorkspace'
+import { ReportDocument } from '@/components/reports/ReportDocument'
+import { ReportWizard } from '@/components/reports/ReportWizard'
+import { SampleReport } from '@/components/reports/SampleReport'
 import { readOperatingPickerDestination } from '@/lib/operating-nav'
 import { readActionStatusFilter } from '@/lib/operating-loop/work'
 import { readGuidedWorkView } from '@/lib/operating-loop/contracts'
+import { readReportType } from '@/lib/operating-loop/reports'
+import {
+  guidedAssistantConnectionsHref, guidedAssistantHref, guidedCombinedReportHref,
+  guidedExecutiveReportHref, guidedMonthlyReportHref, guidedReportNewHref, guidedReportsHref,
+} from '@/lib/operating-loop/links'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import type { Portfolio } from '@/lib/view-models/portfolio'
 import type { TaskRow } from '@/lib/tasks/status'
@@ -207,6 +216,7 @@ function guidedWork(client: Portfolio['clients'][number], workId: string) {
 
 function guidedContent(client: Portfolio['clients'][number]) {
   const rest = location.pathname.split('/').filter(Boolean).slice(3)
+  if (rest[0] === 'assistant') return guidedAssistantContent(client, rest[1])
   if (rest[0] === 'monitor') {
     if (!rest[1]) return guidedMonitor(client)
     const title = rest[1] === 'answers' ? messages.observations.smeTitle
@@ -263,6 +273,138 @@ function guidedContent(client: Portfolio['clients'][number]) {
   return <GuidedBrandHome workspace={guidedHome(client)} lang={lang} clientReportsOnline={false} />
 }
 
+function guidedAssistantContent(client: Portfolio['clients'][number], sub?: string) {
+  const t = messages.operatingLoop.assistantDock
+  const panel = params.get('panel')
+  const links = [
+    { key: 'chat', href: guidedAssistantHref(lang, client.id), label: t.panels.chat, current: !sub && !panel },
+    { key: 'history', href: guidedAssistantHref(lang, client.id, { panel: 'history' }), label: t.panels.history, current: panel === 'history' },
+    { key: 'weekly', href: guidedAssistantHref(lang, client.id, { panel: 'weekly' }), label: t.panels.weekly, current: panel === 'weekly' },
+    { key: 'documents', href: guidedAssistantHref(lang, client.id, { panel: 'documents' }), label: t.panels.documents, current: panel === 'documents' },
+    { key: 'tools', href: guidedAssistantHref(lang, client.id, { panel: 'tools' }), label: t.panels.tools, current: panel === 'tools' },
+    { key: 'connections', href: guidedAssistantConnectionsHref(lang, client.id), label: t.panels.connections, current: sub === 'connections' },
+  ]
+  return <main className="mx-auto w-full max-w-5xl space-y-5 px-4 py-8 sm:px-6" data-testid="assistant-view">
+    <h1 className="text-2xl font-black tracking-tight text-foreground sm:text-3xl">{sub === 'connections' ? t.connections : t.title}</h1>
+    <p className="max-w-2xl text-sm leading-6 text-muted-foreground">{t.description}</p>
+    <nav aria-label={t.panelNavLabel} className="flex flex-wrap gap-2">
+      {links.map(link => <Link key={link.key} href={link.href} aria-current={link.current ? 'page' : undefined}
+        className={link.current ? 'inline-flex min-h-11 items-center rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground' : 'inline-flex min-h-11 items-center rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground hover:bg-secondary'}>
+        {link.label}
+      </Link>)}
+    </nav>
+    <p className="text-sm text-muted-foreground">{panel ?? 'chat'}</p>
+    {sub === 'connections' && <Link href={guidedAssistantHref(lang, client.id)} className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline">{t.backToAssistant}</Link>}
+  </main>
+}
+
+function guidedReportsContent() {
+  const parts = location.pathname.split('/').filter(Boolean)
+  const sub = parts.slice(3)
+  const selected = clients.find(client => client.id === params.get('brand')) ?? clients[1]!
+  const t = messages.operatingLoop.reports
+  if (sub[0] === 'new') {
+    const initialBrand = clients.find(client => client.id === params.get('brand'))?.id ?? clients[1]!.id
+    return <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-8 sm:px-6">
+      <header>
+        <h1 className="text-2xl font-black tracking-tight text-foreground sm:text-3xl">{t.wizard.title}</h1>
+        <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">{t.wizard.subtitle}</p>
+      </header>
+      <ReportWizard
+        locale={lang}
+        brands={clients.slice(0, 2).map(client => ({ id: client.id, name: client.brand_name, domain: client.domain }))}
+        scansByBrand={{ [clients[1]!.id]: [{ id: 'scan-a', domain: clients[1]!.domain ?? '', score: 62 }], [clients[0]!.id]: [{ id: 'scan-b', domain: clients[0]!.domain ?? '', score: 48 }] }}
+        initialBrandId={initialBrand}
+        initialScanId={params.get('scanId') ?? undefined}
+        initialType={readReportType(params.get('type'))}
+      />
+    </main>
+  }
+  if (sub[0] === 'combined') {
+    const client = clients.find(item => item.id === sub[1]) ?? selected
+    return <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
+      <ReportDocument locale={lang} mode="print" title={t.rows.combinedTitle.replace('{brand}', client.brand_name)}
+        brand={{ name: client.brand_name, domain: client.domain }} state="ready" returnHref={guidedReportsHref(lang, { brand: client.id })}
+        sections={[
+          { id: 'summary', kind: 'summary', title: t.sections.summary, data: t.typeDescriptions.combined },
+          { id: 'methodology', kind: 'methodology', title: t.sections.methodology, data: t.subtitle },
+        ]} />
+    </main>
+  }
+  if (sub[0] === 'monthly') {
+    const client = clients.find(item => item.id === sub[1]) ?? selected
+    if (params.get('view') !== 'report') {
+      return <main className="mx-auto w-full max-w-5xl space-y-4 px-4 py-8 sm:px-6">
+        <h1 className="text-2xl font-black tracking-tight text-foreground">{t.rows.monthlyTitle.replace('{brand}', client.brand_name).replace('{month}', params.get('m') ?? '')}</h1>
+        <Link href={guidedMonthlyReportHref(lang, client.id, params.get('m') ?? undefined, { view: 'report' })} className="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground">{t.actions.monthly}</Link>
+      </main>
+    }
+    return <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
+      <ReportDocument locale={lang} mode="preview" title={`${t.types.monthly} · ${params.get('m') ?? ''}`}
+        brand={{ name: client.brand_name, domain: client.domain }} periodLabel={params.get('m') ?? undefined} state="draft"
+        returnHref={guidedMonthlyReportHref(lang, client.id, params.get('m') ?? undefined)}
+        sections={[
+          { id: 'summary', kind: 'summary', title: t.sections.summary, data: t.typeDescriptions.monthly },
+          { id: 'delivery', kind: 'delivery', title: t.sections.delivery, data: t.wizard.previewBody },
+        ]} />
+    </main>
+  }
+  if (sub[0] === 'executive') {
+    const client = clients.find(item => item.id === sub[1]) ?? selected
+    return <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
+      <ReportDocument locale={lang} mode="print" title={t.rows.executiveTitle.replace('{brand}', client.brand_name)}
+        brand={{ name: client.brand_name, domain: client.domain }} state="ready" returnHref={guidedExecutiveReportHref(lang, client.id)}
+        sections={[{ id: 'summary', kind: 'summary', title: t.sections.summary, data: t.typeDescriptions.executive }]} />
+    </main>
+  }
+  const rows = [
+    { key: 'scan', title: t.rows.scanTitle.replace('{brand}', selected.brand_name), period: '2026-12-09', state: t.states.draft, href: guidedReportNewHref(lang, { brand: selected.id, scanId: 'scan-a', type: 'scan' }) },
+    { key: 'monthly', title: t.rows.monthlyTitle.replace('{brand}', selected.brand_name).replace('{month}', '2026-12'), period: '2026-12', state: t.states.published, href: guidedMonthlyReportHref(lang, selected.id, '2026-12', { view: 'report' }) },
+    { key: 'combined', title: t.rows.combinedTitle.replace('{brand}', selected.brand_name), period: '', state: t.states.ready, href: guidedCombinedReportHref(lang, selected.id) },
+  ]
+  return <main className="mx-auto w-full min-w-0 max-w-5xl space-y-6 break-words px-4 py-8 sm:px-6" data-testid="reports-library">
+    <header className="flex flex-wrap items-start justify-between gap-4">
+      <div className="min-w-0">
+        <h1 className="text-2xl font-black tracking-tight text-foreground sm:text-3xl">{t.title}</h1>
+        <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">{t.subtitle}</p>
+      </div>
+      <Link href={guidedReportNewHref(lang, { brand: selected.id })} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground">{t.create}</Link>
+    </header>
+    <form method="get" action={`/${lang}/dashboard/reports`} className="flex flex-wrap items-end gap-3 rounded-2xl border border-border bg-card p-4">
+      <label className="min-w-0 flex-1 space-y-1 text-xs font-semibold text-muted-foreground"><span>{t.filters.brand}</span>
+        <select name="brand" defaultValue={selected.id} className="block min-h-11 w-full rounded-lg border border-border bg-background px-3 text-sm font-normal text-foreground">
+          {clients.slice(0, 2).map(client => <option key={client.id} value={client.id}>{client.brand_name}</option>)}
+        </select>
+      </label>
+      <label className="min-w-0 flex-1 space-y-1 text-xs font-semibold text-muted-foreground"><span>{t.filters.type}</span>
+        <select name="type" defaultValue={params.get('type') ?? 'all'} className="block min-h-11 w-full rounded-lg border border-border bg-background px-3 text-sm font-normal text-foreground">
+          <option value="all">{t.filters.allTypes}</option>
+          {(['scan', 'monthly', 'combined', 'executive'] as const).map(key => <option key={key} value={key}>{t.types[key]}</option>)}
+        </select>
+      </label>
+      <label className="min-w-0 flex-1 space-y-1 text-xs font-semibold text-muted-foreground"><span>{t.filters.period}</span>
+        <input type="month" name="period" className="block min-h-11 w-full rounded-lg border border-border bg-background px-3 text-sm font-normal text-foreground" />
+      </label>
+      <button type="submit" className="inline-flex min-h-11 items-center rounded-lg border border-border bg-background px-4 text-sm font-semibold text-foreground">{t.filters.apply}</button>
+    </form>
+    <ul className="divide-y divide-border rounded-2xl border border-border bg-card">
+      {rows.map(row => <li key={row.key}><Link href={row.href} className="flex min-h-14 flex-wrap items-center gap-3 px-4 py-3 hover:bg-neutral-2">
+        <span className="min-w-0 flex-1"><span className="block break-words text-sm font-semibold text-foreground">{row.title}</span>
+          <span className="mt-0.5 block text-xs text-muted-foreground">{t.types[row.key as 'scan' | 'monthly' | 'combined']}{row.period ? ` · ${row.period}` : ''}</span></span>
+        <span className="inline-flex shrink-0 items-center rounded-full border border-border bg-background px-2.5 py-0.5 text-xs font-semibold text-foreground">{row.state}</span>
+      </Link></li>)}
+    </ul>
+  </main>
+}
+
+const accountReportsRoute = location.pathname.split('/')[3] === 'reports'
+if (guided && location.pathname.endsWith('/sample-report')) {
+  createRoot(document.getElementById('root')!).render(
+    <NextIntlClientProvider locale={lang} messages={messages} timeZone="UTC">
+      <SampleReport lang={lang} guided />
+    </NextIntlClientProvider>,
+  )
+} else {
 createRoot(document.getElementById('root')!).render(
   <NextIntlClientProvider locale={lang} messages={messages} timeZone="UTC">
     <DashboardChrome
@@ -276,6 +418,7 @@ createRoot(document.getElementById('root')!).render(
       {guided && account ? accountView === 'team' || accountView === 'integrations'
         ? <main className="mx-auto max-w-5xl p-6"><h1 className="text-2xl font-bold">{messages.dashboard.operating[accountView]}</h1></main>
         : <SettingsView lang={lang} plan="pro" status="active" hasStripe={false} heading={messages.dashboard.operating.account} />
+      : guided && accountReportsRoute ? guidedReportsContent()
       : guided && brand ? guidedContent(brand)
       : brand ? <main className="mx-auto w-full max-w-3xl space-y-5 px-4 py-8 sm:px-6">
         <h1 className="text-2xl font-bold">{location.pathname.endsWith('/entities') ? messages.dashboard.nav_brand_profile : brand.brand_name}</h1>
@@ -285,3 +428,4 @@ createRoot(document.getElementById('root')!).render(
     </DashboardChrome>
   </NextIntlClientProvider>,
 )
+}

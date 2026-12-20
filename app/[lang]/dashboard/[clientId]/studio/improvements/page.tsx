@@ -20,6 +20,7 @@ import { handoff } from '@/lib/conversation-studio/page-inspection'
 import { insertionPlacementChanged } from '@/lib/conversation-studio/buyer-section'
 import { compareOfferTerms } from '@/lib/conversation-studio/offer-term-diff'
 import { loadPageQueries, loadPageResults } from '@/lib/conversation-studio/page-results'
+import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
 import { studioTaskHref } from '@/lib/conversation-studio/task-handoff'
 import {
   StudioFindingReview,
@@ -55,6 +56,7 @@ export default async function StudioImprovementsPage({
 }) {
   const { lang, clientId } = await params,
     { id, reviewUpdated, from, observation, history: historyPage } = await searchParams
+  serveGuidedMigration(lang === 'zh-HK' ? 'zh-HK' : 'en', clientId, 'studio', ['improvements'])
   const gate = await requireStudioBrand(lang, clientId, { activeOnly: true })
   if (gate.staff || (id && !UUID.test(id)) || (observation !== undefined && (typeof observation !== 'string' || !UUID.test(observation)))) notFound()
   const t = await getTranslations({ locale: lang, namespace: 'studioImprovements' })

@@ -10,18 +10,23 @@ import { requireAuth } from '@/lib/auth'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { dueSnapshots, hongKongMonthKey, isViewableMonth, periodOf, shiftMonth } from '@/lib/brand-month/period'
 import { readBrandMonth } from '@/lib/brand-month/store'
+import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
+import { guidedMonthlyReportHref, guidedReportsHref } from '@/lib/operating-loop/links'
 
 export const dynamic = 'force-dynamic'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** Retainer OS Slice B: one brand's Hong Kong month record. Reads only; recording is the button's POST. */
-export default async function BrandMonthPage({ params, searchParams }: {
+export default async function BrandMonthPage({ params, searchParams, canonical = false }: {
   params: Promise<{ lang: string; clientId: string }>
   searchParams?: Promise<{ m?: string | string[] }>
+  canonical?: boolean
 }) {
   const { lang, clientId } = await params
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
+  const rawSearch = (await searchParams) ?? {}
+  if (!canonical) serveGuidedMigration(locale, clientId, 'month', [], rawSearch)
   const profile = await requireAuth(locale)
   const t = await getTranslations('month')
   if (!resolveCommercialEntitlement(profile.accounts).features.client_reports_online) {
@@ -39,7 +44,7 @@ export default async function BrandMonthPage({ params, searchParams }: {
   }
 
   const now = new Date(), current = hongKongMonthKey(now)
-  const asked = (await searchParams)?.m
+  const asked = rawSearch.m
   const key = typeof asked === 'string' ? asked : current
   const period = periodOf(key)
   if (!UUID.test(clientId) || !period || !isViewableMonth(key, now)) notFound()
@@ -48,7 +53,7 @@ export default async function BrandMonthPage({ params, searchParams }: {
 
   const recorded = new Set(month.snapshots.map(s => s.kind))
   const pending = dueSnapshots(period, now).some(k => !recorded.has(k))
-  const href = (m: string) => `/${locale}/dashboard/${clientId}/month?m=${m}`
+  const href = (m: string) => canonical ? guidedMonthlyReportHref(locale, clientId, m) : `/${locale}/dashboard/${clientId}/month?m=${m}`
   const previous = shiftMonth(key, -1), next = shiftMonth(key, 1)
   const monthLabel = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${period.month}T00:00:00Z`))
 
@@ -58,8 +63,8 @@ export default async function BrandMonthPage({ params, searchParams }: {
       brandName={month.brandName}
       monthLabel={monthLabel}
       previousHref={isViewableMonth(previous, now) ? href(previous) : null}
-      queueHref={`/${locale}/dashboard/this-month`}
-      reportHref={`/${locale}/dashboard/${clientId}/month/report?m=${key}`}
+      queueHref={canonical ? guidedReportsHref(locale, { brand: clientId, view: 'this-month' }) : `/${locale}/dashboard/this-month`}
+      reportHref={canonical ? guidedMonthlyReportHref(locale, clientId, key, { view: 'report' }) : `/${locale}/dashboard/${clientId}/month/report?m=${key}`}
       nextHref={isViewableMonth(next, now) ? href(next) : null}
       snapshots={month.snapshots}
       activity={month.activity}

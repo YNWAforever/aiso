@@ -95,6 +95,94 @@ export function guidedScanResultHref(lang: string, clientId: string, scanId: str
   return `${brandBase(lang, clientId)}/actions/scans/${encodeURIComponent(scanId)}`
 }
 
+export type GuidedReportType = 'scan' | 'monthly' | 'combined' | 'executive'
+
+export function isMonthKey(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value)
+}
+
+export function hongKongMonthKey(date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Hong_Kong', year: 'numeric', month: '2-digit' }).formatToParts(date)
+  const year = parts.find(part => part.type === 'year')?.value
+  const month = parts.find(part => part.type === 'month')?.value
+  return `${year}-${month}`
+}
+
+export interface GuidedReportsOptions {
+  brand?: string
+  type?: GuidedReportType
+  period?: string
+  view?: 'this-month'
+  scanId?: string
+}
+
+export function guidedReportsHref(lang: string, options: GuidedReportsOptions = {}): string {
+  const query = new URLSearchParams()
+  if (options.brand && isUuid(options.brand)) query.set('brand', options.brand)
+  if (options.type && ['scan', 'monthly', 'combined', 'executive'].includes(options.type)) query.set('type', options.type)
+  if (options.period && isMonthKey(options.period)) query.set('period', options.period)
+  if (options.view === 'this-month') query.set('view', 'this-month')
+  if (options.scanId && isOpaqueId(options.scanId)) query.set('scanId', options.scanId)
+  return `/${lang}/dashboard/reports${query.size ? `?${query}` : ''}`
+}
+
+export function guidedReportNewHref(lang: string, options: { brand?: string; scanId?: string; type?: GuidedReportType; period?: string } = {}): string {
+  const query = new URLSearchParams()
+  if (options.brand && isUuid(options.brand)) query.set('brand', options.brand)
+  if (options.scanId && isOpaqueId(options.scanId)) query.set('scanId', options.scanId)
+  if (options.type && ['scan', 'monthly', 'combined', 'executive'].includes(options.type)) query.set('type', options.type)
+  if (options.period && isMonthKey(options.period)) query.set('period', options.period)
+  return `/${lang}/dashboard/reports/new${query.size ? `?${query}` : ''}`
+}
+
+export function guidedReportHref(lang: string, reportId: string): string {
+  return `/${lang}/dashboard/reports/${encodeURIComponent(reportId)}`
+}
+
+export function guidedCombinedReportHref(lang: string, clientId: string): string {
+  return `/${lang}/dashboard/reports/combined/${encodeURIComponent(clientId)}`
+}
+
+export function guidedMonthlyReportHref(lang: string, clientId: string, month?: string, options: { view?: 'report' } = {}): string {
+  const query = new URLSearchParams()
+  if (month && isMonthKey(month)) query.set('m', month)
+  if (options.view === 'report') query.set('view', 'report')
+  return `/${lang}/dashboard/reports/monthly/${encodeURIComponent(clientId)}${query.size ? `?${query}` : ''}`
+}
+
+export function guidedExecutiveReportHref(lang: string, clientId: string, reportId?: string): string {
+  const query = reportId && isUuid(reportId) ? `?report=${encodeURIComponent(reportId)}` : ''
+  return `/${lang}/dashboard/reports/executive/${encodeURIComponent(clientId)}${query}`
+}
+
+export type AssistantPanel = 'history' | 'weekly' | 'documents' | 'tools'
+
+export function guidedAssistantHref(
+  lang: string,
+  clientId: string,
+  options: { panel?: AssistantPanel; thread?: string; ask?: string; task?: string; archived?: boolean; week?: string } = {},
+): string {
+  const query = new URLSearchParams()
+  if (options.panel && ['history', 'weekly', 'documents', 'tools'].includes(options.panel)) query.set('panel', options.panel)
+  if (options.thread && isUuid(options.thread)) query.set('thread', options.thread)
+  if (options.ask) query.set('ask', options.ask)
+  if (options.task && ['pulse', 'improve'].includes(options.task)) query.set('task', options.task)
+  if (options.archived) query.set('archived', '1')
+  if (options.week && /^\d{4}-\d{2}-\d{2}$/.test(options.week)) query.set('week', options.week)
+  return `${brandBase(lang, clientId)}/assistant${query.size ? `?${query}` : ''}`
+}
+
+export function guidedAssistantConnectionsHref(
+  lang: string,
+  clientId: string,
+  options: { drive?: 'connected' | 'error'; reason?: 'scope_missing' } = {},
+): string {
+  const query = new URLSearchParams()
+  if (options.drive === 'connected' || options.drive === 'error') query.set('drive', options.drive)
+  if (options.drive === 'error' && options.reason === 'scope_missing') query.set('reason', 'scope_missing')
+  return `${brandBase(lang, clientId)}/assistant/connections${query.size ? `?${query}` : ''}`
+}
+
 export function guidedWorkHref(lang: string, clientId: string, workId: string, view?: GuidedWorkView): string {
   const base = `${brandBase(lang, clientId)}/actions/${encodeURIComponent(workId)}`
   return view && view !== 'overview' ? `${base}?view=${view}` : base
@@ -124,6 +212,9 @@ export function toGuidedHref(lang: string, clientId: string, href: string): stri
     return href
   }
   if (url.origin !== 'https://guided.invalid') return href
+  if (url.pathname === `/${lang}/report/${encodeURIComponent(clientId)}/combined`) {
+    return guidedCombinedReportHref(lang, clientId)
+  }
   const prefix = `/${lang}/dashboard/${encodeURIComponent(clientId)}`
   if (url.pathname !== prefix && !url.pathname.startsWith(`${prefix}/`)) return href
   const rest = url.pathname.slice(prefix.length).replace(/\/+$/, '')
@@ -162,6 +253,45 @@ export function toGuidedHref(lang: string, clientId: string, href: string): stri
   if (result) return guidedScanResultHref(lang, clientId, decodeURIComponent(result[1]!))
   if (rest === '/visibility') return guidedActionsHref(lang, clientId, { view: 'results', layer: 'visibility' })
   if (rest === '/outcomes') return guidedActionsHref(lang, clientId, { view: 'results', layer: 'outcomes' })
-  if (rest === '/studio/improvements') return guidedActionsHref(lang, clientId, { view: 'opportunities' })
+  if (rest === '/reports') {
+    const scanId = single('scanId')
+    return guidedReportsHref(lang, {
+      brand: clientId,
+      ...(single('kind') === 'monthly' ? { type: 'monthly' as const } : {}),
+      ...(scanId && isOpaqueId(scanId) ? { scanId } : {}),
+    })
+  }
+  if (rest === '/reports/new') {
+    const scanId = single('scanId')
+    return guidedReportNewHref(lang, { brand: clientId, ...(scanId && isOpaqueId(scanId) ? { scanId } : {}) })
+  }
+  const reportDetail = /^\/reports\/([^/]+)$/.exec(rest)
+  if (reportDetail) return guidedReportHref(lang, decodeURIComponent(reportDetail[1]!))
+  if (rest === '/month') {
+    const month = single('m')
+    return guidedMonthlyReportHref(lang, clientId, month && isMonthKey(month) ? month : undefined)
+  }
+  if (rest === '/month/report') {
+    const month = single('m')
+    return guidedMonthlyReportHref(lang, clientId, month && isMonthKey(month) ? month : undefined, { view: 'report' })
+  }
+  if (rest === '/enterprise') {
+    const report = single('report')
+    return guidedExecutiveReportHref(lang, clientId, report && isUuid(report) ? report : undefined)
+  }
+  if (rest === '/studio' || rest.startsWith('/studio/')) {
+    if (rest === '/studio/improvements') return guidedActionsHref(lang, clientId, { view: 'opportunities' })
+    if (rest === '/studio/connections') return guidedAssistantConnectionsHref(lang, clientId)
+    if (rest === '/studio/threads') return guidedAssistantHref(lang, clientId, { panel: 'history' })
+    if (rest === '/studio/weekly') return guidedAssistantHref(lang, clientId, { panel: 'weekly' })
+    if (rest === '/studio/documents') return guidedAssistantHref(lang, clientId, { panel: 'documents' })
+    if (rest === '/studio/tools') return guidedAssistantHref(lang, clientId, { panel: 'tools' })
+    const thread = single('thread'), ask = single('ask'), task = single('task')
+    return guidedAssistantHref(lang, clientId, {
+      ...(thread && isUuid(thread) ? { thread } : {}),
+      ...(ask ? { ask } : {}),
+      ...(task === 'pulse' || task === 'improve' ? { task } : {}),
+    })
+  }
   return href
 }

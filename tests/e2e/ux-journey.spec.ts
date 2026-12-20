@@ -193,7 +193,7 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
       await expect(navigation.getByRole('link')).toHaveText(expected)
       if (width === 320) await page.keyboard.press('Escape')
       await expect(page.getByRole('heading', { level: 1, name: labels.nav_brand_profile })).toBeVisible()
-      await expect(page.getByRole('link', { name: labels.operating.assistant })).toHaveCount(1)
+      await expect(page.getByRole('button', { name: copy.operatingLoop.assistantDock.open.replace('{brand}', longName), exact: true })).toBeVisible()
       await expect(page.getByRole('navigation', { name: labels.operating.account, exact: true }).getByRole('link', { name: labels.nav_brand_profile })).toHaveAttribute('aria-current', 'page')
       await expectNoHorizontalOverflow(page)
       expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])

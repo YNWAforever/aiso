@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { ArrowLeft } from 'lucide-react'
 import { getTranslations } from 'next-intl/server'
 import { Button } from '@/components/ui/button'
@@ -9,6 +9,7 @@ import { PrintButton } from '@/components/reports/PrintButton'
 import { requireAuth } from '@/lib/auth'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { loadCombinedReport } from '@/lib/reports/combined'
+import { guidedCombinedReportHref } from '@/lib/operating-loop/links'
 
 type CombinedReportPageProps = {
   params: Promise<{ lang: string; clientId: string }>
@@ -29,9 +30,12 @@ export async function generateMetadata({ params }: CombinedReportPageProps): Pro
   }
 }
 
-export default async function CombinedReportPage({ params }: CombinedReportPageProps) {
+export default async function CombinedReportPage({ params, canonical = false }: CombinedReportPageProps & { canonical?: boolean }) {
   const { lang, clientId } = await params
   const locale = reportLocale(lang)
+  if (!canonical && process.env.FEATURE_GUIDED_OPERATING_LOOP === '1') {
+    redirect(guidedCombinedReportHref(locale, clientId))
+  }
   const t = await getTranslations('combinedReport')
   const profile = await requireAuth(locale)
   const entitlement = resolveCommercialEntitlement(profile.accounts)

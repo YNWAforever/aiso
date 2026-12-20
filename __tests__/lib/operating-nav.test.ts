@@ -20,15 +20,19 @@ describe('guided operating navigation', () => {
     expect(nav.map(section => section.labelKey)).toEqual(['operating.home', 'operating.monitor', 'operating.actions', 'operating.reports', 'operating.account'])
   })
 
-  it.each([['monitor', '/monitor'], ['actions', '/actions'], ['reports', '/reports']] as const)(
+  it.each([
+    ['monitor', `/en/dashboard/${brand}/monitor`],
+    ['actions', `/en/dashboard/${brand}/actions`],
+    ['reports', `/en/dashboard/reports?brand=${brand}`],
+  ] as const)(
     'preserves %s when selecting an account brand',
-    (destination, suffix) => {
+    (destination, target) => {
       const nav = buildOperatingNav({ lang: 'en', features: {} })
       const href = nav.find(section => section.key === destination)!.href
       expect(href).toBe(`/en/dashboard?view=brands&destination=${destination}#portfolio-brands`)
       const location = locate(href)
       expect(location.section).toBe(destination)
-      expect(operatingBrandHref('en', brand, location)).toBe(`${base}${suffix}`)
+      expect(operatingBrandHref('en', brand, location)).toBe(target)
     },
   )
 
@@ -51,6 +55,7 @@ describe('guided operating navigation', () => {
     ['/enterprise', 'reports', 'enterprise'], ['/entities', 'account', 'entities'],
     ['/sources', 'account', 'sources'], ['/assets', 'account', 'assets'],
     ['/studio', null, 'assistant'], ['/studio/threads', null, 'assistant'],
+    ['/assistant', null, 'assistant'], ['/assistant/connections', null, 'assistant'],
   ])('places %s in %s', (suffix, section, item) => {
     expect(locate(`${base}${suffix}`)).toEqual({ section, item, clientId: brand })
   })
@@ -72,6 +77,18 @@ describe('guided operating navigation', () => {
     expect(locate(`${base}/constructor`).section).toBeNull()
     expect(locate(`${base}?step=scan&step=monitor`).section).toBe('home')
     expect(locate('/en/dashboard/settings?view=team&view=integrations').item).toBe('account')
+  })
+
+  it('places account Reports routes and keeps the selected brand in context', () => {
+    expect(locate(`/en/dashboard/reports?brand=${brand}`)).toEqual({ section: 'reports', item: 'reports', clientId: null })
+    expect(locate('/en/dashboard/reports/new')).toEqual({ section: 'reports', item: 'reports', clientId: null })
+    expect(locate('/en/dashboard/reports?view=this-month')).toEqual({ section: 'reports', item: 'this-month', clientId: null })
+    expect(locate('/en/dashboard/reports?type=monthly')).toEqual({ section: 'reports', item: 'month', clientId: null })
+    expect(locate(`/en/dashboard/reports/monthly/${brand}?m=2026-12`)).toEqual({ section: 'reports', item: 'month', clientId: brand })
+    expect(locate(`/en/dashboard/reports/combined/${brand}`)).toEqual({ section: 'reports', item: 'reports', clientId: brand })
+    expect(locate('/en/dashboard/reports/55555555-5555-4555-8555-555555555555')).toEqual({ section: 'reports', item: 'reports', clientId: null })
+    expect(operatingBrandId('/en/dashboard/reports', new URLSearchParams(`brand=${brand}`), brands)).toBe(brand)
+    expect(operatingBrandId(`/en/dashboard/reports/monthly/${brand}`, new URLSearchParams(), brands)).toBe(brand)
   })
 
   it('maintains account brand context only for an owned selection', () => {
@@ -100,7 +117,8 @@ describe('guided operating navigation', () => {
     expect(operatingBrandHref('en', other, locate(`${base}?step=scan&scanId=scan-1`))).toBe(`/en/dashboard/${other}/actions/scan`)
     expect(operatingBrandHref('en', other, locate(`${base}/observations?run=stale`))).toBe(`/en/dashboard/${other}/monitor/answers`)
     expect(operatingBrandHref('en', other, locate(`${base}/monitor/answers`))).toBe(`/en/dashboard/${other}/monitor/answers`)
-    expect(operatingBrandHref('en', other, locate(`${base}/studio?thread=old`), true)).toBe(`/en/dashboard/${other}/studio`)
+    expect(operatingBrandHref('en', other, locate(`${base}/studio?thread=old`), true)).toBe(`/en/dashboard/${other}/assistant`)
     expect(operatingBrandHref('en', other, locate(`${base}/studio?thread=old`))).toBe(`/en/dashboard/${other}`)
+    expect(operatingBrandHref('en', other, locate(`/en/dashboard/reports?brand=${brand}`))).toBe(`/en/dashboard/reports?brand=${other}`)
   })
 })

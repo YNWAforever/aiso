@@ -1,4 +1,5 @@
 import type { DashboardLocation, NavOptions, NavSection } from './dashboard-nav'
+import { guidedAssistantHref, guidedReportsHref } from './operating-loop/links'
 
 export type OperatingSection = 'home' | 'monitor' | 'actions' | 'reports' | 'account'
 export type OperatingPickerDestination = 'monitor' | 'actions' | 'reports'
@@ -15,7 +16,6 @@ export function buildOperatingNav({ lang, clientId, features, scanId }: NavOptio
   const root = `/${lang}/dashboard`
   const brand = clientId ? `${root}/${encodeURIComponent(clientId)}` : null
   const src = scanId ? encodeURIComponent(scanId) : ''
-  const reportScan = scanId ? `?scanId=${src}` : ''
   const brandQuery = clientId ? `?brand=${encodeURIComponent(clientId)}` : ''
   const accountView = (view: string) => `${root}/settings?view=${view}${clientId ? `&brand=${encodeURIComponent(clientId)}` : ''}`
   return [
@@ -33,10 +33,10 @@ export function buildOperatingNav({ lang, clientId, features, scanId }: NavOptio
       { key: 'scan', labelKey: 'nav_scan', href: `${brand}/actions/scan${src ? `?scanId=${src}` : ''}` },
       { key: 'results', labelKey: 'nav_results', href: `${brand}/actions?view=results` },
     ] : [] },
-    { key: 'reports', labelKey: 'operating.reports', descKey: 'nav_reports_desc', href: brand ? `${brand}/reports${reportScan}` : operatingBrandListHref(lang, 'reports'), needsBrand: true, items: brand ? [
-      { key: 'reports', labelKey: 'nav_shared_reports', href: `${brand}/reports${reportScan}` },
-      { key: 'month', labelKey: 'nav_monthly_reports', href: `${brand}/reports?kind=monthly${src ? `&scanId=${src}` : ''}` },
-      { key: 'this-month', labelKey: 'nav_all_brands', href: `${root}/this-month${brandQuery}` },
+    { key: 'reports', labelKey: 'operating.reports', descKey: 'nav_reports_desc', href: clientId ? guidedReportsHref(lang, { brand: clientId, ...(scanId ? { scanId } : {}) }) : operatingBrandListHref(lang, 'reports'), needsBrand: true, items: clientId ? [
+      { key: 'reports', labelKey: 'operating.reportsLibrary', href: guidedReportsHref(lang, { brand: clientId, ...(scanId ? { scanId } : {}) }) },
+      { key: 'month', labelKey: 'nav_monthly_reports', href: guidedReportsHref(lang, { brand: clientId, type: 'monthly' }) },
+      { key: 'this-month', labelKey: 'operating.thisMonth', href: guidedReportsHref(lang, { brand: clientId, view: 'this-month' }) },
     ] : [] },
     { key: 'account', labelKey: 'operating.account', descKey: 'nav_account_desc', href: accountView('overview'), needsBrand: false, items: [
       { key: 'account', labelKey: 'operating.accountOverview', href: accountView('overview') },
@@ -58,7 +58,7 @@ export function operatingBrandId(
   brands: readonly { id: string }[] | null,
 ): string | undefined {
   const location = locateOperatingRoute(pathname, query)
-  const accountContext = location.section === 'account' || location.item === 'this-month'
+  const accountContext = location.section === 'account' || (location.section === 'reports' && !location.clientId)
   const selected = location.clientId ?? (accountContext && query.getAll('brand').length === 1 ? query.get('brand') : null)
   if (selected) return brands?.find(brand => brand.id.toLowerCase() === selected.toLowerCase())?.id
   if (location.section === 'home' && !location.clientId && query.get('view') !== 'brands' && brands?.length === 1) {
@@ -102,7 +102,20 @@ export function locateOperatingRoute(pathname: string, query: Pick<URLSearchPara
     return { section: 'account', item, clientId: null }
   }
   if (clientId === 'this-month') return { section: 'reports', item: 'this-month', clientId: null }
-  if (rest[0] === 'studio') return { section: null, item: 'assistant', clientId }
+  if (clientId === 'reports') {
+    const view = query.getAll('view').length === 1 ? query.get('view') : null
+    const type = query.getAll('type').length === 1 ? query.get('type') : null
+    const first = rest[0]
+    let item = 'reports'
+    if (!first) item = view === 'this-month' ? 'this-month' : type === 'monthly' ? 'month' : 'reports'
+    else if (first === 'monthly') item = 'month'
+    const subClient = (first === 'combined' || first === 'monthly' || first === 'executive')
+      && rest[1] && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(rest[1])
+      ? rest[1].toLowerCase()
+      : null
+    return { section: 'reports', item, clientId: subClient }
+  }
+  if (rest[0] === 'studio' || rest[0] === 'assistant') return { section: null, item: 'assistant', clientId }
   if (rest[0] === 'monitor') {
     if (rest.length === 1) return { section: 'monitor', item: 'monitor', clientId }
     const item = rest.length === 2 ? MONITOR_SUBVIEWS[rest[1]!] ?? null : null
@@ -139,11 +152,11 @@ export function locateOperatingRoute(pathname: string, query: Pick<URLSearchPara
 /** Switching brands keeps the destination, with a fresh scope for record selections. */
 export function operatingBrandHref(lang: string, clientId: string, location: DashboardLocation, assistantAvailable = false): string {
   const brand = `/${lang}/dashboard/${encodeURIComponent(clientId)}`
-  if (location.item === 'assistant') return assistantAvailable ? `${brand}/studio` : brand
+  if (location.item === 'assistant') return assistantAvailable ? guidedAssistantHref(lang, clientId) : brand
   const destinations = buildOperatingNav({ lang, clientId, features: {} })
   const section = destinations.find(item => item.key === location.section)
   if (location.section === 'account') {
     return section?.items.find(item => item.key === location.item)?.href ?? `${brand}/entities`
   }
-  return section?.items.find(item => item.key === location.item && item.key !== 'this-month')?.href ?? section?.href ?? brand
+  return section?.items.find(item => item.key === location.item)?.href ?? section?.href ?? brand
 }
