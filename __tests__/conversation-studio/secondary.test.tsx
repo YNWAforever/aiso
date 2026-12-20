@@ -1,4 +1,5 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
+import { isValidElement, type ReactElement } from 'react'
 
 const mocks = vi.hoisted(() => ({ auth: vi.fn(), sql: vi.fn(), documents: vi.fn(), work: vi.fn(), binding: vi.fn(), panel: vi.fn(), brands: vi.fn(), drive: vi.fn() }))
 vi.mock('server-only', () => ({}))
@@ -12,11 +13,14 @@ vi.mock('@/lib/integrations/google-drive/store', () => ({ loadDriveConnection: m
 vi.mock('next/navigation', () => ({ redirect: (href: string) => { throw Error(`REDIRECT:${href}`) }, notFound: () => { throw Error('NOT_FOUND') } }))
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key }))
 import { requireStudioBrand, loadStudioOutputs, loadStudioConnection } from '@/lib/conversation-studio/secondary'
-import ThreadsPage from '@/app/[lang]/dashboard/[clientId]/studio/threads/page'
-import DocumentsPage from '@/app/[lang]/dashboard/[clientId]/studio/documents/page'
-import ConnectionsPage from '@/app/[lang]/dashboard/[clientId]/studio/connections/page'
-import ToolsPage from '@/app/[lang]/dashboard/[clientId]/studio/tools/page'
+import {
+  AssistantThreadsScreen as ThreadsPage,
+  AssistantDocumentsScreen as DocumentsPage,
+  AssistantToolsScreen as ToolsPage,
+} from '@/components/conversation-studio/AssistantScreens'
+import ConnectionsPage from '@/app/[lang]/dashboard/[clientId]/assistant/connections/page'
 import StudioLayout from '@/app/[lang]/dashboard/[clientId]/studio/layout'
+import { StudioConnections } from '@/components/dashboard/StudioSecondaryViews'
 
 const clientId = '11111111-1111-4111-8111-111111111111'
 const params = Promise.resolve({ lang: 'en', clientId })
@@ -130,8 +134,14 @@ it('reads saved GSC state with session account and never exposes binding/metrics
 })
 
 it('maps the Google callback query to a closed Drive notice vocabulary', async () => {
+  const findConnections = (node: unknown): ReactElement<{ driveNotice?: string }> | undefined => {
+    if (Array.isArray(node)) return node.map(findConnections).find(Boolean)
+    if (!isValidElement<Record<string, unknown>>(node)) return undefined
+    if (node.type === StudioConnections) return node as unknown as ReactElement<{ driveNotice?: string }>
+    return findConnections(node.props.children)
+  }
   const notice = async (search: Record<string, string>) =>
-    ((await ConnectionsPage({ params, searchParams: Promise.resolve(search) })) as { props: { driveNotice?: string } }).props.driveNotice
+    findConnections(await ConnectionsPage({ params, searchParams: Promise.resolve(search) }))?.props.driveNotice
   expect(await notice({ drive: 'connected' })).toBe('connected')
   expect(await notice({ drive: 'error', reason: 'scope_missing' })).toBe('scope')
   expect(await notice({ drive: 'error', reason: 'denied' })).toBe('failed')

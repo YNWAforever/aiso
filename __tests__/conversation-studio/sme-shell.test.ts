@@ -24,10 +24,10 @@ describe('SME copilot single shell wiring', () => {
     expect(layout).toContain(': <StudioShell')
   })
 
-  it('sends the retired Studio overview to Today for members but not for staff', () => {
+  it('retires the legacy Studio overview into a thin redirect adapter', () => {
     const overview = read('app/[lang]/dashboard/[clientId]/studio/overview/page.tsx')
-    expect(overview).toContain('isSmeCopilotUiEnabled({ clientId, accountId })')
-    expect(overview).toContain('if (!staff && isSmeCopilotUiEnabled({ clientId, accountId })) redirect')
+    expect(overview).toContain('legacyBrandRedirect')
+    expect(overview).not.toContain('StudioOverviewView')
   })
 
   it('keeps destination tabs out of the sidebar as well (no duplicate child list)', () => {

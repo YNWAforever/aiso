@@ -121,7 +121,7 @@ describe('BrandToday', () => {
   })
 
   it('is wired into the brand page only behind the SME flag, before WorkspaceHome', () => {
-    const page = readFileSync(join(process.cwd(), 'app/[lang]/dashboard/[clientId]/page.tsx'), 'utf8')
+    const page = readFileSync(join(process.cwd(), 'components/workspace/BrandHomeScreen.tsx'), 'utf8')
     expect(page).toContain('isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })')
     expect(page.indexOf('<BrandToday')).toBeGreaterThan(-1)
     expect(page.indexOf('<BrandToday')).toBeLessThan(page.indexOf('<WorkspaceHome'))

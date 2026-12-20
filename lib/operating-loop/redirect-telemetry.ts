@@ -25,7 +25,7 @@ export const GUIDED_TARGET_ROUTE_IDS = [
   'work', 'work-review', 'work-draft',
   'reports-library', 'reports-new', 'reports-detail', 'reports-monthly', 'reports-combined',
   'reports-executive', 'reports-this-month',
-  'assistant', 'assistant-connections', 'assistant-panel',
+  'assistant', 'assistant-connections', 'assistant-improvements', 'assistant-panel',
 ] as const
 
 export type GuidedTargetRouteId = (typeof GUIDED_TARGET_ROUTE_IDS)[number]
@@ -108,6 +108,7 @@ export function guidedTargetRouteId(target: string): GuidedTargetRouteId | null 
   if (brandRest[0] === 'actions') return actionsTargetRouteId(url, brandRest.slice(1))
   if (brandRest[0] === 'assistant') {
     if (brandRest.length === 2 && brandRest[1] === 'connections') return 'assistant-connections'
+    if (brandRest.length === 2 && brandRest[1] === 'improvements') return 'assistant-improvements'
     if (brandRest.length !== 1) return null
     return url.searchParams.has('panel') ? 'assistant-panel' : 'assistant'
   }

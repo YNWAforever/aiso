@@ -31,6 +31,23 @@ const ORPHANS: Record<string, string> = {
   'pulse/CompetitorChart': 'only rendered by the orphaned CompetitorTab',
   'pulse/QuestionRow': 'only rendered by the orphaned ScanLogSection',
   'pulse/PlatformBar': 'only rendered by the orphaned Pulse read surface',
+  // Retired from routed UI by PR 4.2 (redirect-only legacy routes). The
+  // presentation stays referenced by the component fixtures and is scheduled
+  // for deletion with the remaining legacy shell in PR 4.3.
+  'FixPackBlock': 'legacy scan-result presentation; fixtures remain until PR 4.3 legacy UI cleanup',
+  'FixPackClient': 'legacy scan-result presentation; fixtures remain until PR 4.3 legacy UI cleanup',
+  'dashboard/AgentCompetitors': 'improve-step presentation; fixture coverage remains until PR 4.3 removal',
+  'dashboard/AgentProgress': 'improve-step presentation; fixture coverage remains until PR 4.3 removal',
+  'dashboard/AgentRecommendations': 'improve-step presentation; fixture coverage remains until PR 4.3 removal',
+  'dashboard/AgentSection': 'improve-step presentation; fixture coverage remains until PR 4.3 removal',
+  'dashboard/ImproveStep': 'legacy Improve step; post-login fixture remains until PR 4.3 removal',
+  'opportunities/GroupedOpportunityCards': 'legacy opportunities workspace; audit fixture remains until PR 4.3 removal',
+  'opportunities/OpportunityWorkspace': 'legacy opportunities workspace; journey fixture remains until PR 4.3 removal',
+  'pulse/PulseReportView': 'legacy standalone Pulse view; fixture remains until PR 4.3 removal',
+  'pulse/ShareOfVoiceBenchmark': 'legacy standalone Pulse benchmark; fixture remains until PR 4.3 removal',
+  'reports/MonthlyReportsList': 'legacy brand reports list; fixture remains until PR 4.3 removal',
+  'reports/ReportsList': 'legacy brand reports list; fixture remains until PR 4.3 removal',
+  'tasks/TaskList': 'legacy task list presentation; fixture remains until PR 4.3 removal',
 }
 
 /** Component files, excluding shadcn/ui primitives (lowercase by convention). */

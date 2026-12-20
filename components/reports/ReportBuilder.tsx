@@ -26,6 +26,7 @@ import {
   type ReportWorkspaceReport,
 } from '@/lib/reports/client-dto'
 import { installReportNavigationBlocker } from '@/lib/reports/navigation-blocker'
+import { guidedScanResultHref } from '@/lib/operating-loop/links'
 import type { ClientReportSnapshotV1 } from '@/lib/reports/types'
 import { ReportPreview } from './ReportPreview'
 import { CopyButton } from '@/components/ui/copy-button'
@@ -416,7 +417,7 @@ export function ReportBuilder({
         {t('back_to_reports')}
       </Link>
       <Link
-        href={`/${lang}/dashboard/${encodeURIComponent(clientId)}?step=results&scanId=${encodeURIComponent(scanId)}`}
+        href={guidedScanResultHref(lang, clientId, scanId)}
         data-report-guarded="true"
         onNavigate={guardBackToReports}
         className="inline-flex min-h-11 items-center rounded-md px-3 text-sm font-semibold text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring print:hidden"

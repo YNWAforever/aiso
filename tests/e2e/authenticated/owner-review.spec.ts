@@ -49,7 +49,7 @@ async function openFirstBrand(page: Page, lang: 'en' | 'zh-HK' = 'en'): Promise<
   // With FEATURE_CONVERSATION_STUDIO on, a bare brand URL lands in Studio.
   // These journeys are about WorkspaceHome, which stays reachable via the
   // explicit overview alias (also what the Overview nav and Studio back link use).
-  await page.goto(`/${lang}/dashboard/${clientId}?step=overview`)
+  await page.goto(`/${lang}/dashboard/${clientId}`)
   return clientId
 }
 
@@ -77,7 +77,7 @@ async function openLatestSubmittedVersion(page: Page, clientId: string): Promise
     'No work item exists to review. Create one (Opportunities -> draft -> submit a version), then re-run.',
   ).toBeGreaterThan(0)
 
-  await page.goto(`/en/dashboard/${clientId}/work-items/${items[0].id}/versions`)
+  await page.goto(`/en/dashboard/${clientId}/actions/${items[0].id}?view=review`)
   await expect(page.getByRole('main')).toBeVisible({ timeout: 15_000 })
 
   // History has to be clicked: VersionWorkspace seeds `selected` from an
@@ -171,7 +171,7 @@ test.describe('the owner journey on a phone', () => {
       'No work item exists to review. Create one (Opportunities -> draft -> submit a version), then re-run: AC-14 is about approving a real version on a phone.',
     ).toBeGreaterThan(0)
 
-    await page.goto(`/en/dashboard/${clientId}/work-items/${items[0].id}/versions`)
+    await page.goto(`/en/dashboard/${clientId}/actions/${items[0].id}?view=review`)
     await expect(page.getByRole('main')).toBeVisible({ timeout: 15_000 })
 
     // Counting buttons here proved nothing. VersionWorkspace seeds `selected`
@@ -258,7 +258,7 @@ test.describe('the owner journey on a phone', () => {
       'No work item exists to review. Create one (Opportunities -> draft -> submit a version), then re-run.',
     ).toBeGreaterThan(0)
 
-    await page.goto(`/zh-HK/dashboard/${clientId}/work-items/${items[0].id}/versions`)
+    await page.goto(`/zh-HK/dashboard/${clientId}/actions/${items[0].id}?view=review`)
     await expect(page.getByRole('main')).toBeVisible({ timeout: 15_000 })
 
     const versions = page.getByRole('button', { name: /^Version \d+ ·/ })

@@ -17,7 +17,7 @@ vi.mock('next/navigation', () => ({ notFound: () => { throw new Error('NOT_FOUND
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key,
   getMessages: async ({ locale }: { locale: string }) => locale === 'en' ? en : zhHK,
 }))
-import Page from '@/app/[lang]/dashboard/[clientId]/reports/[reportId]/page'
+import { EditClientReportScreen as Page } from '@/components/workspace/EditClientReportScreen'
 
 const report = { id: 'report-1', client_id: 'client-1', account_id: 'account-1', status: 'draft', latest_version_id: 'v1', published_version_id: null }
 const snapshot = sampleReportSnapshot('zh-HK', { brand: 'Example', agency: 'Agency', summary: '保存的摘要', method: '掃描紀錄' })

@@ -1,19 +1,18 @@
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
-import { redirect } from 'next/navigation'
 import { LockKeyhole } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ReportWizard, type ReportWizardBrand, type ReportWizardScan } from '@/components/reports/ReportWizard'
-import NewClientReportPage from '@/app/[lang]/dashboard/[clientId]/reports/new/page'
+import { ClientScanReportScreen } from '@/components/workspace/ClientScanReportScreen'
 import { requireAuth } from '@/lib/auth'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { listOwnedBrands } from '@/lib/workspace/list-owned-brands'
 import { loadOwnedScanChoices } from '@/lib/workspace/scan-choices'
 import { isMonthKey, isOpaqueId } from '@/lib/operating-loop/links'
 import { readReportType } from '@/lib/operating-loop/reports'
-import { isFeatureEnabled, isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
+import { isFeatureEnabled, isGuidedOperatingLoopEnabled } from '@/lib/flags'
 import type { ReportType } from '@/lib/operating-loop/reports'
 
 export const dynamic = 'force-dynamic'
@@ -49,15 +48,6 @@ export default async function GuidedNewReportPage({
     owned = null
   }
   const guided = isGuidedOperatingLoopEnabled({ accountId: profile.account_id, ownedClientIds: owned?.map(item => item.id) })
-  if (!guided && isGuidedRolloutRestricted()) {
-    const brandParam = single(raw.brand)
-    const legacyBrand = owned?.find(item => item.id.toLowerCase() === brandParam?.toLowerCase()) ?? owned?.[0]
-    if (legacyBrand) {
-      const scan = single(raw.scanId)
-      redirect(`/${lang}/dashboard/${encodeURIComponent(legacyBrand.id)}/reports/new${scan && isOpaqueId(scan) ? `?scanId=${encodeURIComponent(scan)}` : ''}`)
-    }
-    redirect(`/${lang}/dashboard`)
-  }
   if (owned !== null && owned.length === 0) {
     return (
       <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-8 sm:px-6">
@@ -97,12 +87,10 @@ export default async function GuidedNewReportPage({
   }
   const scanParam = single(raw.scanId)
   if (scanParam && isOpaqueId(scanParam)) {
-    const built = await NewClientReportPage({
-      params: Promise.resolve({ lang, clientId: brand.id }),
-      searchParams: Promise.resolve({ scanId: scanParam }),
-      canonical: true,
-    })
-    return built
+    return <ClientScanReportScreen
+      params={Promise.resolve({ lang, clientId: brand.id })}
+      searchParams={Promise.resolve({ scanId: scanParam })}
+    />
   }
   const scansByBrand: Record<string, ReportWizardScan[]> = {}
   await Promise.all((owned ?? []).map(async item => {

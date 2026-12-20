@@ -24,7 +24,7 @@ it('does not auto-submit a URL when an explicit scan selection is missing or inv
 })
 it('keeps the existing first-scan onboarding auto-submit', async () => {
   ScanStep({ lang: 'en', clientId: 'brand-a', scan: null, scanHistory: [], client: { domain: 'example.invalid', industry: 'Healthcare', region: 'SG' } })
-  await vi.waitFor(() => expect(h.push).toHaveBeenCalledWith('/en/dashboard/brand-a?step=results&scanId=e2e00000-0000-4000-a000-000000000001'))
+  await vi.waitFor(() => expect(h.push).toHaveBeenCalledWith('/en/dashboard/brand-a/actions/scans/e2e00000-0000-4000-a000-000000000001'))
   expect(fetch).toHaveBeenCalledTimes(1)
   expect(fetch).toHaveBeenCalledWith('/api/scan', expect.objectContaining({ body: JSON.stringify({ url: 'https://example.invalid/', industry: 'medical', region: 'SG', clientId: 'brand-a' }) }))
 })

@@ -21,6 +21,7 @@ async function fixture(page: Page) {
 for (const lang of ['en', 'zh-HK'] as const) {
   const copy = lang === 'en' ? en : zh
   const base = `https://scan-ux.fixture/${lang}/dashboard/${brand}`
+  const reportsNew = `https://scan-ux.fixture/${lang}/dashboard/reports/new`
   for (const scanQuery of ['', '&scanId=older-scan']) {
     test(`recovery scan preserves its URL through re-login in ${lang} (${scanQuery || 'latest scan'})`, async ({ page }) => {
       await fixture(page)
@@ -40,7 +41,7 @@ for (const lang of ['en', 'zh-HK'] as const) {
       await expect(page.getByRole('textbox', { name: copy.dashboard.scan_url })).toHaveValue('https://brand.invalid/landing?campaign=report&source=old#section')
       expect(requests).toHaveLength(0)
       await page.getByRole('button', { name: copy.dashboard.run_scan, exact: true }).click()
-      await expect(page).toHaveURL(`${base}?step=results&scanId=${resultId}`)
+      await expect(page).toHaveURL(`${base}/actions/scans/${resultId}`)
       expect(requests).toEqual([{ url: 'https://brand.invalid/landing?campaign=report&source=old#section', industry: 'technology', region: 'HK', clientId: brand }])
     })
   }
@@ -54,8 +55,8 @@ for (const lang of ['en', 'zh-HK'] as const) {
     await expect(page.getByRole('combobox', { name: copy.dashboard.choose_saved_scan })).toHaveValue('older-scan')
     await improveTabs.getByRole('link', { name: copy.smeTabs.results }).click()
     await page.getByRole('link', { name: copy.reports.create_share_report, exact: true }).click()
-    await page.getByRole('navigation', { name: copy.smeTabs.reports, exact: true }).getByRole('link', { name: copy.smeTabs.shareableReports }).click()
-    await expect(page).toHaveURL(`${smeBase}/reports?scanId=older-scan`)
+    await expect(page).toHaveURL(`https://sme.scan-ux.fixture/${lang}/dashboard/reports/new?brand=${brand}&scanId=older-scan`)
+    await expect(page.getByRole('combobox', { name: copy.dashboard.choose_saved_scan })).toHaveValue('older-scan')
   })
   test(`selected scan survives Results, Improve, Report and re-login in ${lang}`, async ({ page }) => {
     await fixture(page)
@@ -64,17 +65,17 @@ for (const lang of ['en', 'zh-HK'] as const) {
     await page.getByRole('button', { name: copy.dashboard.open_selected_scan, exact: true }).click()
     await expect(page).toHaveURL(`${base}?step=results&scanId=older-scan`)
     await page.getByRole('link', { name: copy.dashboard.next_improve, exact: true }).click()
-    await expect(page).toHaveURL(`${base}?step=improve&scanId=older-scan`)
+    await expect(page).toHaveURL(`${base}/actions?view=opportunities&scanId=older-scan`)
     await page.getByRole('link', { name: copy.dashboard.nav_results, exact: true }).click()
     await page.getByRole('link', { name: copy.reports.create_share_report, exact: true }).click()
-    await expect(page).toHaveURL(`${base}/reports/new?scanId=older-scan`)
+    await expect(page).toHaveURL(`${reportsNew}?brand=${brand}&scanId=older-scan`)
     await page.getByRole('link', { name: 'Fixture sign out', exact: true }).click()
     await expect(page).toHaveURL(new RegExp(`/${lang}/auth/login\\?next=`))
-    expect(new URL(page.url()).searchParams.get('next')).toBe(`/${lang}/dashboard/${brand}/reports/new?scanId=older-scan`)
+    expect(new URL(page.url()).searchParams.get('next')).toBe(`/${lang}/dashboard/reports/new?brand=${brand}&scanId=older-scan`)
     await page.getByRole('link', { name: 'Synthetic sign-in continuation' }).click()
-    await expect(page).toHaveURL(`${base}/reports/new?scanId=older-scan`)
+    await expect(page).toHaveURL(`${reportsNew}?brand=${brand}&scanId=older-scan`)
     await page.getByRole('link', { name: copy.reports.back_to_source_scan, exact: true }).click()
-    await expect(page).toHaveURL(`${base}?step=results&scanId=older-scan`)
+    await expect(page).toHaveURL(`${base}/actions/scans/older-scan`)
     await page.reload()
     await expect(page.getByRole('combobox', { name: copy.dashboard.choose_saved_scan })).toHaveValue('older-scan')
   })
@@ -93,23 +94,23 @@ for (const lang of ['en', 'zh-HK'] as const) {
     await page.goto(`${base}/reports/new`)
     await page.getByRole('combobox', { name: copy.dashboard.choose_saved_scan }).selectOption('older-scan')
     await page.getByRole('button', { name: copy.dashboard.open_selected_scan, exact: true }).click()
-    await expect(page).toHaveURL(`${base}/reports/new?scanId=older-scan`)
-    await expect(page.getByRole('link', { name: copy.reports.back_to_source_scan })).toHaveAttribute('href', `/${lang}/dashboard/${brand}?step=results&scanId=older-scan`)
+    await expect(page).toHaveURL(`${reportsNew}?brand=${brand}&scanId=older-scan`)
+    await expect(page.getByRole('link', { name: copy.reports.back_to_source_scan })).toHaveAttribute('href', `/${lang}/dashboard/${brand}/actions/scans/older-scan`)
   })
   test(`changing the report scan protects unsaved edits in ${lang}`, async ({ page }) => {
     await fixture(page)
-    await page.goto(`${base}/reports/new?scanId=older-scan`)
+    await page.goto(`${reportsNew}?brand=${brand}&scanId=older-scan`)
     const summary = page.getByRole('textbox', { name: copy.reports.executive_summary, exact: true })
     await summary.fill('Unsaved synthetic report edits')
     await page.getByRole('combobox', { name: copy.dashboard.choose_saved_scan }).selectOption('latest-scan')
     const dialog = page.waitForEvent('dialog')
     await page.getByRole('button', { name: copy.dashboard.open_selected_scan, exact: true }).click({ noWaitAfter: true })
     await (await dialog).dismiss()
-    await expect(page).toHaveURL(`${base}/reports/new?scanId=older-scan`)
+    await expect(page).toHaveURL(`${reportsNew}?brand=${brand}&scanId=older-scan`)
     await expect(summary).toHaveValue('Unsaved synthetic report edits')
     page.once('dialog', prompt => prompt.accept())
     await page.getByRole('button', { name: copy.dashboard.open_selected_scan, exact: true }).click()
-    await expect(page).toHaveURL(`${base}/reports/new?scanId=latest-scan`)
+    await expect(page).toHaveURL(`${reportsNew}?brand=${brand}&scanId=latest-scan`)
   })
   test(`refresh after an unconfirmed first scan waits for a manual retry in ${lang}`, async ({ page }) => {
     await fixture(page)
@@ -127,7 +128,7 @@ for (const lang of ['en', 'zh-HK'] as const) {
     await expect(submit).toBeEnabled()
     expect(requests).toHaveLength(1)
     await submit.click()
-    await expect(page).toHaveURL(`${base}?step=results&scanId=${resultId}`)
+    await expect(page).toHaveURL(`${base}/actions/scans/${resultId}`)
     expect(requests).toEqual(Array(2).fill({ url: 'https://example.invalid/shop', industry: 'energy_utilities', region: 'SG', clientId: brand }))
   })
   test(`rescan is ready, explicit, retryable and submits once in ${lang}`, async ({ page }) => {
@@ -157,7 +158,7 @@ for (const lang of ['en', 'zh-HK'] as const) {
     await expect(page.getByRole('alert')).toHaveText(copy.dashboard.scan_result_unconfirmed)
     await expect(url).toHaveValue('example.invalid/guide')
     await submit.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click() })
-    await expect(page).toHaveURL(`${base}?step=results&scanId=${resultId}`)
+    await expect(page).toHaveURL(`${base}/actions/scans/${resultId}`)
     expect(requests).toEqual(Array(4).fill({ url: 'https://example.invalid/guide', industry: 'technology', region: 'HK', clientId: brand }))
   })
 }

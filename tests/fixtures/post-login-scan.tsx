@@ -25,10 +25,14 @@ export function PostLoginScanFixture({ href }: { href: string }) {
   const url = new URL(href)
   const lang = url.pathname.startsWith('/zh-HK/') ? 'zh-HK' : 'en'
   const base = `/${lang}/dashboard/${fixtureBrand}`
-  const selected = url.searchParams.get('scanId')
+  const scanFromPath = /\/actions\/scans\/([^/]+)$/.exec(url.pathname)?.[1]
+  const selected = url.searchParams.get('scanId') ?? (scanFromPath ? decodeURIComponent(scanFromPath) : null)
   const scan = fixtureScans.find(item => item.id === selected) ?? fixtureScans[0]!
   const features = resolveCommercialEntitlement({ plan: 'pro', status: 'active', stripe_subscription_id: 'synthetic-subscription' }).features
-  const step = url.searchParams.get('step') ?? 'results'
+  const pathStep = url.pathname.endsWith('/actions/scan') ? 'scan'
+    : url.pathname.includes('/actions') ? (url.searchParams.get('view') === 'opportunities' ? 'improve' : 'results')
+      : null
+  const step = url.searchParams.get('step') ?? pathStep ?? 'results'
   const improveReceipt = {
     version: 1, producer: 'native-improve.v1', token: 'fixture-token', state: 'complete' as const,
     fingerprint: 'fixture-fingerprint', startedAt: '2026-10-20T08:00:00Z', leaseUntil: '2026-10-20T08:01:00Z', providerStarted: true,
@@ -56,7 +60,7 @@ export function PostLoginScanFixture({ href }: { href: string }) {
             <a href={`/${lang}/auth/logout?next=${encodeURIComponent(url.pathname + url.search)}`}>Fixture sign out</a>
           </nav>
           {url.pathname.includes('/reports') ? <>
-            <ScanPicker lang={lang} action={`${base}/reports/new`} scans={fixtureScans} selectedScanId={selected} />
+            <ScanPicker lang={lang} action={`/${lang}/dashboard/reports/new`} params={{ brand: fixtureBrand }} scans={fixtureScans} selectedScanId={selected} />
             {selected && <ReportBuilder key={selected} lang={lang} clientId={fixtureBrand} scanId={scan.id} initialReport={null}
               initialSnapshot={sampleReportSnapshot(lang, { agency: 'Synthetic agency', brand: 'Synthetic brand', summary: 'Synthetic saved scan summary.', method: 'Synthetic evidence only.' })} />}
           </> : step === 'scan' ? <ScanStep lang={lang} clientId={fixtureBrand} scan={url.searchParams.has('first') ? null : scan} scanHistory={url.searchParams.has('first') ? [] : fixtureScans} client={{ domain: 'example.invalid', industry: 'energy_utilities', region: 'SG' }} /> : step === 'improve' ?

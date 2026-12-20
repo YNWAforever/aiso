@@ -386,7 +386,7 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(save).toBeEnabled()
     await save.click()
     await expect(log.getByRole('link', { name: copy.openWorkItemDraft, exact: true }).first())
-      .toHaveAttribute('href', `/${lang}/dashboard/11111111-1111-4111-8111-111111111111/work-items/55555555-5555-4555-8555-555555555555/versions`)
+      .toHaveAttribute('href', `/${lang}/dashboard/11111111-1111-4111-8111-111111111111/actions/55555555-5555-4555-8555-555555555555?view=review`)
     await expect(log).toContainText(copy.workItemDraftSaved)
     expect(saveRequests).toEqual([{
       source: { kind: 'pulse-metric', id: '30000000-0000-4000-8000-000000000001' },

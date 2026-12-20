@@ -2,7 +2,7 @@ import { createTranslator } from 'next-intl'
 import { describe, expect, it, vi } from 'vitest'
 
 import { renderWithIntl } from '@/__tests__/helpers/intl'
-import CompetitorsPage from '@/app/[lang]/dashboard/[clientId]/competitors/page'
+import CompetitorsPage from '@/app/[lang]/dashboard/[clientId]/monitor/competitors/page'
 import type { OwnedPulse } from '@/lib/workspace/load-owned-pulse'
 import en from '@/messages/en.json'
 import zhHK from '@/messages/zh-HK.json'

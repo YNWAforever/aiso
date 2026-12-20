@@ -28,14 +28,16 @@ describe('Local Trust dashboard wiring', () => {
     // Pulse links were removed during the Supabase-to-Neon cleanup and restored
     // once their targets came back, covered in dashboard-sidebar.test.ts. The
     // wizard step itself never moved and lives on in the dashboard page.
-    const page = read('app/[lang]/dashboard/[clientId]/page.tsx')
+    const page = read('components/workspace/BrandRoiScreen.tsx')
+    const route = read('app/[lang]/dashboard/[clientId]/page.tsx')
 
-    expect(page).toContain("step === 'roi'")
     expect(page).toContain('LocalTrustStep')
+    expect(route).toContain('BrandRoiScreen')
+    expect(route).toContain("view === 'roi'")
   })
 
   it('scopes every scan query on the workspace page by client_id, not account_id alone', () => {
-    const page = read('app/[lang]/dashboard/[clientId]/page.tsx')
+    const page = read('components/workspace/BrandRoiScreen.tsx')
 
     expect(page).toContain("import { db } from '@/lib/db'")
     expect(page).not.toContain('supabase-server')
@@ -59,7 +61,7 @@ describe('Local Trust dashboard wiring', () => {
   })
 
   it('renders an error state instead of notFound() when the database fails', () => {
-    const page = read('app/[lang]/dashboard/[clientId]/page.tsx')
+    const page = read('components/workspace/BrandRoiScreen.tsx')
 
     expect(page).toContain('let loadError = false')
     expect(page).toContain('if (clientMissing) notFound()')
@@ -89,7 +91,7 @@ describe('Local Trust dashboard wiring', () => {
   })
 
   it('guards Local Trust snapshot generation to scans belonging to this brand', () => {
-    const page = read('app/[lang]/dashboard/[clientId]/page.tsx')
+    const page = read('components/workspace/BrandRoiScreen.tsx')
 
     // The ROI scan list is fetched scoped to client_id (and account_id), so the
     // newest row is already this brand's scan — no domain-matching heuristic is
@@ -129,11 +131,11 @@ describe('Local Trust dashboard wiring', () => {
   })
 
   it('fetches Local Trust data only for the ROI step using account-scoped helpers', () => {
-    const page = read('app/[lang]/dashboard/[clientId]/page.tsx')
+    const page = read('components/workspace/BrandRoiScreen.tsx')
 
     expect(page).toContain('select id, brand_name, domain, industry, competitors, status, created_at')
     expect(page).toContain("getLocalTrustProfile(clientId, profile.account_id)")
-    expect(page).toContain("step === 'roi' && features.local_trust_roi")
+    expect(page).toContain('features.local_trust_roi && hasLocalTrustBaseline')
     expect(page).toContain('getOrCreateLocalTrustSnapshot')
     expect(page).toContain('accountId: profile.account_id')
     expect(page).toContain('const typedClient = client as Client')
@@ -141,11 +143,11 @@ describe('Local Trust dashboard wiring', () => {
   })
 
   it('does not create an integrated Local Trust snapshot without scan or aggregate Pulse baseline', () => {
-    const page = read('app/[lang]/dashboard/[clientId]/page.tsx')
+    const page = read('components/workspace/BrandRoiScreen.tsx')
 
     expect(page).toContain('const hasAggregatePulseBaseline = summary.some(row => !row.platform)')
     expect(page).toContain('const hasLocalTrustBaseline = Boolean(localTrustScan || hasAggregatePulseBaseline)')
-    expect(page).toContain("step === 'roi' && features.local_trust_roi && hasLocalTrustBaseline")
+    expect(page).toContain('features.local_trust_roi && hasLocalTrustBaseline')
     expect(page).not.toContain('const hasLocalTrustBaseline = Boolean(localTrustScan || summary.length > 0)')
     expect(page).toContain('missed,')
     expect(page).toContain('snapshot={hasLocalTrustBaseline ? (localTrustData?.snapshot ?? null) : null}')

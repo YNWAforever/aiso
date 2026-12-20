@@ -1,12 +1,11 @@
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
-import { redirect } from 'next/navigation'
 import { CalendarDays, FileDown, LockKeyhole, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { requireAuth } from '@/lib/auth'
-import { isFeatureEnabled, isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
+import { isFeatureEnabled, isGuidedOperatingLoopEnabled } from '@/lib/flags'
 import { GuidedReportLibraryViewed } from '@/components/operating/GuidedBeacons'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { listOwnedBrands } from '@/lib/workspace/list-owned-brands'
@@ -17,7 +16,7 @@ import {
   guidedReportHref, guidedReportNewHref, guidedReportsHref, isMonthKey, isOpaqueId,
 } from '@/lib/operating-loop/links'
 import { readReportType } from '@/lib/operating-loop/reports'
-import MonthQueuePage from '../this-month/page'
+import { MonthQueueScreen } from '@/components/workspace/MonthQueueScreen'
 
 export const dynamic = 'force-dynamic'
 
@@ -53,9 +52,8 @@ export default async function GuidedReportsPage({
     brands = null
   }
   const guided = isGuidedOperatingLoopEnabled({ accountId: profile.account_id, ownedClientIds: brands?.map(brand => brand.id) })
-  if (!guided && isGuidedRolloutRestricted()) redirect(`/${lang}/dashboard`)
   if (single(raw.view) === 'this-month') {
-    return MonthQueuePage({ params: Promise.resolve({ lang }), canonical: true })
+    return <MonthQueueScreen params={Promise.resolve({ lang })} />
   }
   if (brands !== null && brands.length === 0) {
     return (

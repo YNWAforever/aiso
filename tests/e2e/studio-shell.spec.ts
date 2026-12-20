@@ -451,7 +451,7 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(answer).toContainText('Which bakery delivers in Central?')
     const brandPath = `/${lang}/dashboard/${clientId}`
     await expect(answer.locator('.as-primary')).toHaveCount(1)
-    await expect(answer.getByRole('link', { name: copy.pulseAnswer.startImprovement })).toHaveAttribute('href', `${brandPath}/studio/improvements?observation=10000000-0000-4000-8000-000000000012#start`)
+    await expect(answer.getByRole('link', { name: copy.pulseAnswer.startImprovement })).toHaveAttribute('href', `${brandPath}/assistant/improvements?observation=10000000-0000-4000-8000-000000000012#start`)
     const details = page.locator('.as-answer .as-turn-details').last()
     await details.locator('summary').first().click()
     await expect(details.getByRole('link', { name: /2026/ }).first()).toBeVisible()
@@ -479,7 +479,7 @@ for (const lang of ['en', 'zh-HK']) {
     await page.getByRole('button', { name: copy.followUpSend, exact: true }).click()
     await expect(page.locator('.as-answer')).toHaveCount(3)
     await expect(answer).toContainText(copy.pulseAnswer.nextStart.replace('{question}', 'Which bakery delivers in Central?').replace('{platform}', 'Perplexity'))
-    await expect(answer.getByRole('link', { name: copy.pulseAnswer.startImprovement })).toHaveAttribute('href', `${brandPath}/studio/improvements?observation=10000000-0000-4000-8000-000000000012#start`)
+    await expect(answer.getByRole('link', { name: copy.pulseAnswer.startImprovement })).toHaveAttribute('href', `${brandPath}/assistant/improvements?observation=10000000-0000-4000-8000-000000000012#start`)
     await expect(answer).not.toContainText('22.5%')
   })
 
@@ -803,7 +803,7 @@ for (const lang of ['en', 'zh-HK']) {
     const action = answer.getByRole('link', { name: copy.pulseAnswer.startExampleImprovement.replace('{question}', question).replace('{platform}', 'Perplexity'), exact: true })
     await expect(answer.locator('.as-primary')).toHaveCount(1)
     await action.click()
-    await expect(page).toHaveURL(`https://studio.fixture/${lang}/dashboard/${clientId}/studio/improvements?observation=10000000-0000-4000-8000-000000000024#start`)
+    await expect(page).toHaveURL(`https://studio.fixture/${lang}/dashboard/${clientId}/assistant/improvements?observation=10000000-0000-4000-8000-000000000024#start`)
   })
 
   test(`weekly answers open the same brand’s weekly report and client reports in ${lang}`, async ({ page }) => {
@@ -873,7 +873,7 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(evidence).toBeFocused()
     await navigate(page, copy.nav.documents, copy)
     await expect(page.getByText('Approved brand facts', { exact: true })).toBeVisible()
-    await expect(page.getByRole('link', { name: /Existing work output/ })).toHaveAttribute('href', new RegExp('/work-items/fixture-output/versions$'))
+    await expect(page.getByRole('link', { name: /Existing work output/ })).toHaveAttribute('href', new RegExp('/actions/fixture-output\\?view=review$'))
     await expect(page.locator('main form, main button')).toHaveCount(0)
     await navigate(page, copy.nav.connections, copy)
     await expect(page.getByText(copy.connections.settingsUnavailable, { exact: true })).toHaveCount(2)

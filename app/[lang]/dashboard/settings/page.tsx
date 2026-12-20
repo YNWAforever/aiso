@@ -104,7 +104,7 @@ export default async function SettingsPage({
   if (guidedView === 'integrations' && operatingT) return <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-8 sm:px-6">
     <PageHeader title={operatingT('integrations')} />
     {connectionPanel}
-    {assistantConnections && <Link href={`/${lang}/dashboard/${selectedBrand}/studio/connections`} className="inline-flex min-h-11 items-center underline">{operatingT('assistantConnections')}</Link>}
+    {assistantConnections && <Link href={`/${lang}/dashboard/${selectedBrand}/assistant/connections`} className="inline-flex min-h-11 items-center underline">{operatingT('assistantConnections')}</Link>}
     {!connectionPanel && !assistantConnections && <p className="text-sm text-muted-foreground">{operatingT('noIntegrations')}</p>}
   </main>
 

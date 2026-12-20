@@ -273,7 +273,7 @@ it.each(['en', 'zh-HK'])('offers save-as-draft only for saveable opportunities w
   expect(count(savedHtml)).toBe(1)
   expect(savedHtml).toContain(copy.workItemDraftAlreadySaved)
   expect(savedHtml).toContain(copy.openWorkItemDraft)
-  expect(savedHtml).toContain(`href="/${lang}/dashboard/${clientId}/work-items/55555555-5555-4555-8555-555555555555/versions"`)
+  expect(savedHtml).toContain(`href="/${lang}/dashboard/${clientId}/actions/55555555-5555-4555-8555-555555555555?view=review"`)
 })
 
 it.each(['en', 'zh-HK'])('renders empty and pending opportunity reads without inventing rows in %s', lang => {

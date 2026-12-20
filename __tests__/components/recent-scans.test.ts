@@ -14,7 +14,7 @@ describe('real RecentScans rendering', () => {
   })
   it('preserves the optional owned-workspace result destination', () => {
     const html = renderToStaticMarkup(createElement(RecentScans,{lang:'en',clientId:'client-a',scans:[scan]}))
-    expect(html).toContain('href="/en/dashboard/client-a/result/scan-a"')
+    expect(html).toContain('href="/en/dashboard/client-a/actions/scans/scan-a"')
   })
   it('does not render invalid dates or fabricate grades', () => {
     const html = renderToStaticMarkup(createElement(RecentScans,{lang:'en',scans:[{...scan,grade:null,created_at:''}]}))

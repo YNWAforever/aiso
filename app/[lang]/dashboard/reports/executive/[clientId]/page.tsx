@@ -1,12 +1,12 @@
 import Link from 'next/link'
-import { notFound, redirect } from 'next/navigation'
+import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { ReportDocument } from '@/components/reports/ReportDocument'
 import { EnterpriseWorkspace } from '@/components/enterprise/EnterpriseWorkspace'
 import { ExecutiveReportBody } from '@/components/enterprise/ExecutiveReportBody'
 import { requireAuth } from '@/lib/auth'
 import { db } from '@/lib/db'
-import { isFeatureEnabled, isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
+import { isFeatureEnabled, isGuidedOperatingLoopEnabled } from '@/lib/flags'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { loadOwnedWorkspace } from '@/lib/workspace/load-owned-workspace'
 import { UUID } from '@/lib/outcome-integrations/input'
@@ -28,9 +28,6 @@ export default async function GuidedExecutiveReportPage({
   const lang = requestedLang === 'zh-HK' ? 'zh-HK' : 'en'
   const profile = await requireAuth(lang)
   const guided = isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })
-  if (!guided && isGuidedRolloutRestricted()) {
-    redirect(`/${lang}/dashboard/${encodeURIComponent(clientId)}/enterprise`)
-  }
   if (!isFeatureEnabled('enterprise_os') || !await loadOwnedWorkspace({ clientId, profile })) notFound()
   const copy = lang === 'zh-HK' ? zhHK : en
   if (!resolveCommercialEntitlement(profile.accounts).features.enterprise_workflows) {

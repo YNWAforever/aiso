@@ -128,7 +128,7 @@ describe('pricing billing truth', () => {
     if (!claimsAvailable) return
 
     const page = readFileSync(
-      resolve(process.cwd(), 'app/[lang]/dashboard/[clientId]/prompts/page.tsx'), 'utf8',
+      resolve(process.cwd(), 'app/[lang]/dashboard/[clientId]/monitor/questions/page.tsx'), 'utf8',
     ).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
 
     // Asserts the property, not the component: the page must render the bank

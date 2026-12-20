@@ -4,7 +4,7 @@ import { ObservationWorkspace } from '@/components/observations/ObservationWorks
 import { WhatAiSaysPage } from '@/components/dashboard/sme/WhatAiSaysPage'
 import { observationCopyKeys, type ObservationCopy } from '@/components/observations/copy'
 import { requireAuth } from '@/lib/auth'
-import { isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isSmeCopilotUiEnabled } from '@/lib/flags'
 import { observationQueryKeys, observationSelection, observationsHref } from '@/lib/observations/links'
 import { loadRunTroubleshooting } from '@/lib/observations/run-troubleshooting'
 import { loadAuthenticatedObservations, ObservationServiceError } from '@/lib/observations/service'
@@ -35,8 +35,6 @@ export default async function MonitorAnswersPage({ params, searchParams }: {
   }
   const href = observationsHref(lang, clientId, selection, runFilter ? '#run-status' : '')
     .replace(/\/observations(?=\?|#|$)/, '/monitor/answers')
-  const guided = isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })
-  if (!guided && isGuidedRolloutRestricted()) redirect(observationsHref(lang, clientId, selection, runFilter ? '#run-status' : ''))
   const t = await getTranslations({ locale: lang, namespace: 'observations' })
   let initial
   try {

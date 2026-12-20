@@ -13,7 +13,7 @@ vi.mock('next/navigation', () => ({
   notFound: () => { throw new Error('NOT_FOUND') },
 }))
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key }))
-import Page from '@/app/[lang]/dashboard/[clientId]/studio/page'
+import { AssistantChatScreen as Page } from '@/components/conversation-studio/AssistantScreens'
 import { ConversationStudio } from '@/components/dashboard/ConversationStudio'
 import { emptyStudioEvidence } from '@/__tests__/helpers/studio-evidence'
 import { emptyStudioOpportunities, savedStudioOpportunities } from '@/__tests__/helpers/studio-opportunities'
@@ -38,7 +38,7 @@ afterEach(() => vi.unstubAllEnvs())
 
 it.each([undefined, '0', 'true'])('redirects to the existing home with flag %s before brand reads', async value => {
   vi.stubEnv('FEATURE_CONVERSATION_STUDIO', value)
-  await expect(render()).rejects.toThrow(`REDIRECT:/en/dashboard/${clientId}?step=home`)
+  await expect(render()).rejects.toThrow(`REDIRECT:/en/dashboard/${clientId}`)
   expect(mocks.sql).not.toHaveBeenCalled()
   expect(mocks.evidence).not.toHaveBeenCalled()
   expect(mocks.opportunities).not.toHaveBeenCalled()

@@ -33,7 +33,7 @@ import { recordStaffAudit } from '@/lib/staff-grants/store'
  */
 export async function requireStudioBrand(lang: string, clientId: string, { allowStaff = false, activeOnly = false }: { allowStaff?: boolean; activeOnly?: boolean } = {}) {
   const profile = await requireAuth(lang)
-  if (!isConversationStudioEnabled(clientId)) redirect(`/${lang}/dashboard/${encodeURIComponent(clientId)}?step=home`)
+  if (!isConversationStudioEnabled(clientId)) redirect(`/${lang}/dashboard/${encodeURIComponent(clientId)}`)
   if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(clientId)) notFound()
   // A failed query propagates as unavailable; only a confirmed absence is 404.
   const brands = await db()`select id, brand_name, domain, status from clients where id = ${clientId} and account_id = ${profile.account_id}`

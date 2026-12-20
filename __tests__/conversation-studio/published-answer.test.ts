@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { createTranslator } from 'next-intl'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
-import { changeImprovement } from '@/app/[lang]/dashboard/[clientId]/studio/improvements/actions'
+import { changeImprovement } from '@/lib/conversation-studio/improvement-actions'
 import { renderWithIntl } from '@/__tests__/helpers/intl'
 import { BuyerSectionEditor, BuyerSectionHandoff } from '@/components/dashboard/StudioBuyerSection'
 import { initialSectionDraft, sectionHtml } from '@/lib/conversation-studio/buyer-section'
@@ -115,7 +115,7 @@ it.each([['en', en], ['zh-HK', zh]] as const)('attaches only the approved anchor
   })
   const form = new FormData()
   for (const [key, value] of Object.entries({ id, revision: '1', workItem: workId, workRevision: '1', action: 'attach' })) form.set(key, value)
-  await expect(changeImprovement(locale, scope.clientId, '', form)).rejects.toThrow(`/work-items/${workId}/versions`)
+  await expect(changeImprovement(locale, scope.clientId, '', form)).rejects.toThrow(`/actions/${workId}?view=review`)
   const request = state.attach.mock.lastCall![2] as Request
   const { notes } = await request.json()
   expect(notes).toContain(messages.studioImprovements.linkEdit.keepAnswer)

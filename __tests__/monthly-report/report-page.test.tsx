@@ -33,7 +33,7 @@ vi.mock('@/lib/brand-month/store', async importOriginal => {
   } }
 })
 
-import MonthlyReportPage from '@/app/[lang]/dashboard/[clientId]/month/report/page'
+import { MonthlyReportScreen as MonthlyReportPage } from '@/components/workspace/MonthlyReportScreen'
 import { monthlyReviewLink } from '@/lib/monthly-report/review'
 
 const CLIENT = '11111111-1111-4111-8111-111111111111'
@@ -57,7 +57,7 @@ describe('monthly report page', () => {
   it.each(['en', 'zh-HK'] as const)('opens the first draft from Today in the current Hong Kong month in %s', async lang => {
     vi.setSystemTime(new Date('2026-11-30T17:00:00Z'))
     const html = await render(null, lang)
-    expect(html).toContain(`href="/${lang}/dashboard/${CLIENT}/month?m=2026-12"`)
+    expect(html).toContain(`href="/${lang}/dashboard/reports?brand=${CLIENT}&amp;type=monthly"`)
     expect(html).toContain((lang === 'en' ? en : zh).monthlyReport.save)
   })
 
@@ -68,7 +68,7 @@ describe('monthly report page', () => {
     expect(html).toContain(note)
     expect(html).not.toContain('{answers}')
     expect(html).not.toContain('monthlyReport.visibility_rule_note')
-    expect(html).toContain('Draft · version 2')
+    expect(html).toContain('>Draft<')
   })
   it('renders a zh-HK report in zh-HK from the English dashboard, with the page chrome in English', async () => {
     h.report = { reportId: 'r1', status: 'draft', versionId: 'v2', versionNumber: 2, snapshot: snapshot('zh-HK', '十一月摘要。') }
@@ -77,7 +77,7 @@ describe('monthly report page', () => {
     expect(html).toContain('本月已交付')
     expect(html).toContain('數據尚未足夠。')
     expect(html).not.toContain('Delivered this month')
-    expect(html).toContain('Draft · version 2')
+    expect(html).toContain('>Draft<')
     expect(html).toContain('Save draft')
   })
 
@@ -91,7 +91,7 @@ describe('monthly report page', () => {
     h.report = { reportId: 'r1', status: 'published', versionId: 'v2', versionNumber: 2, publicSlug: 'p'.repeat(32), shareVersion: 1,
       publishedVersionId: 'v1', publishedLocale: 'en', snapshot: snapshot('en', 'Updated summary.') }
     const html = await render()
-    expect(html).toContain('Draft · version 2')
+    expect(html).toContain('>Draft<')
     expect(html).toContain('Publish this version')
   })
 
@@ -100,7 +100,7 @@ describe('monthly report page', () => {
       publishedVersionId: 'v1', publishedLocale: 'en', snapshot: snapshot('en', 'Old month.') }
     const html = await render('2024-03')
     expect(html).toContain('Stop sharing')
-    expect(html).toContain('Published · version 1')
+    expect(html).toContain('>Published<')
     expect(html).not.toContain('Save draft')
     expect(html).not.toContain('Publish this version')
     h.report = null

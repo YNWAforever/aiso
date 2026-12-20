@@ -22,7 +22,7 @@ function code(path: string) {
     .replace(/(^|[^:])\/\/.*$/gm, '$1')
 }
 
-const PAGE = 'app/[lang]/dashboard/[clientId]/prompts/page.tsx'
+const PAGE = 'app/[lang]/dashboard/[clientId]/monitor/questions/page.tsx'
 
 describe('question bank page', () => {
   it('renders the editor instead of redirecting to the unavailable placeholder', () => {
@@ -101,15 +101,17 @@ describe('question bank reachability', () => {
     // state the editor was already in.
     const monitor = code('components/dashboard/MonitorStep.tsx')
 
-    expect(monitor).toContain('/dashboard/${clientId}/prompts')
+    expect(monitor).toContain('/dashboard/${clientId}/monitor/questions')
     expect(monitor).toContain("tp('nav_questions')")
   })
 
   it('receives the locale it needs to build that link', () => {
     const monitor = code('components/dashboard/MonitorStep.tsx')
-    const page = code('app/[lang]/dashboard/[clientId]/page.tsx')
+    const page = code('app/[lang]/dashboard/[clientId]/monitor/page.tsx')
 
     expect(monitor).toContain('lang: string')
-    expect(page).toContain('<MonitorStep features={features} lang={lang}')
+    expect(page).toContain('<MonitorStep')
+    expect(page).toContain('features={features}')
+    expect(page).toContain('lang={lang}')
   })
 })

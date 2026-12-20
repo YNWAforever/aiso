@@ -21,7 +21,7 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
     if (url.origin !== 'https://auth.invalid') return dashboard
     const path = url.pathname
     const studio = new RegExp(`^${dashboard}/${UUID}/studio(?:/(improvements|threads|documents|overview|tools|connections|weekly))?$`).exec(path)
-    const assistant = new RegExp(`^${dashboard}/${UUID}/assistant(?:/(connections))?$`, 'i').exec(path)
+    const assistant = new RegExp(`^${dashboard}/${UUID}/assistant(?:/(connections|improvements))?$`, 'i').exec(path)
     const reportsRoot = new RegExp(`^${dashboard}/reports(?:/(?:new|${UUID}|combined/${UUID}|monthly/${UUID}|executive/${UUID}))?$`, 'i')
     if (raw.length > 2048 && !path.endsWith('/observations') && !path.endsWith('/monitor/answers') && !(studio && !studio[1]) && !(assistant && !assistant[1])) return dashboard
     const clientRoot = new RegExp(`^${dashboard}/${UUID}$`, 'i')
@@ -76,6 +76,18 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
         if (drive === 'connected' || drive === 'error') kept.set('drive', drive)
         if (drive === 'error' && single('reason') === 'scope_missing') kept.set('reason', 'scope_missing')
       }
+      if (assistant[1] === 'improvements') {
+        const id = single('id'), from = single('from'), history = single('history'), observation = single('observation')
+        if (id && uuid.test(id)) {
+          kept.set('id', id)
+          if (single('reviewUpdated') === '1') kept.set('reviewUpdated', '1')
+        } else {
+          if (from && /^[a-f0-9]{64}$/.test(from)) kept.set('from', from)
+          if (history && /^\d{1,7}$/.test(history)) kept.set('history', history)
+          if (observation && uuid.test(observation)) kept.set('observation', observation)
+          if (single('new') === '1') kept.set('new', '1')
+        }
+      }
     }
     if (studio && !studio[1]) {
       const ask = readStudioAsk(single('ask')), task = readStudioTask(single('task')), thread = single('thread')
@@ -84,13 +96,15 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
       if (thread && uuid.test(thread)) kept.set('thread', thread)
     }
     if (studio?.[1] === 'improvements') {
-      const id = single('id'), from = single('from'), history = single('history')
+      const id = single('id'), from = single('from'), history = single('history'), observation = single('observation')
       if (id && uuid.test(id)) {
         kept.set('id', id)
         if (single('reviewUpdated') === '1') kept.set('reviewUpdated', '1')
       } else {
         if (from && /^[a-f0-9]{64}$/.test(from)) kept.set('from', from)
         if (history && /^\d{1,7}$/.test(history)) kept.set('history', history)
+        if (observation && uuid.test(observation)) kept.set('observation', observation)
+        if (single('new') === '1') kept.set('new', '1')
       }
     }
     if (studio?.[1] === 'connections') {
@@ -109,7 +123,7 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
       || (reportsRoot.test(path) && path.toLowerCase().endsWith('/new')))
       && scanId && new RegExp(`^${OPAQUE}$`).test(scanId)) kept.set('scanId', scanId)
     const recoveryUrl = single('url')
-    if (clientRoot.test(path) && step === 'scan' && recoveryUrl) kept.set('url', recoveryUrl)
+    if ((clientRoot.test(path) && step === 'scan' || path.endsWith('/actions/scan')) && recoveryUrl) kept.set('url', recoveryUrl)
     const draft = single('draft')
     if (path.endsWith('/opportunities') && draft && uuid.test(draft)) kept.set('draft', draft)
     if(path.endsWith('/sources')){

@@ -40,7 +40,7 @@ vi.mock('next/navigation', () => ({
     throw Error('redirect')
   },
 }))
-import VersionsPage from '@/app/[lang]/dashboard/[clientId]/work-items/[workItemId]/versions/page'
+import VersionsPage from '@/app/[lang]/dashboard/[clientId]/actions/[workItemId]/page'
 import ApproversPage from '@/app/admin/accounts/[accountId]/approvers/page'
 import { draft, clientId, initial, access, version } from './c9d-fixtures'
 beforeEach(() => {
@@ -86,12 +86,11 @@ describe('review page guards', () => {
       }
     }
   })
-  it.each([false, true])('passes only the existing authenticated viewer ID to SME review help, flag=%s', async sme => {
+  it.each([false, true])('passes only the existing authenticated viewer ID to review help, flag=%s', async sme => {
     m.sme = sme
     const result = await page()
     expect(m.auth).toHaveBeenCalledExactlyOnceWith('en')
-    if (sme) expect(result.props.viewerProfileId).toBe('abcdefab-cdef-4abc-8def-abcdefabcdef')
-    else expect(result.props).not.toHaveProperty('viewerProfileId')
+    expect(result.props.viewerProfileId).toBe('abcdefab-cdef-4abc-8def-abcdefabcdef')
     expect(result.props).not.toHaveProperty('profile')
   })
   it.each(['en', 'zh-HK'])('SME selects the independently identified latest, not first row, in %s', async lang => {

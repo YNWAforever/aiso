@@ -26,9 +26,9 @@ beforeEach(() => { state.query = new URLSearchParams(); vi.clearAllMocks() })
 describe('post-login scan UX', () => {
   it.each(['en', 'zh-HK'] as const)('keeps Results actions tied to the selected scan in %s', lang => {
     const html = renderWithIntl(<ResultsStep scan={savedScan} lang={lang} clientId="brand-a" />, lang)
-    expect(html).toContain(`/${lang}/dashboard/brand-a?step=improve&amp;scanId=older-scan`)
-    expect(html).toContain(`/${lang}/dashboard/brand-a/reports/new?scanId=older-scan`)
-    expect(html).toContain(`/${lang}/dashboard/brand-a?step=scan&amp;scanId=older-scan`)
+    expect(html).toContain(`/${lang}/dashboard/brand-a/actions?view=opportunities&amp;scanId=older-scan`)
+    expect(html).toContain(`/${lang}/dashboard/reports/new?scanId=older-scan`)
+    expect(html).toContain(`/${lang}/dashboard/brand-a/actions/scan?scanId=older-scan`)
   })
   it.each(['en', 'zh-HK'] as const)('provides a labelled saved-scan GET picker in %s', lang => {
     const html = renderWithIntl(<ScanPicker lang={lang} action={`/${lang}/dashboard/brand-a`} step="results" scans={choices} selectedScanId="older-scan" />, lang)

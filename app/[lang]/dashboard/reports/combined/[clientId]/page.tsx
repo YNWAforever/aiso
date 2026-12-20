@@ -1,9 +1,9 @@
 import Link from 'next/link'
-import { notFound, redirect } from 'next/navigation'
+import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { CombinedReportDocument } from '@/components/reports/CombinedReport'
 import { requireAuth } from '@/lib/auth'
-import { isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
+import { isGuidedOperatingLoopEnabled } from '@/lib/flags'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { loadCombinedReport } from '@/lib/reports/combined'
 import { guidedMonthlyReportHref, guidedReportsHref, hongKongMonthKey } from '@/lib/operating-loop/links'
@@ -21,9 +21,6 @@ export default async function GuidedCombinedReportPage({
   const docT = await getTranslations({ locale: lang, namespace: 'operatingLoop' })
   const profile = await requireAuth(lang)
   const guided = isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })
-  if (!guided && isGuidedRolloutRestricted()) {
-    redirect(`/${lang}/report/${encodeURIComponent(clientId)}/combined`)
-  }
   const entitlement = resolveCommercialEntitlement(profile.accounts)
   if (!entitlement.features.client_reports_online) {
     return (

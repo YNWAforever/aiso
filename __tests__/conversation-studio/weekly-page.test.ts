@@ -1,7 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import StudioWeeklyPage from '@/app/[lang]/dashboard/[clientId]/studio/weekly/page'
+import { AssistantWeeklyScreen as StudioWeeklyPage } from '@/components/conversation-studio/AssistantScreens'
 
 const mocks = vi.hoisted(() => ({ gate: vi.fn(), weeks: vi.fn() }))
+vi.mock('server-only', () => ({}))
 vi.mock('@/lib/conversation-studio/secondary', () => ({ requireStudioBrand: mocks.gate }))
 vi.mock('@/lib/conversation-studio/overview', () => ({ loadStudioWeeks: mocks.weeks }))
 vi.mock('@/components/dashboard/StudioOverviewViews', () => ({ StudioWeeklyView: () => null }))

@@ -24,7 +24,7 @@ function OpportunityDraftAction({ clientId, suggestion, locale }: { clientId: st
   const t = useTranslations('conversationStudio')
   const [state, setState] = useState<DraftSaveState>({ status: 'idle' })
   const draftId = suggestion.savedDraftId ?? state.draftId ?? null
-  const versionsHref = draftId ? `/${locale}/dashboard/${encodeURIComponent(clientId)}/work-items/${encodeURIComponent(draftId)}/versions` : null
+  const versionsHref = draftId ? `/${locale}/dashboard/${encodeURIComponent(clientId)}/actions/${encodeURIComponent(draftId)}?view=review` : null
 
   async function save() {
     if (state.status === 'saving') return
@@ -167,7 +167,8 @@ export function StudioPulseAnswer({ reply, clientId, readOnly = false }: {
   const savedFollowups = useTranslations('conversationStudio.savedFollowups')
   const reportWeek = snapshot?.status === 'ready' ? snapshot.current.week : snapshot ? snapshot.selectedWeek :
     weeks.size === 1 && isStudioWeekDate(week) ? week : null
-  const base = `/${locale}/dashboard/${encodeURIComponent(clientId ?? '')}/studio`
+  const base = `/${locale}/dashboard/${encodeURIComponent(clientId ?? '')}/assistant`
+  const studioBase = `/${locale}/dashboard/${encodeURIComponent(clientId ?? '')}/studio`
   const movement = pair?.movement
   const coverage = displayedCoverage(snapshot)
   const actionExample = pair?.improvementTarget === 'opposite' ? pair.opposite : pair
@@ -207,7 +208,7 @@ export function StudioPulseAnswer({ reply, clientId, readOnly = false }: {
       {improvement && actionExample && <Link href={`${base}/improvements?observation=${actionExample.current.id}#start`} prefetch={false} className="as-button as-primary px-3">
         {pair?.opposite ? t(improvement === 'resume' ? 'resumeExampleImprovement' : 'startExampleImprovement', { question: actionExample.question, platform: platformName(actionExample.platform) })
           : t(improvement === 'resume' ? 'resumeImprovement' : 'startImprovement')}</Link>}
-      <Link href={`${base}/weekly${reportWeek ? `?week=${reportWeek}` : ''}`} prefetch={false}
+      <Link href={`${studioBase}/weekly${reportWeek ? `?week=${reportWeek}` : ''}`} prefetch={false}
         className={improvement ? 'underline' : 'as-button as-primary inline-flex items-center gap-2 px-3'}>{t('weekly')}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>
     </div>}
   </div>

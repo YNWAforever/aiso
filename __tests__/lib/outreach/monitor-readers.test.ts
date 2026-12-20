@@ -21,7 +21,7 @@ const READERS: Array<{ name: string; file: string; pattern: RegExp }> = [
     pattern: /from prompt_bank p where p\.client_id = c\.id and p\.is_active and p\.purpose = 'monitor'/ },
   { name: 'Combined report question count', file: 'lib/reports/combined.ts',
     pattern: /from prompt_bank p[\s\S]{0,200}p\.is_active = true\s+and p\.purpose = 'monitor'/ },
-  { name: 'Studio improvements question sample', file: 'app/[lang]/dashboard/[clientId]/studio/improvements/page.tsx',
+  { name: 'Studio improvements question sample', file: 'components/conversation-studio/AssistantImprovementsScreen.tsx',
     pattern: /from prompt_bank p [^`]*p\.is_active and p\.purpose='monitor'/ },
   { name: 'Monitor panel workload (user-dispatch)', file: 'lib/pulse/runs/user-dispatch.ts',
     pattern: /from prompt_bank p join clients c[^`]*p\.is_active and p\.purpose='monitor'/ },
