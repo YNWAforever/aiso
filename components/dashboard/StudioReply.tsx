@@ -6,7 +6,7 @@ import { platformName } from '@/lib/brand-month/labels'
 import { observationsHref } from '@/lib/observations/links'
 import { studioDate } from '@/lib/conversation-studio/format-date'
 import { ScanEvidencePanel } from '@/components/result/ScanEvidencePanel'
-import { buildDashboardNav } from '@/lib/dashboard-nav'
+import { guidedAssistantHref, guidedReportsHref, guidedScanResultHref } from '@/lib/operating-loop/links'
 import type { OpenStudioEvidence, StudioEvidence, StudioOpportunitySuggestion, StudioReply } from '@/lib/conversation-studio/types'
 import type { StudioGscRead } from '@/lib/conversation-studio/gsc-types'
 import type { StudioDfsRead } from '@/lib/conversation-studio/dfs-types'
@@ -83,9 +83,9 @@ export function StudioNextAction({ reply, clientId, onOpenEvidence }: {
   </div>
   if (clientId && reply.scan?.id && reply.scan.evidence.checks.some(check => check.collection === 'complete') &&
       (reply.template === 'brief' || reply.template === 'report')) {
-    const nav = buildDashboardNav({ lang: locale, clientId: encodeURIComponent(clientId), scanId: reply.scan.id, features: {} })
-    const href = reply.template === 'report' ? nav.find(section => section.key === 'reports')?.href
-      : nav.find(section => section.key === 'scan')?.items.find(item => item.key === 'results')?.href
+    const href = reply.template === 'report'
+      ? guidedReportsHref(locale, { brand: clientId, scanId: reply.scan.id })
+      : guidedScanResultHref(locale, clientId, reply.scan.id)
     const link = href && <Link href={href} prefetch={false} className="as-button inline-flex items-center gap-2 px-3">
       {t(reply.template === 'report' ? 'report' : 'scan')}<ArrowUpRight className="size-4" aria-hidden="true" />
     </Link>
@@ -167,8 +167,7 @@ export function StudioPulseAnswer({ reply, clientId, readOnly = false }: {
   const savedFollowups = useTranslations('conversationStudio.savedFollowups')
   const reportWeek = snapshot?.status === 'ready' ? snapshot.current.week : snapshot ? snapshot.selectedWeek :
     weeks.size === 1 && isStudioWeekDate(week) ? week : null
-  const base = `/${locale}/dashboard/${encodeURIComponent(clientId ?? '')}/assistant`
-  const studioBase = `/${locale}/dashboard/${encodeURIComponent(clientId ?? '')}/studio`
+  const base = clientId ? guidedAssistantHref(locale, clientId) : ''
   const movement = pair?.movement
   const coverage = displayedCoverage(snapshot)
   const actionExample = pair?.improvementTarget === 'opposite' ? pair.opposite : pair
@@ -208,7 +207,7 @@ export function StudioPulseAnswer({ reply, clientId, readOnly = false }: {
       {improvement && actionExample && <Link href={`${base}/improvements?observation=${actionExample.current.id}#start`} prefetch={false} className="as-button as-primary px-3">
         {pair?.opposite ? t(improvement === 'resume' ? 'resumeExampleImprovement' : 'startExampleImprovement', { question: actionExample.question, platform: platformName(actionExample.platform) })
           : t(improvement === 'resume' ? 'resumeImprovement' : 'startImprovement')}</Link>}
-      <Link href={`${studioBase}/weekly${reportWeek ? `?week=${reportWeek}` : ''}`} prefetch={false}
+      <Link href={guidedAssistantHref(locale, clientId, { panel: 'weekly', ...(reportWeek ? { week: reportWeek } : {}) })} prefetch={false}
         className={improvement ? 'underline' : 'as-button as-primary inline-flex items-center gap-2 px-3'}>{t('weekly')}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>
     </div>}
   </div>

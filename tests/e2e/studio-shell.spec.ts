@@ -6,8 +6,23 @@ import zh from '../../messages/zh-HK.json'
 import { formatDisplayDate } from '../../lib/format/date'
 
 const clientId = '11111111-1111-4111-8111-111111111111'
+const secondBrandId = '22222222-2222-4222-8222-222222222222'
 // Bound Studio asks Search Console on submit only (AC-Q); that on-demand call is expected.
 const unexpectedRequests = (requests: string[]) => requests.filter(url => !url.includes('/studio/search-console'))
+function assistantView(view: string) {
+  if (!view || view.startsWith('?')) return view
+  const queryAt = view.indexOf('?')
+  const path = queryAt >= 0 ? view.slice(0, queryAt) : view
+  const query = queryAt >= 0 ? view.slice(queryAt + 1) : ''
+  const suffix = query ? `&${query}` : ''
+  if (path === '/threads') return `?panel=history${suffix}`
+  if (path === '/weekly') return `?panel=weekly${suffix}`
+  if (path === '/documents') return `?panel=documents${suffix}`
+  if (path === '/tools') return `?panel=tools${suffix}`
+  if (path === '/connections') return `/connections${query ? `?${query}` : ''}`
+  if (path === '/overview') return `?fixtureView=overview${suffix}`
+  return view
+}
 async function fixture(page: Page, lang: string, view = '', dark = false) {
   const directory = process.env.STUDIO_HTML_DIR ?? '.next/component-fixtures/STUDIO'
   const js = readFileSync(`${directory}/shell-fixture.js`, 'utf8')
@@ -19,16 +34,47 @@ async function fixture(page: Page, lang: string, view = '', dark = false) {
     if (!route.request().isNavigationRequest()) { requests.push(route.request().url()); return route.abort() }
     return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="${lang}" class="${dark ? 'dark' : ''}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Studio shell fixture</title><style>${css}</style></head><body><div id="root"></div><script>${js}</script></body></html>` })
   })
-  await page.goto(`https://studio.fixture/${lang}/dashboard/${clientId}/studio${view}`)
+  await page.goto(`https://studio.fixture/${lang}/dashboard/${clientId}/assistant${assistantView(view)}`)
   await expect(page.locator('#aiso-studio')).toBeVisible()
   return { copy: (lang === 'en' ? en : zh).conversationStudio, requests }
 }
 async function navigate(page: Page, label: string, copy: typeof en.conversationStudio) {
-  const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
-  if (await toggle.isVisible()) await toggle.click()
-  const link = page.getByRole('navigation', { name: copy.mainNavigationLabel, includeHidden: true }).getByRole('link', { name: label, exact: true, includeHidden: true })
+  const lang = await page.locator('html').getAttribute('lang') === 'zh-HK' ? 'zh-HK' : 'en'
+  const assistant = (lang === 'en' ? en : zh).operatingLoop.assistantDock
+  const key = label === copy.threadsTitle ? 'history'
+    : label === copy.nav.weekly ? 'weekly'
+      : label === copy.nav.documents ? 'documents'
+        : label === copy.nav.connections ? 'connections'
+          : label === copy.nav.tools ? 'tools'
+            : null
+  if (!key) throw new Error(`Unknown Assistant panel label: ${label}`)
+  const sections = page.getByRole('navigation', { name: assistant.panelNavLabel, exact: true })
+  const link = sections.getByRole('link', { name: assistant.panels[key], exact: true })
   await link.click()
   await expect(link).toHaveAttribute('aria-current', 'page')
+}
+async function openChatHistory(page: Page, copy: typeof en.conversationStudio) {
+  const history = page.locator('.as-recent')
+  const toggle = history.getByRole('button', { name: copy.recentThreadsTitle, exact: true })
+  if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+  return history
+}
+async function openDashboardSidebar(page: Page, lang: string) {
+  const dashboard = (lang === 'zh-HK' ? zh : en).dashboard
+  const toggle = page.getByRole('button', { name: dashboard.toggle_navigation, exact: true })
+  if (await toggle.isVisible()) await toggle.click()
+  return page.locator('#dashboard-sidebar')
+}
+async function goToDashboardContents(page: Page, lang: string) {
+  const dashboard = (lang === 'zh-HK' ? zh : en).dashboard
+  const sidebar = await openDashboardSidebar(page, lang)
+  await sidebar.getByRole('link', { name: dashboard.operating.home, exact: true }).click()
+  await expect(page.getByTestId('dashboard-content')).toBeVisible()
+}
+async function switchBrand(page: Page, lang: string, currentName: string, nextName: string) {
+  const dashboard = (lang === 'zh-HK' ? zh : en).dashboard
+  await page.getByRole('button', { name: dashboard.shell.brand_menu.replace('{name}', currentName), exact: true }).click()
+  await page.getByRole('link', { name: nextName, exact: true }).click()
 }
 
 test('the first screen offers the composer before buying questions and reveals more questions on demand', async ({ page, isMobile }, testInfo) => {
@@ -114,13 +160,10 @@ test('sharing and revoking a conversation updates teammate history, open tabs an
 
 for (const lang of ['en', 'zh-HK']) {
   test(`a multiline draft survives leaving Studio and browser Back in ${lang}`, async ({ page }) => {
-    const { copy } = await fixture(page, lang, '?buying=1')
+    await fixture(page, lang, '?buying=1')
     const composer = page.locator('#studio-composer')
     const leaveAndReturn = async () => {
-      const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
-      if (await toggle.isVisible()) await toggle.click()
-      await page.getByRole('link', { name: copy.backToDashboard, exact: true }).click()
-      await expect(page.getByTestId('dashboard-content')).toBeVisible()
+      await goToDashboardContents(page, lang)
       await page.goBack()
     }
     const homeDraft = 'Line one\n草稿第二行'
@@ -143,19 +186,20 @@ for (const lang of ['en', 'zh-HK']) {
     await page.reload()
     await expect(page.locator('.as-answer')).toBeVisible()
     await expect(composer).toHaveValue('')
-    await page.goto(`https://studio.fixture/${lang}/dashboard/${clientId}/studio`)
+    await page.goto(`https://studio.fixture/${lang}/dashboard/${clientId}/assistant`)
     await expect(composer).toHaveValue('')
   })
 
-  test(`Chat section tabs show the current section and return to Chat in ${lang}`, async ({ page }) => {
+  test(`Assistant panel tabs show the current section and return to Chat in ${lang}`, async ({ page }) => {
     const { copy } = await fixture(page, lang, '/weekly?sme=1')
-    const sections = page.getByRole('navigation', { name: copy.sections.label })
-    await expect(sections.getByRole('link')).toHaveCount(5)
-    await expect(sections.getByRole('link', { name: copy.nav.weekly })).toHaveAttribute('aria-current', 'page')
+    const assistant = (lang === 'en' ? en : zh).operatingLoop.assistantDock
+    const sections = page.getByRole('navigation', { name: assistant.panelNavLabel, exact: true })
+    await expect(sections.getByRole('link')).toHaveCount(6)
+    await expect(sections.getByRole('link', { name: assistant.panels.weekly, exact: true })).toHaveAttribute('aria-current', 'page')
     await expect(page.locator('main h1')).toHaveText(copy.nav.weekly)
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
     await page.getByRole('link', { name: copy.sections.backToStudioHome }).click()
-    await expect(page).toHaveURL(new RegExp(`/${lang}/dashboard/${clientId}/studio$`))
+    await expect(page).toHaveURL(new RegExp(`/${lang}/dashboard/${clientId}/assistant$`))
     await expect(page.locator('#studio-home')).toBeVisible()
   })
 
@@ -168,9 +212,8 @@ for (const lang of ['en', 'zh-HK']) {
     const threadId = new URL(page.url()).searchParams.get('thread')
     for (const destination of [copy.nav.documents, copy.nav.connections]) {
       await navigate(page, destination, copy)
-      const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
-      if (await toggle.isVisible()) await toggle.click()
-      await page.locator('.as-recent').getByRole('button').filter({ has: page.getByText(title, { exact: true }) }).click()
+      await navigate(page, copy.threadsTitle, copy)
+      await page.locator('main .as-thread').filter({ hasText: title }).first().click()
       await expect(page.locator('#studio-discussion > header').getByRole('heading', { level: 1 })).toHaveText(title)
       await expect(page.locator('.as-question').getByText(title, { exact: true })).toBeVisible()
       expect(new URL(page.url()).searchParams.get('thread')).toBe(threadId)
@@ -356,16 +399,12 @@ for (const lang of ['en', 'zh-HK']) {
     const composer = page.locator('#studio-composer')
     const toast = page.locator('.as-toast')
     const openRecent = async (title: string, empty = false) => {
-      const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
-      if (await toggle.isVisible()) await toggle.click()
-      await page.locator('.as-recent').getByRole('button').filter({ has: page.getByText(title, { exact: true }) }).click()
+      const history = await openChatHistory(page, copy)
+      await history.getByRole('button').filter({ has: page.getByText(title, { exact: true }) }).click()
       await expect(empty ? composer : page.locator('.as-answer').last()).toBeFocused()
     }
-    const switchBrand = async (name: string) => {
-      const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
-      if (await toggle.isVisible()) await toggle.click()
-      await page.getByRole('button', { name: copy.brandLabel, exact: true }).click()
-      await page.getByRole('link', { name, exact: true }).click()
+    const changeBrand = async (from: string, to: string) => {
+      await switchBrand(page, lang, from, to)
       await expect(composer).toHaveValue('')
       await expect(toast).toBeEmpty()
     }
@@ -395,11 +434,11 @@ for (const lang of ['en', 'zh-HK']) {
     await openRecent(branchTitle)
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await composer.fill('First brand private draft')
-    await switchBrand('Second Brand')
+    await changeBrand('Example Brand', 'Second Brand')
     await composer.fill('Second brand goal')
     await page.locator('button[type="submit"]').click()
     await composer.fill('Second brand private draft')
-    await switchBrand('Example Brand')
+    await changeBrand('Second Brand', 'Example Brand')
     await composer.fill('Account A goal')
     await page.locator('button[type="submit"]').click()
     await composer.fill('Account A private draft')
@@ -417,22 +456,21 @@ for (const lang of ['en', 'zh-HK']) {
       await page.locator('button[type="submit"]').click()
       await composer.fill(`${account} unsent`)
     }
-    const navigationToggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
-    if (await navigationToggle.isVisible()) await navigationToggle.click()
-    await page.getByRole('link', { name: copy.backToDashboard, exact: true }).click()
-    await expect(page.getByTestId('dashboard-topbar')).toBeVisible()
-    await page.getByTestId('dashboard-content').getByRole('link', { name: 'Studio', exact: true }).click()
+    await goToDashboardContents(page, lang)
+    const dashboard = (lang === 'en' ? en : zh).dashboard
+    await page.getByTestId('dashboard-content').getByRole('link', { name: dashboard.operating.assistant, exact: true }).click()
     await expect(composer).toHaveValue('')
     await expect(page.locator('.as-recent li')).toHaveCount(4)
     await expect(toast).toBeEmpty()
     expect(unexpectedRequests(requests)).toEqual([])
   })
 
-  test(`the dashboard back link uses the WorkspaceHome overview alias in ${lang}`, async ({ page }) => {
-    const { copy } = await fixture(page, lang)
-    const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
-    if (await toggle.isVisible()) await toggle.click()
-    await expect(page.getByRole('link', { name: copy.backToDashboard, exact: true, includeHidden: true })).toHaveAttribute('href', `/${lang}/dashboard/${clientId}?step=overview`)
+  test(`the brand switcher preserves the Assistant destination in ${lang}`, async ({ page }) => {
+    await fixture(page, lang)
+    const dashboard = (lang === 'en' ? en : zh).dashboard
+    await page.getByRole('button', { name: dashboard.shell.brand_menu.replace('{name}', 'Example Brand'), exact: true }).click()
+    await expect(page.getByRole('link', { name: 'Second Brand', exact: true }))
+      .toHaveAttribute('href', `/${lang}/dashboard/${secondBrandId}/assistant`)
   })
 
   test(`historical weekly report restores the draft and carries its date into a new discussion in ${lang}`, async ({ page }) => {
@@ -474,7 +512,7 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.locator('.as-answer')).toHaveCount(2)
     await expect(answer).toContainText('Which bakery delivers in Central?')
     await expect(answer).not.toContainText('22.5%')
-    await expect(answer.getByRole('link', { name: copy.pulseAnswer.weekly })).toHaveAttribute('href', `${brandPath}/studio/weekly?week=${week}`)
+    await expect(answer.getByRole('link', { name: copy.pulseAnswer.weekly })).toHaveAttribute('href', `${brandPath}/assistant?panel=weekly&week=${week}`)
     await composer.fill(lang === 'en' ? 'What should we do next?' : '下一步呢？')
     await page.getByRole('button', { name: copy.followUpSend, exact: true }).click()
     await expect(page.locator('.as-answer')).toHaveCount(3)
@@ -811,10 +849,7 @@ for (const lang of ['en', 'zh-HK']) {
     // Use the second brand as well, so a hardcoded first-brand link cannot pass.
     for (const brand of [clientId, '22222222-2222-4222-8222-222222222222']) {
       if (brand !== clientId) {
-        const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
-        if (await toggle.isVisible()) await toggle.click()
-        await page.getByRole('button', { name: copy.brandLabel, exact: true }).click()
-        await page.getByRole('link', { name: 'Second Brand', exact: true }).click()
+        await switchBrand(page, lang, 'Example Brand', 'Second Brand')
       }
       await page.locator('#studio-composer').fill(copy.templates.pulse.prompt)
       await page.getByRole('button', { name: copy.send, exact: true }).click()
@@ -835,29 +870,29 @@ for (const lang of ['en', 'zh-HK']) {
         await expect(details.locator(`a[href="/${lang}/dashboard/${brand}/observations?week=${date}&observation=10000000-0000-4000-8000-0000000000${suffix}"]`)).toBeVisible()
       }
       const weekly = answer.getByRole('link', { name: copy.pulseAnswer.weekly })
-      await expect(weekly).toHaveAttribute('href', `/${lang}/dashboard/${brand}/studio/weekly?week=2026-10-26`)
+      await expect(weekly).toHaveAttribute('href', `/${lang}/dashboard/${brand}/assistant?panel=weekly&week=2026-10-26`)
       await weekly.click()
       await expect(page.getByRole('heading', { name: copy.weekly.title, exact: true })).toBeVisible()
       const report = page.getByRole('region', { name: copy.weekly.selectedLabel.replace('{week}', formatDisplayDate('2026-10-26', lang)) })
       await expect(report.getByRole('listitem').filter({ hasText: formatDisplayDate('2026-10-26', lang) })).toContainText('37.5%')
       await expect(report.getByRole('listitem').filter({ hasText: formatDisplayDate('2026-10-19', lang) })).toContainText('30%')
       await page.getByRole('link', { name: copy.weekly.clientReports, exact: true }).click()
-      await expect(page).toHaveURL(`https://studio.fixture/${lang}/dashboard/${brand}/reports`)
-      await expect(page.getByTestId('dashboard-topbar')).toBeVisible()
+      await expect(page).toHaveURL(`https://studio.fixture/${lang}/dashboard/reports?brand=${brand}`)
+      await expect(page.getByRole('banner')).toBeVisible()
       if ((page.viewportSize()?.width ?? 0) < 768) {
         await expect(page.locator('#dashboard-sidebar')).toBeHidden()
       } else {
         await expect(page.getByRole('complementary')).toBeVisible()
       }
-      await page.getByTestId('dashboard-content').getByRole('link', { name: 'Studio', exact: true }).click()
+      await page.getByTestId('dashboard-content').getByRole('link', { name: (lang === 'en' ? en : zh).dashboard.operating.assistant, exact: true }).click()
       await expect(page.locator('#studio-home')).toBeVisible()
     }
     expect(unexpectedRequests(requests)).toEqual([])
   })
 
-  test(`Layout B navigation, temporary discussions, READ pages and dashboard escape in ${lang}`, async ({ page }) => {
+  test(`single shell navigation, temporary discussions, READ pages and dashboard escape in ${lang}`, async ({ page }) => {
     const { copy, requests } = await fixture(page, lang)
-    await expect(page.getByTestId('dashboard-topbar')).toHaveCount(0)
+    await expect(page.getByRole('banner')).toBeVisible()
     await page.locator('#studio-composer').fill('Session goal')
     await page.getByRole('button', { name: copy.send, exact: true }).click()
     await page.locator('#studio-composer').fill('Isolated follow-up draft')
@@ -882,11 +917,11 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.locator('main form, main button')).toHaveCount(0)
     await navigate(page, copy.nav.tools, copy)
     await expect(page.locator('main a[href*="/admin"], main a[href*="step=monitor"]')).toHaveCount(0)
-    const scan = page.locator('main a[href$="?step=scan"]')
+    const scan = page.locator('main a[href$="/actions/scan"]')
     await scan.click()
-    await expect(page.getByTestId('dashboard-topbar')).toBeVisible()
+    await expect(page.getByRole('banner')).toBeVisible()
     await expect(page.locator('#aiso-studio')).toHaveCount(0)
-    await page.getByTestId('dashboard-content').getByRole('link', { name: 'Studio', exact: true }).click()
+    await page.getByTestId('dashboard-content').getByRole('link', { name: (lang === 'en' ? en : zh).dashboard.operating.assistant, exact: true }).click()
     await navigate(page, copy.threadsTitle, copy)
     await expect(page.getByRole('heading', { name: copy.threadsTitle, exact: true })).toBeVisible()
     await expect(page.locator('main').getByText('Session goal', { exact: true }).first()).toBeVisible()
@@ -907,9 +942,8 @@ for (const lang of ['en', 'zh-HK']) {
     await page.locator('.as-turn-details > summary').first().click()
     await expect(trace.locator('li').first()).toBeVisible()
     await expect(trace.locator('li').first()).toContainText(copy.savedDataLabel)
-    const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
-    if (await toggle.isVisible()) await toggle.click()
-    await page.locator('#studio-sidebar').getByRole('button', { name: copy.newThread, exact: true }).click()
+    const history = await openChatHistory(page, copy)
+    await history.locator('.as-history-new').click()
     await page.locator('#studio-composer').fill('Bakery opening hours')
     await page.getByRole('button', { name: copy.send, exact: true }).click()
     await navigate(page, copy.threadsTitle, copy)
@@ -934,8 +968,7 @@ for (const lang of ['en', 'zh-HK']) {
   })
 
   test(`redesign R1b: overview cards and weekly report from saved data in ${lang}`, async ({ page }) => {
-    const { copy, requests } = await fixture(page, lang)
-    await navigate(page, copy.nav.overview, copy)
+    const { copy, requests } = await fixture(page, lang, '/overview')
     for (const title of [copy.overview.visibility, copy.overview.scan, copy.overview.searchConsole, copy.overview.opportunities]) {
       await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
     }
@@ -952,19 +985,22 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.locator('main section ol > li')).toHaveCount(3)
     await expect(page.locator('main')).toContainText('37.5%')
     await expect(page.locator('main')).toContainText(copy.weekly.deltaUp.replace('{points}', '7.5'))
-    await expect(page.getByRole('link', { name: copy.weekly.clientReports })).toHaveAttribute('href', `/${lang}/dashboard/${clientId}/reports`)
+    await expect(page.getByRole('link', { name: copy.weekly.clientReports })).toHaveAttribute('href', `/${lang}/dashboard/reports?brand=${clientId}`)
     expect(unexpectedRequests(requests)).toEqual([])
   })
 
-  test(`R3 staff view: banner, own-account views hidden, nothing read from providers in ${lang}`, async ({ page }) => {
+  test(`R3 staff view: unified shell, restricted panels, nothing read from providers in ${lang}`, async ({ page }) => {
     const { copy, requests } = await fixture(page, lang, '?staff=1')
+    const dashboard = (lang === 'en' ? en : zh).dashboard
+    const assistant = (lang === 'en' ? en : zh).operatingLoop.assistantDock
     await expect(page.getByRole('note').filter({ hasText: copy.staff.banner })).toBeVisible()
-    const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
-    if (await toggle.isVisible()) await toggle.click()
-    const nav = page.getByRole('navigation', { name: copy.mainNavigationLabel, includeHidden: true })
-    for (const hidden of [copy.nav.documents, copy.nav.connections, copy.nav.tools]) await expect(nav.getByRole('link', { name: hidden, exact: true, includeHidden: true })).toHaveCount(0)
-    await expect(page.locator('#studio-sidebar').getByRole('link', { name: copy.staff.backToAdmin })).toHaveAttribute('href', `/admin?lang=${lang}&view=brands`)
-    if (await toggle.isVisible()) await page.keyboard.press('Escape')
+    await expect(page.getByRole('banner')).toBeVisible()
+    await expect(page.locator('#studio-sidebar')).toHaveCount(0)
+    const panelNav = page.getByRole('navigation', { name: assistant.panelNavLabel, exact: true })
+    for (const hidden of [assistant.panels.documents, assistant.panels.connections, assistant.panels.tools]) await expect(panelNav.getByRole('link', { name: hidden, exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: dashboard.nav_account_menu, exact: true }).click()
+    await expect(page.getByRole('link', { name: dashboard.admin, exact: true })).toHaveAttribute('href', `/admin?lang=${lang}`)
+    await page.keyboard.press('Escape')
     await expect(page.getByRole('button', { name: copy.chooseDocuments })).toHaveCount(0) // no attach
     await page.locator('#studio-composer').fill('Explain saved observations')
     await page.getByRole('button', { name: copy.send, exact: true }).click()
@@ -988,10 +1024,9 @@ for (const lang of ['en', 'zh-HK']) {
       localStorage.setItem(`studio-threads:account-a:${brand}`, JSON.stringify(rows))
     }, clientId)
     const { copy, requests } = await fixture(page, lang)
-    const menu = page.getByRole('button', { name: copy.openNavigation, exact: true })
-    if (await menu.isVisible()) await menu.click()
-    await expect(page.locator('.as-recent li')).toHaveCount(8)
-    await page.locator('.as-recent').getByRole('link', { name: copy.searchAllThreads, exact: true }).click()
+    const history = await openChatHistory(page, copy)
+    await expect(history.locator('li')).toHaveCount(8)
+    await history.getByRole('link', { name: copy.searchAllThreads, exact: true }).click()
     const search = page.getByRole('searchbox')
     const rows = page.locator('main .as-record-list .as-thread')
     const more = page.getByRole('button', { name: copy.threadSearch.loadMore })
@@ -1024,7 +1059,6 @@ for (const lang of ['en', 'zh-HK']) {
     await page.getByRole('button', { name: copy.retry, exact: true }).click()
     await expect(rows).toHaveCount(57)
     await expect(more).toHaveCount(0)
-    await expect(page.locator('.as-recent li')).toHaveCount(8)
     // Hold a successful response until a later query has settled, independent of abort support.
     await page.evaluate(() => {
       const fetchPage = window.fetch.bind(window)
@@ -1192,36 +1226,31 @@ for (const lang of ['en', 'zh-HK']) {
 
   test(`brand switch, reload persistence, recent cap and command palette in ${lang}`, async ({ page }) => {
     const { copy, requests } = await fixture(page, lang)
+    const dashboard = (lang === 'en' ? en : zh).dashboard
     // One more than the sidebar shows, so the cap and the full-list link are both exercised.
     for (let i = 0; i < 9; i++) {
       if (i) {
-        const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
-        if (await toggle.isVisible()) await toggle.click()
-        await page.locator('#studio-sidebar').getByRole('button', { name: copy.newThread, exact: true }).click()
+        const history = await openChatHistory(page, copy)
+        await history.locator('.as-history-new').click()
       }
       await page.locator('#studio-composer').fill(`Temporary goal ${i}`)
       await page.getByRole('button', { name: copy.send, exact: true }).click()
       if (!i) await page.locator('#studio-composer').fill('Draft on the oldest thread')
     }
-    const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
-    if (await toggle.isVisible()) await toggle.click()
-    await expect(page.locator('.as-recent li')).toHaveCount(8)
+    const history = await openChatHistory(page, copy)
+    await expect(history.locator('li')).toHaveCount(8)
     // History is available from the first saved thread as well as after the eight-row limit.
     await expect(page.locator('#studio-recent-title')).toHaveText(copy.recentThreadsTitle)
-    await expect(page.locator('.as-recent')).not.toContainText('Temporary goal 0')
-    await page.locator('.as-recent').getByRole('link', { name: copy.searchAllThreads, exact: true }).click()
+    await expect(history).not.toContainText('Temporary goal 0')
+    await expect(history.getByRole('link', { name: copy.searchAllThreads, exact: true })).toHaveAttribute('href', /\/assistant\?panel=history#studio-thread-search$/)
+    await history.getByRole('link', { name: copy.searchAllThreads, exact: true }).click()
     const search = page.getByRole('searchbox', { name: copy.threadSearch.label, exact: true })
-    await expect(search).toBeFocused()
-    if (await toggle.isVisible()) await toggle.click()
-    await page.locator('.as-recent').getByRole('link', { name: copy.searchAllThreads, exact: true }).click()
     await expect(search).toBeFocused()
     await search.fill('Temporary goal 0')
     await expect(page.locator('main .as-record-list .as-thread')).toHaveCount(1)
     await page.locator('main .as-record-list .as-thread').click()
     await expect(page.locator('#studio-composer')).toHaveValue('Draft on the oldest thread')
-    if (await toggle.isVisible()) await toggle.click()
-    await page.getByRole('button', { name: copy.brandLabel, exact: true }).click()
-    await page.getByRole('link', { name: 'Second Brand', exact: true }).click()
+    await switchBrand(page, lang, 'Example Brand', 'Second Brand')
     await expect(page.locator('.as-recent li')).toHaveCount(0)
     await expect(page.locator('#studio-composer')).toHaveValue('')
     await page.locator('#studio-composer').fill('Second brand temporary')
@@ -1232,44 +1261,42 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.locator('#studio-discussion > header').getByRole('heading', { level: 1 })).toHaveText('Second brand temporary')
     await expect(page.locator('.as-question').getByText('Second brand temporary', { exact: true })).toBeVisible()
     expect(new URL(page.url()).searchParams.get('thread')).toBe(selectedThread)
-    await expect(page.locator('.as-recent li')).toHaveCount(1)
-    await expect(page.locator('.as-recent')).toContainText('Second brand temporary')
-    await expect(page.locator('.as-recent').getByRole('link', { name: copy.searchAllThreads, exact: true, includeHidden: true })).toHaveAttribute('href', /\/studio\/threads#studio-thread-search$/)
-    await expect(page.getByRole('link', { name: copy.otherLanguage })).toHaveAttribute('href', `/${lang === 'en' ? 'zh-HK' : 'en'}/dashboard/${new URL(page.url()).pathname.split('/')[3]}/studio?thread=${selectedThread}`)
+    const persistedHistory = await openChatHistory(page, copy)
+    await expect(persistedHistory.locator('li')).toHaveCount(1)
+    await expect(persistedHistory).toContainText('Second brand temporary')
+    await expect(persistedHistory.getByRole('link', { name: copy.searchAllThreads, exact: true })).toHaveAttribute('href', /\/assistant\?panel=history#studio-thread-search$/)
+    const sidebarToggle = page.getByRole('button', { name: dashboard.toggle_navigation, exact: true })
+    const openedForLanguage = await sidebarToggle.isVisible()
+    if (openedForLanguage) await sidebarToggle.click()
+    await expect(page.locator('#dashboard-sidebar').getByRole('link', { name: copy.otherLanguage, exact: true }))
+      .toHaveAttribute('href', `/${lang === 'en' ? 'zh-HK' : 'en'}/dashboard/${new URL(page.url()).pathname.split('/')[3]}/assistant?thread=${selectedThread}`)
+    if (openedForLanguage) await page.keyboard.press('Escape')
     await page.locator('#studio-composer').focus()
     await page.keyboard.press('Control+k')
     await expect(page.getByRole('combobox')).toBeVisible()
-    await page.getByRole('combobox').fill(copy.nav.documents)
+    await page.getByRole('combobox').fill(dashboard.shell.action_scan)
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('heading', { name: copy.nav.documents, exact: true })).toBeVisible()
-    await page.keyboard.press('Control+k')
-    await page.getByRole('combobox').fill(copy.title)
-    await page.keyboard.press('Enter')
-    await expect(page.locator('#studio-home')).toBeVisible()
-    await page.locator('#studio-composer').fill('Unsent goal')
-    await page.keyboard.press('Control+k')
-    await page.getByRole('combobox').fill(copy.newThread)
-    await page.keyboard.press('Enter')
-    await expect(page.locator('#studio-composer')).toHaveValue('')
+    await expect(page).toHaveURL(`https://studio.fixture/${lang}/dashboard/${secondBrandId}/actions/scan`)
     expect(unexpectedRequests(requests)).toEqual([])
   })
 
   test(`mobile menu breakpoint, keyboard and 44px targets in ${lang}`, async ({ page }) => {
     await page.setViewportSize({ width: 620, height: 900 })
-    const { copy } = await fixture(page, lang)
-    const toggle = page.getByRole('button', { name: copy.openNavigation, exact: true })
-    await expect(page.locator('#studio-sidebar')).toBeHidden()
+    await fixture(page, lang)
+    const dashboard = (lang === 'en' ? en : zh).dashboard
+    const toggle = page.getByRole('button', { name: dashboard.toggle_navigation, exact: true })
+    await expect(page.locator('#dashboard-sidebar')).toBeHidden()
     const box = await toggle.boundingBox()
     expect(box!.width).toBeGreaterThanOrEqual(44)
     expect(box!.height).toBeGreaterThanOrEqual(44)
     await toggle.click()
-    await expect(page.locator('#studio-sidebar')).toBeVisible()
+    await expect(page.locator('#dashboard-sidebar')).toBeVisible()
     await page.keyboard.press('Tab')
     await page.keyboard.press('Escape')
     await expect(toggle).toBeFocused()
-    await expect(page.locator('#studio-sidebar')).toBeHidden()
-    await page.setViewportSize({ width: 621, height: 900 })
-    await expect(page.locator('#studio-sidebar')).toBeVisible()
+    await expect(page.locator('#dashboard-sidebar')).toBeHidden()
+    await page.setViewportSize({ width: 768, height: 900 })
+    await expect(page.locator('#dashboard-sidebar')).toBeVisible()
     await expect(toggle).toBeHidden()
   })
 
@@ -1278,7 +1305,11 @@ for (const lang of ['en', 'zh-HK']) {
       await page.setViewportSize({ width, height: 1000 })
       const { copy, requests } = await fixture(page, lang, '', theme === 'dark')
       for (const view of ['overview', 'weekly'] as const) {
-        await navigate(page, copy.nav[view], copy)
+        if (view === 'overview') {
+          await page.goto(`https://studio.fixture/${lang}/dashboard/${clientId}/assistant?fixtureView=overview`)
+        } else {
+          await navigate(page, copy.nav.weekly, copy)
+        }
         const result = await new AxeBuilder({ page }).analyze()
         expect(result.violations, view).toEqual([])
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), view).toBe(true)
@@ -1292,8 +1323,7 @@ for (const lang of ['en', 'zh-HK']) {
     test(`Studio screens ${lang} ${width} ${theme}: reflow and axe`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 1000 })
       const { copy, requests } = await fixture(page, lang, '', theme === 'dark')
-      const breadcrumbCenters = await page.locator('.as-breadcrumb').evaluate(el => [...el.children].map(child => { const box = child.getBoundingClientRect(); return box.y + box.height / 2 }))
-      expect(Math.max(...breadcrumbCenters) - Math.min(...breadcrumbCenters)).toBeLessThanOrEqual(1)
+      expect(await page.getByRole('banner').evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(72)
       const shots = process.env.STUDIO_STAGE5_SHOTS_DIR
       if (shots) mkdirSync(shots, { recursive: true })
       for (const view of ['home', 'discussion', 'threads', 'documents', 'connections', 'tools']) {

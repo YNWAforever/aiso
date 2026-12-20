@@ -21,6 +21,7 @@ vi.mock('@/lib/db', () => ({ db: () => vi.fn() }))
 import { DashboardSidebar } from '@/components/dashboard/DashboardSidebar'
 import { TopBar } from '@/components/dashboard/shell/TopBar'
 import { DashboardChrome } from '@/components/dashboard/shell/DashboardChrome'
+import { OperatingSectionTabs } from '@/components/dashboard/shell/OperatingSectionTabs'
 import { TaskList } from '@/components/tasks/TaskList'
 import { PageHeader } from '@/components/ui/page-header'
 import { MonitorSignals } from '@/components/pulse/MonitorSignals'
@@ -135,12 +136,12 @@ function shell(lang: string, pathname: string, clientId: string | undefined, con
   nav.params = clientId ? { lang, clientId } : { lang }
   nav.pathname = pathname
   nav.step = null
+  const visibleBrands = singleBrandToday ? brands.slice(0, 1) : brands
   return renderWithIntl(
     <DashboardChrome
-      conversationStudio={false}
-      smeCopilot={singleBrandToday}
-      sidebar={<DashboardSidebar profile={{ display_name: 'Fixture Owner' }} entitlement={entitlement} smeCopilot={singleBrandToday} singleBrandId={singleBrandToday ? CLIENT : undefined} />}
-      topbar={<TopBar lang={lang} brands={singleBrandToday ? brands.slice(0, 1) : brands} unreadCount={2} features={entitlement.features} smeCopilot={singleBrandToday} />}
+      sectionTabs={<OperatingSectionTabs lang={lang} brands={visibleBrands} features={entitlement.features} />}
+      sidebar={<DashboardSidebar entitlement={entitlement} brands={visibleBrands} />}
+      topbar={<TopBar lang={lang} brands={visibleBrands} unreadCount={2} features={entitlement.features} />}
     >{content}</DashboardChrome>,
     lang,
   )
@@ -170,7 +171,7 @@ describe('app shell fixtures', () => {
   it.each(['en', 'zh-HK'])('renders the shell around the task list in %s', lang => {
     const html = STATES.tasks(lang)
     const copy = (lang === 'en' ? en : zh).dashboard
-    expect(html).toContain(copy.nav_scan_fix.replace('&', '&amp;'))
+    expect(html).toContain(copy.operating.actions)
     expect(html).toContain(copy.tasks.status.delivered)
     expect(html).toContain('aria-label="Breadcrumb"'.replace('Breadcrumb', (lang === 'en' ? en : zh).ui.breadcrumbs))
   })

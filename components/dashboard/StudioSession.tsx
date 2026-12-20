@@ -123,6 +123,12 @@ function turnFromRecord(record: StudioTurnRecord, id: number): StudioTurn {
 type StudioNavigation = { activeId: string | null; turnId?: string | null; version: number }
 const savedId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 
+/** Chat is the bare Assistant route; `?panel=` renders a separate Assistant view. */
+function isChatPath(pathname: string, clientId: string, query: Pick<URLSearchParams, 'has'>): boolean {
+  const base = `/dashboard/${encodeURIComponent(clientId)}`
+  return (pathname.endsWith(`${base}/assistant`) || pathname.endsWith(`${base}/studio`)) && !query.has('panel')
+}
+
 function useSessionState(clientId?: string, initialDraft = '', historyScope?: string) {
   const [threads, setThreads] = useState<StudioThread[]>([])
   // Recent archives that can still be undone, newest first (the API accepts archived:false; no list
@@ -274,7 +280,7 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
     if (!clientId) return
     function restore(event?: PopStateEvent) {
       const url = new URL(window.location.href)
-      if (!url.pathname.endsWith(`/dashboard/${encodeURIComponent(clientId!)}/studio`)) { outsideChat.current = true; setLocationReady(true); return }
+      if (!isChatPath(url.pathname, clientId!, url.searchParams)) { outsideChat.current = true; setLocationReady(true); return }
       const reentered = outsideChat.current
       outsideChat.current = false
       const requested = url.searchParams.get('thread')
@@ -296,7 +302,7 @@ function useSessionState(clientId?: string, initialDraft = '', historyScope?: st
   useEffect(() => {
     if (!clientId || !locationReady || navigation !== navigationIntent.current) return
     const url = new URL(window.location.href)
-    if (!url.pathname.endsWith(`/dashboard/${encodeURIComponent(clientId)}/studio`)) return
+    if (!isChatPath(url.pathname, clientId, url.searchParams)) return
     const id = navigation.activeId
     if (id && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) { url.searchParams.set('thread', id); url.searchParams.delete('ask') }
     else url.searchParams.delete('thread')

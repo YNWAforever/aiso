@@ -160,11 +160,14 @@ export type AssistantPanel = 'history' | 'weekly' | 'documents' | 'tools'
 export function guidedAssistantHref(
   lang: string,
   clientId: string,
-  options: { panel?: AssistantPanel; thread?: string; ask?: string; task?: string; archived?: boolean; week?: string } = {},
+  options: { panel?: AssistantPanel; thread?: string; turn?: string; ask?: string; task?: string; archived?: boolean; week?: string } = {},
 ): string {
   const query = new URLSearchParams()
   if (options.panel && ['history', 'weekly', 'documents', 'tools'].includes(options.panel)) query.set('panel', options.panel)
-  if (options.thread && isUuid(options.thread)) query.set('thread', options.thread)
+  if (options.thread && isUuid(options.thread)) {
+    query.set('thread', options.thread)
+    if (options.turn && isUuid(options.turn)) query.set('turn', options.turn)
+  }
   if (options.ask) query.set('ask', options.ask)
   if (options.task && ['pulse', 'improve'].includes(options.task)) query.set('task', options.task)
   if (options.archived) query.set('archived', '1')
@@ -324,9 +327,10 @@ export function toGuidedHref(lang: string, clientId: string, href: string): stri
     if (rest === '/studio/weekly') return guidedAssistantHref(lang, clientId, { panel: 'weekly' })
     if (rest === '/studio/documents') return guidedAssistantHref(lang, clientId, { panel: 'documents' })
     if (rest === '/studio/tools') return guidedAssistantHref(lang, clientId, { panel: 'tools' })
-    const thread = single('thread'), ask = single('ask'), task = single('task')
+    const thread = single('thread'), turn = single('turn'), ask = single('ask'), task = single('task')
     return guidedAssistantHref(lang, clientId, {
       ...(thread && isUuid(thread) ? { thread } : {}),
+      ...(thread && isUuid(thread) && turn && isUuid(turn) ? { turn } : {}),
       ...(ask ? { ask } : {}),
       ...(task === 'pulse' || task === 'improve' ? { task } : {}),
     })

@@ -20,9 +20,11 @@ export interface CommandItem {
 
 export interface CommandPaletteProps {
   items: readonly CommandItem[]
-  /** Controlled open state; omit to let ⌘K / Ctrl+K drive it. */
+  /** Controlled open state; omit to let the palette manage it. */
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  /** Whether the palette installs its own ⌘K / Ctrl+K listener. */
+  shortcut?: boolean
 }
 
 /**
@@ -43,7 +45,7 @@ export function groupCommands(items: readonly CommandItem[]) {
  * listbox (the WAI-ARIA pattern), built on the dialog primitive rather than a
  * command-menu library.
  */
-export function CommandPalette({ items, open: controlled, onOpenChange }: CommandPaletteProps) {
+export function CommandPalette({ items, open: controlled, onOpenChange, shortcut = true }: CommandPaletteProps) {
   const t = useTranslations('ui.command')
   const router = useRouter()
   const listId = useId()
@@ -64,6 +66,7 @@ export function CommandPalette({ items, open: controlled, onOpenChange }: Comman
   }, [])
 
   useEffect(() => {
+    if (!shortcut) return
     function onKey(event: globalThis.KeyboardEvent) {
       if (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey)) {
         event.preventDefault()
@@ -73,7 +76,7 @@ export function CommandPalette({ items, open: controlled, onOpenChange }: Comman
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, controlled, onOpenChange])
+  }, [open, controlled, onOpenChange, shortcut])
 
   const results = useMemo(() => {
     const needle = query.trim().toLowerCase()

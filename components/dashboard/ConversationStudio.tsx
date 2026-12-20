@@ -727,7 +727,10 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
     {clientId && brandDomain && !staffView && improvementHome && <StudioImprovementStart home={improvementHome} lang={language} clientId={clientId} />}
     {continueSection}
   </>
-  const showChatHistory = !staffView && (smeCopilot || !embedded)
+  // With one dashboard shell there is no separate Studio rail to carry recent
+  // discussions, so the embedded Assistant owns its history column in every
+  // presentation. A staff viewer still sees no member history.
+  const showChatHistory = !staffView
   return (
     <main id={embedded ? undefined : "aiso-studio"} className={embedded ? "as-page space-y-6" : "mx-auto w-full min-w-0 max-w-6xl space-y-6"}>
       {!embedded && !smeCopilot && <div className="as-topbar">
@@ -735,7 +738,7 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
         {home && <span className="as-locale"><Globe2 className="size-3.5 shrink-0" aria-hidden="true" />{t('localeLabel')}</span>}
       </div>}
       <div className={showChatHistory ? 'as-chat-layout' : undefined}><div className={showChatHistory ? 'as-chat-columns' : undefined}>
-      {showChatHistory && <StudioChatHistory base={basePath ? `${basePath}/studio` : undefined} activeId={activeId} onSelect={openOtherThread} onNew={() => { setHomeDraft(''); openHome(); requestAnimationFrame(() => composer.current?.focus()) }} />}
+      {showChatHistory && <StudioChatHistory base={basePath ? `${basePath}/assistant` : undefined} activeId={activeId} onSelect={openOtherThread} onNew={() => { setHomeDraft(''); openHome(); requestAnimationFrame(() => composer.current?.focus()) }} />}
       <div className="min-w-0">
       {home && (activeId || (linkedThread && navigationVersion === 0)) ? <section className="as-empty space-y-3" aria-busy={!selectionError}>
         <h1>{t('discussionTitle')}</h1>
@@ -762,7 +765,7 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
             <span className={sourceStatus === 'bound' ? 'as-muted' : 'as-source-status'}>{t(`sources.${sourceStatus}`)}</span>
             <span className="as-muted">{t('sources.notQueried')}</span>
           </>}
-          {embedded && basePath && !staffView && <Link href={`${basePath}/studio/connections`} className="underline">{t('manageConnections')}</Link>}
+          {embedded && basePath && !staffView && <Link href={`${basePath}/assistant/connections`} className="underline">{t('manageConnections')}</Link>}
         </div>
         {!smeCopilot && homeActivity}
         <details className="as-disclosure" open>
@@ -801,11 +804,11 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
           <summary>{t('chatMoreTitle')}</summary>
           <ul className="as-record-list mt-3">
             {([
-              ['threads', t('threadsTitle'), `${basePath}/studio/threads`],
-              ['weekly', t('nav.weekly'), `${basePath}/studio/weekly`],
-              ['documents', t('nav.documents'), `${basePath}/studio/documents`],
-              ['connections', t('nav.connections'), `${basePath}/studio/connections`],
-              ['tools', t('nav.tools'), `${basePath}/studio/tools`],
+              ['threads', t('threadsTitle'), `${basePath}/assistant?panel=history`],
+              ['weekly', t('nav.weekly'), `${basePath}/assistant?panel=weekly`],
+              ['documents', t('nav.documents'), `${basePath}/assistant?panel=documents`],
+              ['connections', t('nav.connections'), `${basePath}/assistant/connections`],
+              ['tools', t('nav.tools'), `${basePath}/assistant?panel=tools`],
             ] as const).map(([key, label, href]) => <li key={key}>
               <Link href={href} className="as-record-link"><span className="min-w-0"><span className="block font-semibold">{label}</span><span className="as-muted as-small block">{t(`chatMore.${key}`)}</span></span><ArrowUpRight className="ml-auto size-4 shrink-0" aria-hidden="true" /></Link>
             </li>)}
@@ -817,7 +820,7 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
           <p>{t(current.saveError === 'STUDIO_THREAD_FULL' ? (unsavedThread ? 'saveLimits.threads' : 'saveLimits.turns') : unsavedThread ? 'saveLimits.unconfirmed' : 'saveFailed')}</p>
           {(unsavedThread || current.saveError === 'STUDIO_THREAD_FULL') && <div className="flex flex-wrap gap-2">
             <button type="button" className="as-button px-3 font-semibold" onClick={openHome}>{t('newThread')}</button>
-            {basePath && <Link className="as-button inline-flex items-center px-3" href={`${basePath}/studio/threads`}>{t('allThreads')}</Link>}
+            {basePath && <Link className="as-button inline-flex items-center px-3" href={`${basePath}/assistant?panel=history`}>{t('allThreads')}</Link>}
           </div>}
         </div>}
         {missingTarget && <p role="status" tabIndex={-1} ref={missingAnswer} className="as-note">{t('threadSearch.missingQuestion')}</p>}

@@ -81,14 +81,14 @@ it('defaults to the independently authenticated read-only home and preserves sel
   expect(mocks.sql).not.toHaveBeenCalled()
   expect(mocks.roi).not.toHaveBeenCalled()
 })
-it('lands a bare brand entry in the canonical Assistant when Studio default-home applies', async () => {
+it('keeps brand Home reachable when Assistant is enabled', async () => {
   vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '1')
-  await expect(render()).rejects.toThrow('REDIRECT:/en/dashboard/client-a/assistant')
+  expect((await render()).type).toBe(WorkspaceHome)
   expect(mocks.auth).toHaveBeenCalledWith('en')
-  expect(mocks.load).not.toHaveBeenCalled()
+  expect(mocks.load).toHaveBeenCalled()
   expect(mocks.sql).not.toHaveBeenCalled()
 })
-it('authenticates before the Studio default redirect', async () => {
+it('authenticates before loading Home with Assistant enabled', async () => {
   vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '1')
   mocks.auth.mockRejectedValueOnce(new Error('AUTH_REDIRECT'))
   await expect(render()).rejects.toThrow('AUTH_REDIRECT')
@@ -132,11 +132,12 @@ it('serves the ROI section and Home screen from the canonical brand root', async
   expect((await dispatch({})).type).toBe(BrandHomeScreen)
 })
 
-it('provides a home navigation entry without removing explicit legacy links', () => {
+it('uses the single operating navigation model for the shell sidebar', () => {
   const source = readFileSync('components/dashboard/DashboardSidebar.tsx', 'utf8')
   const navSource = readFileSync('lib/dashboard-nav.ts', 'utf8')
-  expect(navSource).toContain("conversationStudio ? `${brand}?step=overview` : `${brand}?step=home`")
-  expect(source).toContain("?? 'home'")
+  expect(source).toContain('buildOperatingNav')
+  expect(source).not.toContain('buildDashboardNav')
+  expect(navSource).not.toContain('buildDashboardNav')
   expect(source).toContain('md:w-60')
   expect(source).toContain('id="dashboard-sidebar"')
 })

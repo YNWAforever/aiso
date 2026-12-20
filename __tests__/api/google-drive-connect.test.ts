@@ -27,7 +27,7 @@ const profile = {
   account_id: '22222222-2222-4222-8222-222222222222',
   accounts: { plan: 'pro', status: 'active', stripe_subscription_id: 'sub_1' },
 }
-const returnPath = '/en/dashboard/33333333-3333-4333-8333-333333333333/studio/connections'
+const returnPath = '/en/dashboard/33333333-3333-4333-8333-333333333333/assistant/connections'
 const state = randomBytes(32).toString('base64url')
 const verifier = randomBytes(48).toString('base64url')
 

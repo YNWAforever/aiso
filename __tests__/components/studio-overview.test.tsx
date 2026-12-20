@@ -36,7 +36,7 @@ describe.each(['en', 'zh-HK'] as const)('Studio overview in %s', lang => {
     expect(html).toContain('2026-10-26')
     expect(html).toContain('61 · C')
     expect(html).toContain(copy.scanState.limited)
-    expect(html).toContain(`/${lang}/dashboard/${clientId}/studio/connections`)
+    expect(html).toContain(`/${lang}/dashboard/${clientId}/assistant/connections`)
   })
 
   it('renders weekly rows, an honest single-week state, and the existing client reports link', () => {
@@ -44,7 +44,7 @@ describe.each(['en', 'zh-HK'] as const)('Studio overview in %s', lang => {
     const html = render(lang, <StudioWeeklyView clientId={clientId} weeks={{ status: 'ok', data: [{ week: '2026-10-26', sovScore: 37.5, brandMentions: 15, totalQueries: 40 }] }} />)
     expect(html).toContain('2026-10-26')
     expect(html).toContain('37.5%')
-    expect(html).toContain(`/${lang}/dashboard/${clientId}/reports`)
+    expect(html).toContain(`/${lang}/dashboard/reports?brand=${clientId}`)
     expect(html).toContain(weekly.title)
     expect(html).toContain(weekly.noPrevious)
     expect(html).not.toContain(weekly.deltaUp.replace('{points}', '7.5'))

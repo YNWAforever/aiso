@@ -1,8 +1,45 @@
-import type { DashboardLocation, NavOptions, NavSection } from './dashboard-nav'
-import { guidedAssistantHref, guidedReportsHref } from './operating-loop/links'
+import { guidedAssistantHref, guidedReportsHref, isOpaqueId } from './operating-loop/links'
 
 export type OperatingSection = 'home' | 'monitor' | 'actions' | 'reports' | 'account'
 export type OperatingPickerDestination = 'monitor' | 'actions' | 'reports'
+
+export interface NavFeatures {
+  agent_recs?: boolean
+  edit_prompts?: boolean
+}
+
+export interface NavItem {
+  key: string
+  labelKey: string
+  href: string
+  /** The plan does not include it: shown with a lock, still clickable. */
+  locked?: boolean
+  /** A short badge, e.g. "Pro" on the question bank for plans without prompt editing. */
+  badge?: string
+}
+
+export interface NavSection {
+  key: OperatingSection
+  labelKey: string
+  descKey: string
+  href: string
+  /** Its pages need a brand in the route; without one the link goes to the brand list. */
+  needsBrand: boolean
+  items: NavItem[]
+}
+
+export interface NavOptions {
+  lang: string
+  clientId?: string | null
+  features: NavFeatures
+  scanId?: string | null
+}
+
+export interface DashboardLocation {
+  section: OperatingSection | null
+  item: string | null
+  clientId: string | null
+}
 
 export function readOperatingPickerDestination(value: unknown): OperatingPickerDestination | undefined {
   return value === 'monitor' || value === 'actions' || value === 'reports' ? value : undefined
@@ -29,9 +66,9 @@ export function buildOperatingNav({ lang, clientId, features, scanId }: NavOptio
     ] : [] },
     { key: 'actions', labelKey: 'operating.actions', descKey: 'nav_improve_desc', href: brand ? `${brand}/actions` : operatingBrandListHref(lang, 'actions'), needsBrand: true, items: brand ? [
       { key: 'tasks', labelKey: 'operating.work', href: `${brand}/actions` },
-      { key: 'opportunities', labelKey: 'opportunities', href: `${brand}/actions?view=opportunities` },
+      { key: 'opportunities', labelKey: 'opportunities', href: `${brand}/actions?view=opportunities${src ? `&scanId=${src}` : ''}` },
       { key: 'scan', labelKey: 'nav_scan', href: `${brand}/actions/scan${src ? `?scanId=${src}` : ''}` },
-      { key: 'results', labelKey: 'nav_results', href: `${brand}/actions?view=results` },
+      { key: 'results', labelKey: 'nav_results', href: `${brand}/actions?view=results${src ? `&scanId=${src}` : ''}` },
     ] : [] },
     { key: 'reports', labelKey: 'operating.reports', descKey: 'nav_reports_desc', href: clientId ? guidedReportsHref(lang, { brand: clientId, ...(scanId ? { scanId } : {}) }) : operatingBrandListHref(lang, 'reports'), needsBrand: true, items: clientId ? [
       { key: 'reports', labelKey: 'operating.reportsLibrary', href: guidedReportsHref(lang, { brand: clientId, ...(scanId ? { scanId } : {}) }) },
@@ -52,6 +89,23 @@ export function buildOperatingNav({ lang, clientId, features, scanId }: NavOptio
   ]
 }
 
+export function operatingScanId(
+  pathname: string,
+  query: Pick<URLSearchParams, 'get' | 'getAll'>,
+): string | undefined {
+  const routeMatch = /^\/[^/]+\/dashboard\/[^/]+\/(?:actions\/scans|result)\/([^/]+)\/?$/.exec(pathname)
+  if (routeMatch) {
+    try {
+      const decoded = decodeURIComponent(routeMatch[1]!)
+      return isOpaqueId(decoded) ? decoded : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const queryScan = query.getAll('scanId').length === 1 ? query.get('scanId') : null
+  return isOpaqueId(queryScan) ? queryScan : undefined
+}
+
 export function operatingBrandId(
   pathname: string,
   query: Pick<URLSearchParams, 'get' | 'getAll'>,
@@ -62,7 +116,7 @@ export function operatingBrandId(
   const selected = location.clientId ?? (accountContext && query.getAll('brand').length === 1 ? query.get('brand') : null)
   if (selected) return brands?.find(brand => brand.id.toLowerCase() === selected.toLowerCase())?.id
   if (location.section === 'home' && !location.clientId && query.get('view') !== 'brands' && brands?.length === 1) {
-    return brands[0].id
+    return brands[0]!.id
   }
   return undefined
 }
@@ -133,9 +187,13 @@ export function locateOperatingRoute(pathname: string, query: Pick<URLSearchPara
   }
   const [segment, sub] = rest
   if (!segment) {
-    const key = query.getAll('step').length === 1 ? query.get('step') ?? 'home' : 'home'
-    const [section, item] = (Object.hasOwn(STEPS, key) ? STEPS[key] : undefined) ?? [null, null]
-    return { section, clientId, item }
+    if (query.getAll('step').length > 0) {
+      const key = query.getAll('step').length === 1 ? query.get('step') ?? 'home' : 'home'
+      const [section, item] = (Object.hasOwn(STEPS, key) ? STEPS[key] : undefined) ?? [null, null]
+      return { section, clientId, item }
+    }
+    const view = query.getAll('view').length === 1 ? query.get('view') : null
+    return { section: 'home', item: view === 'roi' ? 'roi' : null, clientId }
   }
   if (segment === 'reports' && query.getAll('kind').length === 1 && query.get('kind') === 'monthly') {
     return { section: 'reports', item: 'month', clientId }

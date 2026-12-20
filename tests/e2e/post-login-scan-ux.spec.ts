@@ -45,17 +45,18 @@ for (const lang of ['en', 'zh-HK'] as const) {
       expect(requests).toEqual([{ url: 'https://brand.invalid/landing?campaign=report&source=old#section', industry: 'technology', region: 'HK', clientId: brand }])
     })
   }
-  test(`SME tabs keep the older scan through Improve and Reports in ${lang}`, async ({ page }) => {
+  test(`operating section tabs keep the older scan through Improve and Results in ${lang}`, async ({ page }) => {
     await fixture(page)
-    const smeBase = `https://sme.scan-ux.fixture/${lang}/dashboard/${brand}`
-    await page.goto(`${smeBase}?step=results&scanId=older-scan`)
-    const improveTabs = page.getByRole('navigation', { name: copy.smeTabs.improve, exact: true })
-    await improveTabs.getByRole('link', { name: copy.smeTabs.suggestions }).click()
-    await expect(page).toHaveURL(`${smeBase}?step=improve&scanId=older-scan`)
+    await page.goto(`${base}?step=results&scanId=older-scan`)
+    const actionTabs = page.getByRole('navigation', { name: copy.dashboard.operating.actions, exact: true })
+    await expect(actionTabs.getByRole('link', { name: copy.dashboard.nav_results, exact: true })).toHaveAttribute('aria-current', 'page')
+    await actionTabs.getByRole('link', { name: copy.dashboard.opportunities, exact: true }).click()
+    await expect(page).toHaveURL(`${base}/actions?view=opportunities&scanId=older-scan`)
     await expect(page.getByRole('combobox', { name: copy.dashboard.choose_saved_scan })).toHaveValue('older-scan')
-    await improveTabs.getByRole('link', { name: copy.smeTabs.results }).click()
+    await actionTabs.getByRole('link', { name: copy.dashboard.nav_results, exact: true }).click()
+    await expect(page).toHaveURL(`${base}/actions?view=results&scanId=older-scan`)
     await page.getByRole('link', { name: copy.reports.create_share_report, exact: true }).click()
-    await expect(page).toHaveURL(`https://sme.scan-ux.fixture/${lang}/dashboard/reports/new?brand=${brand}&scanId=older-scan`)
+    await expect(page).toHaveURL(`https://scan-ux.fixture/${lang}/dashboard/reports/new?brand=${brand}&scanId=older-scan`)
     await expect(page.getByRole('combobox', { name: copy.dashboard.choose_saved_scan })).toHaveValue('older-scan')
   })
   test(`selected scan survives Results, Improve, Report and re-login in ${lang}`, async ({ page }) => {

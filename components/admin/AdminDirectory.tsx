@@ -7,6 +7,7 @@ import { decodeActivationPage } from '@/lib/admin/activation-health-model'
 import { ActivationHealth } from '@/components/admin/ActivationHealth'
 import { decodeActivationCohorts, type ActivationCohortsResponse } from '@/lib/admin/activation-cohorts-model'
 import { ActivationCohorts, type ActivationCohortsState } from '@/components/admin/ActivationCohorts'
+import { guidedAssistantHref } from '@/lib/operating-loop/links'
 
 export function AdminDirectory({ lang, query, children, activationEnabled = false, cohortsEnabled = false }: { lang: string; query: DirectoryQuery; children?: React.ReactNode; activationEnabled?: boolean; cohortsEnabled?: boolean }) {
   const t = useTranslations('adminDirectory')
@@ -136,7 +137,7 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
           <table className="w-full text-left text-sm"><caption className="sr-only">{t(`views.${view}`)}</caption><thead><tr className="border-b bg-slate-50">{DIRECTORY_COLUMNS[view].map(key => <th scope="col" key={key} className="px-4 py-3 font-semibold">{t(`columns.${key}`)}</th>)}<th scope="col" className="px-4 py-3">{t('account')}</th></tr></thead>
             <tbody>{result.rows.map(row => <tr key={row.id} className="border-b last:border-0">{DIRECTORY_COLUMNS[view].map(key => <td key={key} className="min-w-28 max-w-sm break-words px-4 py-3 align-top">{cell(row, key)}</td>)}<td className="px-4 py-3 align-top">{row.account_id ? <Link href={href({ accountId: row.account_id, page: 1, q: '' })} className={link} aria-label={t('openAccountId', { id: row.account_id })}>{t('openAccount')}</Link> : t('unassigned')}
               {/* R3 A1: a brand row opens that brand's Studio in the read-only staff view. */}
-              {view === 'brands' && <Link href={`/${lang}/dashboard/${encodeURIComponent(row.id)}/studio`} className={`${link} mt-2`} aria-label={t('openStudioFor', { name: String(row.name ?? row.id) })}>{t('openStudio')}</Link>}</td></tr>)}</tbody>
+              {view === 'brands' && <Link href={guidedAssistantHref(lang, String(row.id))} className={`${link} mt-2`} aria-label={t('openStudioFor', { name: String(row.name ?? row.id) })}>{t('openStudio')}</Link>}</td></tr>)}</tbody>
           </table>
         </div>}
         <nav aria-label={t('pagination')} className="mt-4 flex flex-wrap gap-3">{page > 1 && <Link href={href({ page: page - 1 })} className={link}>{t('previous')}</Link>}{result.hasMore && <Link href={href({ page: page + 1 })} className={link}>{t('next')}</Link>}</nav>

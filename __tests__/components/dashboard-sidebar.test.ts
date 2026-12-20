@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
@@ -15,55 +15,83 @@ function code(path: string) {
     .replace(/(^|[^:])\/\/.*$/gm, '$1')
 }
 
+const SHELL = 'components/dashboard/shell/DashboardChrome.tsx'
 const SIDEBAR = 'components/dashboard/DashboardSidebar.tsx'
 const TOPBAR = 'components/dashboard/shell/TopBar.tsx'
+const TABS = 'components/dashboard/shell/OperatingSectionTabs.tsx'
 const LAYOUT = 'app/[lang]/dashboard/layout.tsx'
 
-// Link targets, locks and reachability live in lib/dashboard-nav.ts and are
-// tested in __tests__/lib/dashboard-nav.test.ts; rendering in
-// dashboard-sidebar-portfolio.test.tsx. These pin the wiring around them.
-describe('dashboard sidebar brand resolution', () => {
-  it('no longer depends on the header Next 16 does not set', () => {
-    // The layout read `x-invoke-path`, a Next 13-era internal. Nothing in the
-    // app sets it and it is gone from Next's own source, so the regex never
-    // matched: brandId was permanently undefined, every nav link dropped the
-    // brand, and the results entry was locked and unclickable forever.
-    expect(code(LAYOUT)).not.toContain('x-invoke-path')
-    // Brand resolution belongs to the route params of the client components
-    // and must not move back here.
-    expect(code(LAYOUT)).not.toContain('const brandId')
-  })
-
-  it('takes every link from the shared navigation model', () => {
-    // One source for the sidebar, the breadcrumbs and ⌘K, so they cannot disagree.
-    for (const file of [SIDEBAR, TOPBAR]) {
-      expect(code(file)).toContain('(guided ? buildOperatingNav : buildDashboardNav)({ lang, clientId, features, scanId, conversationStudio, smeCopilot })')
-      expect(code(file)).toContain('locateOperatingRoute(')
-      expect(code(file)).toContain('locateDashboard(')
+describe('dashboard shell wiring', () => {
+  it('uses one operating navigation model across shell consumers', () => {
+    for (const file of [SIDEBAR, TOPBAR, TABS]) {
+      expect(code(file), file).toContain('buildOperatingNav(')
+      expect(code(file), file).toContain('locateOperatingRoute(')
+      expect(code(file), file).not.toContain('buildDashboardNav')
+      expect(code(file), file).not.toContain('locateDashboard')
     }
   })
 
+  it('keeps the unified layout free of legacy shell-mode props and obsolete flags', () => {
+    const layout = code(LAYOUT)
+    expect(layout).toContain('sectionTabs={<OperatingSectionTabs')
+    expect(layout).toContain('assistantBrands={assistantBrands}')
+    expect(layout).not.toContain('guidedScope')
+    expect(layout).not.toContain('isSmeCopilotUiEnabled')
+    expect(layout).not.toContain('FEATURE_SME_COPILOT_UI')
+    expect(layout).not.toContain('AISO_PATHNAME_HEADER')
+  })
+
+  it('renders one responsive chrome without Studio full-bleed or SME tab branches', () => {
+    const chrome = code(SHELL)
+    expect(chrome).toContain('DashboardMobileNavProvider')
+    expect(chrome).toContain('Suspense')
+    expect(chrome).toContain('sectionTabs')
+    expect(chrome).not.toContain('SmeSectionTabs')
+    expect(chrome).not.toContain('StudioShell')
+    expect(chrome).not.toContain('resolveGuidedShellMode')
+    expect(chrome).not.toContain('conversationStudio')
+  })
+
+  it('retires the legacy Studio layout shell and module', () => {
+    expect(existsSync(join(process.cwd(), 'components/dashboard/StudioShell.tsx'))).toBe(false)
+    expect(existsSync(join(process.cwd(), 'components/dashboard/shell/SmeSectionTabs.tsx'))).toBe(false)
+    expect(existsSync(join(process.cwd(), 'lib/sme-tabs.ts'))).toBe(false)
+    expect(existsSync(join(process.cwd(), 'app/[lang]/dashboard/[clientId]/studio/layout.tsx'))).toBe(false)
+  })
+
   it('never blocks a link for a plan limit', () => {
-    // An unentitled page renders its own locked card and pricing link, which
-    // pointer-events-none would hide.
     expect(code(SIDEBAR)).not.toContain('pointer-events-none')
     expect(code(SIDEBAR)).not.toContain('aria-disabled')
+  })
+
+  it('keeps the mobile drawer inside a focus-managed dialog', () => {
+    const sidebar = code(SIDEBAR)
+    expect(sidebar).toContain("import * as Dialog from '@radix-ui/react-dialog'")
+    expect(sidebar).toContain('fixed inset-y-0 left-0')
+    expect(sidebar).toContain('overflow-y-auto')
+    expect(sidebar).toContain('md:hidden')
+    expect(code(TOPBAR)).toContain('aria-expanded={mobileNavOpen}')
+    expect(code(TOPBAR)).toContain('aria-controls="dashboard-sidebar"')
   })
 })
 
 describe('navigation copy', () => {
-  it('has every section and item label in both locales', () => {
-    const keys = ['nav_overview', 'nav_overview_desc', 'nav_scan_fix', 'nav_scan_fix_desc', 'nav_monitor', 'nav_monitor_desc',
-      'nav_reports', 'nav_reports_desc', 'nav_settings', 'nav_settings_desc', 'nav_scan', 'nav_results', 'nav_fixes', 'nav_tasks',
-      'opportunities', 'observations', 'question_bank', 'competitors', 'cited_sources', 'entity', 'sources', 'nav_assets', 'nav_account',
-      'select_brand_first', 'local_visibility',
-      // SME copilot IA (2026-11-12)
-      'nav_today', 'nav_today_desc', 'nav_chat', 'nav_chat_desc', 'nav_what_ai_says', 'nav_what_ai_says_desc',
-      'nav_ai_visibility', 'nav_shared_reports', 'nav_monthly_reports', 'nav_all_brands', 'nav_account_desc',
-      'nav_brand_profile', 'nav_verified_facts', 'nav_pages', 'nav_billing', 'nav_account_menu']
+  it('has every operating destination and item label in both locales', () => {
     for (const locale of ['en', 'zh-HK'] as const) {
       const dashboard = JSON.parse(read(`messages/${locale}.json`)).dashboard
-      for (const key of keys) expect(dashboard[key], `${locale} ${key}`).toBeTruthy()
+      for (const key of ['home', 'monitor', 'actions', 'reports', 'account']) {
+        expect(dashboard.operating[key], `${locale} operating.${key}`).toBeTruthy()
+      }
+      for (const key of [
+        'nav_monitor_desc', 'nav_improve_desc', 'nav_reports_desc', 'nav_account_desc',
+        'operating.visibility', 'operating.answers', 'operating.work', 'operating.reportsLibrary',
+        'operating.thisMonth', 'operating.accountOverview', 'operating.team', 'operating.integrations',
+        'operating.assistant', 'nav_scan', 'nav_results', 'opportunities', 'competitors', 'question_bank',
+        'cited_sources', 'nav_monthly_reports', 'nav_billing', 'nav_brand_profile', 'nav_verified_facts', 'nav_pages',
+      ]) {
+        const value = key.split('.').reduce<unknown>((node, part) => node && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined, dashboard)
+        expect(value, `${locale} ${key}`).toBeTruthy()
+      }
     }
   })
 })

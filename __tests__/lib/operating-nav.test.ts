@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { buildOperatingNav, locateOperatingRoute, operatingBrandHref, operatingBrandId } from '@/lib/operating-nav'
+import { buildOperatingNav, locateOperatingRoute, operatingBrandHref, operatingBrandId, operatingScanId } from '@/lib/operating-nav'
 
 const brand = '11111111-1111-4111-8111-111111111111'
 const other = '22222222-2222-4222-8222-222222222222'
@@ -113,12 +113,26 @@ describe('guided operating navigation', () => {
     const actions = buildOperatingNav({ lang: 'en', clientId: brand, features: {}, scanId: 'scan-1' }).find(section => section.key === 'actions')!
     expect(actions.items.find(item => item.key === 'scan')?.href).toBe(`${base}/actions/scan?scanId=scan-1`)
     expect(actions.items.find(item => item.key === 'tasks')?.href).toBe(`${base}/actions`)
-    expect(actions.items.find(item => item.key === 'opportunities')?.href).toBe(`${base}/actions?view=opportunities`)
+    expect(actions.items.find(item => item.key === 'opportunities')?.href).toBe(`${base}/actions?view=opportunities&scanId=scan-1`)
+    expect(actions.items.find(item => item.key === 'results')?.href).toBe(`${base}/actions?view=results&scanId=scan-1`)
     expect(operatingBrandHref('en', other, locate(`${base}?step=scan&scanId=scan-1`))).toBe(`/en/dashboard/${other}/actions/scan`)
     expect(operatingBrandHref('en', other, locate(`${base}/observations?run=stale`))).toBe(`/en/dashboard/${other}/monitor/answers`)
     expect(operatingBrandHref('en', other, locate(`${base}/monitor/answers`))).toBe(`/en/dashboard/${other}/monitor/answers`)
     expect(operatingBrandHref('en', other, locate(`${base}/studio?thread=old`), true)).toBe(`/en/dashboard/${other}/assistant`)
     expect(operatingBrandHref('en', other, locate(`${base}/studio?thread=old`))).toBe(`/en/dashboard/${other}`)
     expect(operatingBrandHref('en', other, locate(`/en/dashboard/reports?brand=${brand}`))).toBe(`/en/dashboard/reports?brand=${other}`)
+  })
+
+  it('reads scan context from canonical result paths and owned query values', () => {
+    expect(operatingScanId(`${base}/actions/scans/scan-1`, new URLSearchParams())).toBe('scan-1')
+    expect(operatingScanId(`${base}/result/scan-2`, new URLSearchParams())).toBe('scan-2')
+    expect(operatingScanId(`${base}/actions/scans/bad%2Fid`, new URLSearchParams('scanId=scan-3'))).toBeUndefined()
+    expect(operatingScanId(base, new URLSearchParams('scanId=scan-3'))).toBe('scan-3')
+    expect(operatingScanId(base, new URLSearchParams('scanId=scan-3&scanId=scan-4'))).toBeUndefined()
+    expect(operatingScanId(`${base}/actions/scans/%E0%A4%A`, new URLSearchParams())).toBeUndefined()
+  })
+
+  it('places the canonical ROI view under Home', () => {
+    expect(locate(`${base}?view=roi`)).toEqual({ section: 'home', item: 'roi', clientId: brand })
   })
 })

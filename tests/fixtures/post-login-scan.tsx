@@ -1,12 +1,11 @@
 import { NextIntlClientProvider } from 'next-intl'
 import { ScanPicker } from '@/components/dashboard/ScanPicker'
-import { SmeSectionTabs } from '@/components/dashboard/shell/SmeSectionTabs'
+import { OperatingSectionTabs } from '@/components/dashboard/shell/OperatingSectionTabs'
 import { ResultsStep } from '@/components/dashboard/ResultsStep'
 import { ScanStep } from '@/components/dashboard/ScanStep'
 import { ImproveStep } from '@/components/dashboard/ImproveStep'
 import { ReportBuilder } from '@/components/reports/ReportBuilder'
 import LogoutPage from '@/app/[lang]/auth/logout/page'
-import { buildDashboardNav, type NavItem } from '@/lib/dashboard-nav'
 import { safeReturnTo } from '@/lib/auth-return-to'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { sampleReportSnapshot } from '@/lib/reports/sample'
@@ -48,15 +47,14 @@ export function PostLoginScanFixture({ href }: { href: string }) {
     ? [{ id: 'fixture-recommendation', scan_id: scan.id, platform: 'gpt4o', category: 'content', priority: 'high' as const,
       recommendation: 'Synthetic saved review action.', impact_score: 4, created_at: '2026-10-20T08:00:00Z' }]
     : []
-  const nav = buildDashboardNav({ lang, clientId: fixtureBrand, features, scanId: selected })
   const copy = lang === 'en' ? en : zh
   return <NextIntlClientProvider locale={lang} timeZone="UTC" messages={copy}>
     <main className="mx-auto max-w-3xl p-4">
       <h1>Post-login component fixture</h1>
       {url.pathname.endsWith('/auth/logout') ? <LogoutPage /> : url.pathname.endsWith('/auth/login') ?
         <a href={safeReturnTo(url.searchParams.get('next'), lang)}>Synthetic sign-in continuation</a> : <>
-          {url.hostname === 'sme.scan-ux.fixture' && <SmeSectionTabs />}
-          <nav aria-label="Fixture workspace">{nav.filter(item => ['scan', 'reports'].includes(item.key)).flatMap<NavItem>(item => item.items.length ? item.items : [item]).map(item => <a key={item.key} href={item.href} className="mr-4 inline-flex min-h-11 items-center">{copy.dashboard[item.labelKey as keyof typeof copy.dashboard] as string}</a>)}
+          <OperatingSectionTabs lang={lang} brands={[{ id: fixtureBrand }]} features={features} />
+          <nav aria-label="Fixture workspace">
             <a href={`/${lang}/auth/logout?next=${encodeURIComponent(url.pathname + url.search)}`}>Fixture sign out</a>
           </nav>
           {url.pathname.includes('/reports') ? <>

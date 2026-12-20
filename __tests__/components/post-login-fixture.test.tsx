@@ -3,7 +3,12 @@ import { mkdirSync, writeFileSync, unlinkSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { build } from 'vite'
 import { renderToStaticMarkup } from 'react-dom/server'
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), useParams: () => ({ clientId: 'fixture' }), useSearchParams: () => new URLSearchParams() }))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  useParams: () => ({ clientId: 'fixture' }),
+  usePathname: () => '/en/dashboard/11111111-1111-4111-8111-111111111111',
+  useSearchParams: () => new URLSearchParams(),
+}))
 import { PostLoginScanFixture, fixtureBrand } from '../../tests/fixtures/post-login-scan'
 
 it('renders real Results with report creation and saved-scan choices', () => {

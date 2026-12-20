@@ -8,6 +8,7 @@ import { TopBar } from '@/components/dashboard/shell/TopBar'
 import { ScanStep } from '@/components/dashboard/ScanStep'
 import { SettingsView } from '@/components/dashboard/SettingsView'
 import { OperatingSectionTabs } from '@/components/dashboard/shell/OperatingSectionTabs'
+import { AssistantPanelNav } from '@/components/operating/AssistantPanelNav'
 import { GuidedBrandHome } from '@/components/operating/GuidedBrandHome'
 import { GuidedActions } from '@/components/operating/GuidedActions'
 import { VisibilityView } from '@/components/pulse/VisibilityView'
@@ -20,7 +21,7 @@ import { readActionStatusFilter } from '@/lib/operating-loop/work'
 import { readGuidedWorkView } from '@/lib/operating-loop/contracts'
 import { readReportType } from '@/lib/operating-loop/reports'
 import {
-  guidedAssistantConnectionsHref, guidedAssistantHref, guidedCombinedReportHref,
+  guidedAssistantHref, guidedCombinedReportHref,
   guidedExecutiveReportHref, guidedMonthlyReportHref, guidedReportNewHref, guidedReportsHref,
 } from '@/lib/operating-loop/links'
 import { resolveCommercialEntitlement } from '@/lib/tier'
@@ -216,7 +217,10 @@ function guidedWork(client: Portfolio['clients'][number], workId: string) {
 
 function guidedContent(client: Portfolio['clients'][number]) {
   const rest = location.pathname.split('/').filter(Boolean).slice(3)
-  if (rest[0] === 'assistant') return guidedAssistantContent(client, rest[1])
+  if (rest[0] === 'assistant') return <div id="aiso-studio">
+    <AssistantPanelNav lang={lang} clientId={client.id} />
+    {guidedAssistantContent(client, rest[1])}
+  </div>
   if (rest[0] === 'monitor') {
     if (!rest[1]) return guidedMonitor(client)
     const title = rest[1] === 'answers' ? messages.observations.smeTitle
@@ -276,23 +280,9 @@ function guidedContent(client: Portfolio['clients'][number]) {
 function guidedAssistantContent(client: Portfolio['clients'][number], sub?: string) {
   const t = messages.operatingLoop.assistantDock
   const panel = params.get('panel')
-  const links = [
-    { key: 'chat', href: guidedAssistantHref(lang, client.id), label: t.panels.chat, current: !sub && !panel },
-    { key: 'history', href: guidedAssistantHref(lang, client.id, { panel: 'history' }), label: t.panels.history, current: panel === 'history' },
-    { key: 'weekly', href: guidedAssistantHref(lang, client.id, { panel: 'weekly' }), label: t.panels.weekly, current: panel === 'weekly' },
-    { key: 'documents', href: guidedAssistantHref(lang, client.id, { panel: 'documents' }), label: t.panels.documents, current: panel === 'documents' },
-    { key: 'tools', href: guidedAssistantHref(lang, client.id, { panel: 'tools' }), label: t.panels.tools, current: panel === 'tools' },
-    { key: 'connections', href: guidedAssistantConnectionsHref(lang, client.id), label: t.panels.connections, current: sub === 'connections' },
-  ]
   return <main className="mx-auto w-full max-w-5xl space-y-5 px-4 py-8 sm:px-6" data-testid="assistant-view">
     <h1 className="text-2xl font-black tracking-tight text-foreground sm:text-3xl">{sub === 'connections' ? t.connections : t.title}</h1>
     <p className="max-w-2xl text-sm leading-6 text-muted-foreground">{t.description}</p>
-    <nav aria-label={t.panelNavLabel} className="flex flex-wrap gap-2">
-      {links.map(link => <Link key={link.key} href={link.href} aria-current={link.current ? 'page' : undefined}
-        className={link.current ? 'inline-flex min-h-11 items-center rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground' : 'inline-flex min-h-11 items-center rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground hover:bg-secondary'}>
-        {link.label}
-      </Link>)}
-    </nav>
     <p className="text-sm text-muted-foreground">{panel ?? 'chat'}</p>
     {sub === 'connections' && <Link href={guidedAssistantHref(lang, client.id)} className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline">{t.backToAssistant}</Link>}
   </main>
@@ -408,11 +398,10 @@ if (guided && location.pathname.endsWith('/sample-report')) {
 createRoot(document.getElementById('root')!).render(
   <NextIntlClientProvider locale={lang} messages={messages} timeZone="UTC">
     <DashboardChrome
-      smeCopilot conversationStudio guided={guided}
-      sectionTabs={guided ? <OperatingSectionTabs lang={lang} brands={brands} features={entitlement.features} /> : undefined}
-      sidebar={<DashboardSidebar smeCopilot conversationStudio guided={guided} guidedBrands={brands} entitlement={entitlement} profile={{ display_name: 'Fixture Owner' }} />}
-      topbar={<TopBar lang={lang} brands={brands} unreadCount={0} features={entitlement.features} conversationStudio smeCopilot
-        guided={guided} guidedAssistantBrands={[brand?.id ?? clients[1]!.id]}
+      sectionTabs={<OperatingSectionTabs lang={lang} brands={brands} features={entitlement.features} />}
+      sidebar={<DashboardSidebar brands={brands} entitlement={entitlement} />}
+      topbar={<TopBar lang={lang} brands={brands} unreadCount={0} features={entitlement.features}
+        assistantBrands={brands.map(item => item.id)}
         profile={{ displayName: 'Fixture Owner', email: null, plan: 'pro', isAdmin: false }} />}
     >
       {guided && account ? accountView === 'team' || accountView === 'integrations'

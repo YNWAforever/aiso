@@ -1,14 +1,13 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { isValidElement, type ReactElement } from 'react'
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), sql: vi.fn(), documents: vi.fn(), work: vi.fn(), binding: vi.fn(), panel: vi.fn(), brands: vi.fn(), drive: vi.fn() }))
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), sql: vi.fn(), documents: vi.fn(), work: vi.fn(), binding: vi.fn(), panel: vi.fn(), drive: vi.fn() }))
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/auth', () => ({ requireAuth: mocks.auth }))
 vi.mock('@/lib/db', () => ({ db: () => mocks.sql }))
 vi.mock('@/lib/conversation-studio/inspector', () => ({ loadStudioDocuments: mocks.documents }))
 vi.mock('@/lib/work-items/service', () => ({ listAuthenticatedDrafts: mocks.work }))
 vi.mock('@/lib/integrations/search-console/store', () => ({ loadBinding: mocks.binding, loadPanelData: mocks.panel }))
-vi.mock('@/lib/workspace/list-owned-brands', () => ({ listOwnedBrands: mocks.brands }))
 vi.mock('@/lib/integrations/google-drive/store', () => ({ loadDriveConnection: mocks.drive }))
 vi.mock('next/navigation', () => ({ redirect: (href: string) => { throw Error(`REDIRECT:${href}`) }, notFound: () => { throw Error('NOT_FOUND') } }))
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key }))
@@ -19,7 +18,7 @@ import {
   AssistantToolsScreen as ToolsPage,
 } from '@/components/conversation-studio/AssistantScreens'
 import ConnectionsPage from '@/app/[lang]/dashboard/[clientId]/assistant/connections/page'
-import StudioLayout from '@/app/[lang]/dashboard/[clientId]/studio/layout'
+import AssistantLayout from '@/app/[lang]/dashboard/[clientId]/assistant/layout'
 import { StudioConnections } from '@/components/dashboard/StudioSecondaryViews'
 
 const clientId = '11111111-1111-4111-8111-111111111111'
@@ -33,7 +32,6 @@ beforeEach(() => {
   mocks.documents.mockResolvedValue({ items: [], truncated: false })
   mocks.work.mockResolvedValue({ items: [], nextCursor: null })
   mocks.binding.mockResolvedValue(null)
-  mocks.brands.mockResolvedValue([{ id: clientId, name: 'Owned Brand' }])
   mocks.drive.mockResolvedValue(null)
 })
 afterEach(() => vi.unstubAllEnvs())
@@ -44,21 +42,20 @@ it('checks account ownership with a tagged query', async () => {
   expect(strings.join('?')).toMatch(/where id = \? and account_id = \?/)
   expect(values).toEqual([clientId, 'account-a'])
 })
-it('keys saved discussions by account, brand and viewer and loads only account-owned brands', async () => {
-  const layout = await StudioLayout({ params, children: <p>content</p> })
+it('keys saved discussions by account, brand and viewer in the canonical Assistant layout', async () => {
+  const layout = await AssistantLayout({ params, children: <p>content</p> })
   expect(layout.key).toBe(`account-a:${clientId}:profile-a`)
-  expect(mocks.brands).toHaveBeenCalledWith('account-a')
-  expect(layout.props.children.props.admin).toBe(false)
+  expect(layout.props.historyScope).toBe(`account-a:${clientId}:profile-a`)
   const secondBrand = '22222222-2222-4222-8222-222222222222'
   mocks.sql.mockResolvedValueOnce([{ id: secondBrand, brand_name: 'Second Brand' }])
-  expect((await StudioLayout({ params: Promise.resolve({ lang: 'en', clientId: secondBrand }), children: null })).key).toBe(`account-a:${secondBrand}:profile-a`)
+  expect((await AssistantLayout({ params: Promise.resolve({ lang: 'en', clientId: secondBrand }), children: null })).key).toBe(`account-a:${secondBrand}:profile-a`)
   // A second member of the same account must get a fresh private-thread provider.
   mocks.auth.mockResolvedValue({ id: 'profile-b', account_id: 'account-a', accounts: { override_plan: 'pro' } })
-  const otherMember = await StudioLayout({ params, children: null })
+  const otherMember = await AssistantLayout({ params, children: null })
   expect(otherMember.key).toBe(`account-a:${clientId}:profile-b`)
   expect(otherMember.key).not.toBe(layout.key)
   mocks.auth.mockResolvedValue({ id: 'profile-c', account_id: 'account-b', is_admin: true, accounts: { override_plan: 'pro' } })
-  expect((await StudioLayout({ params, children: null })).key).toBe(`account-b:${clientId}:profile-c`)
+  expect((await AssistantLayout({ params, children: null })).key).toBe(`account-b:${clientId}:profile-c`)
 })
 it.each([ThreadsPage, DocumentsPage, ConnectionsPage, ToolsPage])('treats failed ownership reads as unavailable, with no secondary reads: %s', async Page => {
   mocks.sql.mockRejectedValueOnce(Error('DB_UNAVAILABLE'))

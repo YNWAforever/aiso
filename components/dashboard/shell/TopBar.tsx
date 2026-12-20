@@ -1,8 +1,9 @@
 'use client'
+
 import { useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { useParams, usePathname, useSearchParams } from 'next/navigation'
+import { usePathname, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { Check, ChevronDown, ChevronRight, CircleHelp, LogOut, Menu, Search, Wrench } from 'lucide-react'
 import { planDisplayName } from '@/lib/format/plan-name'
@@ -11,10 +12,12 @@ import { NotificationBell } from '@/components/dashboard/NotificationBell'
 import { MenuButton } from '@/components/dashboard/shell/MenuButton'
 import { AssistantDock } from '@/components/operating/AssistantDock'
 import { assistantContextFromLocation } from '@/lib/operating-loop/assistant'
-import { brandHomeHref, buildDashboardNav, isAccountTodayPath, locateDashboard, smeBrandListHref, type NavFeatures } from '@/lib/dashboard-nav'
-import { buildOperatingNav, locateOperatingRoute, operatingBrandHref, operatingBrandId, operatingBrandListHref } from '@/lib/operating-nav'
+import { guidedAssistantHref, guidedReportNewHref, guidedScanHref } from '@/lib/operating-loop/links'
+import {
+  buildOperatingNav, locateOperatingRoute, operatingBrandHref, operatingBrandId, operatingBrandListHref,
+  operatingScanId, type NavFeatures,
+} from '@/lib/operating-nav'
 import { useDashboardMobileNav } from '@/components/dashboard/shell/dashboard-shell-context'
-import { resolveGuidedShellMode, type GuidedShellScope } from '@/lib/operating-loop/scope'
 
 // The palette (Radix Dialog) loads on first use, not with every dashboard page.
 const CommandPalette = dynamic(() => import('@/components/ui/command-palette').then(m => m.CommandPalette), { ssr: false })
@@ -34,95 +37,92 @@ interface Props {
   brands: ShellBrand[] | null
   unreadCount: number | null
   features: NavFeatures
-  conversationStudio?: boolean
-  /** Approved SME copilot IA: account pages live behind the avatar menu. */
-  smeCopilot?: boolean
   profile?: ShellProfile
-  guided?: boolean
-  guidedScope?: GuidedShellScope | null
-  guidedAssistantBrands?: readonly string[]
+  /** Owned brands where Assistant capability is enabled. Foreign staff brands stay out. */
+  assistantBrands?: readonly string[]
 }
 
 /**
- * The dashboard's top bar: brand switcher and breadcrumbs on the left; search
- * (?), notifications, help and (SME IA) the account menu on the right.
- * Everything is derived from the route and lib/dashboard-nav.ts, so it always
- * agrees with the sidebar.
+ * The dashboard's shared top bar: current brand switcher, breadcrumbs, search
+ * palette, notifications, help and account controls. Everything reads the one
+ * operating navigation model so the sidebar, tabs and palette agree.
  */
-export function TopBar({ lang, brands, unreadCount, features, conversationStudio = false, smeCopilot: smeCopilotProp = false, profile, guided: guidedProp = false, guidedScope, guidedAssistantBrands = [] }: Props) {
+export function TopBar({ lang, brands, unreadCount, features, profile, assistantBrands = [] }: Props) {
   const t = useTranslations('dashboard')
   const shell = useTranslations('dashboard.shell')
   const ui = useTranslations('ui')
-  const params = useParams<{ lang: string; clientId?: string; scanId?: string }>()
   const pathname = usePathname() ?? ''
-  const resolved = resolveGuidedShellMode(guidedScope, pathname, { guided: guidedProp, smeCopilot: smeCopilotProp })
-  const guided = resolved.guided
-  const smeCopilot = resolved.smeCopilot
   const searchParams = useSearchParams()
-  const accountToday = isAccountTodayPath(lang, pathname, searchParams?.get('view') ?? null, smeCopilot)
-  const clientId = guided ? operatingBrandId(pathname, searchParams, brands) : params?.clientId ?? (accountToday && brands?.length === 1 ? brands[0]!.id : null)
+  const query = searchParams ?? new URLSearchParams()
   const { open: mobileNavOpen, toggle: toggleMobileNav } = useDashboardMobileNav()
   const [paletteOpen, setPaletteOpen] = useState(false)
-  // Until the palette has loaded, ? / Ctrl+K is caught here; afterwards the
-  // palette's own listener owns the shortcut, so it is never toggled twice.
+  // This shell owns the shortcut. The controlled palette must never install a
+  // second listener, or the same key event opens and immediately closes it.
   const [paletteLoaded, setPaletteLoaded] = useState(false)
   useEffect(() => {
-    if (paletteLoaded) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey)) {
         event.preventDefault()
         setPaletteLoaded(true)
-        setPaletteOpen(true)
+        setPaletteOpen(open => !open)
       }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [paletteLoaded])
-  const scanId = params?.scanId ?? searchParams?.get('scanId')
-  const scanQuery = scanId ? `?scanId=${encodeURIComponent(scanId)}` : ''
-  const nav = (guided ? buildOperatingNav : buildDashboardNav)({ lang, clientId, features, scanId, conversationStudio, smeCopilot })
-  // Account pages are hidden from the sidebar but must still resolve in the
-  // palette and the breadcrumb trail.
-  const allSections = guided ? nav : buildDashboardNav({ lang, clientId, features, scanId, conversationStudio, smeCopilot, includeHidden: true })
-  const accountSection = guided || smeCopilot ? allSections.find(section => section.key === 'account') ?? null : null
-  const here = guided ? locateOperatingRoute(pathname, searchParams) : locateDashboard(pathname, clientId ? (searchParams?.get('step') ?? 'home') : null, smeCopilot)
-  const assistantContext = guided && clientId
-    ? assistantContextFromLocation(pathname, searchParams ?? new URLSearchParams()) ?? { brandId: clientId, surface: 'home' as const }
+  }, [])
+
+  const clientId = operatingBrandId(pathname, query, brands)
+  const scanId = clientId ? operatingScanId(pathname, query) : undefined
+  const nav = buildOperatingNav({ lang, clientId, features, scanId })
+  const here = locateOperatingRoute(pathname, query)
+  const accountSection = nav.find(section => section.key === 'account') ?? null
+  const assistantAvailable = Boolean(clientId && assistantBrands.includes(clientId))
+  const assistantHref = clientId ? guidedAssistantHref(lang, clientId) : null
+  const assistantContext = clientId
+    ? assistantContextFromLocation(pathname, query) ?? { brandId: clientId, surface: 'home' as const }
     : null
-  const brand = clientId ? brands?.find(b => b.id === clientId) ?? null : null
+  const brand = clientId ? brands?.find(item => item.id === clientId) ?? null : null
   const root = `/${lang}/dashboard`
-  const portfolioHref = guided ? operatingBrandListHref(lang) : smeCopilot ? smeBrandListHref(lang) : root
-  const homeHref = (id: string) => brandHomeHref({ lang, clientId: id, conversationStudio, smeCopilot })
-  const signOutHref = `/${lang}/auth/logout?next=${encodeURIComponent(`${pathname}${searchParams?.size ? `?${searchParams}` : ''}`)}`
+  const portfolioHref = operatingBrandListHref(lang)
+  const signOutHref = `/${lang}/auth/logout?next=${encodeURIComponent(`${pathname}${query.size ? `?${query}` : ''}`)}`
+  const showBrandMenu = !here.clientId || Boolean(clientId) || brands === null
 
   const crumbs: { label: string; href: string }[] = []
-  if (!guided && (!smeCopilot || !clientId)) crumbs.push({ label: shell('brands'), href: portfolioHref })
-  if (!guided && clientId && !smeCopilot) crumbs.push({ label: brand?.name ?? shell('brands'), href: homeHref(clientId) })
-  // Resolve against every section, so a hidden one's pages (legacy Monitor's
-  // question bank, the SME account pages) still get a trail; the hidden section
-  // itself gets no crumb, because a link to it would advertise it.
-  const section = allSections.find(s => s.key === here.section)
-  const sectionHidden = !!section && !nav.some(s => s.key === section.key)
-  const sectionVisible = !!section && (!sectionHidden || (smeCopilot && section.key === 'account'))
-  if (section && !(section.key === 'overview' && !here.item) && !(section.key === 'today' && !here.item) && !(guided && here.item === 'assistant')) {
-    if (sectionVisible) crumbs.push({ label: t(section.labelKey), href: section.href })
-    const item = section.items.find(i => i.key === here.item)
+  const section = nav.find(item => item.key === here.section)
+  if (section && !(section.key === 'home' && !here.item) && here.item !== 'assistant') {
+    crumbs.push({ label: t(section.labelKey), href: section.href })
+    const item = section.items.find(entry => entry.key === here.item)
     if (item && item.href !== section.href) crumbs.push({ label: t(item.labelKey), href: item.href })
-    if (here.item === 'roi') crumbs.push({ label: t('local_visibility'), href: `${root}/${clientId}?step=roi` })
+    if (here.item === 'roi') {
+      const roiBrand = clientId ?? here.clientId
+      if (roiBrand) crumbs.push({ label: t('local_visibility'), href: `${root}/${encodeURIComponent(roiBrand)}?view=roi` })
+    }
   }
-  if (guided && here.item === 'assistant') crumbs.push({ label: t('operating.assistant'), href: `${pathname}` })
-  if (!clientId && !smeCopilot && (here.section === 'overview' || here.section === 'today')) crumbs.splice(1)
+  if (here.item === 'assistant') {
+    crumbs.push({ label: t('operating.assistant'), href: assistantHref ?? pathname })
+  }
 
   const commands: CommandItem[] = [
     ...nav.flatMap(s => [
       { id: `section-${s.key}`, label: t(s.labelKey), group: shell('group_go'), href: s.href },
       ...s.items.filter(i => i.href !== s.href).map(i => ({ id: `item-${s.key}-${i.key}`, label: `${t(s.labelKey)} › ${t(i.labelKey)}`, group: shell('group_go'), href: i.href })),
     ]),
-    ...(nav.some(s => s.key === 'account') ? [] : accountSection?.items ?? []).map(i => ({ id: `account-${i.key}`, label: `${t('nav_account')} › ${t(i.labelKey)}`, group: shell('group_go'), href: i.href })),
-    ...(brands ?? []).map(b => ({ id: `brand-${b.id}`, label: b.name, keywords: b.domain ? [b.domain] : [], group: shell('group_brands'), href: guided ? operatingBrandHref(lang, b.id, here, guidedAssistantBrands.includes(b.id)) : homeHref(b.id) })),
-...(guided && clientId && guidedAssistantBrands.includes(clientId) ? [{ id: 'assistant', label: t('operating.assistant'), group: shell('group_actions'), href: `${root}/${clientId}/assistant` }] : []),
-    { id: 'action-scan', label: shell('action_scan'), group: shell('group_actions'), href: clientId ? `${root}/${clientId}?step=scan${scanId ? `&scanId=${encodeURIComponent(scanId)}` : ''}` : `/${lang}#scan` },
-    ...(clientId ? [{ id: 'action-report', label: shell('action_report'), group: shell('group_actions'), href: `${root}/${clientId}/reports/new${scanQuery}` }] : []),
+    ...(brands ?? []).map(b => ({
+      id: `brand-${b.id}`,
+      label: b.name,
+      keywords: b.domain ? [b.domain] : [],
+      group: shell('group_brands'),
+      href: operatingBrandHref(lang, b.id, here, assistantBrands.includes(b.id)),
+    })),
+    ...(assistantAvailable && assistantHref
+      ? [{ id: 'assistant', label: t('operating.assistant'), group: shell('group_actions'), href: assistantHref }]
+      : []),
+    ...(clientId ? [
+      { id: 'action-scan', label: shell('action_scan'), group: shell('group_actions'), href: guidedScanHref(lang, clientId, scanId ? { scanId } : {}) },
+      { id: 'action-report', label: shell('action_report'), group: shell('group_actions'), href: guidedReportNewHref(lang, { brand: clientId, ...(scanId ? { scanId } : {}) }) },
+    ] : [
+      { id: 'action-scan', label: shell('action_scan'), group: shell('group_actions'), href: `/${lang}#scan` },
+    ]),
   ]
 
   return (
@@ -139,7 +139,7 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
       >
         <Menu aria-hidden="true" className="size-5" />
       </button>
-      {(clientId || guided) && (
+      {showBrandMenu && (
         <MenuButton
           label={shell('brand_menu', { name: brand?.name ?? shell('switch_brand') })}
           className="min-w-0 flex-1 md:flex-none"
@@ -154,7 +154,7 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
                 {(brands ?? []).map(b => (
                   <li key={b.id}>
                     <Link
-                      href={guided ? operatingBrandHref(lang, b.id, here, guidedAssistantBrands.includes(b.id)) : homeHref(b.id)}
+                      href={operatingBrandHref(lang, b.id, here, assistantBrands.includes(b.id))}
                       onClick={close}
                       aria-current={b.id === clientId ? 'true' : undefined}
                       className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm text-foreground hover:bg-secondary"
@@ -185,7 +185,7 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
                 {index > 0 && <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
                 {last
                   ? <span aria-current="page" className="truncate font-semibold text-foreground">{crumb.label}</span>
-                  : <Link href={crumb.href} className="truncate text-muted-foreground hover:text-foreground">{crumb.label}</Link>}
+                  : <Link href={crumb.href} className="inline-flex min-h-11 items-center truncate text-muted-foreground hover:text-foreground">{crumb.label}</Link>}
               </li>
             )
           })}
@@ -203,12 +203,12 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
           <kbd aria-hidden="true" className="hidden rounded border border-border px-1 text-[11px] font-medium sm:inline pointer-coarse:hidden">⌘K</kbd>
         </button>
         <NotificationBell key={unreadCount ?? 'unknown'} initialCount={unreadCount} lang={lang} />
-        {guided && clientId && guidedAssistantBrands.includes(clientId) && assistantContext && <AssistantDock
+        {assistantAvailable && assistantContext && <AssistantDock
           lang={lang}
           context={assistantContext}
-          brandName={brands?.find(brand => brand.id === clientId)?.name}
+          brandName={brand?.name}
         />}
-        {(guided || smeCopilot) && profile && <MenuButton
+        {profile && <MenuButton
           label={t('nav_account_menu')}
           align="end"
           button={<span className="inline-flex size-9 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary-accessible" aria-hidden="true">
@@ -219,7 +219,7 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
             <div className="flex min-w-56 flex-col">
               <div className="px-2 pb-2 pt-1">
                 <p className="truncate text-sm font-semibold text-foreground">{profile.displayName || profile.email || t('account_fallback')}</p>
-                <p className="text-xs text-muted-foreground">{t(`plan_label`)}: {planDisplayName(profile.plan, lang)}</p>
+                <p className="text-xs text-muted-foreground">{t('plan_label')}: {planDisplayName(profile.plan, lang)}</p>
               </div>
               <ul className="border-t border-border pt-1">
                 {(accountSection?.items ?? []).map(item => (
@@ -259,7 +259,7 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
         </MenuButton>
       </div>
 
-      {paletteLoaded && <CommandPalette items={commands} open={paletteOpen} onOpenChange={setPaletteOpen} />}
+      {paletteLoaded && <CommandPalette items={commands} open={paletteOpen} onOpenChange={setPaletteOpen} shortcut={false} />}
     </header>
   )
 }

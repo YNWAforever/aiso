@@ -30,7 +30,7 @@ export default async function AssistantConnectionsPage({
     : resolveCommercialEntitlement(profile.accounts).features.search_console ? 'available' : 'plan'
   const t = await getTranslations({ locale: lang, namespace: 'operatingLoop' })
   return (
-    <main className="mx-auto w-full min-w-0 max-w-5xl space-y-4 break-words px-4 py-8 sm:px-6">
+    <main className="as-page space-y-6">
       {guided && <GuidedAssistantPanelOpened locale={lang} panel="connections" />}
       <Link href={guidedAssistantHref(lang, clientId)} className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline underline-offset-4">
         {t('assistantDock.backToAssistant')}
@@ -42,6 +42,7 @@ export default async function AssistantConnectionsPage({
         connection={await loadStudioConnection(profile, clientId)}
         driveNotice={driveNotice(search)}
         showTabs={false}
+        embedded
       />
     </main>
   )
