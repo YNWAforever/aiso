@@ -1,11 +1,9 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
-import { ArrowLeft } from 'lucide-react'
 import { getTranslations } from 'next-intl/server'
 import { Button } from '@/components/ui/button'
-import { CombinedReport } from '@/components/reports/CombinedReport'
-import { PrintButton } from '@/components/reports/PrintButton'
+import { CombinedReportDocument } from '@/components/reports/CombinedReport'
 import { requireAuth } from '@/lib/auth'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { loadCombinedReport } from '@/lib/reports/combined'
@@ -61,17 +59,7 @@ export default async function CombinedReportPage({ params, canonical = false }: 
 
   return (
     <main className="min-h-dvh w-full overflow-x-clip bg-background px-4 py-6 text-foreground sm:px-6 sm:py-10 print:min-h-0 print:bg-white print:p-0">
-      <div className="mx-auto mb-4 flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 print:hidden">
-        <Link
-          href={`/${locale}/dashboard/${clientId}/reports`}
-          className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-primary-accessible underline"
-        >
-          <ArrowLeft aria-hidden="true" className="size-4" />
-          {t('back')}
-        </Link>
-        <PrintButton />
-      </div>
-      <CombinedReport report={report} clientId={clientId} />
+      <CombinedReportDocument report={report} clientId={clientId} locale={locale} mode="print" returnHref={`/${locale}/dashboard/${clientId}/reports`} />
     </main>
   )
 }

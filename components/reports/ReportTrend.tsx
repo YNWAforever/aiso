@@ -65,19 +65,21 @@ export function ReportTrend({ trend, hasIncomparableScans }: {
         </div>
       </div>
       {hasIncomparableScans && <p className="mt-3 text-xs leading-5 text-muted-foreground">{t('trend_comparison_note')}</p>}
-      <table className="sr-only">
-        <caption>{t('trend_title')}</caption>
-        <thead><tr><th scope="col">{t('trend_date')}</th><th scope="col">{t('trend_score')}</th><th scope="col">{t('trend_comparable')}</th></tr></thead>
-        <tbody>
-          {trend.map((point, i) => (
-            <tr key={point.date}>
-              <td>{date.format(new Date(point.date))}</td>
-              <td>{formatScanScore(point.score)}</td>
-              <td>{i === 0 ? '' : point.comparable ? t('trend_comparison_yes') : t('trend_comparison_no')}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="sr-only">
+        <table>
+          <caption>{t('trend_title')}</caption>
+          <thead><tr><th scope="col">{t('trend_date')}</th><th scope="col">{t('trend_score')}</th><th scope="col">{t('trend_comparable')}</th></tr></thead>
+          <tbody>
+            {trend.map((point, i) => (
+              <tr key={point.date}>
+                <td>{date.format(new Date(point.date))}</td>
+                <td>{formatScanScore(point.score)}</td>
+                <td>{i === 0 ? '' : point.comparable ? t('trend_comparison_yes') : t('trend_comparison_no')}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

@@ -3,7 +3,7 @@ import { notFound, redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { ReportDocument } from '@/components/reports/ReportDocument'
 import { EnterpriseWorkspace } from '@/components/enterprise/EnterpriseWorkspace'
-import { EnterpriseReportView } from '@/components/enterprise/EnterpriseReportView'
+import { ExecutiveReportBody } from '@/components/enterprise/ExecutiveReportBody'
 import { requireAuth } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { isFeatureEnabled, isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
@@ -59,11 +59,13 @@ export default async function GuidedExecutiveReportPage({
           telemetry={guided}
           title={t('reports.rows.executiveTitle', { brand: brandName })}
           brand={{ name: brandName, domain: brandDomain }}
+          preparedBy={{ name: selected.branding.companyName, logoUrl: selected.branding.logoUrl }}
           periodLabel={reportParam.slice(0, 8)}
           state="ready"
+          accentColor={selected.branding.primaryColor}
           returnHref={guidedExecutiveReportHref(lang, clientId)}
         >
-          <EnterpriseReportView snapshot={selected} lang={lang} />
+          <ExecutiveReportBody snapshot={selected} lang={lang} />
         </ReportDocument>
       ) : (
         <>

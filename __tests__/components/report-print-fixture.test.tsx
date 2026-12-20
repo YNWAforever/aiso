@@ -1,7 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { OnePageReport } from '@/components/reports/OnePageReport'
+import { ReportDocument } from '@/components/reports/ReportDocument'
+import { OnePageReportBody } from '@/components/reports/OnePageReport'
 import { sampleReportSnapshot } from '@/lib/reports/sample'
 import { parseClientReportSnapshot } from '@/lib/reports/client-dto'
 import { PRINT_FLOOR_ZOOM, reportPrintLayout } from '@/lib/view-models/report-page'
@@ -44,8 +45,29 @@ const STATES: Record<string, (locale: ReportLocale) => ClientReportSnapshotV1> =
   },
 }
 
-const render = (locale: ReportLocale, state: string) =>
-  renderWithIntl(<OnePageReport variant="page" printable snapshot={STATES[state]!(locale)} publishedAt="2026-09-02T00:00:00.000Z" />, locale)
+function scanDocument(locale: ReportLocale, snapshotValue: ClientReportSnapshotV1) {
+  return renderWithIntl(
+    <ReportDocument
+      locale={locale}
+      mode="print"
+      reportType="scan"
+      telemetry={false}
+      printable
+      printZoom={reportPrintLayout(snapshotValue).zoom}
+      title="Client report"
+      brand={{ name: snapshotValue.client.name, domain: snapshotValue.client.domain }}
+      preparedBy={{ name: snapshotValue.branding.agencyName }}
+      evidenceAt={snapshotValue.evidence.evidenceTimestamp}
+      publishedAt="2026-09-02T00:00:00.000Z"
+      state="published"
+    >
+      <OnePageReportBody snapshot={snapshotValue} />
+    </ReportDocument>,
+    locale,
+  )
+}
+
+const render = (locale: ReportLocale, state: string) => scanDocument(locale, STATES[state]!(locale))
 
 describe('report print fixtures', () => {
   it.each(LOCALES)('are valid snapshots that a report could really hold in %s', locale => {
@@ -64,7 +86,7 @@ describe('report print fixtures', () => {
   })
 
   it('prints a recommendation once when its next step repeats it', () => {
-    const html = renderWithIntl(<OnePageReport variant="page" snapshot={snapshot('en', 300, 1200)} />, 'en')
+    const html = scanDocument('en', snapshot('en', 300, 1200))
     expect(html.split(text('en', 1200)).length - 1).toBe(3)
   })
 })

@@ -3,56 +3,70 @@ import { useLocale, useTranslations } from 'next-intl'
 import { Check, Gauge, HelpCircle, Minus, X } from 'lucide-react'
 import { RevealHeatmap } from '@/components/visuals/reveal/RevealHeatmap'
 import { TrustSignalsSection } from '@/components/result/TrustSignalsSection'
-import { PrintThemeGuard } from './PrintButton'
+import { ReportDocument } from './ReportDocument'
 import { factualDensityState } from '@/lib/factual-density-evidence'
 import { topicalAuthorityState } from '@/lib/topical-authority-evidence'
 import { formatScanScore } from '@/lib/score-display'
+import type { ActionLink } from '@/lib/operating-loop/contracts'
 import type { CombinedReportData, CombinedScan, CombinedPulse } from '@/lib/reports/combined'
 
 /**
- * The combined scan + Pulse report: the latest saved website scan and the
- * latest classified canonical Pulse week on one printable page. Server-rendered
- * and read-only; the browser's print dialog is the PDF path. Missing data stays
- * an explicit empty/unavailable state, never a zero.
+ * The combined scan + Pulse report body: the latest saved website scan and the
+ * latest classified canonical Pulse week. Renders sections only — the document
+ * title, brand, prepared-by identity, generated date, state and print control
+ * belong to `ReportDocument`. Missing data stays an explicit empty/unavailable
+ * state, never a zero.
  */
-export function CombinedReport({ report, clientId, embedded = false }: { report: CombinedReportData; clientId: string; embedded?: boolean }) {
+export function CombinedReportBody({ report, clientId }: { report: CombinedReportData; clientId: string }) {
   const t = useTranslations('combinedReport')
   const locale = useLocale()
-  const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' })
-  const day = (iso: string) => date.format(new Date(iso))
-  const preparedBy = report.branding?.agencyName ?? report.client.name
 
   return (
-    <article
-      className={embedded
-        ? 'combined-report min-w-0 text-card-foreground'
-        : 'combined-report mx-auto w-full max-w-5xl overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-e2 print:max-w-none print:rounded-none print:border-0 print:shadow-none'}
-      data-testid="combined-report"
-    >
-      <style>{`@media print { @page { size: A4; margin: 12mm; } .combined-report { break-inside: auto; } }`}</style>
-      <PrintThemeGuard />
-      {!embedded && <header className="border-b border-border p-5 sm:p-8 print:px-0 print:pb-4 print:pt-0">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <p className="text-sm font-semibold">{preparedBy}</p>
-            <p className="text-sm text-muted-foreground">{t('prepared_for', { client: report.client.name })}</p>
-          </div>
-          <p className="text-sm text-muted-foreground sm:text-right">{t('generated', { date: day(report.generatedAt) })}</p>
-        </div>
-        <h1 className="mt-5 text-2xl font-bold tracking-tight sm:text-3xl print:text-2xl">{t('title')}</h1>
-        <p className="mt-1 break-all text-sm text-muted-foreground">{report.client.domain}</p>
-      </header>}
-
-      <div className={embedded ? 'space-y-5 print:space-y-4' : 'space-y-5 p-5 sm:p-8 print:space-y-4 print:px-0 print:py-4'}>
-        <ScanSection scan={report.scan} clientName={report.client.name} locale={locale} />
-        <PulseSection pulse={report.pulse} activeQuestions={report.activeQuestions} clientId={clientId} locale={locale} />
-      </div>
-
-      <footer className={embedded ? 'border-t border-border pt-5 print:py-3' : 'border-t border-border px-5 py-5 sm:px-8 print:px-0 print:py-3'}>
+    <div className="combined-report min-w-0 space-y-5 text-card-foreground print:space-y-4" data-testid="combined-report">
+      <ScanSection scan={report.scan} clientName={report.client.name} locale={locale} />
+      <PulseSection pulse={report.pulse} activeQuestions={report.activeQuestions} clientId={clientId} locale={locale} />
+      <footer className="border-t border-border pt-5 print:py-3">
         <p className="text-xs leading-5 text-muted-foreground">{t('methodology')}</p>
-        <p className="mt-3 text-xs text-muted-foreground">{t('prepared_by', { agency: preparedBy })}</p>
       </footer>
-    </article>
+    </div>
+  )
+}
+
+function formatGenerated(value: string, locale: string): string | null {
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed)
+    ? new Intl.DateTimeFormat(locale === 'zh-HK' ? 'zh-HK' : 'en', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(parsed))
+    : null
+}
+
+/** Combined report document: `ReportDocument` owns the chrome, the body renders sections. */
+export function CombinedReportDocument({ report, clientId, locale, mode = 'print', returnHref, telemetry = false, actions }: {
+  report: CombinedReportData
+  clientId: string
+  locale: string
+  mode?: 'print' | 'preview' | 'public'
+  returnHref?: string
+  telemetry?: boolean
+  actions?: readonly ActionLink[]
+}) {
+  const t = useTranslations('combinedReport')
+  const generated = formatGenerated(report.generatedAt, locale)
+  return (
+    <ReportDocument
+      locale={locale}
+      mode={mode}
+      reportType="combined"
+      telemetry={telemetry}
+      title={t('title')}
+      brand={{ name: report.client.name, domain: report.client.domain }}
+      preparedBy={{ name: report.branding?.agencyName ?? report.client.name }}
+      meta={generated ? [t('generated', { date: generated })] : undefined}
+      state="ready"
+      returnHref={returnHref}
+      actions={actions}
+    >
+      <CombinedReportBody report={report} clientId={clientId} />
+    </ReportDocument>
   )
 }
 

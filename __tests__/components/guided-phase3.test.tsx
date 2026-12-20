@@ -86,17 +86,23 @@ describe('ReportDocument', () => {
 })
 
 describe('SampleReport', () => {
-  it('renders the guided sample through ReportDocument with no edit controls', async () => {
-    const html = await render(await SampleReport({ lang: 'en', guided: true }))
+  it('renders the sample through the single ReportDocument chrome with no edit controls', async () => {
+    const html = await render(await SampleReport({ lang: 'en' }))
     expect(html).toContain('data-report-document="public"')
     expect(html).toContain(en.operatingLoop.reports.sampleWatermark)
     expect(html).toContain(en.sampleReport.scan)
     expect(html).not.toContain(en.operatingLoop.reports.create)
+    expect(html.match(/<h1\b/g)).toHaveLength(1)
+    expect(html).toContain(en.sampleReport.title)
+    expect(html.split(en.reportPage.download_pdf)).toHaveLength(2)
   })
 
-  it('keeps flag-off sample markup outside the document shell', async () => {
-    const html = await render(await SampleReport({ lang: 'en' }))
-    expect(html).not.toContain('data-report-document')
+  it('renders one localised document shell in zh-HK', async () => {
+    const html = await render(await SampleReport({ lang: 'zh-HK' }), 'zh-HK')
+    expect(html).toContain('data-report-document="public"')
+    expect(html).toContain(zh.operatingLoop.reports.sampleWatermark)
+    expect(html).toContain(zh.sampleReport.title)
+    expect(html.match(/<h1\b/g)).toHaveLength(1)
   })
 })
 
