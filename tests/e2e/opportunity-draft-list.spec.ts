@@ -37,7 +37,7 @@ for (const lang of ['en', 'zh-HK']) for (const sme of [false,true]) {
     })
     await page.getByRole('button', { name: copy.openDraft, exact: true }).click()
     const review = page.getByRole('link', { name: sme ? copy.sme.prepareReview : copy.versionHistory, exact: true })
-    await expect(review).toHaveAttribute('href', new RegExp(`/work-items/${B.id}/versions$`))
+    await expect(review).toHaveAttribute('href', new RegExp(`/actions/${B.id}\\?view=review$`))
     if (sme) await expect(page.getByRole('button', { name: copy.saveChanges, exact: true })).toBeDisabled()
     await page.getByLabel(copy.titleField, { exact: true }).fill('First saved revision')
     await expect(review).toHaveCount(0)

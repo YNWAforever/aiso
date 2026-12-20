@@ -12,7 +12,7 @@ vi.mock('@/lib/auth', () => ({ requireAuth: async () => ({ account_id: 'account-
 vi.mock('@/lib/reports/store', () => ({ loadOwnedReportClient: async () => ({ id: 'brand-a', name: 'Brand', domain: 'brand.example' }) }))
 vi.mock('next/navigation', () => ({ notFound: () => { throw new Error('NOT_FOUND') } }))
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key }))
-import Page from '@/app/[lang]/dashboard/[clientId]/reports/new/page'
+import { ClientScanReportScreen as Page } from '@/components/workspace/ClientScanReportScreen'
 
 const scanId = '11111111-1111-4111-8111-111111111111'
 function elements(node: unknown): ReactElement<Record<string, unknown>>[] {
@@ -36,7 +36,7 @@ it.each([
   const rendered = elements(page)
   expect(rendered.some(element => element.type === ReportBuilder)).toBe(false)
   expect(rendered.find(element => element.type === ScanPicker)?.props.scans).toEqual([])
-  expect(rendered.find(element => element.type === Link)?.props.href).toBe(`/${lang}/dashboard/brand-a?step=scan&url=https%3A%2F%2Fbrand.example`)
+  expect(rendered.find(element => element.type === Link)?.props.href).toBe(`/${lang}/dashboard/brand-a/actions/scan?url=https%3A%2F%2Fbrand.example`)
 })
 
 it.each([scanId, 'malformed-scan-id'])('keeps a foreign or invalid report selection unavailable: %s', async id => {

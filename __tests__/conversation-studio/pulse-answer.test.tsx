@@ -306,7 +306,7 @@ it.each(['en', 'zh-HK'])('offers one applicable action for the saved skill and i
   expect(next(reply)).toBe('')
   const savedDraft = { ...first, savedDraftId: 'saved-draft', savedState: 'saved' as const }
   const alreadySaved = { ...reply, opportunities: { ...savedStudioOpportunities, suggestions: [savedDraft] } }
-  expect(next(alreadySaved, 'cove')).toContain(`/${locale}/dashboard/cove/work-items/saved-draft/versions`)
+  expect(next(alreadySaved, 'cove')).toContain(`/${locale}/dashboard/cove/actions/saved-draft?view=review`)
   const supporting = renderWithIntl(<StudioReplyView reply={alreadySaved} evidence={evidence} clientId="cove" id="saved" nextActionShown />, locale)
-  expect(supporting).not.toContain('work-items/saved-draft/versions')
+  expect(supporting).not.toContain('actions/saved-draft?view=review')
 })

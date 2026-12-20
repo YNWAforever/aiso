@@ -313,7 +313,7 @@ Disposition values:
 | `/{lang}/dashboard/{clientId}/studio/documents` | Move | Redirect to `/{lang}/dashboard/{clientId}/assistant?panel=documents`. | 3 |
 | `/{lang}/dashboard/{clientId}/studio/connections` | Move | Redirect to `/{lang}/dashboard/{clientId}/assistant/connections`. | 3 |
 | `/{lang}/dashboard/{clientId}/studio/tools` | Move | Redirect to `/{lang}/dashboard/{clientId}/assistant?panel=tools`. | 3 |
-| `/{lang}/dashboard/{clientId}/studio/improvements` | Move | Redirect to `/{lang}/dashboard/{clientId}/actions?view=opportunities`. | 2–3 |
+| `/{lang}/dashboard/{clientId}/studio/improvements` | Move | Redirect to `/{lang}/dashboard/{clientId}/assistant/improvements`, preserving validated improvement context (the page-improvement workspace stays reachable from Assistant). | 2–3 |
 
 ## 5. Screen blueprints
 

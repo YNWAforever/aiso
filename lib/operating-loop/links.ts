@@ -183,6 +183,35 @@ export function guidedAssistantConnectionsHref(
   return `${brandBase(lang, clientId)}/assistant/connections${query.size ? `?${query}` : ''}`
 }
 
+export interface GuidedImprovementsOptions {
+  id?: string
+  reviewUpdated?: boolean
+  from?: string
+  observation?: string
+  history?: string
+  isNew?: boolean
+}
+
+/** Canonical page-improvement workspace inside Assistant. */
+export function guidedAssistantImprovementsHref(
+  lang: string,
+  clientId: string,
+  options: GuidedImprovementsOptions = {},
+): string {
+  const query = new URLSearchParams()
+  const id = options.id && isUuid(options.id) ? options.id.toLowerCase() : undefined
+  if (id) {
+    query.set('id', id)
+    if (options.reviewUpdated) query.set('reviewUpdated', '1')
+  } else {
+    if (options.from && /^[a-f0-9]{64}$/.test(options.from)) query.set('from', options.from)
+    if (options.observation && isUuid(options.observation)) query.set('observation', options.observation.toLowerCase())
+    if (options.history && /^\d{1,7}$/.test(options.history)) query.set('history', options.history)
+    if (options.isNew) query.set('new', '1')
+  }
+  return `${brandBase(lang, clientId)}/assistant/improvements${query.size ? `?${query}` : ''}`
+}
+
 export function guidedWorkHref(lang: string, clientId: string, workId: string, view?: GuidedWorkView): string {
   const base = `${brandBase(lang, clientId)}/actions/${encodeURIComponent(workId)}`
   return view && view !== 'overview' ? `${base}?view=${view}` : base
@@ -280,7 +309,16 @@ export function toGuidedHref(lang: string, clientId: string, href: string): stri
     return guidedExecutiveReportHref(lang, clientId, report && isUuid(report) ? report : undefined)
   }
   if (rest === '/studio' || rest.startsWith('/studio/')) {
-    if (rest === '/studio/improvements') return guidedActionsHref(lang, clientId, { view: 'opportunities' })
+    if (rest === '/studio/improvements') {
+      return guidedAssistantImprovementsHref(lang, clientId, {
+        ...(single('id') ? { id: single('id')! } : {}),
+        ...(single('reviewUpdated') === '1' ? { reviewUpdated: true } : {}),
+        ...(single('from') ? { from: single('from')! } : {}),
+        ...(single('observation') ? { observation: single('observation')! } : {}),
+        ...(single('history') ? { history: single('history')! } : {}),
+        ...(single('new') === '1' ? { isNew: true } : {}),
+      })
+    }
     if (rest === '/studio/connections') return guidedAssistantConnectionsHref(lang, clientId)
     if (rest === '/studio/threads') return guidedAssistantHref(lang, clientId, { panel: 'history' })
     if (rest === '/studio/weekly') return guidedAssistantHref(lang, clientId, { panel: 'weekly' })

@@ -1,10 +1,9 @@
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
-import { redirect } from 'next/navigation'
 import { StudioConnections, type StudioDriveNotice } from '@/components/dashboard/StudioSecondaryViews'
 import { requireStudioBrand, loadStudioConnection } from '@/lib/conversation-studio/secondary'
 import { resolveCommercialEntitlement } from '@/lib/tier'
-import { isFeatureEnabled, isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
+import { isFeatureEnabled, isGuidedOperatingLoopEnabled } from '@/lib/flags'
 import { guidedAssistantHref } from '@/lib/operating-loop/links'
 import { GuidedAssistantPanelOpened } from '@/components/operating/GuidedBeacons'
 
@@ -27,15 +26,6 @@ export default async function AssistantConnectionsPage({
   const search = (await searchParams) ?? {}
   const { accountId, profile } = await requireStudioBrand(lang, clientId)
   const guided = isGuidedOperatingLoopEnabled({ clientId, accountId })
-  if (!guided && isGuidedRolloutRestricted()) {
-    const legacyQuery = new URLSearchParams()
-    if (search.drive === 'connected') legacyQuery.set('drive', 'connected')
-    else if (search.drive === 'error') {
-      legacyQuery.set('drive', 'error')
-      if (search.reason === 'scope_missing') legacyQuery.set('reason', 'scope_missing')
-    }
-    redirect(`/${lang}/dashboard/${encodeURIComponent(clientId)}/studio/connections${legacyQuery.size ? `?${legacyQuery}` : ''}`)
-  }
   const gscAccess = !isFeatureEnabled('search_console') ? 'disabled'
     : resolveCommercialEntitlement(profile.accounts).features.search_console ? 'available' : 'plan'
   const t = await getTranslations({ locale: lang, namespace: 'operatingLoop' })

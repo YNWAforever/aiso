@@ -14,7 +14,7 @@ function read(path: string): string {
 describe('Studio action skills slice 4', () => {
   const studio = read('components/dashboard/StudioActionPanel.tsx')
   const transport = read('lib/conversation-studio/action-outcomes.ts')
-  const page = read('app/[lang]/dashboard/[clientId]/studio/page.tsx')
+  const page = read('components/conversation-studio/AssistantScreens.tsx')
 
   it('reuses existing write paths and never invents an endpoint', () => {
     for (const skill of STUDIO_ACTION_SKILLS) {

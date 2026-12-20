@@ -28,7 +28,7 @@ vi.mock('next-intl/server', () => ({
   getTranslations: async () =>
     Object.assign((key: string) => key, { raw: (key: string) => key === 'recordedRows' ? '{count} recorded rows' : key }),
 }))
-import Page from '@/app/[lang]/dashboard/[clientId]/observations/page'
+import Page from '@/app/[lang]/dashboard/[clientId]/monitor/answers/page'
 const ObservationServiceError = h.ServiceError
 const params = Promise.resolve({ lang: 'zh-HK', clientId: 'client-a' }),
   initial = {

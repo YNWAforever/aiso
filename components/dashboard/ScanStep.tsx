@@ -10,6 +10,7 @@ import type { Client, Scan } from '@/lib/types'
 import { INDUSTRY_CODES, readIndustry } from '@/lib/onboarding/industry'
 import { getScanResultId, normalizeScanUrl, readScanRegion, SCAN_REGIONS } from '@/lib/scan-input'
 import { UpgradeCard } from '@/components/dashboard/UpgradeCard'
+import { guidedScanResultHref } from '@/lib/operating-loop/links'
 
 /** A translated message key for a known scan failure, or null to keep the existing handling. */
 export function getDashboardScanErrorKey(status: number, payload: unknown) {
@@ -102,7 +103,7 @@ export function ScanStep({ lang, clientId, scan, scanHistory, client, quota = { 
       const data = await res.json().catch(() => null)
       if (res.ok) {
         const id = getScanResultId(data)
-        router.push(`/${lang}/dashboard/${clientId}?step=results&scanId=${id}`)
+        router.push(guidedScanResultHref(lang, clientId, id))
         return
       }
       const reached = scanLimitFrom(res.status, data)
@@ -216,7 +217,7 @@ export function ScanStep({ lang, clientId, scan, scanHistory, client, quota = { 
             {scanHistory.map(entry => (
               <li key={entry.id}>
                 <Link
-                  href={`/${lang}/dashboard/${clientId}?step=results&scanId=${encodeURIComponent(entry.id)}`}
+                  href={guidedScanResultHref(lang, clientId, entry.id)}
                   className="group flex min-h-11 items-center justify-between gap-3 rounded-lg py-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 >
                   <span className="min-w-0">

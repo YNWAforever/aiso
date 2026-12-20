@@ -47,7 +47,7 @@ export async function changeImprovement(
   try {
     const id = uuid(form.get('id')),
       action = form.get('action')
-    next = `${base}/studio/improvements?id=${id}`
+    next = `${base}/assistant/improvements?id=${id}`
     if (action === 'inspect') {
       const goal = form.get('goal'),
         question = text(form.get('question'), 500)
@@ -74,7 +74,7 @@ export async function changeImprovement(
       } else {
         const sourceAction = observation ? await resolvePulseImprovement(scope, observation) : null
         if (sourceAction?.kind === 'resume') {
-          next = `${base}/studio/improvements?id=${sourceAction.id}`
+          next = `${base}/assistant/improvements?id=${sourceAction.id}`
         } else {
           const origin = observation ? sourceAction?.origin : from ? (await loadImprovementStarts(scope, domain,
             isFeatureEnabled('search_console') && resolveCommercialEntitlement(gate.profile.accounts).features.search_console,
@@ -93,14 +93,14 @@ export async function changeImprovement(
         action === 'rewriteSection' && item.rewrite_id && form.get('requestId') === item.rewrite_id
       if (action === 'reviewResults') {
         await reviewPageResults(scope, id, Number(form.get('revision')))
-        next = `${base}/studio/improvements?new=1#start`
+        next = `${base}/assistant/improvements?new=1#start`
       } else if (action === 'prepareReplacement' && item.replacement_id) {
-        next = `${base}/studio/improvements?id=${item.replacement_id}`
+        next = `${base}/assistant/improvements?id=${item.replacement_id}`
       } else if (!rewriteReplay && Number(form.get('revision')) !== item.revision) {
         return 'conflict'
       } else if (action === 'prepareReplacement') {
         const destination = await prepareSectionReplacement(scope, item, domain, uuid(form.get('childId')))
-        next = `${base}/studio/improvements?id=${destination}${destination === item.id ? '&reviewUpdated=1' : ''}`
+        next = `${base}/assistant/improvements?id=${destination}${destination === item.id ? '&reviewUpdated=1' : ''}`
       } else if (action === 'chooseSource') {
         const source = requestedSource(form, domain)
         const picked = data.choices?.find((c) => c.url === source)
@@ -231,7 +231,7 @@ export async function changeImprovement(
             }),
           )
         }
-        next = `${base}/work-items/${workId}/versions`
+        next = `${base}/actions/${workId}?view=review`
       } else return 'invalid'
     }
   } catch (err) {
@@ -241,7 +241,7 @@ export async function changeImprovement(
       return err.code === 'WORK_ITEM_CONFLICT' ? 'conflict' : 'draftError'
     return 'unavailable'
   }
-  revalidatePath(`${base}/studio`)
-  revalidatePath(`${base}/studio/improvements`)
+  revalidatePath(`${base}/assistant`)
+  revalidatePath(`${base}/assistant/improvements`)
   redirect(next)
 }

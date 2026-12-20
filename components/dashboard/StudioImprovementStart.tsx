@@ -58,7 +58,7 @@ export function StudioImprovementStart({
   clientId: string
 }) {
   const t = useTranslations('studioImprovements.start')
-  const base = `/${lang}/dashboard/${clientId}/studio/improvements`
+  const base = `/${lang}/dashboard/${clientId}/assistant/improvements`
   const { next, suggestions = [], partial } = home ?? {}
   const suggestion = suggestions[0]
   const others = next ? suggestions : suggestions.slice(1)

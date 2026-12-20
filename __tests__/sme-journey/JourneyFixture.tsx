@@ -85,7 +85,7 @@ export function journeyDestination(href: string, scenario: JourneyScenario): 'to
   if (url.pathname === base && url.search === '') return 'today'
   if (url.pathname === `${base}/opportunities` && (url.search === '' || url.search === `?draft=${scenario.ids.itemId}`)) return 'draft'
   if (url.pathname === `${base}/tasks` && url.search === '') return 'draft'
-  if (url.pathname === `${base}/work-items/${scenario.ids.itemId}/versions` && url.search === '') return 'review'
+  if (url.pathname === `${base}/actions/${scenario.ids.itemId}` && url.search === '?view=review') return 'review'
   return null
 }
 

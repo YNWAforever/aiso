@@ -8,7 +8,7 @@ import { PostLoginScanFixture, fixtureBrand } from '../../tests/fixtures/post-lo
 
 it('renders real Results with report creation and saved-scan choices', () => {
   const html = renderToStaticMarkup(<PostLoginScanFixture href={`https://scan-ux.fixture/en/dashboard/${fixtureBrand}?step=results&scanId=older-scan`} />)
-  expect(html).toContain('reports/new?scanId=older-scan')
+  expect(html).toContain(`reports/new?brand=${fixtureBrand}&amp;scanId=older-scan`)
   expect(html).toContain('value="older-scan" selected=""')
 })
 

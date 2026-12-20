@@ -35,12 +35,12 @@ export function studioTaskHref(input: {
   const task = readStudioTask(input.task)
   if (ask) params.set(STUDIO_ASK_PARAM, ask)
   if (task) params.set(STUDIO_TASK_PARAM, task)
-  const base = `/${input.lang}/dashboard/${encodeURIComponent(input.clientId)}/studio`
+  const base = `/${input.lang}/dashboard/${encodeURIComponent(input.clientId)}/assistant`
   return params.size ? `${base}?${params.toString()}` : base
 }
 
 /** The return path: reopen the exact saved Studio thread rather than a new one. */
 export function studioThreadHref(input: { lang: string; clientId: string; threadId: string }): string {
-  const base = `/${input.lang}/dashboard/${encodeURIComponent(input.clientId)}/studio`
+  const base = `/${input.lang}/dashboard/${encodeURIComponent(input.clientId)}/assistant`
   return input.threadId ? `${base}?${STUDIO_THREAD_PARAM}=${encodeURIComponent(input.threadId)}` : base
 }

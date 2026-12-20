@@ -57,7 +57,9 @@ describe('phase 3 links', () => {
     expect(guidedLegacyRedirect(lang, clientId, 'studio', ['documents'])).toBe(`${base}/assistant?panel=documents`)
     expect(guidedLegacyRedirect(lang, clientId, 'studio', ['tools'])).toBe(`${base}/assistant?panel=tools`)
     expect(guidedLegacyRedirect(lang, clientId, 'studio', ['connections'], { drive: 'connected' })).toBe(`${base}/assistant/connections?drive=connected`)
-    expect(guidedLegacyRedirect(lang, clientId, 'studio', ['improvements'])).toBe(`${base}/actions?view=opportunities`)
+    expect(guidedLegacyRedirect(lang, clientId, 'studio', ['improvements'])).toBe(`${base}/assistant/improvements`)
+    expect(guidedLegacyRedirect(lang, clientId, 'studio', ['improvements'], { id: reportId, reviewUpdated: '1' }))
+      .toBe(`${base}/assistant/improvements?id=${reportId}&reviewUpdated=1`)
   })
 })
 

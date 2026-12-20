@@ -63,7 +63,7 @@ describe('delivery rendering', () => {
   })
 
   it('passes the delivery verification server flag from the versions page', () => {
-    const page = readFileSync('app/[lang]/dashboard/[clientId]/work-items/[workItemId]/versions/page.tsx', 'utf8')
+    const page = readFileSync('app/[lang]/dashboard/[clientId]/actions/[workItemId]/page.tsx', 'utf8')
     expect(page).toMatch(/deliveryVerificationEnabled=\{isFeatureEnabled\('delivery_verification'\)\}/)
   })
   it.each(['en', 'zh-HK'])('offers explicit retained manual/developer paths without competing with review %s', lang => {

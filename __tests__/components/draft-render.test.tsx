@@ -46,7 +46,7 @@ describe('draft rendering', () => {
     const copy = (lang === 'en' ? en : zh).opportunities, html = htmlFor(lang, true)
     expect(html).toContain(copy.sme.editDraft)
     expect(html).toContain(copy.sme.prepareReview)
-    expect(html).toContain(`href="/${lang}/dashboard/${clientId}/work-items/${draft.id}/versions"`)
+    expect(html).toContain(`href="/${lang}/dashboard/${clientId}/actions/${draft.id}?view=review"`)
     expect(html).toContain(copy.pulseUnknowns)
     expect(html.indexOf(copy.pulseUnknowns)).toBeLessThan(html.indexOf('<form'))
     const evidence = html.slice(html.lastIndexOf('<details', html.indexOf(copy.savedEvidence)), html.indexOf(copy.savedEvidence))

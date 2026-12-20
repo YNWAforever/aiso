@@ -13,11 +13,11 @@ const OVERVIEW_ROUTE = readFileSync(
 )
 const SEED_PACKS = readFileSync(join(process.cwd(), 'scripts/seed-packs.ts'), 'utf8')
 const DASHBOARD_PAGE = readFileSync(
-  join(process.cwd(), 'app/[lang]/dashboard/[clientId]/page.tsx'),
+  join(process.cwd(), 'components/workspace/BrandRoiScreen.tsx'),
   'utf8',
 )
 const DASHBOARD_RESULT_PAGE = readFileSync(
-  join(process.cwd(), 'app/[lang]/dashboard/[clientId]/result/[scanId]/page.tsx'),
+  join(process.cwd(), 'app/[lang]/dashboard/[clientId]/actions/scans/[scanId]/page.tsx'),
   'utf8',
 )
 
@@ -57,8 +57,8 @@ describe('no hand-rolled credential redaction survives', () => {
       ['neon-branch.ts', BRANCH_HELPER],
       ['overview/route.ts', OVERVIEW_ROUTE],
       ['seed-packs.ts', SEED_PACKS],
-      ['dashboard/[clientId]/page.tsx', DASHBOARD_PAGE],
-      ['dashboard/[clientId]/result/[scanId]/page.tsx', DASHBOARD_RESULT_PAGE],
+      ['components/workspace/BrandRoiScreen.tsx', DASHBOARD_PAGE],
+      ['dashboard/[clientId]/actions/scans/[scanId]/page.tsx', DASHBOARD_RESULT_PAGE],
     ] as const) {
       expect(source, name).not.toMatch(/postgres\(\?:ql\)\?:\\\/\\\//)
       expect(source, name).not.toMatch(/postgresql:\\\/\\\/\\S\+/)

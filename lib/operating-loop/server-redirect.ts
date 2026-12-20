@@ -1,65 +1,83 @@
 import { redirect } from 'next/navigation'
+import { isUuid } from './links'
 import {
-  guidedOperatingLoopAccess,
-  normalizeRolloutId,
-} from '@/lib/guided-rollout'
-import { guidedLegacyRedirect, type RawSearchParams } from './redirects'
+  guidedLegacyCombinedRedirect, guidedLegacyPulseRedirect, guidedLegacyRedirect, guidedLegacyThisMonthRedirect,
+  guidedStepRedirect, type RawSearchParams,
+} from './redirects'
 import { logLegacyRedirect } from './redirect-telemetry'
 
 /**
- * Server-only redirect adapter for legacy brand routes.
+ * Permanent, redirect-only legacy URL adapters.
  *
- * Reads the rollout environment through the pure guided-rollout module rather
- * than `@/lib/flags` so unit tests that stub the flags module for one page stay
- * valid. A brand on the client allow-list can redirect before auth; an
- * account-allow-list decision requires the signed-in viewer's account and an
- * ownership check, so callers pass `viewer.accountId` after `requireAuth`/
- * `requireStudioBrand`, and unowned ids are never probed or redirected.
- *
- * Only an actual redirect emits the redacted `guided_legacy_redirect` line.
+ * Every legacy customer URL is a thin adapter that resolves its canonical
+ * target through the pure helpers in `./redirects` and immediately redirects
+ * (Next's 307). Adapters never authenticate, read data or render UI; the
+ * canonical destination enforces auth, ownership and entitlements. Unknown or
+ * malformed ids fail closed to the canonical account parent, and only a
+ * redacted closed-vocabulary counter line is logged.
  */
-export async function serveGuidedMigration(
+
+type Locale = 'en' | 'zh-HK'
+
+function localeOf(lang: string): Locale {
+  return lang === 'zh-HK' ? 'zh-HK' : 'en'
+}
+
+function accountHome(locale: Locale): string {
+  return `/${locale}/dashboard`
+}
+
+function canonicalClientId(clientId: string): string | null {
+  return isUuid(clientId) ? clientId.toLowerCase() : null
+}
+
+function fire(locale: Locale, legacySegment: string, rest: readonly string[], target: string): never {
+  logLegacyRedirect({ locale, legacySegment, rest, target })
+  redirect(target)
+}
+
+/** Permanent adapter for a brand-scoped legacy URL (`/[lang]/dashboard/[clientId]/...`). */
+export function legacyBrandRedirect(
   lang: string,
   clientId: string,
   segment: string,
   rest: readonly string[] = [],
   raw: RawSearchParams = {},
-  viewer?: { accountId?: string | null },
-): Promise<void> {
-  const access = guidedOperatingLoopAccess({
-    flag: process.env.FEATURE_GUIDED_OPERATING_LOOP,
-    accounts: process.env.GUIDED_ROLLOUT_ACCOUNT_IDS,
-    clients: process.env.GUIDED_ROLLOUT_CLIENT_IDS,
-  })
-  if (access.mode === 'off') return
-  if (access.mode === 'restricted') {
-    const listedClient = normalizeRolloutId(clientId)
-    const clientAllowed = listedClient !== null && access.clients.includes(listedClient)
-    if (!clientAllowed) {
-      const accountId = normalizeRolloutId(viewer?.accountId)
-      if (!accountId || !access.accounts.includes(accountId)) return
-      if (!await clientOwnedByAccount(accountId, clientId)) return
-    }
-  }
-  const target = guidedLegacyRedirect(lang, clientId, segment, rest, raw)
-  if (!target) return
-  logLegacyRedirect({ locale: lang, legacySegment: segment, rest, target })
-  redirect(target)
+): never {
+  const locale = localeOf(lang)
+  const canonical = canonicalClientId(clientId)
+  if (!canonical) return fire(locale, segment, rest, accountHome(locale))
+  const target = guidedLegacyRedirect(locale, canonical, segment, rest, raw) ?? accountHome(locale)
+  return fire(locale, segment, rest, target)
 }
 
-/** Ownership probe used only for account-allow-list rollout decisions. Fails closed. */
-async function clientOwnedByAccount(accountId: string, clientId: string): Promise<boolean> {
-  const normalizedClient = normalizeRolloutId(clientId)
-  if (!normalizedClient) return false
-  try {
-    const { db } = await import('@/lib/db')
-    const rows = await db()`
-      select 1 as owned from clients
-      where id = ${normalizedClient} and account_id = ${accountId}
-      limit 1
-    `
-    return rows.length > 0
-  } catch {
-    return false
-  }
+/** Permanent adapter for the brand root's legacy `?step=` aliases. */
+export function legacyStepRedirect(lang: string, clientId: string, raw: RawSearchParams): never {
+  const locale = localeOf(lang)
+  const canonical = canonicalClientId(clientId)
+  if (!canonical) return fire(locale, 'step', [], accountHome(locale))
+  const target = guidedStepRedirect(locale, canonical, raw) ?? `/${locale}/dashboard/${canonical}`
+  return fire(locale, 'step', [], target)
+}
+
+/** Permanent adapter for the legacy `/report/[clientId]/combined` URL. */
+export function legacyCombinedRedirect(lang: string, clientId: string): never {
+  const locale = localeOf(lang)
+  const canonical = canonicalClientId(clientId)
+  if (!canonical) return fire(locale, 'combined', [], accountHome(locale))
+  return fire(locale, 'combined', [], guidedLegacyCombinedRedirect(locale, canonical))
+}
+
+/** Permanent adapter for the legacy `/[lang]/pulse/[clientId]` URL. */
+export function legacyPulseRedirect(lang: string, clientId: string): never {
+  const locale = localeOf(lang)
+  const canonical = canonicalClientId(clientId)
+  if (!canonical) return fire(locale, 'pulse', [], accountHome(locale))
+  return fire(locale, 'pulse', [], guidedLegacyPulseRedirect(locale, canonical))
+}
+
+/** Permanent adapter for the legacy `/[lang]/dashboard/this-month` URL. */
+export function legacyThisMonthRedirect(lang: string): never {
+  const locale = localeOf(lang)
+  return fire(locale, 'this-month', [], guidedLegacyThisMonthRedirect(locale))
 }

@@ -142,7 +142,7 @@ describe('change set rendering', () => {
       render(
         <DraftEditor clientId={clientId} item={draft} onSaved={() => {}} />,
       ),
-    ).toContain(`/en/dashboard/${clientId}/work-items/${draft.id}/versions`))
+    ).toContain(`/en/dashboard/${clientId}/actions/${draft.id}?view=review`))
 })
 
 import { afterAll } from 'vitest'

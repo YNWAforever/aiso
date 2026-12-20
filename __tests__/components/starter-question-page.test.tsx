@@ -11,7 +11,7 @@ vi.mock('@/lib/db', () => ({ db:() => mocks.sql }))
 vi.mock('@/lib/onboarding/service', () => ({ resumeOnboardingQuestions:mocks.resume }))
 vi.mock('next/navigation', () => ({ notFound:() => { throw Error('404') }, redirect:(url: string) => { throw Error(url) } }))
 vi.mock('next-intl/server', () => ({ getTranslations:async () => (key: string) => key }))
-import Page from '@/app/[lang]/dashboard/[clientId]/prompts/page'
+import Page from '@/app/[lang]/dashboard/[clientId]/monitor/questions/page'
 import { finishStarterQuestions } from '@/app/[lang]/dashboard/[clientId]/prompts/actions'
 
 const clientId = '11111111-1111-4111-8111-111111111111'
@@ -55,7 +55,7 @@ describe('finishing saved starter questions', () => {
     const html = await render('en', 'status')
     expect(html).toContain('starter.ready')
     expect(html).not.toContain('<form')
-    expect(html).toContain('?step=overview')
+    expect(html).toContain(`href="/en/dashboard/11111111-1111-4111-8111-111111111111/monitor"`)
     expect(mocks.resume).not.toHaveBeenCalled()
   })
   it('keeps ordinary editing gated after initial setup', async () => {

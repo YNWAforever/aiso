@@ -258,10 +258,10 @@ test.describe('Pro client report lifecycle matrix', () => {
 
       await test.step('eligible scan CTA', async () => {
         await page.goto(
-          `/${target.locale}/dashboard/${fixture.clientId}/result/${fixture.baselineScanId}`,
+          `/${target.locale}/dashboard/${fixture.clientId}/actions/scans/${fixture.baselineScanId}`,
           { waitUntil: 'domcontentloaded' },
         )
-        const create = page.getByRole('link', { name: copy.reports.create_client_report })
+        const create = page.getByRole('link', { name: copy.reports.create_share_report })
         await expect(create).toBeVisible()
         await create.click()
         await expect(page.getByRole('heading', { name: copy.reports.new_title })).toBeVisible()
@@ -274,7 +274,7 @@ test.describe('Pro client report lifecycle matrix', () => {
 
       let reportId = ''
       await page.goto(
-        `/${target.locale}/dashboard/${fixture.clientId}/reports/new?scanId=${fixture.comparableScanId}`,
+        `/${target.locale}/dashboard/reports/new?brand=${fixture.clientId}&scanId=${fixture.comparableScanId}`,
         { waitUntil: 'domcontentloaded' },
       )
       const summary = page.getByLabel(copy.reports.executive_summary)
@@ -470,10 +470,10 @@ test.describe('Free and Basic report gates', () => {
 
       await test.step('ineligible scan CTA', async () => {
         await page.goto(
-          `/${fixture.locale}/dashboard/${fixture.clientId}/result/${fixture.scanId}`,
+          `/${fixture.locale}/dashboard/${fixture.clientId}/actions/scans/${fixture.scanId}`,
           { waitUntil: 'domcontentloaded' },
         )
-        const create = page.getByRole('link', { name: copy.reports.create_client_report })
+        const create = page.getByRole('link', { name: copy.reports.create_share_report })
         await expect(create).toBeVisible()
         await create.click()
         await expect(page.getByRole('heading', { name: copy.reports.upgrade_title })).toBeVisible()

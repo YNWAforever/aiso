@@ -1,5 +1,5 @@
 import { parseCitationQuery } from '@/lib/citations/query'
-import { notFound, redirect } from 'next/navigation'
+import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 
 import { CitationExplorer } from '@/components/dashboard/CitationExplorer'
@@ -9,7 +9,6 @@ import { readCitationReport } from '@/lib/citations/report'
 import { db } from '@/lib/db'
 import { citationOutreachTab } from '@/lib/outreach/allowance'
 import { resolveCommercialEntitlement } from '@/lib/tier'
-import { isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,9 +26,6 @@ export default async function MonitorCitationsPage({
   const sql = db()
   const [client] = await sql`select brand_name from clients where id = ${clientId} and account_id = ${profile.account_id} limit 1`
   if (!client) notFound()
-  if (isGuidedRolloutRestricted() && !isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })) {
-    redirect(`/${locale}/dashboard/${encodeURIComponent(clientId)}/citations`)
-  }
   const raw = await searchParams
   let query
   try {

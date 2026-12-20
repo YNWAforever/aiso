@@ -84,7 +84,7 @@ it('places the panel after DeliveryVerification and before OutcomeWorkspace with
 
 it('passes the server pulse_answer_recheck flag from the versions page', () => {
   const page = readFileSync(
-    'app/[lang]/dashboard/[clientId]/work-items/[workItemId]/versions/page.tsx',
+    'app/[lang]/dashboard/[clientId]/actions/[workItemId]/page.tsx',
     'utf8',
   )
   expect(page).toMatch(/answerRecheckEnabled=\{isFeatureEnabled\('pulse_answer_recheck'\)\}/)

@@ -17,7 +17,7 @@ vi.mock('@/lib/reports/combined', () => ({ loadCombinedReport: h.load }))
 vi.mock('next/navigation', () => ({ notFound: h.notFound }))
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key }))
 
-import Page from '@/app/[lang]/report/[clientId]/combined/page'
+import Page from '@/app/[lang]/dashboard/reports/combined/[clientId]/page'
 
 const report: CombinedReportData = {
   client: { name: 'Sino Group', domain: 'sino.com' },

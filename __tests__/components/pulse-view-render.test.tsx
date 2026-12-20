@@ -23,7 +23,7 @@ it.each(['en','zh-HK'])('answers baseline, change and next action in reading ord
  expect(html).toContain(`?step=improve`)
  expect(html).toContain(copy.report.nextBody)
  expect(html).toContain(copy.report.askAi)
- const handoff = html.match(/href="([^"]*\/studio\?[^"]*)"/)?.[1]?.replace(/&amp;/g, '&')
+ const handoff = html.match(/href="([^"]*\/assistant\?[^"]*)"/)?.[1]?.replace(/&amp;/g, '&')
  expect(handoff).toBeTruthy()
  const handoffUrl = new URL(handoff!, 'https://fixture.invalid')
  expect(handoffUrl.searchParams.get('task')).toBe('pulse')
@@ -36,7 +36,7 @@ it.each(['en','zh-HK'])('puts the saved discussion for this report back on the n
  expect(html).toContain(copy.savedDiscussion)
  expect(html).toContain('Why the brand was missed')
  expect(html).toContain('Two saved answers missed the brand.')
- expect(html).toContain(`href="/${lang}/dashboard/owned-client/studio?thread=thread-pulse"`)
+ expect(html).toContain(`href="/${lang}/dashboard/owned-client/assistant?thread=thread-pulse"`)
  expect(html).not.toContain(copy.savedDiscussionUnavailable)
 })
 
@@ -52,7 +52,7 @@ it.each(['en','zh-HK'])('names a failed saved-discussion read without inventing 
  const copy=(lang==='en'?en:zh).pulseView.report
  const html=render('ready',lang,{state:'unavailable'})
  expect(html).toContain(copy.savedDiscussionUnavailable)
- expect(html).not.toContain('/studio?thread=')
+ expect(html).not.toContain('/assistant?thread=')
 })
 
 it.each(['en','zh-HK'])('offers a baseline action without inventing a value when empty in %s',lang=>{

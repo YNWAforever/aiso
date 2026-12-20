@@ -418,7 +418,7 @@ for (const lang of ['en', 'zh-HK']) {
     const link = page.getByRole('link', { name: c.versionHistory, exact: true })
     await expect(link).toHaveAttribute(
       'href',
-      `/${lang}/dashboard/${clientId}/work-items/${draft.id}/versions`,
+      `/${lang}/dashboard/${clientId}/actions/${draft.id}?view=review`,
     )
     await page.getByLabel(c.titleField, { exact: true }).fill('Unsaved title')
     await expect(link).toHaveCount(0)
@@ -445,7 +445,7 @@ for (const lang of ['en', 'zh-HK']) {
     await page.getByRole('button', { name: c.saveChanges, exact: true }).click()
     await expect(link).toHaveAttribute(
       'href',
-      `/${lang}/dashboard/${clientId}/work-items/${draft.id}/versions`,
+      `/${lang}/dashboard/${clientId}/actions/${draft.id}?view=review`,
     )
     await expect(page.getByLabel(c.titleField, { exact: true })).toHaveValue(
       'Unsaved title',

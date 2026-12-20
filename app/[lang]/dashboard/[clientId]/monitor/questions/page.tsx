@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { notFound, redirect } from 'next/navigation'
+import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { LockKeyhole } from 'lucide-react'
 
@@ -10,7 +10,7 @@ import { QuestionBankSection } from '@/components/pulse/QuestionBankSection'
 import { StarterQuestionForm } from '@/components/onboarding/StarterQuestionForm'
 import { finishStarterQuestions } from '../../prompts/actions'
 import { requireAuth } from '@/lib/auth'
-import { isFeatureEnabled, isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
 import { db } from '@/lib/db'
 import { MAX_PROMPTS } from '@/lib/pulse/limits'
 import { resolveCommercialEntitlement } from '@/lib/tier'
@@ -46,11 +46,6 @@ export default async function MonitorQuestionsPage({
   if (!client) notFound()
 
   const { starter } = await searchParams
-  const guidedMode = isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })
-  if (isGuidedRolloutRestricted() && !guidedMode) {
-    const kept = typeof starter === 'string' ? `?starter=${encodeURIComponent(starter)}` : ''
-    redirect(`/${locale}/dashboard/${encodeURIComponent(clientId)}/prompts${kept}`)
-  }
   const href = `/${locale}/dashboard/${clientId}/monitor/questions`
   const defaults = { language: client.prompt_language, market: client.prompt_market }
   const setupKey = client.prompt_status && client.prompt_status !== 'ready' ? client.request_key : null

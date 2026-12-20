@@ -12,7 +12,7 @@ function ids(){
 for(const lang of ['en','zh-HK'] as const)for(const width of [360,390,1440]){
  test(`T16 maintenance read journey ${lang} ${width}`,async({authenticatedPage:page})=>{
   const{own,foreign}=ids();await page.setViewportSize({width,height:900})
-  for(const tool of ['','/entities','/sources','/observations','/opportunities','/prompts']){
+  for(const tool of ['','/entities','/sources','/monitor/answers','/actions?view=opportunities','/monitor/questions']){
    const response=await page.goto(`/${lang}/dashboard/${own}${tool}`)
    expect(response?.status()).toBe(200);await expect(page.getByRole('heading',{level:1})).toBeVisible()
    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)

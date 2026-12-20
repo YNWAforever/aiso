@@ -3,10 +3,11 @@ import { useTranslations } from 'next-intl'
 import type { ScanChoice } from '@/lib/workspace/scan-choices'
 
 /** A native GET form keeps selection bookmarkable and works before hydration. */
-export function ScanPicker({ lang, action, step, scans, selectedScanId, className = 'mb-5' }: {
+export function ScanPicker({ lang, action, step, params, scans, selectedScanId, className = 'mb-5' }: {
   lang: string
   action: string
   step?: 'results' | 'improve'
+  params?: Record<string, string>
   scans: ScanChoice[]
   selectedScanId?: string | null
   className?: string
@@ -24,6 +25,9 @@ export function ScanPicker({ lang, action, step, scans, selectedScanId, classNam
   return (
     <form action={action} method="get" className={`flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end ${className}`}>
       {step && <input type="hidden" name="step" value={step} />}
+      {params && Object.entries(params).map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={value} />
+      ))}
       <div className="min-w-0 w-full sm:flex-1 sm:basis-56">
         <label htmlFor="workspace-scan-picker" className="mb-2 block text-sm font-medium">{t('choose_saved_scan')}</label>
         <select id="workspace-scan-picker" name="scanId" defaultValue={selected} required disabled={!scans.length}

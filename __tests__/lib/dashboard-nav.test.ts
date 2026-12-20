@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { MONITOR_VISIBLE, buildDashboardNav, locateDashboard } from '@/lib/dashboard-nav'
+import { guidedStepRedirect } from '@/lib/operating-loop/redirects'
 
-const PAGE = readFileSync(join(process.cwd(), 'app/[lang]/dashboard/[clientId]/page.tsx'), 'utf8')
 const HOME = readFileSync(join(process.cwd(), 'components/dashboard/WorkspaceHome.tsx'), 'utf8')
 const features = { agent_recs: true, edit_prompts: true }
 
@@ -78,16 +78,14 @@ describe('dashboard navigation model', () => {
     expect(fixes.href).toBe('/en/dashboard/c1?step=improve')
   })
 
-  it('leaves no rendered step unreachable except Monitor, which is hidden on purpose', () => {
-    // The 7b0cb9d regression: a step the page renders but nothing links to.
-    // Every step is reachable from the sidebar, or from Overview (roi) — except
-    // monitor while MONITOR_VISIBLE is false.
-    const rendered = new Set([...PAGE.matchAll(/step === '(\w+)'/g)].map(m => m[1]))
+  it('maps every legacy navigation step to a canonical redirect target', () => {
     const nav = buildDashboardNav({ lang: 'en', clientId: 'c1', features })
     const linked = new Set(nav.flatMap(s => [s.href, ...s.items.map(i => i.href)]).map(href => /\?step=(\w+)/.exec(href)?.[1]).filter(Boolean))
     if (/\?step=roi/.test(HOME)) linked.add('roi')
-    const unreachable = [...rendered].filter(step => !linked.has(step))
-    expect(unreachable).toEqual(MONITOR_VISIBLE ? [] : ['monitor'])
+    expect(linked.size).toBeGreaterThan(0)
+    for (const step of linked) {
+      expect(guidedStepRedirect('en', '11111111-1111-4111-8111-111111111111', { step }), step).not.toBeNull()
+    }
   })
 
   it.each([

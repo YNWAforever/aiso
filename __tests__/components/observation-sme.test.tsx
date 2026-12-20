@@ -166,7 +166,7 @@ describe('SME observation page', () => {
   })
 
   it('keeps the flags-off evidence page as the only flat table', () => {
-    const page = readFileSync('app/[lang]/dashboard/[clientId]/observations/page.tsx', 'utf8')
+    const page = readFileSync('app/[lang]/dashboard/[clientId]/monitor/answers/page.tsx', 'utf8')
     expect(page).toContain('smeCopilot={smeCopilot}')
     expect(page).toContain('embedded={smeCopilot}')
     const legacy = renderToString(<ObservationWorkspace clientId={clientId} initial={withAnswers} copy={copyFor('zh-HK')} lang="zh-HK" />)

@@ -155,7 +155,9 @@ async function fixture(page: Page, browser: Browser, info: TestInfo, lang: 'en' 
     finally { pendingReleases.delete(release); completed() }
     return true
   }
-  const base = `/${lang}/dashboard/${assets.scenario.ids.clientId}`, review = `${base}/work-items/${assets.scenario.ids.itemId}/versions`
+  const base = `/${lang}/dashboard/${assets.scenario.ids.clientId}`
+  const reviewPath = `${base}/actions/${assets.scenario.ids.itemId}`
+  const review = `${reviewPath}?view=review`
   async function install(context: BrowserContext, actor: JourneyActor) {
     if (uncancellableOutcomes) await context.addInitScript(() => {
       const native = window.fetch.bind(window)
@@ -208,7 +210,7 @@ async function fixture(page: Page, browser: Browser, info: TestInfo, lang: 'en' 
       let name: string | null = null
       if (request.method() === 'GET' && url.pathname === base && !url.search) name = 'today'
       if (request.method() === 'GET' && url.pathname === base + '/opportunities' && url.searchParams.get('draft') === assets.scenario.ids.itemId && [...url.searchParams.keys()].length === 1) name = 'draft'
-      if (request.method() === 'GET' && url.pathname === review && !url.search) name = !memory.versions.length ? 'owner-prepare' : actor === 'reviewer' && memory.stage === 'pending' ? 'reviewer-pending' : 'owner-' + memory.stage
+      if (request.method() === 'GET' && url.pathname === reviewPath && url.searchParams.get('view') === 'review' && [...url.searchParams.keys()].length === 1) name = !memory.versions.length ? 'owner-prepare' : actor === 'reviewer' && memory.stage === 'pending' ? 'reviewer-pending' : 'owner-' + memory.stage
       if (!name) { unexpected.push(request.url()); await route.abort(); return }
       const html = readFileSync(join(assets.dir, `${assets.prefix}-${name}.html`), 'utf8')
       await route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html lang="${lang}" class="${dark ? 'dark' : ''}" style="--font-inter:Arial"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Controlled journey</title><style>${assets.css}</style></head><body>${html}<script>${assets.bundle}</script></body></html>` })

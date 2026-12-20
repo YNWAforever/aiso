@@ -11,7 +11,7 @@ export function ObservedPulseView({view,lang,smeCopilot=false,requestedRun}:{vie
   <p className="text-sm text-muted-foreground">{copy.intro}</p>
   <section className={panel}><h2 className="text-xl font-bold text-foreground">{copy.aggregate}</h2><p className="mt-2 text-sm text-muted-foreground">{copy.week}: {observed.latestWeek??copy.unknown} · {copy.freshness}</p>
    <p className={observed.state!=='error'&&observed.latestKpi?'my-4 text-4xl font-black tracking-tight tabular-nums text-foreground':'my-4 text-xl font-semibold text-muted-foreground'}>{observed.state==='error'?copy.error:observed.latestKpi?`${Number(observed.latestKpi.sovScore.toFixed(1))}%`:observed.state==='empty'?copy.empty:copy.unknown}</p>
-   {observed.state==='partial'&&<p>{copy.partial}</p>}<PulseCoverage coverage={observed.coverage} lang={lang} href={`/${lang}/dashboard/${view.client.id}/observations?result=incomplete`}/>{hasSamples&&observed.series[0]&&<SovChart data={observed.series[0].points} lang={lang}/>}
+   {observed.state==='partial'&&<p>{copy.partial}</p>}<PulseCoverage coverage={observed.coverage} lang={lang} href={`/${lang}/dashboard/${view.client.id}/monitor/answers?result=incomplete`}/>{hasSamples&&observed.series[0]&&<SovChart data={observed.series[0].points} lang={lang}/>}
   </section>
   {hasSamples&&observed.series.slice(1).map(series=><section key={series.platform} className={panel}><h2 className="text-lg font-bold text-foreground">{series.platform}</h2><SovChart data={series.points} lang={lang} label={series.platform??copy.aggregate}/></section>)}
   <section className={panel}><h2 className="text-lg font-bold text-foreground">{copy.prompts}</h2>

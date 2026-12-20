@@ -148,7 +148,7 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
     const field = page.getByLabel(labels.scan_url)
     await expect(field).toHaveAttribute('type', 'text')
     expect(await field.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
-    const previous = page.locator(`main a[href="/${lang}/dashboard/${brand}?step=results&scanId=scan-a"]`)
+    const previous = page.locator(`main a[href="/${lang}/dashboard/${brand}/actions/scans/scan-a"]`)
     await expect(previous).toBeVisible()
     await expect(previous).toContainText('62')
     expect(await page.getByRole('button', { name: labels.run_scan, exact: true }).count()).toBe(1)

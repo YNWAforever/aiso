@@ -130,12 +130,14 @@ describe.each(journeyKinds.flatMap(kind => (['en', 'zh-HK'] as const).map(lang =
     expect(journeyDestination(`${base}/opportunities`, scenario)).toBe('draft')
     expect(journeyDestination(`${base}/opportunities?draft=${scenario.ids.itemId}`, scenario)).toBe('draft')
     expect(journeyDestination(`${base}/tasks`, scenario)).toBe('draft')
-    expect(journeyDestination(`${base}/work-items/${scenario.ids.itemId}/versions`, scenario)).toBe('review')
+    expect(journeyDestination(`${base}/actions/${scenario.ids.itemId}?view=review`, scenario)).toBe('review')
     for (const href of [
       `${base}?step=monitor`, `${base}?step=results`, `${base}?step=scan`, `${base}#unrelated`,
       `${base}/opportunities?draft=another-item`, `${base}/opportunities?draft=${scenario.ids.itemId}&extra=1`,
       `${base}/opportunities?draft=${scenario.ids.itemId}&draft=${scenario.ids.itemId}`,
-      `${base}/tasks?status=approved`, `${base}/work-items/${scenario.ids.itemId}/versions?other=1`,
+      `${base}/tasks?status=approved`, `${base}/actions/${scenario.ids.itemId}`,
+      `${base}/actions/${scenario.ids.itemId}?view=review&other=1`,
+      `${base}/work-items/${scenario.ids.itemId}/versions`,
       `https://journey.fixture${base}`, `//example.test${base}`,
     ]) expect(journeyDestination(href, scenario)).toBeNull()
   })

@@ -20,7 +20,7 @@ export function RecentScans({ scans, lang, clientId }: Props) {
     <p className="mb-2 text-xs text-muted-foreground">{copy.dateZone}</p>
     <div className="divide-y divide-border rounded-xl border border-border bg-card">
       {scans.map(scan => {
-        const href = clientId ? `/${lang}/dashboard/${clientId}/result/${scan.id}` : `/${lang}/result/${scan.id}`
+        const href = clientId ? `/${lang}/dashboard/${clientId}/actions/scans/${scan.id}` : `/${lang}/result/${scan.id}`
         const validDate = Boolean(scan.created_at) && Number.isFinite(Date.parse(scan.created_at))
         return <Link key={scan.id} href={href} className="flex min-h-11 items-center justify-between gap-3 px-4 py-4 hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2">
           <div className="min-w-0 break-words">

@@ -123,7 +123,7 @@ export function DraftEditor({
     <p>{t('saveBeforeVersions')}</p>
   ) : (
     <a className={smeCopilot ? `${button} inline-flex items-center bg-primary text-primary-foreground` : 'inline-flex min-h-11 items-center underline'}
-      href={`/${lang}/dashboard/${encodeURIComponent(clientId)}/work-items/${encodeURIComponent(saved.id)}/versions`}>
+      href={`/${lang}/dashboard/${encodeURIComponent(clientId)}/actions/${encodeURIComponent(saved.id)}?view=review`}>
       {t(smeCopilot ? 'sme.prepareReview' : 'versionHistory')}
     </a>
   )

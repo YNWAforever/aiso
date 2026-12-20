@@ -8,8 +8,8 @@ import type { Browser, Locator, Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
-import StudioPage from '@/app/[lang]/dashboard/[clientId]/studio/improvements/page'
-import { changeImprovement } from '@/app/[lang]/dashboard/[clientId]/studio/improvements/actions'
+import { AssistantImprovementsScreen as StudioPage } from '@/components/conversation-studio/AssistantImprovementsScreen'
+import { changeImprovement } from '@/lib/conversation-studio/improvement-actions'
 import { readImprovement } from '@/lib/conversation-studio/page-improvements'
 import { loadImprovementHome } from '@/lib/conversation-studio/improvement-starts'
 import { StudioImprovementStart } from '@/components/dashboard/StudioImprovementStart'
@@ -188,7 +188,7 @@ describe.skipIf(process.env.STUDIO_BROWSER_CHECK !== '1')(
           permissions: ['clipboard-read', 'clipboard-write'],
         })
         const clientId = randomUUID(),
-          base = `/${locale}/dashboard/${clientId}/studio/improvements`
+          base = `/${locale}/dashboard/${clientId}/assistant/improvements`
         const copy = (locale === 'en' ? en : zh).studioImprovements
         const query = locale === 'en' ? 'Dogalicious trial pack delivery fee' : 'Dogalicious 試食套餐運費'
         const question =

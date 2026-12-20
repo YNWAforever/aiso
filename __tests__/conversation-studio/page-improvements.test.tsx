@@ -15,8 +15,8 @@ import {
 import { inspectJourney } from '@/lib/conversation-studio/section-actions'
 import { loadImprovementStarts, resolvePulseImprovement } from '@/lib/conversation-studio/improvement-starts'
 import { loadPageQueries, loadPageResults } from '@/lib/conversation-studio/page-results'
-import StudioPage from '@/app/[lang]/dashboard/[clientId]/studio/improvements/page'
-import { changeImprovement } from '@/app/[lang]/dashboard/[clientId]/studio/improvements/actions'
+import { AssistantImprovementsScreen as StudioPage } from '@/components/conversation-studio/AssistantImprovementsScreen'
+import { changeImprovement } from '@/lib/conversation-studio/improvement-actions'
 
 const state = vi.hoisted(() => ({
   pg: null as PGlite | null,
@@ -164,13 +164,13 @@ it('resolves a saved query before inspecting, rejects foreign or changed selecti
     async () => new Response(initial, { headers: { 'content-type': 'text/html' } }),
   )
   await expect(submit(otherBrand, latest.key)).rejects.toThrow(
-    `go /en/dashboard/${otherBrand}/studio/improvements?id=${id}`,
+    `go /en/dashboard/${otherBrand}/assistant/improvements?id=${id}`,
   )
   expect((await readImprovement(owner, id))?.inspection.origin).toEqual(latest)
   expect(await candidates()).toEqual([])
   state.fetch.mockClear()
   await expect(submit(otherBrand, latest.key)).rejects.toThrow(
-    `go /en/dashboard/${otherBrand}/studio/improvements?id=${id}`,
+    `go /en/dashboard/${otherBrand}/assistant/improvements?id=${id}`,
   )
   expect(await submit(otherBrand, original.key)).toBe('conflict')
   expect(state.fetch).not.toHaveBeenCalled()
@@ -202,11 +202,11 @@ it('revalidates an exact Pulse handoff on page load and submit, avoids stale ins
   expect(state.fetch).not.toHaveBeenCalled()
   await pg.query('delete from pulse_metrics where id=$1', [recovered])
   state.fetch.mockImplementation(async () => new Response(initial, { headers: { 'content-type': 'text/html' } }))
-  await expect(submit()).rejects.toThrow(`go /en/dashboard/${brand}/studio/improvements?id=${observation}`)
+  await expect(submit()).rejects.toThrow(`go /en/dashboard/${brand}/assistant/improvements?id=${observation}`)
   expect((await readImprovement(owner, observation))?.inspection.origin).toEqual(eligible.origin)
   state.fetch.mockClear()
-  await expect(route('zh-HK')).rejects.toThrow(`go /zh-HK/dashboard/${brand}/studio/improvements?id=${observation}`)
-  await expect(submit({ id: randomUUID() })).rejects.toThrow(`go /en/dashboard/${brand}/studio/improvements?id=${observation}`)
+  await expect(route('zh-HK')).rejects.toThrow(`go /zh-HK/dashboard/${brand}/assistant/improvements?id=${observation}`)
+  await expect(submit({ id: randomUUID() })).rejects.toThrow(`go /en/dashboard/${brand}/assistant/improvements?id=${observation}`)
   expect(state.fetch).not.toHaveBeenCalled()
 })
 
@@ -248,7 +248,7 @@ it('inspects only relevant visible passages and verifies the exact destination a
 
 it('runs the owner journey with actual actions and SQL, scopes results and keeps the first verification', async () => {
   const id = randomUUID(),
-    destination = `/en/dashboard/${clientId}/studio/improvements?id=${id}`
+    destination = `/en/dashboard/${clientId}/assistant/improvements?id=${id}`
   let live: string | null = initial
   state.fetch.mockImplementation(
     async (url: string) =>
@@ -593,7 +593,7 @@ it('protects the offer, checks source drift and spends only on explicit, unique 
   const current = async () => (await readImprovement(scope, id))!
   const mutate = async (fields: Record<string, string>) =>
     changeImprovement('en', clientId, '', form({ id, ...fields }))
-  const destination = `go /en/dashboard/${clientId}/studio/improvements?id=${id}`
+  const destination = `go /en/dashboard/${clientId}/assistant/improvements?id=${id}`
   const redirected = (fields: Record<string, string>) => expect(mutate(fields)).rejects.toThrow(destination)
   const inspect = { action: 'inspect', goal: 'trials', target, question }
   await redirected(inspect)
@@ -708,7 +708,7 @@ it('protects the offer, checks source drift and spends only on explicit, unique 
 it('rechecks both pages, isolates an unavailable offer, and only prepares a correction from the reviewed evidence', async () => {
   const id = randomUUID(),
     childId = randomUUID()
-  const base = `go /en/dashboard/${clientId}/studio/improvements?id=`
+  const base = `go /en/dashboard/${clientId}/assistant/improvements?id=`
   let homepage = '<h1>Trial packs</h1><a href="/trial/">View the trial pack</a>'
   let offerHtml = `<h1>Trial</h1><p>${offer}</p>`
   state.fetch.mockReset().mockImplementation(

@@ -16,7 +16,7 @@ vi.mock('@/lib/reports/store', () => ({ loadOwnedReportClient: h.client, loadOwn
 vi.mock('@/lib/reports/snapshot', () => ({ buildClientReportSnapshot: h.snapshot }))
 vi.mock('next/navigation', () => ({ notFound: () => { throw new Error('NOT_FOUND') }, useSearchParams: () => h.query, useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key }))
-import Page from '@/app/[lang]/dashboard/[clientId]/reports/new/page'
+import { ClientScanReportScreen as Page } from '@/components/workspace/ClientScanReportScreen'
 
 const choices = [{ id: 'older-scan', domain: 'example.com', score: 52, grade: 'C', created_at: '2026-10-01' }]
 const render = (query = {}) => Page({ params: Promise.resolve({ lang: 'en', clientId: 'brand-a' }), searchParams: Promise.resolve(query) })
@@ -39,7 +39,7 @@ beforeEach(() => {
 })
 it('shows owned scan choices directly when starting a report without a scan', async () => {
   const picker = find(await render(), ScanPicker)
-  expect(picker?.props).toMatchObject({ action: '/en/dashboard/brand-a/reports/new', scans: choices })
+  expect(picker?.props).toMatchObject({ action: '/en/dashboard/reports/new', params: { brand: 'brand-a' }, scans: choices })
   expect(h.scans).toHaveBeenCalledWith({ accountId: 'account-a', clientId: 'brand-a' })
   expect(h.scan).not.toHaveBeenCalled()
 })
@@ -71,13 +71,13 @@ it('offers the current brand URL when all owned scans are for other domains', as
   h.scans.mockResolvedValue([{ ...choices[0], domain: 'other.example' }])
   const page = await render({ scanId: 'older-scan' })
   expect(find(page, ScanPicker)?.props.scans).toEqual([])
-  expect(find(page, Link)?.props.href).toBe('/en/dashboard/brand-a?step=scan&url=https%3A%2F%2Fexample.com')
+  expect(find(page, Link)?.props.href).toBe('/en/dashboard/brand-a/actions/scan?url=https%3A%2F%2Fexample.com')
 })
 it('offers a new scan when the brand has no completed scans', async () => {
   h.scans.mockResolvedValue([])
   const page = await render()
   expect(find(page, ScanPicker)?.props.scans).toEqual([])
-  expect(find(page, Link)?.props.href).toBe('/en/dashboard/brand-a?step=scan&url=https%3A%2F%2Fexample.com')
+  expect(find(page, Link)?.props.href).toBe('/en/dashboard/brand-a/actions/scan?url=https%3A%2F%2Fexample.com')
 })
 
 it.each([
@@ -90,7 +90,7 @@ it.each([
   h.scans.mockResolvedValue(history)
   const page = await Page({ params: Promise.resolve({ lang, clientId }), searchParams: Promise.resolve(hasHistory ? { scanId: 'older-scan' } : {}) })
   const href = find(page, Link)?.props.href as string
-  expect(href).toBe(`/${lang}/dashboard/${clientId}?step=scan&url=https%3A%2F%2Fbrand.example`)
+  expect(href).toBe(`/${lang}/dashboard/${clientId}/actions/scan?url=https%3A%2F%2Fbrand.example`)
   const returned = normalizeAuthNext(lang, safeReturnTo(href, lang))
   h.query = new URL(returned, 'https://auth.fixture').searchParams
   const html = renderWithIntl(<ScanStep lang={lang} clientId={clientId} client={{ domain: 'www.brand.example', industry: 'legal' }} scan={hasHistory ? otherScan : null} scanHistory={history} />, lang)

@@ -113,6 +113,8 @@ describe('logLegacyRedirect', () => {
   it('describes known legacy-to-guided pairs', () => {
     expect(describeLegacyRedirect('step', [], `/en/dashboard/${BRAND}?view=roi`)).toEqual({ legacyRoute: 'step', targetRoute: 'home' })
     expect(describeLegacyRedirect('studio', ['connections'], `/en/dashboard/${BRAND}/assistant/connections`)).toEqual({ legacyRoute: 'studio-connections', targetRoute: 'assistant-connections' })
+    expect(describeLegacyRedirect('studio', ['improvements'], `/en/dashboard/${BRAND}/assistant/improvements?id=${REPORT}`))
+      .toEqual({ legacyRoute: 'studio-improvements', targetRoute: 'assistant-improvements' })
     expect(describeLegacyRedirect('tasks', [], `/en/dashboard/${BRAND}/monitor`)).toEqual({ legacyRoute: 'tasks', targetRoute: 'monitor' })
     expect(describeLegacyRedirect('tasks', [], 'not-a-url')).toBeNull()
   })

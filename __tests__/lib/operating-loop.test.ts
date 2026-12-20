@@ -79,6 +79,8 @@ describe('guided operating links', () => {
     expect(toGuidedHref('en', clientId, `${base}/studio?thread=${versionId}`)).toBe(`${base}/assistant?thread=${versionId}`)
     expect(toGuidedHref('en', clientId, `${base}/studio/threads`)).toBe(`${base}/assistant?panel=history`)
     expect(toGuidedHref('en', clientId, `${base}/studio/connections`)).toBe(`${base}/assistant/connections`)
+    expect(toGuidedHref('en', clientId, `${base}/studio/improvements?observation=${versionId}`))
+      .toBe(`${base}/assistant/improvements?observation=${versionId}`)
     expect(toGuidedHref('en', clientId, `/en/report/${clientId}/combined`)).toBe(`/en/dashboard/reports/combined/${clientId}`)
   })
 
