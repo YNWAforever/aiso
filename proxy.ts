@@ -3,6 +3,7 @@ import createIntlMiddleware from 'next-intl/middleware'
 import { routing } from './i18n/routing'
 import { auth } from '@/lib/neon-auth'
 import { AUTH_RETURN_TO_HEADER, safeReturnTo } from '@/lib/auth-return-to'
+import { AISO_PATHNAME_HEADER } from '@/lib/operating-loop/scope-headers'
 
 // Auth is enforced in the route-group layouts (app/[lang]/dashboard/layout.tsx →
 // requireAuth, app/admin/layout.tsx → requireAdmin), which read the Neon Auth
@@ -66,6 +67,7 @@ export function proxy(request: NextRequest) {
     destination.searchParams.set('next', returnTo)
     const headers = new Headers(request.headers)
     headers.set(AUTH_RETURN_TO_HEADER, returnTo)
+    headers.set(AISO_PATHNAME_HEADER, destination.pathname)
     const localized = intlMiddleware(new NextRequest(destination, { headers }))
     localized.headers.delete('x-middleware-next')
     return NextResponse.rewrite(destination, { headers: localized.headers })
@@ -74,6 +76,9 @@ export function proxy(request: NextRequest) {
   const lang = langMatch ? langMatch[1] : 'en'
   const forwarded = new Headers(request.headers)
   forwarded.set(AUTH_RETURN_TO_HEADER, safeReturnTo(`${request.nextUrl.pathname}${request.nextUrl.search}`, lang))
+  // Path only: server layouts use this trusted value to scope guided rollout
+  // decisions by brand/account. Never forward the raw query string.
+  forwarded.set(AISO_PATHNAME_HEADER, request.nextUrl.pathname)
   const trustedRequest = new NextRequest(request, { headers: forwarded })
   const popupCompletion = request.nextUrl.searchParams.get('neon_popup') === '1' && /^\/(en|zh-HK)\/auth\/complete$/.test(request.nextUrl.pathname)
   if (

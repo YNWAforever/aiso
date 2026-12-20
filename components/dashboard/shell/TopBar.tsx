@@ -1,5 +1,5 @@
 'use client'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useParams, usePathname, useSearchParams } from 'next/navigation'
@@ -14,6 +14,7 @@ import { assistantContextFromLocation } from '@/lib/operating-loop/assistant'
 import { brandHomeHref, buildDashboardNav, isAccountTodayPath, locateDashboard, smeBrandListHref, type NavFeatures } from '@/lib/dashboard-nav'
 import { buildOperatingNav, locateOperatingRoute, operatingBrandHref, operatingBrandId, operatingBrandListHref } from '@/lib/operating-nav'
 import { useDashboardMobileNav } from '@/components/dashboard/shell/dashboard-shell-context'
+import { resolveGuidedShellMode, type GuidedShellScope } from '@/lib/operating-loop/scope'
 
 // The palette (Radix Dialog) loads on first use, not with every dashboard page.
 const CommandPalette = dynamic(() => import('@/components/ui/command-palette').then(m => m.CommandPalette), { ssr: false })
@@ -38,6 +39,7 @@ interface Props {
   smeCopilot?: boolean
   profile?: ShellProfile
   guided?: boolean
+  guidedScope?: GuidedShellScope | null
   guidedAssistantBrands?: readonly string[]
 }
 
@@ -47,12 +49,15 @@ interface Props {
  * Everything is derived from the route and lib/dashboard-nav.ts, so it always
  * agrees with the sidebar.
  */
-export function TopBar({ lang, brands, unreadCount, features, conversationStudio = false, smeCopilot = false, profile, guided = false, guidedAssistantBrands = [] }: Props) {
+export function TopBar({ lang, brands, unreadCount, features, conversationStudio = false, smeCopilot: smeCopilotProp = false, profile, guided: guidedProp = false, guidedScope, guidedAssistantBrands = [] }: Props) {
   const t = useTranslations('dashboard')
   const shell = useTranslations('dashboard.shell')
   const ui = useTranslations('ui')
   const params = useParams<{ lang: string; clientId?: string; scanId?: string }>()
   const pathname = usePathname() ?? ''
+  const resolved = resolveGuidedShellMode(guidedScope, pathname, { guided: guidedProp, smeCopilot: smeCopilotProp })
+  const guided = resolved.guided
+  const smeCopilot = resolved.smeCopilot
   const searchParams = useSearchParams()
   const accountToday = isAccountTodayPath(lang, pathname, searchParams?.get('view') ?? null, smeCopilot)
   const clientId = guided ? operatingBrandId(pathname, searchParams, brands) : params?.clientId ?? (accountToday && brands?.length === 1 ? brands[0]!.id : null)
@@ -87,7 +92,7 @@ export function TopBar({ lang, brands, unreadCount, features, conversationStudio
   const brand = clientId ? brands?.find(b => b.id === clientId) ?? null : null
   const root = `/${lang}/dashboard`
   const portfolioHref = guided ? operatingBrandListHref(lang) : smeCopilot ? smeBrandListHref(lang) : root
-  const homeHref = useCallback((id: string) => brandHomeHref({ lang, clientId: id, conversationStudio, smeCopilot }), [lang, conversationStudio, smeCopilot])
+  const homeHref = (id: string) => brandHomeHref({ lang, clientId: id, conversationStudio, smeCopilot })
   const signOutHref = `/${lang}/auth/logout?next=${encodeURIComponent(`${pathname}${searchParams?.size ? `?${searchParams}` : ''}`)}`
 
   const crumbs: { label: string; href: string }[] = []

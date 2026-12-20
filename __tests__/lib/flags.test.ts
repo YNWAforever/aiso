@@ -1,12 +1,133 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { conversationStudioNavEnabled, conversationStudioRolloutClients, isConversationStudioEnabled, isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import {
+  conversationStudioNavEnabled, conversationStudioRolloutClients, guidedRolloutAccounts, guidedRolloutClients,
+  guidedRolloutConfigured, hasGuidedRolloutAllowlist, isConversationStudioEnabled, isFeatureEnabled,
+  isGuidedOperatingLoopEnabled, isGuidedOperatingLoopGloballyEnabled, isGuidedRolloutRestricted, isSmeCopilotUiEnabled,
+} from '@/lib/flags'
 
 describe('conversation_studio flag', () => {
   afterEach(() => vi.unstubAllEnvs())
   it.each([undefined, '', '0', 'true', '1 ', '1'])('enables only the exact value 1 (%s)', value => {
     vi.stubEnv('FEATURE_CONVERSATION_STUDIO', value)
     expect(isFeatureEnabled('conversation_studio')).toBe(value === '1')
+  })
+})
+
+describe('guided operating loop scoped rollout (Phase 4.0)', () => {
+  const ACCOUNT = '11111111-1111-4111-8111-111111111111'
+  const ACCOUNT_OTHER = '22222222-2222-4222-8222-222222222222'
+  const BRAND = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const BRAND_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  afterEach(() => vi.unstubAllEnvs())
+
+  function setRollout(input: { flag?: string; accounts?: string; clients?: string } = {}) {
+    vi.stubEnv('FEATURE_SME_COPILOT_UI', '0')
+    vi.stubEnv('FEATURE_GUIDED_OPERATING_LOOP', input.flag ?? '1')
+    vi.stubEnv('GUIDED_ROLLOUT_ACCOUNT_IDS', input.accounts)
+    vi.stubEnv('GUIDED_ROLLOUT_CLIENT_IDS', input.clients)
+  }
+
+  it('stays off for every scope while the flag is off, whatever the allow-lists say', () => {
+    setRollout({ flag: '0', accounts: ACCOUNT, clients: BRAND })
+    expect(isFeatureEnabled('guided_operating_loop')).toBe(false)
+    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT })).toBe(false)
+    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND, accountId: ACCOUNT })).toBe(false)
+    expect(isGuidedOperatingLoopGloballyEnabled()).toBe(false)
+    expect(isGuidedRolloutRestricted()).toBe(false)
+    expect(isSmeCopilotUiEnabled({ clientId: BRAND, accountId: ACCOUNT })).toBe(false)
+  })
+
+  it('lets the flag alone decide when both allow-lists are unset or blank (previous behaviour)', () => {
+    setRollout({ flag: '1' })
+    expect(guidedRolloutConfigured()).toBe(false)
+    expect(hasGuidedRolloutAllowlist()).toBe(false)
+    expect(isGuidedOperatingLoopGloballyEnabled()).toBe(true)
+    expect(isGuidedRolloutRestricted()).toBe(false)
+    expect(isGuidedOperatingLoopEnabled()).toBe(true)
+    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND_B, accountId: ACCOUNT_OTHER })).toBe(true)
+    expect(isSmeCopilotUiEnabled()).toBe(true)
+
+    setRollout({ flag: '1', accounts: ' , ', clients: '' })
+    expect(guidedRolloutConfigured()).toBe(false)
+    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND_B })).toBe(true)
+  })
+
+  it('parses allow-lists with trimming, case folding, dedupe, invalid filtering and a 100-entry cap', () => {
+    const many = Array.from({ length: 105 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`)
+    setRollout({
+      accounts: ` ${ACCOUNT.toUpperCase()} , not-a-uuid, ${ACCOUNT} `,
+      clients: ` ${BRAND}, ${many.join(',')} `,
+    })
+    expect(guidedRolloutAccounts()).toEqual([ACCOUNT])
+    expect(guidedRolloutClients()).toHaveLength(100)
+    expect(guidedRolloutClients()[0]).toBe(BRAND)
+    expect(guidedRolloutConfigured()).toBe(true)
+    expect(hasGuidedRolloutAllowlist()).toBe(true)
+  })
+
+  it('guides only the listed account in account-allow-list mode', () => {
+    setRollout({ accounts: ACCOUNT })
+    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT })).toBe(true)
+    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT.toUpperCase(), clientId: BRAND_B })).toBe(true)
+    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT_OTHER, clientId: BRAND })).toBe(false)
+    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND, ownedClientIds: [BRAND] })).toBe(false)
+    expect(isGuidedOperatingLoopEnabled()).toBe(false)
+    expect(isGuidedOperatingLoopGloballyEnabled()).toBe(false)
+    expect(isGuidedRolloutRestricted()).toBe(true)
+    expect(isSmeCopilotUiEnabled({ accountId: ACCOUNT })).toBe(true)
+  })
+
+  it('guides a listed brand only, and never lets a listed sibling brand enable an unlisted brand', () => {
+    setRollout({ clients: BRAND })
+    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND })).toBe(true)
+    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND.toUpperCase(), accountId: ACCOUNT_OTHER })).toBe(true)
+    // Mixed-brand account: brand B is unlisted even though listed brand A is owned.
+    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND_B, accountId: ACCOUNT_OTHER })).toBe(false)
+    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND_B, ownedClientIds: [BRAND] })).toBe(false)
+    // A malformed brand scope fails closed rather than falling through to the account-level branch.
+    expect(isGuidedOperatingLoopEnabled({ clientId: 'not-a-uuid', ownedClientIds: [BRAND] })).toBe(false)
+    // Account-level scopes are guided when at least one owned brand is listed.
+    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT_OTHER, ownedClientIds: [BRAND] })).toBe(true)
+    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT_OTHER, ownedClientIds: [BRAND_B, null, BRAND] })).toBe(true)
+    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT_OTHER, ownedClientIds: [BRAND_B] })).toBe(false)
+    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT_OTHER, ownedClientIds: [] })).toBe(false)
+    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT_OTHER })).toBe(false)
+    expect(isGuidedOperatingLoopGloballyEnabled()).toBe(false)
+  })
+
+  it('combines both allow-lists: a listed account can use any of its brands; a listed brand works for any account', () => {
+    setRollout({ accounts: ACCOUNT_OTHER, clients: BRAND })
+    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT_OTHER, clientId: BRAND_B })).toBe(true)
+    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND })).toBe(true)
+    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT, clientId: BRAND_B })).toBe(false)
+    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT, ownedClientIds: [BRAND] })).toBe(true)
+    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT, ownedClientIds: [BRAND_B] })).toBe(false)
+  })
+
+  it('fails closed when an allow-list is configured with invalid-only entries', () => {
+    setRollout({ accounts: 'not-a-uuid', clients: 'also-not-a-uuid' })
+    expect(guidedRolloutConfigured()).toBe(true)
+    expect(hasGuidedRolloutAllowlist()).toBe(false)
+    expect(isGuidedOperatingLoopEnabled()).toBe(false)
+    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT, clientId: BRAND, ownedClientIds: [BRAND] })).toBe(false)
+    expect(isGuidedOperatingLoopGloballyEnabled()).toBe(false)
+    expect(isGuidedRolloutRestricted()).toBe(true)
+  })
+
+  it('keeps valid entries from a mixed valid/invalid allow-list', () => {
+    setRollout({ clients: `not-a-uuid, ${BRAND}` })
+    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND })).toBe(true)
+    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND_B })).toBe(false)
+  })
+
+  it('keeps the legacy SME copilot flag global while the guided scope narrows', () => {
+    setRollout({ flag: '1', accounts: ACCOUNT })
+    vi.stubEnv('FEATURE_SME_COPILOT_UI', '0')
+    expect(isSmeCopilotUiEnabled({ clientId: BRAND_B, accountId: ACCOUNT_OTHER })).toBe(false)
+    expect(isSmeCopilotUiEnabled({ clientId: BRAND_B, accountId: ACCOUNT })).toBe(true)
+    vi.stubEnv('FEATURE_SME_COPILOT_UI', '1')
+    expect(isSmeCopilotUiEnabled({ clientId: BRAND_B, accountId: ACCOUNT_OTHER })).toBe(true)
   })
 })
 

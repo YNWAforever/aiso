@@ -1,11 +1,13 @@
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
+import { redirect } from 'next/navigation'
 import { CalendarDays, FileDown, LockKeyhole, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { requireAuth } from '@/lib/auth'
-import { isFeatureEnabled } from '@/lib/flags'
+import { isFeatureEnabled, isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
+import { GuidedReportLibraryViewed } from '@/components/operating/GuidedBeacons'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { listOwnedBrands } from '@/lib/workspace/list-owned-brands'
 import { listAuthenticatedClientReports } from '@/lib/reports/service'
@@ -41,9 +43,6 @@ export default async function GuidedReportsPage({
   const lang = requestedLang === 'zh-HK' ? 'zh-HK' : 'en'
   const raw = await searchParams
   const profile = await requireAuth(lang)
-  if (single(raw.view) === 'this-month') {
-    return MonthQueuePage({ params: Promise.resolve({ lang }), canonical: true })
-  }
   const t = await getTranslations({ locale: lang, namespace: 'operatingLoop' })
   const reportsT = await getTranslations({ locale: lang, namespace: 'reports' })
   const entitlement = resolveCommercialEntitlement(profile.accounts)
@@ -52,6 +51,11 @@ export default async function GuidedReportsPage({
     brands = await listOwnedBrands(profile.account_id)
   } catch {
     brands = null
+  }
+  const guided = isGuidedOperatingLoopEnabled({ accountId: profile.account_id, ownedClientIds: brands?.map(brand => brand.id) })
+  if (!guided && isGuidedRolloutRestricted()) redirect(`/${lang}/dashboard`)
+  if (single(raw.view) === 'this-month') {
+    return MonthQueuePage({ params: Promise.resolve({ lang }), canonical: true })
   }
   if (brands !== null && brands.length === 0) {
     return (
@@ -164,6 +168,7 @@ export default async function GuidedReportsPage({
 
   return (
     <main className="mx-auto w-full min-w-0 max-w-5xl space-y-6 break-words px-4 py-8 sm:px-6">
+      <GuidedReportLibraryViewed locale={lang} filterType={type} enabled={guided} />
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-2xl font-black tracking-tight text-foreground sm:text-3xl">{t('reports.title')}</h1>

@@ -36,8 +36,8 @@ export default async function SourcesPage({
   const { lang: requestedLang, clientId } = await params
   const lang = requestedLang === 'zh-HK' ? 'zh-HK' : 'en'
   const t = await getTranslations({ locale: lang, namespace: 'sources' })
-  const smeCopilot = isSmeCopilotUiEnabled()
   const profile = await requireAuth(lang)
+  const smeCopilot = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })
   const query=await searchParams??{}
   const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
   const sourceId=typeof query.source==='string'&&uuid.test(query.source)?query.source:null

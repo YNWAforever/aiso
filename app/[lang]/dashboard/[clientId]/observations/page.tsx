@@ -19,9 +19,9 @@ export default async function ObservationsPage({ params, searchParams }: {
 }) {
   const { lang: requestedLang, clientId } = await params
   const lang = requestedLang === 'zh-HK' ? 'zh-HK' : 'en'
-  serveGuidedMigration(lang, clientId, 'observations', [], await searchParams)
   const profile = await requireAuth(lang)
   const raw = await searchParams
+  await serveGuidedMigration(lang, clientId, 'observations', [], raw, { accountId: profile.account_id })
   const query = new URLSearchParams()
   for (const key of observationQueryKeys) {
     const value = raw[key]
@@ -62,7 +62,7 @@ export default async function ObservationsPage({ params, searchParams }: {
     profile.account_id, clientId, initial.selectedRun.id, runFilter ?? 'all', selection.runCursor ?? null, !!runFilter,
   ).catch(() => null) : undefined
   const copy = Object.fromEntries(observationCopyKeys.map(key => [key, t.raw(key)])) as ObservationCopy
-  const smeCopilot = isSmeCopilotUiEnabled()
+  const smeCopilot = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })
   const workspace = <ObservationWorkspace
     key={href}
     clientId={clientId}

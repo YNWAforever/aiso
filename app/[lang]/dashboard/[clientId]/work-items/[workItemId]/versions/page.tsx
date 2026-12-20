@@ -18,9 +18,9 @@ export default async function VersionsPage({ params, searchParams }: {
     // PostgreSQL returns their canonical lowercase representation.
     clientId = requestedClientId.toLowerCase(), workItemId = requestedWorkItemId.toLowerCase()
   const rawSearch = searchParams ? await searchParams : {}
-  serveGuidedMigration(lang, clientId, 'work-items', [workItemId, 'versions'], rawSearch)
   const profile = await requireAuth(lang)
-  const smeCopilot = isSmeCopilotUiEnabled()
+  await serveGuidedMigration(lang, clientId, 'work-items', [workItemId, 'versions'], rawSearch, { accountId: profile.account_id })
+  const smeCopilot = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })
   const t = await getTranslations({ locale: lang, namespace: 'changeSets' })
   let draft
   try {

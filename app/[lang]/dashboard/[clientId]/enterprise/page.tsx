@@ -14,7 +14,7 @@ export const dynamic='force-dynamic'
 export default async function EnterprisePage({params,searchParams}:{params:Promise<{lang:string;clientId:string}>;searchParams:Promise<{report?:string}>}){
  const{lang,clientId}=await params,profile=await requireAuth(lang)
  const early=await searchParams
- serveGuidedMigration(lang==='zh-HK'?'zh-HK':'en',clientId,'enterprise',[],early)
+ await serveGuidedMigration(lang==='zh-HK'?'zh-HK':'en',clientId,'enterprise',[],early,{accountId:profile.account_id})
  if(!isFeatureEnabled('enterprise_os')||!await loadOwnedWorkspace({clientId,profile}))notFound()
  if(!resolveCommercialEntitlement(profile.accounts).features.enterprise_workflows)return <p>{(lang==='zh-HK'?zhHK:en).enterpriseOS.locked}</p>
  const query=await searchParams;let selected:ExecutiveSnapshot|null=null

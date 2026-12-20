@@ -129,3 +129,26 @@ describe('T35 minimal onboarding diagnostics',()=>{
   expect(info).not.toHaveBeenCalled()
  })
 })
+
+describe('guided journey events (Phase 4.0)', () => {
+  it('accepts a sealed guided event and logs only its redacted enum fields', async () => {
+    const payload = { name: 'guided_report_wizard_step', attemptId: VALID.attemptId, locale: 'zh-HK', step: 'sections', reportType: 'monthly', durationBucket: '1_5m' }
+    const response = await post(JSON.stringify(payload))
+    expect(response.status).toBe(200)
+    expect(info).toHaveBeenCalledWith('[funnel]', JSON.stringify(payload))
+  })
+
+  it.each([
+    ['extra property', { name: 'guided_home_viewed', attemptId: VALID.attemptId, locale: 'en', surface: 'home', email: 'person@example.com' }],
+    ['brand text', { name: 'guided_home_viewed', attemptId: VALID.attemptId, locale: 'en', surface: 'home', brandName: 'Acme' }],
+    ['unknown enum value', { name: 'guided_decision_recorded', attemptId: VALID.attemptId, locale: 'en', decision: 'maybe' }],
+    ['missing required field', { name: 'guided_work_viewed', attemptId: VALID.attemptId, locale: 'en' }],
+    ['unknown duration bucket', { name: 'guided_home_viewed', attemptId: VALID.attemptId, locale: 'en', surface: 'home', durationBucket: '2 seconds' }],
+    ['raw path as legacy route id', { name: 'guided_legacy_redirect', attemptId: VALID.attemptId, locale: 'en', legacyRoute: '/en/dashboard/secret', targetRoute: 'home' }],
+  ])('rejects a guided event with %s without logging or echoing it', async (_label, payload) => {
+    const response = await post(JSON.stringify(payload))
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error: 'Invalid funnel event' })
+    expect(info).not.toHaveBeenCalled()
+  })
+})

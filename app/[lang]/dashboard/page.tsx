@@ -16,7 +16,7 @@ import { PortfolioView } from '@/components/dashboard/PortfolioView'
 import { AddBrandWizard } from '@/components/dashboard/AddBrandWizard'
 import { BrandToday } from '@/components/dashboard/today/BrandToday'
 import { LoadError } from '@/components/dashboard/states/LoadError'
-import { isConversationStudioEnabled, isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isConversationStudioEnabled, isFeatureEnabled, isGuidedOperatingLoopEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { readOperatingPickerDestination } from '@/lib/operating-nav'
 
@@ -52,11 +52,12 @@ export default async function DashboardPage({ params, searchParams }: {
   // half-built tree (react-hooks/error-boundaries).
   const {view, scan, destination} = await searchParams ?? {}
   const showBrandList = (Array.isArray(view) ? view[0] : view) === 'brands'
-  const guided = isFeatureEnabled('guided_operating_loop')
+  const guidedScopeInput = { accountId: profile.account_id, ownedClientIds: portfolio.clients.map(client => client.id) }
+  const guided = isGuidedOperatingLoopEnabled(guidedScopeInput)
   if (guided && portfolio.clients.length === 1 && !showBrandList) {
     redirect(`/${lang}/dashboard/${encodeURIComponent(portfolio.clients[0]!.id)}`)
   }
-  if (isSmeCopilotUiEnabled() && portfolio.clients.length === 1 && !showBrandList) {
+  if (isSmeCopilotUiEnabled(guidedScopeInput) && portfolio.clients.length === 1 && !showBrandList) {
     const client = portfolio.clients[0]!
     const entitlement = resolveCommercialEntitlement(profile.accounts)
     const todayT = await getTranslations({ locale: lang, namespace: 'today' })

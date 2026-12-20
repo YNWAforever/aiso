@@ -1,14 +1,14 @@
 import { getTranslations } from 'next-intl/server'
 import { notFound, redirect } from 'next/navigation'
 import { requireAuth } from '@/lib/auth'
-import { isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isFeatureEnabled, isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted, isSmeCopilotUiEnabled } from '@/lib/flags'
 import { readAuthenticatedDraft, WorkItemServiceError } from '@/lib/work-items/service'
 import { listAuthenticatedVersions, readAuthenticatedVersion } from '@/lib/change-sets/service'
 import { parseVersionDetail, parseVersionPage } from '@/lib/change-sets/read-view'
 import type { VersionDetail } from '@/lib/change-sets/types'
 import { VersionWorkspace, type VersionPageDTO } from '@/components/change-sets/VersionWorkspace'
 import { readGuidedWorkView } from '@/lib/operating-loop/contracts'
-import { isUuid } from '@/lib/operating-loop/links'
+import { brandBase, isUuid } from '@/lib/operating-loop/links'
 
 export default async function ActionWorkPage({
   params, searchParams,
@@ -23,10 +23,13 @@ export default async function ActionWorkPage({
   const profile = await requireAuth(lang)
   const raw = await searchParams
   const t = await getTranslations({ locale: lang, namespace: 'changeSets' })
-  const guided = isFeatureEnabled('guided_operating_loop')
-  const smeCopilot = isSmeCopilotUiEnabled()
   const initialView = readGuidedWorkView(typeof raw.view === 'string' ? raw.view : undefined)
   const requestedVersion = typeof raw.version === 'string' && isUuid(raw.version) ? raw.version.toLowerCase() : undefined
+  const guided = isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })
+  if (!guided && isGuidedRolloutRestricted()) {
+    redirect(`${brandBase(lang, clientId)}/work-items/${encodeURIComponent(workItemId)}/versions${requestedVersion ? `?version=${encodeURIComponent(requestedVersion)}` : ''}`)
+  }
+  const smeCopilot = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })
 
   let draft
   try {

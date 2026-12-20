@@ -29,9 +29,9 @@ export default async function CompetitorsPage({
 }) {
   const { lang, clientId } = await params
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
-  serveGuidedMigration(locale, clientId, 'competitors')
   const t = await getTranslations('competitors')
   const profile = await requireAuth(locale)
+  await serveGuidedMigration(locale, clientId, 'competitors', [], {}, { accountId: profile.account_id })
 
   const pulse = await loadOwnedPulse({ clientId, profile, withSignals: true })
   if (!pulse) notFound()

@@ -1,12 +1,13 @@
 import Link from 'next/link'
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { LoadError } from '@/components/dashboard/states/LoadError'
 import { ResultsStep } from '@/components/dashboard/ResultsStep'
 import { requireAuth } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { projectScanStatus } from '@/lib/view-models/scan-status'
-import { guidedActionsHref, guidedScanHref } from '@/lib/operating-loop/links'
+import { brandBase, guidedActionsHref, guidedScanHref } from '@/lib/operating-loop/links'
+import { isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
 import type { Scan } from '@/lib/types'
 
 function withNumericScore<T extends { score: unknown } | null>(row: T): T {
@@ -22,6 +23,9 @@ export default async function ActionsScanResultPage({
   const { lang: requestedLang, clientId, scanId } = await params
   const lang = requestedLang === 'zh-HK' ? 'zh-HK' : 'en'
   const profile = await requireAuth(lang)
+  if (isGuidedRolloutRestricted() && !isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })) {
+    redirect(`${brandBase(lang, clientId)}?step=results&scanId=${encodeURIComponent(scanId)}`)
+  }
   const t = await getTranslations('dashboard')
   const portfolioT = await getTranslations('portfolio')
   let scan: Scan | null = null

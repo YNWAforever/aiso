@@ -10,7 +10,7 @@ import { MonthlyReviewForm } from '@/components/monthly-report/MonthlyReviewForm
 import en from '@/messages/en.json'
 import zhHK from '@/messages/zh-HK.json'
 import { ReportDocument } from '@/components/reports/ReportDocument'
-import { isFeatureEnabled } from '@/lib/flags'
+import { isGuidedOperatingLoopGloballyEnabled } from '@/lib/flags'
 
 type PublicReportPageProps = {
   params: Promise<{ lang: string; slug: string }>
@@ -40,7 +40,7 @@ export default async function PublicReportPage({
   searchParams,
 }: PublicReportPageProps) {
   const [{ lang, slug }, query] = await Promise.all([params, searchParams])
-  const guided = isFeatureEnabled('guided_operating_loop')
+  const guided = isGuidedOperatingLoopGloballyEnabled()
   const reviewParam = Array.isArray(query.review) ? query.review[0] : query.review
   if (typeof reviewParam === 'string' && reviewParam.length > 0) {
     // Phase 3: a review link resolves the LATEST version (draft or published) by
@@ -83,6 +83,8 @@ export default async function PublicReportPage({
             <ReportDocument
               locale={review.locale}
               mode="public"
+              reportType="monthly"
+              telemetry={guided}
               title={m.title}
               brand={{ name: review.report.client.name, domain: review.report.client.domain }}
               state={review.status === 'published' ? 'published' : 'draft'}
@@ -131,6 +133,8 @@ export default async function PublicReportPage({
           <ReportDocument
             locale={monthly.report.locale}
             mode="public"
+            reportType="monthly"
+            telemetry={guided}
             title={m.title}
             brand={{ name: monthly.report.client.name, domain: monthly.report.client.domain }}
             state="published"
@@ -161,6 +165,8 @@ export default async function PublicReportPage({
         <ReportDocument
           locale={lang}
           mode="public"
+          reportType="scan"
+          telemetry={guided}
           title={(lang === 'zh-HK' ? zhHK : en).reportPage.meta_title}
           brand={{ name: report.client.name, domain: report.client.domain }}
           state="published"

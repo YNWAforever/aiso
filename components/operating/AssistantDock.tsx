@@ -7,6 +7,7 @@ import { useTranslations } from 'next-intl'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import type { AssistantContext } from '@/lib/operating-loop/assistant'
 import { guidedAssistantConnectionsHref, guidedAssistantHref } from '@/lib/operating-loop/links'
+import { trackGuidedEvent } from '@/lib/funnel-client'
 import { cn } from '@/lib/utils'
 
 export function AssistantDock({ lang, context, brandName, className }: {
@@ -33,7 +34,15 @@ export function AssistantDock({ lang, context, brandName, className }: {
 
   useEffect(() => {
     if (open) {
+      const alreadyOpen = wasOpen.current
       wasOpen.current = true
+      if (!alreadyOpen) {
+        trackGuidedEvent({
+          name: 'guided_assistant_dock_opened',
+          locale: lang === 'zh-HK' ? 'zh-HK' : 'en',
+          surface: context.surface,
+        })
+      }
       const active = document.activeElement
       if (active instanceof HTMLElement && active !== document.body) restoreRef.current = active
     } else if (wasOpen.current) {
@@ -42,7 +51,7 @@ export function AssistantDock({ lang, context, brandName, className }: {
       restoreRef.current = null
       requestAnimationFrame(() => target?.focus())
     }
-  }, [open])
+  }, [open, lang, context.surface])
 
   const selectionLabels = [
     context.workId ? t('assistantDock.context.work') : null,

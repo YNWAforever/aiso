@@ -31,6 +31,7 @@ import {
   buildWorkTimeline, evidenceForSnapshot, evidenceForVersion, stageForWorkState, workStateFromVersion,
   type GuidedTranslate,
 } from '@/lib/operating-loop/work'
+import { trackGuidedEvent } from '@/lib/funnel-client'
 export type VersionPageDTO = {
   versions: VersionSummary[]
   nextCursor: string | null
@@ -132,6 +133,16 @@ function ScopedVersionWorkspace({
     [deliveryRefresh, setDeliveryRefresh] = useState(0), [mutationFloor, setMutationFloor] = useState(0)
   const [verificationRefresh, setVerificationRefresh] = useState(0)
   const [view, setView] = useState<GuidedWorkView>(initialView)
+  const funnelLocale = lang === 'zh-HK' ? 'zh-HK' : 'en'
+  const seenWorkViews = useRef(new Set<string>())
+  const reviewStartedRef = useRef(false)
+  useEffect(() => {
+    if (!guided || seenWorkViews.current.has(view)) return
+    seenWorkViews.current.add(view)
+    trackGuidedEvent({ name: 'guided_work_viewed', locale: funnelLocale, view })
+    if (view === 'delivery') trackGuidedEvent({ name: 'guided_delivery_viewed', locale: funnelLocale })
+    if (view === 'outcome') trackGuidedEvent({ name: 'guided_outcome_viewed', locale: funnelLocale })
+  }, [guided, view, funnelLocale])
   const alive = useRef(true), lock = useRef(false), versionReadGeneration = useRef(0)
   const pageRef = useRef(page), selectedRef = useRef(selected), draftRef = useRef(draft)
   // Per-scope positive knowledge: validated terminal reads must survive moving
@@ -398,7 +409,18 @@ function ScopedVersionWorkspace({
     if (!alive.current || !selectedRef.current || !decisionVersion || !sameVersion(selectedRef.current, value)) return
     const confirmedValue = parseVersionDetail(value, workItemId, { id: decisionVersion.id, contentHash: decisionVersion.contentHash, draftRevision: decisionVersion.draftRevision })
     upsert(confirmedValue); setStatus('decisionRecorded')
+    if (guided) {
+      const recorded = confirmedValue.decision?.decision
+      if (recorded === 'approved' || recorded === 'changes_requested') {
+        trackGuidedEvent({ name: 'guided_decision_recorded', locale: funnelLocale, decision: recorded })
+      }
+    }
     requestAnimationFrame(() => { if (alive.current) statusRef.current?.focus() })
+  }
+  const handleReviewStarted = () => {
+    if (!guided || reviewStartedRef.current) return
+    reviewStartedRef.current = true
+    trackGuidedEvent({ name: 'guided_review_started', locale: funnelLocale })
   }
   const decisionForm = decisionVersion && (dirty || (!decisionVersion.decision && decisionVersion.capabilities.canDecide)) && <DecisionForm
     key={`${endpoint}:${decisionVersion.id}:${decisionVersion.contentHash}`} version={decisionVersion} smeCopilot={smeCopilot}
@@ -600,6 +622,7 @@ function ScopedVersionWorkspace({
             busy={busy}
             onCompleted={handleDecisionCompleted}
             onDirty={handleDecisionDirty}
+            onReviewStarted={handleReviewStarted}
             viewerProfileId={viewerProfileId}
           />
         )}

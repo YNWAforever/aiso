@@ -1,4 +1,4 @@
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 
 import { CompetitorsEditor } from '@/components/dashboard/CompetitorsEditor'
@@ -9,6 +9,7 @@ import { listCompetitors } from '@/lib/competitors/store'
 import { db } from '@/lib/db'
 import { buildCompetitorBars } from '@/lib/view-models/monitor-signals'
 import { loadOwnedPulse } from '@/lib/workspace/load-owned-pulse'
+import { isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,6 +22,9 @@ export default async function MonitorCompetitorsPage({
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
   const t = await getTranslations('competitors')
   const profile = await requireAuth(locale)
+  if (isGuidedRolloutRestricted() && !isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })) {
+    redirect(`/${locale}/dashboard/${encodeURIComponent(clientId)}/competitors`)
+  }
 
   const pulse = await loadOwnedPulse({ clientId, profile, withSignals: true })
   if (!pulse) notFound()

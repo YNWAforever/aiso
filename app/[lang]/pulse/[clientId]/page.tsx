@@ -7,13 +7,19 @@ import {PulseReportView} from '@/components/pulse/PulseReportView'
 import {ShareOfVoiceBenchmark} from '@/components/pulse/ShareOfVoiceBenchmark'
 import {db} from '@/lib/db'
 import {readShareOfVoice,type ShareOfVoiceView} from '@/lib/pulse/share-of-voice'
-import {isConversationStudioEnabled,isFeatureEnabled} from '@/lib/flags'
+import {isConversationStudioEnabled,isGuidedOperatingLoopEnabled} from '@/lib/flags'
+import {logLegacyRedirect} from '@/lib/operating-loop/redirect-telemetry'
 import {loadSavedTaskThread,type SavedTaskRead} from '@/lib/conversation-studio/saved-task'
 import en from '@/messages/en.json'
 import zhHK from '@/messages/zh-HK.json'
 export default async function PulsePage({params}:{params:Promise<{lang:string;clientId:string}>}){
  const {lang,clientId}=await params;const profile=await requireAuth(lang);const copy=(lang==='zh-HK'?zhHK:en).pulseView
- if(isFeatureEnabled('guided_operating_loop'))redirect(`/${lang==='zh-HK'?'zh-HK':'en'}/dashboard/${encodeURIComponent(clientId)}/monitor`)
+ const locale=lang==='zh-HK'?'zh-HK':'en'
+ if(isGuidedOperatingLoopEnabled({clientId,accountId:profile.account_id})){
+  const target=`/${locale}/dashboard/${encodeURIComponent(clientId)}/monitor`
+  logLegacyRedirect({locale,legacySegment:'pulse',target})
+  redirect(target)
+ }
  let owned
  try{owned=await loadOwnedPulse({clientId,profile})}catch{return <main className="px-6 py-12"><h1 className="text-xl font-bold">{copy.loadError}</h1><p className="mt-3">{copy.error}</p></main>}
  if(!owned)notFound()

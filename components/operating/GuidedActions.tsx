@@ -16,6 +16,8 @@ import {
   buildWorkSummaries, workGroupForState, type ActionStatusFilter, type GuidedTranslate, type SuggestionItem,
 } from '@/lib/operating-loop/work'
 import { cn } from '@/lib/utils'
+import { trackGuidedEvent } from '@/lib/funnel-client'
+import type { WorkSummary } from '@/lib/operating-loop/contracts'
 
 export interface GuidedScanRow {
   id: string
@@ -28,7 +30,7 @@ const FILTERS: readonly ActionStatusFilter[] = ['attention', 'progress', 'review
 
 export function GuidedActions({
   lang, clientId, tasks, tasksUnavailable, suggestions, suggestionsUnavailable, scans,
-  view = 'queue', initialStatus = 'attention',
+  view = 'queue', initialStatus = 'attention', telemetry = true,
 }: {
   lang: string
   clientId: string
@@ -39,6 +41,8 @@ export function GuidedActions({
   scans: GuidedScanRow[]
   view?: 'queue' | 'opportunities'
   initialStatus?: ActionStatusFilter
+  /** False when the legacy text of this route is shown with the guided flag off. */
+  telemetry?: boolean
 }) {
   const t = useTranslations('operatingLoop')
   const opportunitiesT = useTranslations('opportunities')
@@ -114,6 +118,17 @@ export function GuidedActions({
       setSavingId(null)
     }
   }
+  function openPrimary(item: WorkSummary) {
+    if (telemetry) {
+      trackGuidedEvent({
+        name: 'guided_next_move_opened',
+        locale,
+        actionKind: 'suggestion',
+        evidenceState: item.evidence.state,
+      })
+    }
+    void saveSuggestion(item)
+  }
 
   const emptyTitle = view === 'opportunities' ? t('actions.emptyOpportunitiesTitle') : t('actions.emptyTitle')
   const emptyBody = view === 'opportunities' ? t('actions.emptyOpportunitiesBody') : t('actions.emptyBody')
@@ -181,7 +196,7 @@ export function GuidedActions({
               <ActionQueue
                 items={filtered}
                 view={view}
-                onPrimaryAction={item => void saveSuggestion(item)}
+                onPrimaryAction={openPrimary}
                 savingId={savingId}
                 emptyTitle={emptyTitle}
                 emptyBody={emptyBody}
@@ -192,7 +207,7 @@ export function GuidedActions({
         <ActionQueue
           items={filtered}
           view={view}
-          onPrimaryAction={item => void saveSuggestion(item)}
+          onPrimaryAction={openPrimary}
           savingId={savingId}
           emptyTitle={emptyTitle}
           emptyBody={emptyBody}

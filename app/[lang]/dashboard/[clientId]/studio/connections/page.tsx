@@ -20,9 +20,9 @@ export default async function StudioConnectionsPage({ params, searchParams }: {
 }) {
   const { lang, clientId } = await params
   const search = (await searchParams) ?? {}
-  serveGuidedMigration(lang === 'zh-HK' ? 'zh-HK' : 'en', clientId, 'studio', ['connections'], search)
-  const { profile, staff } = await requireStudioBrand(lang, clientId)
+  const { accountId, profile, staff } = await requireStudioBrand(lang, clientId)
+  await serveGuidedMigration(lang === 'zh-HK' ? 'zh-HK' : 'en', clientId, 'studio', ['connections'], search, { accountId })
   const gscAccess = !isFeatureEnabled('search_console') ? 'disabled'
     : resolveCommercialEntitlement(profile.accounts).features.search_console ? 'available' : 'plan'
-  return <StudioConnections gscAccess={gscAccess} clientId={clientId} connection={await loadStudioConnection(profile, clientId)} driveNotice={driveNotice(search)} showTabs={!staff && isSmeCopilotUiEnabled()} />
+  return <StudioConnections gscAccess={gscAccess} clientId={clientId} connection={await loadStudioConnection(profile, clientId)} driveNotice={driveNotice(search)} showTabs={!staff && isSmeCopilotUiEnabled({ clientId, accountId })} />
 }

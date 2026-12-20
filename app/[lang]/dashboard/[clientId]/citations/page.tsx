@@ -34,7 +34,7 @@ export default async function CitationsPage({
   // 404 rather than 403: the id came from the caller.
   if (!client) notFound()
   const raw=await searchParams
-  serveGuidedMigration(locale, clientId, 'citations', [], raw)
+  await serveGuidedMigration(locale, clientId, 'citations', [], raw, { accountId: profile.account_id })
   let query;try{query=parseCitationQuery(new URLSearchParams(Object.entries(raw??{}).filter(([,v])=>typeof v==='string') as [string,string][]))}catch{return <WhatAiSaysPage title={t('title')} description={t('intro')}><p role="alert" className="rounded-xl border border-tone-danger/40 bg-tone-danger-soft p-4 text-sm text-tone-danger-fg">{t('invalid_filters')}</p></WhatAiSaysPage>}
   let report;try{report=await readCitationReport(sql, profile.account_id, clientId,query)}catch{return <WhatAiSaysPage title={t('title')} description={t('intro')}><p role="alert" className="rounded-xl border border-tone-danger/40 bg-tone-danger-soft p-4 text-sm text-tone-danger-fg">{t('read_unavailable')}</p></WhatAiSaysPage>}
   if (!report) notFound()

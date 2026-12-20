@@ -11,7 +11,7 @@ import { listStaffAudit, listStaffGrants } from '@/lib/staff-grants/store'
 import { MAX_ACCOUNT_MEMBERS } from '@/lib/members/schema'
 import { loadAccountMembers } from '@/lib/members/store'
 import { resolveCommercialEntitlement } from '@/lib/tier'
-import { isConversationStudioEnabled, isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isConversationStudioEnabled, isFeatureEnabled, isGuidedOperatingLoopEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
 import { listConnections } from '@/lib/integrations/search-console/store'
 import { GoogleConnectionsPanel } from '@/components/integrations/GoogleConnectionsPanel'
 import { isConsentErrorReason } from '@/lib/integrations/google/consent-reasons'
@@ -29,10 +29,12 @@ export default async function SettingsPage({
   const profile = await requireAuth(lang)
   const reportT = await getTranslations('reportBranding')
   const advancedT = await getTranslations('settings')
+  const brands = await listOwnedBrands(profile.account_id).catch(() => null)
+  const guidedScopeInput = { accountId: profile.account_id, ownedClientIds: brands?.map(brand => brand.id) }
   // Approved IA: an SME sees plan/members first; staff grants, Search Console and
   // report branding are real but not day-to-day, so they sit behind one disclosure.
-  const smeCopilot = isSmeCopilotUiEnabled()
-  const guided = isFeatureEnabled('guided_operating_loop')
+  const smeCopilot = isSmeCopilotUiEnabled(guidedScopeInput)
+  const guided = isGuidedOperatingLoopEnabled(guidedScopeInput)
   const guidedView = guided && typeof search.view === 'string' && ['overview', 'team', 'integrations'].includes(search.view) ? search.view : null
   const operatingT = guided ? await getTranslations('dashboard.operating') : null
   const billingT = await getTranslations('billing')
@@ -47,7 +49,6 @@ export default async function SettingsPage({
   // second party available for approval, and AC-08 asks that of every account
   // rather than of paying ones. The account comes from the session profile —
   // this page never reads an account id from the URL.
-  const brands = await listOwnedBrands(profile.account_id).catch(() => null)
   const selectedBrand = guided && typeof search.brand === 'string' ? brands?.find(brand => brand.id === search.brand)?.id : undefined
   const assistantConnections = Boolean(selectedBrand && isConversationStudioEnabled(selectedBrand))
   const mentionT = await getTranslations('mentionReview')

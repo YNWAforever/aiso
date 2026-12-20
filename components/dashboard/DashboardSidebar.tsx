@@ -12,6 +12,7 @@ import { ThemeToggle } from '@/components/dashboard/ThemeToggle'
 import { buildDashboardNav, isAccountTodayPath, locateDashboard, type SectionKey } from '@/lib/dashboard-nav'
 import { buildOperatingNav, locateOperatingRoute, operatingBrandId } from '@/lib/operating-nav'
 import { useDashboardMobileNav } from '@/components/dashboard/shell/dashboard-shell-context'
+import { resolveGuidedShellMode, type GuidedShellScope } from '@/lib/operating-loop/scope'
 import { cn } from '@/lib/utils'
 import { Wordmark } from '@/components/brand/Wordmark'
 
@@ -36,6 +37,7 @@ type Props = {
   /** Approved SME copilot IA: five destinations, account pages in the avatar menu. */
   smeCopilot?: boolean
   guided?: boolean
+  guidedScope?: GuidedShellScope | null
   guidedBrands?: readonly { id: string }[] | null
 }
 
@@ -48,7 +50,7 @@ type Props = {
  * limit shows a lock but never blocks the link, because the page itself
  * carries the upgrade path.
  */
-export function DashboardSidebar({ profile, entitlement, singleBrandId, conversationStudio = false, smeCopilot = false, guided = false, guidedBrands = null }: Props) {
+export function DashboardSidebar({ profile, entitlement, singleBrandId, conversationStudio = false, smeCopilot: smeCopilotProp = false, guided: guidedProp = false, guidedScope, guidedBrands = null }: Props) {
   const t = useTranslations('dashboard')
   const { open: mobileNavOpen, close: closeMobileNav } = useDashboardMobileNav()
   const closeButton = useRef<HTMLButtonElement>(null)
@@ -66,6 +68,9 @@ export function DashboardSidebar({ profile, entitlement, singleBrandId, conversa
   const searchParams = useSearchParams()
   const pathname = usePathname()
   const lang = params?.lang ?? 'en'
+  const resolved = resolveGuidedShellMode(guidedScope, pathname ?? '', { guided: guidedProp, smeCopilot: smeCopilotProp })
+  const guided = resolved.guided
+  const smeCopilot = resolved.smeCopilot
   const accountToday = isAccountTodayPath(lang, pathname, searchParams?.get('view') ?? null, smeCopilot)
   const clientId = guided ? operatingBrandId(pathname ?? '', searchParams, guidedBrands) : params?.clientId ?? (accountToday ? singleBrandId : undefined)
   const { plan, features } = entitlement

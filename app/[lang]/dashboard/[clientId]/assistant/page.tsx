@@ -6,7 +6,9 @@ import StudioThreadsPage from '../studio/threads/page'
 import StudioWeeklyPage from '../studio/weekly/page'
 import StudioDocumentsPage from '../studio/documents/page'
 import StudioToolsPage from '../studio/tools/page'
-import { isConversationStudioEnabled } from '@/lib/flags'
+import { isConversationStudioEnabled, isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
+import { requireAuth } from '@/lib/auth'
+import { GuidedAssistantPanelOpened } from '@/components/operating/GuidedBeacons'
 import { readAssistantViewPanel } from '@/lib/operating-loop/assistant'
 import { guidedAssistantConnectionsHref, guidedAssistantHref } from '@/lib/operating-loop/links'
 import { cn } from '@/lib/utils'
@@ -23,6 +25,23 @@ export default async function AssistantPage({
   const raw = (await searchParams) ?? {}
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
   if (!isConversationStudioEnabled(clientId)) redirect(`/${locale}/dashboard/${encodeURIComponent(clientId)}`)
+  const profile = await requireAuth(locale)
+  const guided = isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })
+  if (!guided && isGuidedRolloutRestricted()) {
+    const base = `/${locale}/dashboard/${encodeURIComponent(clientId)}/studio`
+    const panelParam = typeof raw.panel === 'string' ? raw.panel : ''
+    if (panelParam === 'history') redirect(`${base}/threads${raw.archived === '1' ? '?archived=1' : ''}`)
+    if (panelParam === 'weekly') {
+      const week = typeof raw.week === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.week) ? `?week=${raw.week}` : ''
+      redirect(`${base}/weekly${week}`)
+    }
+    if (panelParam === 'documents') redirect(`${base}/documents`)
+    if (panelParam === 'tools') redirect(`${base}/tools`)
+    const query = new URLSearchParams()
+    if (typeof raw.thread === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(raw.thread)) query.set('thread', raw.thread)
+    if (raw.task === 'pulse' || raw.task === 'improve') query.set('task', raw.task)
+    redirect(`${base}${query.size ? `?${query}` : ''}`)
+  }
   const panel = readAssistantViewPanel(raw.panel)
   const first = (key: string) => typeof raw[key] === 'string' ? raw[key] as string : undefined
   if (panel === 'chat') {
@@ -57,6 +76,8 @@ export default async function AssistantPage({
     content = await StudioToolsPage({ params: sharedParams, assistant: true })
   }
   return (
+    <>
+    {guided && <GuidedAssistantPanelOpened locale={locale} panel={panel} />}
     <div className="min-w-0">
       <header className="mx-auto w-full max-w-6xl px-4 pt-5 sm:px-6 print:hidden">
         <h1 className="text-2xl font-black tracking-tight text-foreground sm:text-3xl">{t('assistantDock.title')}</h1>
@@ -78,5 +99,6 @@ export default async function AssistantPage({
       </header>
       {content}
     </div>
+    </>
   )
 }

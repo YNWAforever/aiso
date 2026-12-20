@@ -10,6 +10,8 @@ import { requireAuth } from '@/lib/auth'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { loadCombinedReport } from '@/lib/reports/combined'
 import { guidedCombinedReportHref } from '@/lib/operating-loop/links'
+import { isGuidedOperatingLoopEnabled } from '@/lib/flags'
+import { logLegacyRedirect } from '@/lib/operating-loop/redirect-telemetry'
 
 type CombinedReportPageProps = {
   params: Promise<{ lang: string; clientId: string }>
@@ -33,11 +35,13 @@ export async function generateMetadata({ params }: CombinedReportPageProps): Pro
 export default async function CombinedReportPage({ params, canonical = false }: CombinedReportPageProps & { canonical?: boolean }) {
   const { lang, clientId } = await params
   const locale = reportLocale(lang)
-  if (!canonical && process.env.FEATURE_GUIDED_OPERATING_LOOP === '1') {
-    redirect(guidedCombinedReportHref(locale, clientId))
-  }
   const t = await getTranslations('combinedReport')
   const profile = await requireAuth(locale)
+  if (!canonical && isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })) {
+    const target = guidedCombinedReportHref(locale, clientId)
+    logLegacyRedirect({ locale, legacySegment: 'combined', target })
+    redirect(target)
+  }
   const entitlement = resolveCommercialEntitlement(profile.accounts)
 
   if (!entitlement.features.client_reports_online) {

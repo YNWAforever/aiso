@@ -171,3 +171,68 @@ describe('dashboard notification bell', () => {
     expect(bar?.props.brands).toBeNull()
   })
 })
+
+describe('dashboard layout scoped guided rollout (Phase 4.0)', () => {
+  const ACCOUNT = '11111111-1111-4111-8111-111111111111'
+  const BRAND = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const BRAND_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+
+  async function renderScoped(input: {
+    pathname: string
+    flag?: string
+    accounts?: string
+    clients?: string
+    accountId?: string
+    brands?: unknown[]
+  }) {
+    vi.clearAllMocks()
+    headersMock.mockResolvedValue(new Headers({ 'x-aiso-pathname': input.pathname }))
+    dbNextResults.length = 0
+    dbNextResults.push([{ n: 0 }], input.brands ?? [])
+    requireAuthMock.mockResolvedValue({ account_id: input.accountId ?? ACCOUNT, accounts: account() })
+    vi.stubEnv('FEATURE_SME_COPILOT_UI', '0')
+    vi.stubEnv('FEATURE_GUIDED_OPERATING_LOOP', input.flag ?? '1')
+    vi.stubEnv('GUIDED_ROLLOUT_ACCOUNT_IDS', input.accounts)
+    vi.stubEnv('GUIDED_ROLLOUT_CLIENT_IDS', input.clients)
+    return DashboardLayout({ children: <main>Dashboard</main>, params: Promise.resolve({ lang: 'en' }) })
+  }
+
+  type ScopedProps = { guided: boolean; smeCopilot: boolean; guidedScope?: { unrestricted: boolean; accountListed: boolean; guidedBrandIds: string[]; smeCopilotLegacy: boolean } }
+  const propsFor = (layout: ReactNode, type: unknown) => findElementOfType<ScopedProps>(layout, type)?.props
+
+  it('guides only the listed brand under a brand allow-list and exposes the scope to the client shell', async () => {
+    const brands = [{ id: BRAND, brand_name: 'Listed', domain: 'listed.example' }, { id: BRAND_B, brand_name: 'Unlisted', domain: 'unlisted.example' }]
+    const listed = await renderScoped({ pathname: `/en/dashboard/${BRAND}/actions`, clients: BRAND, brands })
+    for (const type of [TopBar, DashboardSidebar, DashboardChrome]) {
+      expect(propsFor(listed, type)).toMatchObject({ guided: true, smeCopilot: true })
+    }
+    expect(propsFor(listed, TopBar)?.guidedScope).toEqual({ unrestricted: false, accountListed: false, guidedBrandIds: [BRAND], smeCopilotLegacy: false })
+
+    const unlisted = await renderScoped({ pathname: `/en/dashboard/${BRAND_B}/actions`, clients: BRAND, brands })
+    for (const type of [TopBar, DashboardSidebar, DashboardChrome]) {
+      expect(propsFor(unlisted, type)).toMatchObject({ guided: false, smeCopilot: false })
+    }
+    expect(propsFor(unlisted, TopBar)?.guidedScope).toMatchObject({ unrestricted: false, guidedBrandIds: [BRAND] })
+  })
+
+  it('guides a listed account on any branded path even when the brand allow-list is empty', async () => {
+    const layout = await renderScoped({ pathname: `/en/dashboard/${BRAND_B}/monitor`, accounts: ACCOUNT, brands: [{ id: BRAND_B, brand_name: 'B', domain: null }] })
+    expect(propsFor(layout, TopBar)).toMatchObject({ guided: true, smeCopilot: true })
+    expect(propsFor(layout, TopBar)?.guidedScope).toMatchObject({ accountListed: true, guidedBrandIds: [BRAND_B] })
+  })
+
+  it('guides account-level paths when at least one owned brand is listed, and not otherwise', async () => {
+    const withListed = await renderScoped({ pathname: '/en/dashboard/reports', clients: BRAND, brands: [{ id: BRAND, brand_name: 'Listed', domain: null }] })
+    expect(propsFor(withListed, TopBar)).toMatchObject({ guided: true, smeCopilot: true })
+    const withoutListed = await renderScoped({ pathname: '/en/dashboard/reports', clients: BRAND, brands: [{ id: BRAND_B, brand_name: 'Unlisted', domain: null }] })
+    expect(propsFor(withoutListed, TopBar)).toMatchObject({ guided: false, smeCopilot: false })
+  })
+
+  it('fails closed for invalid-only allow-lists and stays legacy when the flag is off', async () => {
+    const invalid = await renderScoped({ pathname: `/en/dashboard/${BRAND}/actions`, accounts: 'not-a-uuid', clients: 'also-not-a-uuid', brands: [{ id: BRAND, brand_name: 'Listed', domain: null }] })
+    expect(propsFor(invalid, TopBar)).toMatchObject({ guided: false, smeCopilot: false })
+    const off = await renderScoped({ pathname: `/en/dashboard/${BRAND}/actions`, flag: '0', clients: BRAND, brands: [{ id: BRAND, brand_name: 'Listed', domain: null }] })
+    expect(propsFor(off, TopBar)).toMatchObject({ guided: false, smeCopilot: false })
+    expect(propsFor(off, TopBar)?.guidedScope).toMatchObject({ unrestricted: true })
+  })
+})

@@ -1,4 +1,4 @@
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { LoadError } from '@/components/dashboard/states/LoadError'
 import { ScanStep, type ScanQuota } from '@/components/dashboard/ScanStep'
@@ -7,7 +7,8 @@ import { db } from '@/lib/db'
 import { readAuthenticatedScanQuota } from '@/lib/security/authenticated-scan-quota'
 import { loadOwnedScanChoices } from '@/lib/workspace/scan-choices'
 import { resolveCommercialEntitlement } from '@/lib/tier'
-import { guidedScanHref, isOpaqueId } from '@/lib/operating-loop/links'
+import { brandBase, guidedScanHref, isOpaqueId } from '@/lib/operating-loop/links'
+import { isGuidedOperatingLoopEnabled, isGuidedRolloutRestricted } from '@/lib/flags'
 import type { Client, Scan } from '@/lib/types'
 
 function withNumericScore<T extends { score: unknown } | null>(row: T): T {
@@ -28,6 +29,9 @@ export default async function ActionsScanPage({
   const entitlement = resolveCommercialEntitlement(profile.accounts)
   const { scanId } = await searchParams
   const selectedScanId = typeof scanId === 'string' && isOpaqueId(scanId) ? scanId : undefined
+  if (isGuidedRolloutRestricted() && !isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })) {
+    redirect(`${brandBase(lang, clientId)}?step=scan${selectedScanId ? `&scanId=${encodeURIComponent(selectedScanId)}` : ''}`)
+  }
 
   let scanQuota: ScanQuota = { kind: 'unlimited' }
   if (entitlement.plan === 'free') scanQuota = { kind: 'upgrade' }

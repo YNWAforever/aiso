@@ -44,9 +44,9 @@ export default async function DashboardResultPage({
   params: Promise<{ lang: string; clientId: string; scanId: string }>
 }) {
   const { lang, clientId, scanId } = await params
-  serveGuidedMigration(lang === 'zh-HK' ? 'zh-HK' : 'en', clientId, 'result', [scanId])
   const t = await getTranslations()
   const profile = await requireAuth(lang)
+  await serveGuidedMigration(lang === 'zh-HK' ? 'zh-HK' : 'en', clientId, 'result', [scanId], {}, { accountId: profile.account_id })
   // Resolved from the route locale. Reading CHECK_EXPLANATIONS directly showed
   // English copy to zh-HK users even though the translations existed.
   const explanations = getCheckExplanations(lang)

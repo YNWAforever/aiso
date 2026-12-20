@@ -9,10 +9,12 @@ import { WorkStatusPill } from '@/components/operating/WorkStatusPill'
 import type { EvidenceSource, WorkSummary } from '@/lib/operating-loop/contracts'
 import { cn } from '@/lib/utils'
 
-export function ActionCard({ item, variant = 'row', onPrimaryAction, busy = false, className, evidenceDetails }: {
+export function ActionCard({ item, variant = 'row', onPrimaryAction, onActionOpened, busy = false, className, evidenceDetails }: {
   item: WorkSummary
   variant?: 'hero' | 'row'
   onPrimaryAction?: () => void
+  /** Optional beacon hook for link-based primary/secondary/title actions. */
+  onActionOpened?: () => void
   busy?: boolean
   className?: string
   evidenceDetails?: { title: string; sources: readonly EvidenceSource[] }
@@ -36,6 +38,7 @@ export function ActionCard({ item, variant = 'row', onPrimaryAction, busy = fals
   ) : (
     <Link
       href={item.primaryAction.href}
+      onClick={onActionOpened}
       className={cn(
         'inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-xl px-4 text-center text-sm font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
         hero ? 'bg-primary text-primary-foreground hover:bg-primary-accessible' : 'border border-border bg-card text-foreground hover:bg-secondary',
@@ -65,7 +68,7 @@ export function ActionCard({ item, variant = 'row', onPrimaryAction, busy = fals
       </div>
       <h3 className={cn('mt-3 font-bold text-foreground', hero ? 'text-xl sm:text-2xl' : 'text-base')}>
         {linkable
-          ? <Link href={item.href} className="underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{item.title}</Link>
+          ? <Link href={item.href} onClick={onActionOpened} className="underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{item.title}</Link>
           : item.title}
       </h3>
       <p className={cn('mt-1.5 text-muted-foreground', hero ? 'text-sm leading-6' : 'text-sm')}>{item.whyItMatters}</p>
@@ -74,6 +77,7 @@ export function ActionCard({ item, variant = 'row', onPrimaryAction, busy = fals
         {item.secondaryAction && (
           <Link
             href={item.secondaryAction.href}
+            onClick={onActionOpened}
             className="inline-flex min-h-11 items-center text-sm font-semibold text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             {item.secondaryAction.label}
