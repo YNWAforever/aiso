@@ -88,7 +88,7 @@ describe('T10 persistent onboarding resume through guarded HTTP SQL', () => {
     const { saveEntity } = await import('@/lib/entities/store')
     const identity = await saveEntity(accountId, clientId, null, { displayName:'New display name', aliases:['新品牌'], expectedRevision:0 })
     expect(identity).toMatchObject({ displayName:'New display name', aliases:['新品牌'], revision:1 })
-    const { default: Page } = await import('@/app/[lang]/dashboard/[clientId]/prompts/page')
+    const { default: Page } = await import('@/app/[lang]/dashboard/[clientId]/monitor/questions/page')
     const { renderToStaticMarkup } = await import('react-dom/server')
     const { createElement } = await import('react')
     const { NextIntlClientProvider } = await import('next-intl')
