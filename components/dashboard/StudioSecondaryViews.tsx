@@ -20,7 +20,7 @@ import { gscConnectionStatus, type ConnectionTone } from '@/lib/conversation-stu
 import { fetchStudioThreads } from '@/lib/conversation-studio/threads-client'
 import { StudioConnectAssistant } from '@/components/dashboard/StudioConnectAssistant'
 import { StudioSectionHeader } from '@/components/dashboard/StudioSectionHeader'
-import type { NavFeatures } from '@/lib/dashboard-nav'
+import type { NavFeatures } from '@/lib/operating-nav'
 
 // The list may hydrate after Next.js has already tried to focus the fragment.
 function focusLinkedSearch(input: HTMLInputElement | null) {
@@ -54,7 +54,7 @@ export function StudioThreads({ clientId, showTabs = false }: { clientId: string
   function rememberSearch(value: string, pages = 1, returnTo = '') {
     if (historyScope) window.history.replaceState({ ...window.history.state, studioHistory: { scope: historyScope, locale: lang, query: value, pages, returnTo } }, '')
   }
-  const base = `/${lang}/dashboard/${clientId}/studio`
+  const base = `/${lang}/dashboard/${clientId}/assistant`
   const search = query.trim()
   return <main className="as-page space-y-6"><StudioSectionHeader clientId={clientId} active="threads" showTabs={showTabs} title={t('threadsTitle')} />
     <div className="flex flex-wrap items-end gap-3">
@@ -379,7 +379,7 @@ function DriveConnectionCard({ clientId, drive, notice }: { clientId: string; dr
   const lang = useLocale()
   const [status, setStatus] = useState(drive.status)
   const [state, setState] = useState<'idle' | 'saving' | 'error' | 'removeInGoogle'>('idle')
-  const returnPath = `/${lang}/dashboard/${clientId}/studio/connections`
+  const returnPath = `/${lang}/dashboard/${clientId}/assistant/connections`
   const connectHref = `/api/integrations/google/drive/start?return=${encodeURIComponent(returnPath)}`
   async function disconnect() {
     if (state === 'saving') return
@@ -405,12 +405,12 @@ function DriveConnectionCard({ clientId, drive, notice }: { clientId: string; dr
   </ConnectionRow>
 }
 
-export function StudioConnections({ clientId, connection, driveNotice, gscAccess = 'available', showTabs = false }: { clientId: string; gscAccess?: 'available' | 'plan' | 'disabled'; connection: StudioConnection; driveNotice?: StudioDriveNotice; showTabs?: boolean }) {
+export function StudioConnections({ clientId, connection, driveNotice, gscAccess = 'available', showTabs = false, embedded = false }: { clientId: string; gscAccess?: 'available' | 'plan' | 'disabled'; connection: StudioConnection; driveNotice?: StudioDriveNotice; showTabs?: boolean; embedded?: boolean }) {
   const t = useTranslations('conversationStudio')
   const lang = useLocale()
   const gsc = gscConnectionStatus(connection)
   const gscStatus = gscAccess === 'available' ? t(gsc.labelKey) : t(gscAccess === 'plan' ? 'connections.gscPlan' : 'connections.gscDisabled')
-  return <main className="as-page space-y-6"><StudioSectionHeader clientId={clientId} active="connections" showTabs={showTabs} title={t('nav.connections')} description={t('views.connections.description')} />
+  const content = <>
     <ul className="as-record-list">
       <ConnectionRow id="studio-gsc-title" title={t('connections.searchConsoleTitle')} status={gscStatus} tone={gsc.tone} action={gscAccess === 'available' ? <Link href={`/${lang}/dashboard/${clientId}/assets#search-console`} className="as-button inline-flex items-center gap-2 px-3">{t('connections.viewScope')}<ArrowUpRight className="size-4" aria-hidden="true" /></Link> : <details className="as-disclosure">
           <summary>{t('connections.viewScope')}</summary>
@@ -437,7 +437,9 @@ export function StudioConnections({ clientId, connection, driveNotice, gscAccess
       {connection.drive && <DriveConnectionCard clientId={clientId} drive={connection.drive} notice={driveNotice} />}
     </ul>
     <p className="as-small as-muted">{t('connections.readScopeNote')}</p>
-  </main>
+  </>
+  if (embedded) return <div className="space-y-6">{content}</div>
+  return <main className="as-page space-y-6"><StudioSectionHeader clientId={clientId} active="connections" showTabs={showTabs} title={t('nav.connections')} description={t('views.connections.description')} />{content}</main>
 }
 
 const STUDIO_TOOL_GROUPS = [
@@ -456,7 +458,7 @@ export function StudioTools({ clientId, features, admin, mcpEnabled = false, sho
   const t = useTranslations('conversationStudio')
   const dashboard = useTranslations('dashboard')
   const lang = useLocale()
-  const tools = buildStudioTools({ lang, clientId, features, admin, conversationStudio: true })
+  const tools = buildStudioTools({ lang, clientId, features, admin })
   return <main className="as-page space-y-6"><StudioSectionHeader clientId={clientId} active="tools" showTabs={showTabs} title={t('nav.tools')} description={t('views.tools.description')} />
     <div className="space-y-6">{STUDIO_TOOL_GROUPS.map(group => {
       const items = tools.filter(tool => (group.items as readonly string[]).includes(tool.key))

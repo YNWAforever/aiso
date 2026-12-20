@@ -96,7 +96,7 @@ describe('BrandToday', () => {
     expect(html).toContain('savedDiscussion.label')
     expect(html).toContain('Why the brand was missed')
     expect(html).toContain('Saved answer excerpt')
-    expect(html).toContain('href="/en/dashboard/c1/studio?thread=22222222-2222-4222-8222-222222222222"')
+    expect(html).toContain('href="/en/dashboard/c1/assistant?thread=22222222-2222-4222-8222-222222222222"')
     expect(html).not.toContain('savedDiscussion.unavailable')
   })
 
@@ -117,7 +117,7 @@ describe('BrandToday', () => {
   it('names a failed saved-discussion read instead of showing an empty card', async () => {
     const html = await render({ workspace: home(), lang: 'en', chatEnabled: true, clientReportsOnline: true, savedDiscussion: { state: 'unavailable' } })
     expect(html).toContain('savedDiscussion.unavailable')
-    expect(html).not.toContain('/studio?thread=')
+    expect(html).not.toContain('/assistant?thread=')
   })
 
   it('is wired into the brand page only behind the SME flag, before WorkspaceHome', () => {
@@ -125,7 +125,7 @@ describe('BrandToday', () => {
     expect(page).toContain('isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })')
     expect(page.indexOf('<BrandToday')).toBeGreaterThan(-1)
     expect(page.indexOf('<BrandToday')).toBeLessThan(page.indexOf('<WorkspaceHome'))
-    expect(page).toContain('!smeCopilot && STUDIO_DEFAULT_HOME')
+    expect(page).not.toContain('STUDIO_DEFAULT_HOME')
   })
   it('offers adding another brand on the one-brand account home only when a control is given', async () => {
     const control = <span data-testid="add-brand">add</span>

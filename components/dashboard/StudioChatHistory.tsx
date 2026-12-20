@@ -47,7 +47,7 @@ export function StudioChatHistory({ base, activeId, onSelect, onNew, onNavigate 
           <span className="as-muted as-small">{thread.pinned && <><Pin className="as-history-pin" aria-hidden="true" />{t('pinnedLabel')} · </>}{thread.saveState === 'persisted' ? relativeTime(thread.updatedAt, new Date(), lang) : t('temporaryLabel')}</span>
         </button>
       </li>)}</ul>}
-      {base && <Link className="as-all-threads" href={`${base}/threads${visible.length ? '#studio-thread-search' : ''}`} onClick={event => {
+      {base && <Link className="as-all-threads" href={`${base}?panel=history${visible.length ? '#studio-thread-search' : ''}`} onClick={event => {
         close()
         onNavigate?.()
         if (event.currentTarget.pathname === window.location.pathname && event.currentTarget.hash) {

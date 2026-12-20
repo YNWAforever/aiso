@@ -57,12 +57,22 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
       if (month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month)) kept.set('m', month)
       const report = single('report')
       if (report && uuid.test(report)) kept.set('report', report)
+      const reportHasScanContext = path.toLowerCase() === `${dashboard.toLowerCase()}/reports`
+        || path.toLowerCase() === `${dashboard.toLowerCase()}/reports/new`
+      if (reportHasScanContext) {
+        const scanId = single('scanId')
+        if (scanId && new RegExp(`^${OPAQUE}$`).test(scanId)) kept.set('scanId', scanId)
+      }
     }
     if (assistant) {
       const panel = single('panel')
       if (panel && ['history', 'weekly', 'documents', 'tools'].includes(panel)) kept.set('panel', panel)
       const assistantThread = single('thread')
-      if (assistantThread && uuid.test(assistantThread)) kept.set('thread', assistantThread)
+      if (assistantThread && uuid.test(assistantThread)) {
+        kept.set('thread', assistantThread)
+        const assistantTurn = single('turn')
+        if (!assistant[1] && assistantTurn && uuid.test(assistantTurn)) kept.set('turn', assistantTurn)
+      }
       if (!assistant[1]) {
         const ask = readStudioAsk(single('ask')), task = readStudioTask(single('task'))
         if (ask) kept.set('ask', ask)
@@ -90,10 +100,13 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
       }
     }
     if (studio && !studio[1]) {
-      const ask = readStudioAsk(single('ask')), task = readStudioTask(single('task')), thread = single('thread')
+      const ask = readStudioAsk(single('ask')), task = readStudioTask(single('task')), thread = single('thread'), turn = single('turn')
       if (ask) kept.set('ask', ask)
       if (task) kept.set('task', task)
-      if (thread && uuid.test(thread)) kept.set('thread', thread)
+      if (thread && uuid.test(thread)) {
+        kept.set('thread', thread)
+        if (turn && uuid.test(turn)) kept.set('turn', turn)
+      }
     }
     if (studio?.[1] === 'improvements') {
       const id = single('id'), from = single('from'), history = single('history'), observation = single('observation')
@@ -119,8 +132,7 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
     const monitorRun = single('run')
     if (clientRoot.test(path) && step === 'monitor' && monitorRun && uuid.test(monitorRun)) kept.set('run', monitorRun)
     const scanId = single('scanId')
-    if ((clientRoot.test(path) || new RegExp(`^${dashboard}/${UUID}/reports(?:/(?:new|${UUID}))?$`, 'i').test(path)
-      || (reportsRoot.test(path) && path.toLowerCase().endsWith('/new')))
+    if ((clientRoot.test(path) || new RegExp(`^${dashboard}/${UUID}/reports(?:/(?:new|${UUID}))?$`, 'i').test(path))
       && scanId && new RegExp(`^${OPAQUE}$`).test(scanId)) kept.set('scanId', scanId)
     const recoveryUrl = single('url')
     if ((clientRoot.test(path) && step === 'scan' || path.endsWith('/actions/scan')) && recoveryUrl) kept.set('url', recoveryUrl)
@@ -172,6 +184,8 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
         if (actionView === 'results' && (layer === 'visibility' || layer === 'outcomes')) kept.set('layer', layer)
         const status = single('status')
         if (status && ['attention', 'progress', 'review', 'approved', 'delivered', 'results', 'all'].includes(status)) kept.set('status', status)
+        const actionScan = single('scanId')
+        if (actionScan && new RegExp(`^${OPAQUE}$`).test(actionScan)) kept.set('scanId', actionScan)
       }
       if (path.toLowerCase().endsWith('/actions/scan')) {
         const scanId = single('scanId')

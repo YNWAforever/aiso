@@ -1,27 +1,41 @@
-import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
 
 const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8')
 
-describe('SME copilot single shell wiring', () => {
-  it('renders Studio inside the dashboard chrome only under the flag', () => {
+describe('single customer shell wiring', () => {
+  it('renders the one dashboard chrome for Assistant without legacy mode props', () => {
     const chrome = read('components/dashboard/shell/DashboardChrome.tsx')
-    expect(chrome).toContain('smeCopilot: smeCopilotProp = false')
-    expect(chrome).toContain('resolveGuidedShellMode(guidedScope, pathname')
-    expect(chrome).toContain('if (studio && !smeCopilot && !guided)')
+    expect(chrome).toContain('DashboardMobileNavProvider')
+    expect(chrome).toContain('sectionTabs')
+    expect(chrome).not.toContain('SmeSectionTabs')
+    expect(chrome).not.toContain('conversationStudio')
+    expect(chrome).not.toContain('resolveGuidedShellMode')
     const layout = read('app/[lang]/dashboard/layout.tsx')
-    expect(layout).toContain('<DashboardChrome conversationStudio={conversationStudio} smeCopilot={smeCopilot}')
+    expect(layout).toContain('sectionTabs={<OperatingSectionTabs')
+    expect(layout).toContain('assistantBrands={assistantBrands}')
+    expect(layout).not.toContain('guidedScope')
+    expect(layout).not.toContain('isSmeCopilotUiEnabled')
   })
 
-  it('drops the Studio-owned rail only for the SME copilot, keeping the staff view intact', () => {
-    const layout = read('app/[lang]/dashboard/[clientId]/studio/layout.tsx')
-    expect(layout).toContain('isSmeCopilotUiEnabled({ clientId, accountId })')
-    expect(layout).toContain('const smeCopilot = !staff && isSmeCopilotUiEnabled({ clientId, accountId })')
-    expect(layout).toContain('<div id="aiso-studio">{children}</div>')
-    expect(layout).toContain('<StudioShell')
-    // The legacy path must still render StudioShell whenever the flag is off.
-    expect(layout).toContain(': <StudioShell')
+  it('uses the canonical Assistant layout for authorization, audit and session scope', () => {
+    expect(existsSync(join(process.cwd(), 'app/[lang]/dashboard/[clientId]/studio/layout.tsx'))).toBe(false)
+    const layout = read('app/[lang]/dashboard/[clientId]/assistant/layout.tsx')
+    expect(layout).toContain('requireStudioBrand(lang, clientId, { allowStaff: true })')
+    expect(layout).toContain('if (staff) await auditStudioStaffOpen')
+    expect(layout).toContain('const scope = `${accountId}:${clientId}:${profile.id}`')
+    expect(layout).toContain('historyScope={scope}')
+    expect(layout).toContain('key={scope}')
+    expect(layout).toContain("t('staff.banner')")
+  })
+
+  it('retires every legacy Studio shell module', () => {
+    expect(existsSync(join(process.cwd(), 'components/dashboard/StudioShell.tsx'))).toBe(false)
+    expect(existsSync(join(process.cwd(), 'components/dashboard/shell/SmeSectionTabs.tsx'))).toBe(false)
+    expect(existsSync(join(process.cwd(), 'lib/sme-tabs.ts'))).toBe(false)
+    expect(existsSync(join(process.cwd(), 'lib/dashboard-nav.ts'))).toBe(true)
+    expect(read('lib/dashboard-nav.ts')).not.toContain('buildDashboardNav')
   })
 
   it('retires the legacy Studio overview into a thin redirect adapter', () => {
@@ -32,15 +46,15 @@ describe('SME copilot single shell wiring', () => {
 
   it('keeps destination tabs out of the sidebar as well (no duplicate child list)', () => {
     const sidebar = read('components/dashboard/DashboardSidebar.tsx')
-    expect(sidebar).toContain('guided || smeCopilot ? inSection')
-    expect(sidebar).toContain('!guided && !smeCopilot && section.items.length > 0')
+    expect(sidebar).toContain('buildOperatingNav')
+    expect(sidebar).toContain('locateOperatingRoute')
+    expect(sidebar).not.toContain('section.items.map')
+    expect(sidebar).not.toContain('buildDashboardNav')
   })
 
   it('does not add a second sidebar or nav to the Chat landing', () => {
     const studio = read('components/dashboard/ConversationStudio.tsx')
-    // Secondary Studio destinations are links in one disclosure, not a rail.
     expect(studio).toContain("t('chatMoreTitle')")
-    // An empty history offers three example asks instead of one dead paragraph.
     expect(studio).toContain("['exampleOne', 'exampleTwo', 'exampleThree']")
     expect(studio).toContain("t('examplesTitle')")
   })

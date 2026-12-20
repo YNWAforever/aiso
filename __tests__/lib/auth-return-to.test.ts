@@ -108,6 +108,34 @@ describe('validated return destination', () => {
     expect(safeReturnTo(`${base}/improvements?id=bad&history=bad&reviewUpdated=1&from=bad`, lang)).toBe(`${base}/improvements`)
     expect(safeReturnTo(`${base}/unknown`, lang)).toBe(`/${lang}/dashboard`)
   })
+  it.each(['en', 'zh-HK'])('preserves the canonical Assistant view and allowed context in %s', lang => {
+    const base = `/${lang}/dashboard/${client}/assistant`
+    const turn = '22222222-2222-4222-8222-222222222222'
+    const ask = new URLSearchParams({ ask: '如何改善試食套餐？', task: 'improve' })
+    const fingerprint = 'a'.repeat(64)
+    for (const suffix of ['', '?panel=history', '?panel=weekly&week=2026-11-16', '?panel=documents', '?panel=tools',
+      '/connections?drive=error&reason=scope_missing', '/improvements?history=2', `/improvements?from=${fingerprint}#start`,
+      `?thread=${client}`, `?thread=${client}&turn=${turn}`, `?${ask}`]) {
+      const path = base + suffix
+      const incoming = new URL(path, 'https://aiso.test')
+      incoming.searchParams.set('access_token', 'fixture-secret')
+      expect(normalizeAuthNext(lang, incoming.pathname + incoming.search + incoming.hash)).toBe(path)
+    }
+    expect(safeReturnTo(`${base}?task=other&thread=bad&ask=one&ask=two`, lang)).toBe(base)
+    expect(safeReturnTo(`${base}?turn=${turn}`, lang)).toBe(base)
+    expect(safeReturnTo(`${base}?thread=${client}&turn=bad`, lang)).toBe(`${base}?thread=${client}`)
+    expect(safeReturnTo(`${base}/unknown`, lang)).toBe(`/${lang}/dashboard`)
+  })
+  it('retains the selected scan on canonical Actions and account Reports routes', () => {
+    const actions = `/en/dashboard/${client}/actions?view=opportunities&scanId=scan_older-123`
+    const reports = `/en/dashboard/reports?brand=${client}&scanId=scan_older-123`
+    const reportNew = `/en/dashboard/reports/new?brand=${client}&scanId=scan_older-123`
+    expect(safeReturnTo(`${actions}&access_token=secret`, 'en')).toBe(actions)
+    expect(safeReturnTo(`${reports}&access_token=secret`, 'en')).toBe(reports)
+    expect(safeReturnTo(`${reportNew}&access_token=secret`, 'en')).toBe(reportNew)
+    expect(safeReturnTo(`/en/dashboard/${client}/actions?view=opportunities&scanId=bad%2Fid`, 'en'))
+      .toBe(`/en/dashboard/${client}/actions?view=opportunities`)
+  })
   it.each(['entities', 'sources', 'observations', 'opportunities', 'prompts', 'tasks'])('retains deep link to %s', tool => {
     const path = `/zh-HK/dashboard/${client}/${tool}`
     expect(normalizeAuthNext('zh-HK', path)).toBe(path)

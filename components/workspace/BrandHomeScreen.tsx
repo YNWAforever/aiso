@@ -1,4 +1,4 @@
-import { notFound, redirect } from 'next/navigation'
+import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { LoadError } from '@/components/dashboard/states/LoadError'
 import { WorkspaceHome } from '@/components/dashboard/WorkspaceHome'
@@ -6,7 +6,6 @@ import { BrandToday } from '@/components/dashboard/today/BrandToday'
 import { GuidedBrandHome } from '@/components/operating/GuidedBrandHome'
 import { requireAuth } from '@/lib/auth'
 import { isConversationStudioEnabled, isFeatureEnabled, isGuidedOperatingLoopEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
-import { STUDIO_DEFAULT_HOME } from '@/lib/dashboard-nav'
 import { loadOwnedWorkspace } from '@/lib/workspace/load-owned-workspace'
 import { buildWorkspaceHome } from '@/lib/view-models/workspace-home'
 import { buildTodayView } from '@/lib/view-models/today'
@@ -28,12 +27,6 @@ export async function BrandHomeScreen({ params, searchParams }: {
   const { features } = entitlement
   const guided = isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })
   const smeCopilot = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })
-  // The Studio default-home redirect lands on the canonical Assistant route
-  // directly so brand Home is never a two-hop legacy chain.
-  if (!smeCopilot && STUDIO_DEFAULT_HOME && isConversationStudioEnabled(clientId)) {
-    redirect(`/${lang}/dashboard/${encodeURIComponent(clientId)}/assistant`)
-  }
-
   let owned
   try {
     owned = await loadOwnedWorkspace({

@@ -1,16 +1,37 @@
-import { buildDashboardNav, type NavFeatures, type NavItem } from '@/lib/dashboard-nav'
+import { buildOperatingNav, type NavFeatures, type NavItem } from '@/lib/operating-nav'
 
-/** Existing destinations and visibility rules; no hidden Monitor advertising. */
-export function buildStudioTools({ lang, clientId, features, admin, conversationStudio = false }: { lang: string; clientId: string; features: NavFeatures; admin: boolean; conversationStudio?: boolean }): NavItem[] {
-  const nav = buildDashboardNav({ lang, clientId, features, conversationStudio })
-  const item = (section: string, key?: string) => {
-    const group = nav.find(s => s.key === section)
-    return key ? group?.items.find(i => i.key === key) : group && { key: group.key, labelKey: group.labelKey, href: group.href }
-  }
-  return [item('overview'), item('scan', 'scan'), item('scan', 'results'), item('scan', 'improve'),
-    item('monitor', 'monitor'), { key: 'roi', labelKey: 'local_visibility', href: `/${lang}/dashboard/${clientId}?step=roi` },
-    item('settings', 'entities'), item('scan', 'opportunities'), item('monitor', 'observations'), item('settings', 'sources'),
-    item('monitor', 'prompts'), item('monitor', 'competitors'), item('monitor', 'citations'), item('reports'), item('settings', 'account'),
+/** Assistant tool links resolve through the same operating navigation model as the shell. */
+export function buildStudioTools({ lang, clientId, features, admin }: {
+  lang: string
+  clientId: string
+  features: NavFeatures
+  admin: boolean
+}): NavItem[] {
+  const nav = buildOperatingNav({ lang, clientId, features })
+  const section = (key: string) => nav.find(item => item.key === key)
+  const item = (sectionKey: string, key: string) => section(sectionKey)?.items.find(entry => entry.key === key)
+  const home = section('home')
+  const monitor = section('monitor')
+  const reports = section('reports')
+  const brandPath = `/${lang}/dashboard/${encodeURIComponent(clientId)}`
+  const entry = (key: string, labelKey: string, href: string | undefined, flags: Pick<NavItem, 'locked' | 'badge'> = {}): NavItem | null =>
+    href ? { key, labelKey, href, ...flags } : null
+  return [
+    entry('overview', 'nav_overview', home?.href),
+    entry('scan', 'nav_scan', item('actions', 'scan')?.href),
+    entry('results', 'nav_results', item('actions', 'results')?.href),
+    entry('improve', 'nav_fixes', item('actions', 'opportunities')?.href, { locked: !features.agent_recs }),
+    entry('monitor', 'nav_monitor', monitor?.href),
+    entry('roi', 'local_visibility', `${brandPath}?view=roi`),
+    entry('entities', 'nav_brand_profile', item('account', 'entities')?.href),
+    entry('opportunities', 'opportunities', item('actions', 'opportunities')?.href),
+    entry('observations', 'observations', item('monitor', 'observations')?.href),
+    entry('sources', 'nav_verified_facts', item('account', 'sources')?.href),
+    entry('prompts', 'question_bank', item('monitor', 'prompts')?.href, { badge: item('monitor', 'prompts')?.badge }),
+    entry('competitors', 'competitors', item('monitor', 'competitors')?.href),
+    entry('citations', 'cited_sources', item('monitor', 'citations')?.href),
+    entry('reports', 'nav_reports', reports?.href),
+    entry('account', 'nav_account', item('account', 'account')?.href),
     ...(admin ? [{ key: 'admin', labelKey: 'admin', href: `/admin?lang=${lang}` }] : []),
-  ].filter((entry): entry is NavItem => Boolean(entry))
+  ].filter((row): row is NavItem => Boolean(row))
 }

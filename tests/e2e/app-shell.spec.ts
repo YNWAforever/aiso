@@ -30,9 +30,9 @@ for (const lang of ['en', 'zh-HK'] as const) for (const width of [375, 1440]) fo
     await load('single-brand-today')
     const brandMenu = page.getByRole('button', { name: copy.shell.brand_menu.replace('{name}', 'Example Brand') })
     await expect(brandMenu).toBeVisible()
-    const reportLink = page.locator('aside nav a').filter({ hasText: copy.nav_reports })
-    await expect(reportLink).toHaveAttribute('href', `/${lang}/dashboard/11111111-1111-4111-8111-111111111111/reports`)
-    await expect(page.locator('aside nav a[aria-current="page"]')).toContainText(copy.nav_today)
+    const reportLink = page.locator('aside nav a').filter({ hasText: copy.operating.reports })
+    await expect(reportLink).toHaveAttribute('href', `/${lang}/dashboard/reports?brand=11111111-1111-4111-8111-111111111111`)
+    await expect(page.locator('aside nav a[aria-current="page"]')).toContainText(copy.operating.home)
 
     await load('tasks')
     const sidebar = page.getByRole('navigation', { name: copy.workspace_navigation })
@@ -40,11 +40,12 @@ for (const lang of ['en', 'zh-HK'] as const) for (const width of [375, 1440]) fo
       // The mobile sidebar is collapsed behind its toggle.
       await expect(page.getByRole('button', { name: copy.toggle_navigation })).toHaveAttribute('aria-expanded', 'false')
     } else {
-      for (const label of [copy.nav_overview, copy.nav_scan_fix, copy.nav_reports, copy.nav_settings]) await expect(sidebar.getByText(label, { exact: true })).toBeVisible()
-      await expect(sidebar.getByText(copy.nav_monitor, { exact: true })).toHaveCount(0)
-      await expect(sidebar.locator('a[aria-current="page"]')).toHaveText(copy.nav_tasks)
+      for (const label of [copy.operating.home, copy.operating.monitor, copy.operating.actions, copy.operating.reports, copy.operating.account]) await expect(sidebar.getByText(label, { exact: true })).toBeVisible()
+      await expect(sidebar.locator('a[aria-current="page"]')).toHaveText(copy.operating.actions)
+      const tabs = page.getByRole('navigation', { name: copy.operating.actions, exact: true })
+      await expect(tabs.locator('a[aria-current="page"]')).toHaveText(copy.operating.work)
       const crumbs = page.getByRole('navigation', { name: (lang === 'en' ? en : zh).ui.breadcrumbs })
-      await expect(crumbs.locator('[aria-current="page"]')).toHaveText(copy.nav_tasks)
+      await expect(crumbs.locator('[aria-current="page"]')).toHaveText(copy.operating.actions)
     }
     const list = page.getByTestId('task-list')
     await expect(list.getByRole('link')).toHaveCount(5)

@@ -66,8 +66,8 @@ it('keeps secondary Studio destinations reachable from the copilot landing witho
   const copy = en.conversationStudio
   const html = renderWithIntl(<ConversationStudio brandName="Example Brand" clientId="11111111-1111-4111-8111-111111111111" evidence={emptyStudioEvidence} smeCopilot />)
   expect(html).toContain(copy.chatMoreTitle)
-  for (const path of ['threads', 'weekly', 'documents', 'connections', 'tools']) {
-    expect(html).toContain(`/studio/${path}`)
+  for (const path of ['?panel=history', '?panel=weekly', '?panel=documents', '/connections', '?panel=tools']) {
+    expect(html).toContain(`/dashboard/11111111-1111-4111-8111-111111111111/assistant${path}`)
   }
 })
 it.each(['en', 'zh-HK'])('keeps the legacy task-prefill landing when the SME flag is off in %s', lang => {
@@ -219,7 +219,7 @@ it.each(['en', 'zh-HK'])('links weekly Pulse answers to the brand’s report and
   const reply = composeSavedReply('pulse', 'pulse', savedStudioEvidence)
   for (const clientId of ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']) {
     const html = renderWithIntl(<StudioReplyView clientId={clientId} id="saved" evidence={savedStudioEvidence} reply={reply} />, lang)
-    expect(html).toContain(`href="/${lang}/dashboard/${clientId}/studio/weekly?week=${savedStudioEvidence.week}"`)
+    expect(html).toContain(`href="/${lang}/dashboard/${clientId}/assistant?panel=weekly&amp;week=${savedStudioEvidence.week}"`)
     for (const label of [copy.destinations.opportunities, copy.destinations.reports, copy.viewTools]) expect(html).not.toContain(label)
     // Preserve the dashboard's hidden Monitor section and existing authority gates.
     expect(html).not.toMatch(/step=monitor|\/admin|\/dashboard\/settings/)
@@ -534,7 +534,7 @@ it.each(['en', 'zh-HK'])('shows the member’s own Google Drive card for the act
   expect(off).toContain(copy.connections.driveTitle)
   expect(off).toContain(copy.connections.driveScope)
   expect(off).toContain(copy.connections.driveConnect)
-  const returnPath = encodeURIComponent(`/${lang}/dashboard/${clientId}/studio/connections`)
+  const returnPath = encodeURIComponent(`/${lang}/dashboard/${clientId}/assistant/connections`)
   expect(off).toContain(`href="/api/integrations/google/drive/start?return=${returnPath}"`)
   expect(off).not.toContain(copy.connections.driveDisconnect)
 
@@ -586,7 +586,7 @@ it.each(['en', 'zh-HK'])('renders Save to Google Docs states in %s', lang => {
   expect(unknown).toContain('href="https://drive.google.com/drive/my-drive"')
   const notConnected = view({ kind: 'notConnected' })
   expect(notConnected).toContain(copy.notConnected)
-  expect(notConnected).toContain(`href="/${lang}/dashboard/${clientId}/studio/connections"`)
+  expect(notConnected).toContain(`href="/${lang}/dashboard/${clientId}/assistant/connections"`)
   expect(view({ kind: 'reconnect' })).toContain(copy.reconnect)
   expect(view({ kind: 'quota' })).toContain(copy.quota)
   expect(view({ kind: 'failed' })).toContain(copy.failed)

@@ -10,7 +10,7 @@ describe('Studio action outcome boundary', () => {
   it('uses returned scan B, never page evidence A or a future latest record', async () => {
     const post = request({ id: scanB }), result = await requestStudioAction(scan, post)
     expect(result.phase).toBe('done')
-    expect(studioActionHref(result.scope, 'zh-HK')).toBe(`/zh-HK/dashboard/${clientId}?step=results&scanId=${scanB}`)
+    expect(studioActionHref(result.scope, 'zh-HK')).toBe(`/zh-HK/dashboard/${clientId}/actions/scans/${scanB}`)
     expect(post).toHaveBeenCalledTimes(1)
     expect(JSON.parse(String(post.mock.calls[0][1]?.body))).toEqual({ url: 'https://example.test', clientId })
   })
@@ -27,7 +27,7 @@ describe('Studio action outcome boundary', () => {
     const post = request({ recorded: [] }, 201), result = await requestStudioAction(month, post)
     expect(result.phase).toBe('done')
     expect(post.mock.calls[0][0]).toBe(`/api/clients/${clientId}/months/2026-11`)
-    expect(studioActionHref(result.scope, 'en')).toBe(`/en/dashboard/${clientId}/month?m=2026-11`)
+    expect(studioActionHref(result.scope, 'en')).toBe(`/en/dashboard/reports/monthly/${clientId}?m=2026-11`)
   })
   it('never repeats a write after a lost acknowledgement', async () => {
     const post = vi.fn<typeof fetch>().mockRejectedValue(new Error('response lost'))

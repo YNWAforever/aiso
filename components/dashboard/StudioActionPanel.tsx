@@ -14,6 +14,7 @@ import type { StudioTurnCreateInput } from '@/lib/conversation-studio/threads-ty
 import type { StudioEvidence } from '@/lib/conversation-studio/types'
 import type { PlanFeatures } from '@/lib/plans/catalog'
 import { trackFunnelEvent } from '@/lib/funnel-client'
+import { guidedAssistantHref } from '@/lib/operating-loop/links'
 
 type SaveContext = { threadId: string; turnId: number; input: StudioTurnCreateInput }
 type RecordState = { phase: 'running' | ActionOutcome['phase']; scope: ActionScope; error?: string; save?: 'saving' | 'saved' | 'retry' | 'unknown'; context?: SaveContext }
@@ -123,7 +124,7 @@ export function useStudioActions({ clientId, brandName, brandDomain, features, e
           {state.save && <p role="status" className="as-small">{t(`actions.save.${state.save}`)}</p>}
           {state.phase === 'done' && <p className="as-muted as-small">{t('actions.summaryScope')}</p>}
           {state.save === 'retry' && state.context && <button type="button" className="as-button px-3" disabled={busy} onClick={() => void retrySave(id, state.context!)}>{t('actions.retrySave')}</button>}
-          {state.save === 'unknown' && <Link className="as-button inline-flex px-3 underline" href={`/${language}/dashboard/${encodeURIComponent(clientId)}/studio/threads`}>{t('actions.reloadHistory')}</Link>}
+          {state.save === 'unknown' && <Link className="as-button inline-flex px-3 underline" href={guidedAssistantHref(language, clientId, { panel: 'history' })}>{t('actions.reloadHistory')}</Link>}
         </div>}
       </div>
     })}</div>

@@ -36,7 +36,7 @@ it.each(['en', 'zh-HK'])('answers the typed weekly question from its two saved o
   expect(excerpts).toContain(records[1].excerpt)
   expect(excerpts).toContain(locale === 'en' ? 'Read saved observation 2 from Perplexity' : '查看 Perplexity 的第 2 筆已儲存觀察')
   expect(html).toContain(copy.pulseAnswer.weekly)
-  expect(html).toContain(`href="/${locale}/dashboard/cove/studio/weekly?week=${sample.scanWeek}"`)
+  expect(html).toContain(`href="/${locale}/dashboard/cove/assistant?panel=weekly&amp;week=${sample.scanWeek}"`)
   expect(html).not.toMatch(/\/studio\/tools|\/opportunities/)
 })
 
@@ -46,7 +46,7 @@ it('frames previously saved free-text answers and excludes the duplicate frame i
   const html = renderWithIntl(<StudioReplyView id="old" reply={legacy} evidence={emptyStudioEvidence} prompt={question} clientId="cove" readOnly onOpenEvidence={vi.fn()} />)
   expect(html).toContain('no earlier week in this reply')
   expect(renderWithIntl(<StudioPulseExcerpts reply={legacy} onOpenEvidence={vi.fn()} />)).toContain('Read saved observation 1')
-  expect(html).toContain(`/dashboard/cove/studio/weekly?week=${sample.scanWeek}`)
+  expect(html).toContain(`/dashboard/cove/assistant?panel=weekly&amp;week=${sample.scanWeek}`)
   expect(html).not.toContain('/improvements')
   const supporting = renderWithIntl(<StudioReplyView id="old" reply={legacy} evidence={emptyStudioEvidence} prompt={question} pulseAnswerShown onOpenEvidence={vi.fn()} />)
   expect(supporting).not.toContain('no earlier week in this reply')
@@ -66,7 +66,7 @@ it('keeps missing observations out of the denominator and preserves source numbe
   const empty = renderWithIntl(<StudioPulseAnswer reply={composeSavedReply('weekly', 'pulse', emptyStudioEvidence)} clientId="cove" />)
   expect(empty).toContain(en.conversationStudio.pulseAnswer.empty)
   expect(empty).not.toContain('0 of')
-  expect(empty).toContain('/dashboard/cove/studio/weekly')
+  expect(empty).toContain('/dashboard/cove/assistant?panel=weekly')
 })
 
 const current = { week: '2026-10-26', sovScore: 50, brandMentions: 15, totalQueries: 44 }
@@ -103,7 +103,7 @@ it.each(['en', 'zh-HK'])('shows one qualified source finding with two dated, exa
   expect(html).toContain(copy.startImprovement)
   expect(html).toContain(`improvements?observation=${pair.current.id}#start`)
   expect(html.match(/as-primary/g)).toHaveLength(1)
-  expect(html).toContain(`weekly?week=${current.week}`)
+  expect(html).toContain(`panel=weekly&amp;week=${current.week}`)
   expect(html).not.toContain(pair.previous.excerpt)
   const details = renderWithIntl(<StudioPulseExcerpts reply={reply} clientId="cove" />, locale)
   for (const source of [pair.previous, pair.current]) {
@@ -113,7 +113,7 @@ it.each(['en', 'zh-HK'])('shows one qualified source finding with two dated, exa
   }
   const read = renderWithIntl(<StudioPulseAnswer reply={reply} clientId="cove" readOnly />, locale)
   expect(read).not.toContain('/improvements')
-  expect(read).toContain(`weekly?week=${current.week}`)
+  expect(read).toContain(`panel=weekly&amp;week=${current.week}`)
   const focused = figures({ ...sourceSnapshot, focus: 'question' }, locale)
   expect(focused).toContain(pair.question)
   expect(focused).not.toContain('12.5')
@@ -216,7 +216,7 @@ it('falls back to the report when a saved improvement target is damaged or ineli
     const weeklyPulse = readWeeklyPulse({ ...sourceSnapshot, comparison: { ...mixedComparison, ...fields } })
     const html = renderWithIntl(<StudioPulseAnswer reply={{ ...baseReply, weeklyPulse }} clientId="cove" />)
     expect(html).not.toContain('/improvements?')
-    expect(html).toContain(`weekly?week=${current.week}`)
+    expect(html).toContain(`panel=weekly&amp;week=${current.week}`)
   }
 })
 
@@ -246,7 +246,7 @@ it('drops a malformed or gapped pair and never infers a legacy report date from 
   expect(figures(damaged)).not.toContain(pair.question)
   expect(figures({ ...sourceSnapshot, previous: { ...previous, week: '2026-10-05' } })).not.toContain(pair.question)
   const mixed = { ...baseReply, observations: [records[0], { ...records[1], scanWeek: previous.week }] }
-  expect(renderWithIntl(<StudioPulseAnswer reply={mixed} clientId="cove" />)).toContain('href="/en/dashboard/cove/studio/weekly"')
+  expect(renderWithIntl(<StudioPulseAnswer reply={mixed} clientId="cove" />)).toContain('href="/en/dashboard/cove/assistant?panel=weekly"')
 })
 
 it.each(['en', 'zh-HK'])('shows the exact stored dated rates and separate counts for both periods in %s', locale => {
@@ -290,8 +290,8 @@ it.each(['en', 'zh-HK'])('offers one applicable action for the saved skill and i
   const brief = composeSavedReply('brief', 'brief', scan)
   const report = composeSavedReply('report', 'report', scan)
   const next = (reply: typeof report, clientId?: string) => renderWithIntl(<StudioNextAction reply={reply} clientId={clientId} onOpenEvidence={vi.fn()} />, locale)
-  expect(next(brief, 'cove')).toContain(`/${locale}/dashboard/cove?step=results&amp;scanId=${savedStudioScan!.id}`)
-  expect(next(report, 'cove')).toContain(`/${locale}/dashboard/cove/reports?scanId=${savedStudioScan!.id}`)
+  expect(next(brief, 'cove')).toContain(`/${locale}/dashboard/cove/actions/scans/${savedStudioScan!.id}`)
+  expect(next(report, 'cove')).toContain(`/${locale}/dashboard/reports?scanId=${savedStudioScan!.id}`)
   const readOnly = next(brief)
   expect(readOnly).not.toContain('/dashboard/')
   expect(readOnly).toContain(sample.question)

@@ -8,6 +8,7 @@ import { ArrowRight } from 'lucide-react'
 import { useStudioSession } from '@/components/dashboard/StudioSession'
 import { monitoringHref } from '@/lib/observations/links'
 import { StudioSectionHeader } from '@/components/dashboard/StudioSectionHeader'
+import { guidedAssistantConnectionsHref, guidedAssistantHref, guidedReportsHref } from '@/lib/operating-loop/links'
 import type { StudioHomeTemplate } from '@/lib/conversation-studio/home'
 import type { StudioOverview, StudioWeek } from '@/lib/conversation-studio/overview'
 import { areConsecutiveWeeks, summarizeStudioWeeks, weekPercent } from '@/lib/conversation-studio/weekly-view'
@@ -23,14 +24,14 @@ function useStartSkill(clientId: string) {
   return (skill: StudioHomeTemplate, prompt?: string) => {
     session.setActiveId(null)
     session.setHomeDraft(prompt ?? t(`templates.${skill}.prompt`), skill)
-    router.push(`/${lang}/dashboard/${clientId}/studio`)
+    router.push(guidedAssistantHref(lang, clientId))
   }
 }
 
 function StateLine({ section, clientId }: { section: Section; clientId: string }) {
   const t = useTranslations('conversationStudio.overview')
   const lang = useLocale()
-  if (section.status === 'unbound') return <p className="as-muted">{t('unbound')} · <Link className="underline" href={`/${lang}/dashboard/${clientId}/studio/connections`}>{t('connect')}</Link></p>
+  if (section.status === 'unbound') return <p className="as-muted">{t('unbound')} · <Link className="underline" href={guidedAssistantConnectionsHref(lang, clientId)}>{t('connect')}</Link></p>
   return <p className="as-muted">{t(section.status === 'not_entitled' ? 'notEntitled' : section.status === 'unavailable' ? 'unavailable' : 'empty')}</p>
 }
 
@@ -153,11 +154,11 @@ export function StudioWeeklyView({ clientId, weeks, selectedWeek = null, staffVi
   const summary = weeks.status === 'ok' ? summarizeStudioWeeks(weeks.data) : null
   const missingWeek = selectedWeek !== null && summary?.latest.week !== selectedWeek
   return <main className="as-page space-y-6">
-    <StudioSectionHeader clientId={clientId} active="weekly" backThreadId={activeId && !activeId.startsWith('local-') ? activeId : null} showTabs={showTabs} title={t('title')} description={t('subtitle')} action={!staffView && <Link className="as-button inline-flex items-center px-3" href={`/${lang}/dashboard/${clientId}/reports`}>{t(reportsRequirePro ? 'clientReportsPro' : 'clientReports')}</Link>} />
+    <StudioSectionHeader clientId={clientId} active="weekly" backThreadId={activeId && !activeId.startsWith('local-') ? activeId : null} showTabs={showTabs} title={t('title')} description={t('subtitle')} action={!staffView && <Link className="as-button inline-flex items-center px-3" href={guidedReportsHref(lang, { brand: clientId })}>{t(reportsRequirePro ? 'clientReportsPro' : 'clientReports')}</Link>} />
     {weeks.status === 'unavailable'
       ? <p className="as-muted">{t('unavailable')}</p>
       : missingWeek
-        ? <div className="as-empty space-y-2"><h2>{t('missingWeek', { week: studioDate(selectedWeek, lang) })}</h2><Link className="as-button inline-flex items-center px-3" href={`/${lang}/dashboard/${clientId}/studio/weekly`}>{t('viewLatest')}</Link></div>
+        ? <div className="as-empty space-y-2"><h2>{t('missingWeek', { week: studioDate(selectedWeek, lang) })}</h2><Link className="as-button inline-flex items-center px-3" href={guidedAssistantHref(lang, clientId, { panel: 'weekly' })}>{t('viewLatest')}</Link></div>
         : summary ? <WeeklyReport summary={summary} selectedWeek={selectedWeek} onStart={start} />
           : <div className="as-empty space-y-2"><h2>{t('emptyTitle')}</h2><p className="as-muted">{t('empty')}</p>{!staffView && <Link className="as-button inline-flex items-center px-3" href={monitoringHref(lang, clientId)}>{t('monitoringStatus')}</Link>}</div>}
   </main>

@@ -16,6 +16,7 @@ import type { SavedTaskRead } from '@/lib/conversation-studio/saved-task'
 import { buildTodayView, type TodayMetricState } from '@/lib/view-models/today'
 import { gettingStartedHref } from '@/lib/view-models/getting-started'
 import type { WorkspaceHome } from '@/lib/view-models/workspace-home'
+import { guidedAssistantHref } from '@/lib/operating-loop/links'
 
 /**
  * The brand Today home: one recommended action, one way to ask, at most three
@@ -162,7 +163,7 @@ export async function BrandToday({ workspace, lang, chatEnabled, clientReportsOn
       </p>}
       {action.kind !== 'saved_work' && view.savedWork?.state !== 'ready' && savedDiscussion?.state === 'ready' && <SavedTaskLink
         state="ready"
-        href={`${base}/studio?thread=${encodeURIComponent(savedDiscussion.thread.id)}`}
+        href={guidedAssistantHref(lang, workspace.client.id, { thread: savedDiscussion.thread.id })}
         title={savedDiscussion.thread.title}
         detail={savedDiscussion.thread.outcomeExcerpt ?? t('savedDiscussion.turnCount', { count: savedDiscussion.thread.turnCount })}
         when={relativeTime(savedDiscussion.thread.updatedAt, new Date(), lang)}

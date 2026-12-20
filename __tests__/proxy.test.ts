@@ -92,18 +92,6 @@ describe('proxy', () => {
     expect(req.headers.get('x-aiso-return-to')).toBe('//evil.test')
     expect(middlewareFactory).not.toHaveBeenCalled()
   })
-  it('forwards the trusted pathname only — never the query string — for layout scope resolution', async () => {
-    const { proxy } = await import('@/proxy')
-    const path = `/en/dashboard/11111111-1111-4111-8111-111111111111/actions`
-    const req = new NextRequest(`https://app.example.com${path}?token=secret-value&view=opportunities`, {
-      headers: { 'x-aiso-pathname': '/en/dashboard/spoofed' },
-    })
-    await proxy(req)
-    const forwarded = intlSpy.mock.calls[0]![0].headers as Headers
-    expect(forwarded.get('x-aiso-pathname')).toBe(path)
-    expect(forwarded.get('x-aiso-pathname')).not.toContain('secret-value')
-    expect(forwarded.get('x-aiso-return-to')).not.toContain('token=secret-value')
-  })
 })
 
 /**

@@ -1,4 +1,5 @@
 import { scanUrlFor } from './skill-actions'
+import { guidedActionsHref, guidedMonthlyReportHref, guidedScanResultHref } from '@/lib/operating-loop/links'
 
 export type StudioActionId = 'scan_brand' | 'improve_page' | 'monthly_report'
 export type ActionScope = { skillId: StudioActionId; clientId: string; scanId?: string; month?: string; domain?: string }
@@ -42,7 +43,11 @@ export async function requestStudioAction(scope: ActionScope, request: typeof fe
 
 /** Exact result links only when the acknowledged/submitted identity is known. */
 export function studioActionHref(scope: ActionScope, language: string): string {
-  const base = `/${language}/dashboard/${encodeURIComponent(scope.clientId)}`
-  if (scope.skillId === 'monthly_report') return `${base}/month?m=${encodeURIComponent(scope.month ?? '')}`
-  return `${base}?step=${scope.skillId === 'scan_brand' ? 'results' : 'improve'}${scope.scanId ? '&scanId=' + encodeURIComponent(scope.scanId) : ''}`
+  if (scope.skillId === 'monthly_report') return guidedMonthlyReportHref(language, scope.clientId, scope.month)
+  if (scope.skillId === 'scan_brand') {
+    return scope.scanId
+      ? guidedScanResultHref(language, scope.clientId, scope.scanId)
+      : guidedActionsHref(language, scope.clientId, { view: 'opportunities' })
+  }
+  return guidedActionsHref(language, scope.clientId, { view: 'opportunities', ...(scope.scanId ? { scanId: scope.scanId } : {}) })
 }

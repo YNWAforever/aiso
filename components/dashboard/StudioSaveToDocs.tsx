@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
+import { guidedAssistantConnectionsHref } from '@/lib/operating-loop/links'
 
 const MY_DRIVE = 'https://drive.google.com/drive/my-drive'
 
@@ -56,7 +57,7 @@ export function StudioSaveToDocs({ clientId, threadId, position, initial = { kin
     }
   }
 
-  const connections = `/${locale}/dashboard/${clientId}/studio/connections`
+  const connections = guidedAssistantConnectionsHref(locale, clientId)
   const docLink = (link: string | null) => <a href={link ?? MY_DRIVE} target="_blank" rel="noopener noreferrer" className="underline">{t(link ? 'open' : 'openDrive')}</a>
 
   return <div className="as-save-docs space-y-2">
