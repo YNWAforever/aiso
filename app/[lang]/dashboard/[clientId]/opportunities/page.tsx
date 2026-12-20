@@ -8,13 +8,17 @@ import {
   loadAuthenticatedOpportunities,
   OpportunityServiceError,
 } from '@/lib/opportunities/service'
+import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
 export default async function OpportunitiesPage({
-  params,
+  params, searchParams,
 }: {
   params: Promise<{ lang: string; clientId: string }>
+  searchParams?: Promise<{ draft?: string | string[] }>
 }) {
   const { lang: requestedLang, clientId } = await params
   const lang = requestedLang === 'zh-HK' ? 'zh-HK' : 'en'
+  const raw = searchParams ? await searchParams : {}
+  serveGuidedMigration(lang, clientId, 'opportunities', [], raw)
   const profile = await requireAuth(lang)
   const smeCopilot = isSmeCopilotUiEnabled()
   const t = await getTranslations({ locale: lang, namespace: 'opportunities' })

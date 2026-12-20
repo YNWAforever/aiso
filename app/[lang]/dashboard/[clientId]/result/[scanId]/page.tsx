@@ -14,6 +14,7 @@ import type { Scan, CheckResult } from '@/lib/types'
 import { factualDensityState, type FactualDensityView } from '@/lib/factual-density-evidence'
 import { topicalAuthorityState } from '@/lib/topical-authority-evidence'
 import { buildPublicResultSummary } from '@/lib/result-access'
+import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
 
 const CORE_CHECK_KEYS = [
   'c1_robots', 'c2_llms_txt', 'c3_bot_access', 'c4_structured_data', 'c5_extractability',
@@ -43,6 +44,7 @@ export default async function DashboardResultPage({
   params: Promise<{ lang: string; clientId: string; scanId: string }>
 }) {
   const { lang, clientId, scanId } = await params
+  serveGuidedMigration(lang === 'zh-HK' ? 'zh-HK' : 'en', clientId, 'result', [scanId])
   const t = await getTranslations()
   const profile = await requireAuth(lang)
   // Resolved from the route locale. Reading CHECK_EXPLANATIONS directly showed

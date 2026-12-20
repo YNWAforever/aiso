@@ -7,14 +7,18 @@ import { listAuthenticatedVersions, readAuthenticatedVersion } from '@/lib/chang
 import { parseVersionDetail, parseVersionPage } from '@/lib/change-sets/read-view'
 import type { VersionDetail } from '@/lib/change-sets/types'
 import { VersionWorkspace, type VersionPageDTO } from '@/components/change-sets/VersionWorkspace'
-export default async function VersionsPage({ params }: {
+import { serveGuidedMigration } from '@/lib/operating-loop/server-redirect'
+export default async function VersionsPage({ params, searchParams }: {
   params: Promise<{ lang: string; clientId: string; workItemId: string }>
+  searchParams?: Promise<{ version?: string | string[] }>
 }) {
   const { lang: requested, clientId: requestedClientId, workItemId: requestedWorkItemId } = await params,
     lang = requested === 'zh-HK' ? 'zh-HK' : 'en',
     // The existing owned-draft service validates UUIDs case-insensitively;
     // PostgreSQL returns their canonical lowercase representation.
     clientId = requestedClientId.toLowerCase(), workItemId = requestedWorkItemId.toLowerCase()
+  const rawSearch = searchParams ? await searchParams : {}
+  serveGuidedMigration(lang, clientId, 'work-items', [workItemId, 'versions'], rawSearch)
   const profile = await requireAuth(lang)
   const smeCopilot = isSmeCopilotUiEnabled()
   const t = await getTranslations({ locale: lang, namespace: 'changeSets' })

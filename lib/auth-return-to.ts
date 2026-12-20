@@ -1,5 +1,7 @@
 import { readStudioAsk, readStudioTask } from './conversation-studio/task-handoff'
 import { readOperatingPickerDestination } from './operating-nav'
+import { citationQueryParams, parseCitationQuery } from './citations/query'
+import { GUIDED_WORK_VIEWS } from './operating-loop/contracts'
 
 export const AUTH_RETURN_TO_HEADER = 'x-aiso-return-to'
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
@@ -19,15 +21,17 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
     if (url.origin !== 'https://auth.invalid') return dashboard
     const path = url.pathname
     const studio = new RegExp(`^${dashboard}/${UUID}/studio(?:/(improvements|threads|documents|overview|tools|connections|weekly))?$`).exec(path)
-    if (raw.length > 2048 && !path.endsWith('/observations') && !(studio && !studio[1])) return dashboard
+    if (raw.length > 2048 && !path.endsWith('/observations') && !path.endsWith('/monitor/answers') && !(studio && !studio[1])) return dashboard
     const clientRoot = new RegExp(`^${dashboard}/${UUID}$`, 'i')
     const tools = new RegExp(`^${dashboard}/${UUID}/(?:entities|sources|observations|opportunities|prompts|reports|tasks)$`, 'i')
     const nested = new RegExp(`^${dashboard}/${UUID}/(?:reports/(?:new|${UUID})|result/${OPAQUE}|work-items/${UUID}/versions)$`, 'i')
+    const monitor = new RegExp(`^${dashboard}/${UUID}/monitor(?:/(?:answers|competitors|questions|citations))?$`, 'i')
+    const actions = new RegExp(`^${dashboard}/${UUID}/actions(?:/(?:scan|scans/${OPAQUE}|${UUID}))?$`, 'i')
     // Existing public scan claim is a separate, already-used login continuation.
     const scanClaim = new RegExp(`^/${lang}/result/${OPAQUE}$`)
     const onboarding = path === `/${lang}/onboarding`
     const accountPage = [`${dashboard}/settings`, `${dashboard}/billing`, `${dashboard}/this-month`].includes(path)
-    if (path !== dashboard && !accountPage && !onboarding && !clientRoot.test(path) && !tools.test(path) && !nested.test(path) && !studio && !scanClaim.test(path)) return dashboard
+    if (path !== dashboard && !accountPage && !onboarding && !clientRoot.test(path) && !tools.test(path) && !nested.test(path) && !monitor.test(path) && !actions.test(path) && !studio && !scanClaim.test(path)) return dashboard
     const kept = new URLSearchParams()
     const single = (key: string) => url.searchParams.getAll(key).length === 1 ? url.searchParams.get(key) : null
     const destination = readOperatingPickerDestination(single('destination'))
@@ -78,7 +82,7 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
       if(source&&version&&uuid.test(source)&&uuid.test(version)){kept.set('source',source);kept.set('version',version)}
     }
     if (scanClaim.test(path) && single('claim') === '1') kept.set('claim', '1')
-    if (path.endsWith('/observations')) {
+    if (path.endsWith('/observations') || path.endsWith('/monitor/answers')) {
       const run=single('run'),cursor=single('runCursor'),status=single('runStatus')
       if(run&&uuid.test(run)){kept.set('run',run);if(cursor&&uuid.test(cursor))kept.set('runCursor',cursor);if(status&&['all','failed','pending','unclassified'].includes(status))kept.set('runStatus',status)}
       const week = single('week')
@@ -95,6 +99,39 @@ export function safeReturnTo(raw: unknown, requestedLang: string): string {
       for (const [key, allowed] of [['result', ['all', 'success', 'incomplete', 'no_overview']], ['mention', ['all', 'mentioned', 'not-mentioned', 'absent', 'unknown']]] as const) {
         const value = single(key)
         if (value && (allowed as readonly string[]).includes(value)) kept.set(key, value)
+      }
+    }
+    if (monitor.test(path) && path.toLowerCase().endsWith('/monitor')) {
+      const run = single('run')
+      if (run && uuid.test(run)) kept.set('run', run)
+    }
+    if (monitor.test(path) && path.toLowerCase().endsWith('/monitor/questions')) {
+      const starter = single('starter')
+      if (starter && ['ready', 'running', 'failed', 'changed', 'context', 'unavailable', 'status'].includes(starter)) kept.set('starter', starter)
+    }
+    if (monitor.test(path) && path.toLowerCase().endsWith('/monitor/citations')) {
+      try {
+        const citation = citationQueryParams(parseCitationQuery(url.searchParams))
+        for (const [key, value] of citation) kept.set(key, value)
+      } catch { /* invalid citation filters fail closed to the parent page */ }
+    }
+    if (actions.test(path)) {
+      const actionView = single('view')
+      if (path.toLowerCase().endsWith('/actions')) {
+        if (actionView === 'opportunities' || actionView === 'results') kept.set('view', actionView)
+        const layer = single('layer')
+        if (actionView === 'results' && (layer === 'visibility' || layer === 'outcomes')) kept.set('layer', layer)
+        const status = single('status')
+        if (status && ['attention', 'progress', 'review', 'approved', 'delivered', 'results', 'all'].includes(status)) kept.set('status', status)
+      }
+      if (path.toLowerCase().endsWith('/actions/scan')) {
+        const scanId = single('scanId')
+        if (scanId && new RegExp(`^${OPAQUE}$`).test(scanId)) kept.set('scanId', scanId)
+      }
+      if (actionView && (GUIDED_WORK_VIEWS as readonly string[]).includes(actionView) && !path.toLowerCase().endsWith('/actions')) {
+        kept.set('view', actionView)
+        const version = single('version')
+        if (actionView === 'review' && version && uuid.test(version)) kept.set('version', version)
       }
     }
     const query = kept.size ? `?${kept}` : ''

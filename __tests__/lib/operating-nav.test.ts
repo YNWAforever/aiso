@@ -20,7 +20,7 @@ describe('guided operating navigation', () => {
     expect(nav.map(section => section.labelKey)).toEqual(['operating.home', 'operating.monitor', 'operating.actions', 'operating.reports', 'operating.account'])
   })
 
-  it.each([['monitor', '?step=monitor'], ['actions', '/tasks'], ['reports', '/reports']] as const)(
+  it.each([['monitor', '/monitor'], ['actions', '/actions'], ['reports', '/reports']] as const)(
     'preserves %s when selecting an account brand',
     (destination, suffix) => {
       const nav = buildOperatingNav({ lang: 'en', features: {} })
@@ -36,11 +36,17 @@ describe('guided operating navigation', () => {
     ['', 'home', null], ['?step=monitor', 'monitor', 'monitor'],
     ['/observations', 'monitor', 'observations'], ['/competitors', 'monitor', 'competitors'],
     ['/prompts', 'monitor', 'prompts'], ['/citations', 'monitor', 'citations'],
+    ['/monitor', 'monitor', 'monitor'], ['/monitor/answers', 'monitor', 'observations'],
+    ['/monitor/competitors', 'monitor', 'competitors'], ['/monitor/questions', 'monitor', 'prompts'],
+    ['/monitor/citations', 'monitor', 'citations'],
+    ['/actions', 'actions', 'tasks'], ['/actions?view=opportunities', 'actions', 'opportunities'],
+    ['/actions?view=results', 'actions', 'results'], ['/actions/scan', 'actions', 'scan'],
+    ['/actions/scans/scan-1', 'actions', 'results'], [`/actions/${brand}`, 'actions', 'tasks'],
     ['?step=scan', 'actions', 'scan'], ['?step=results', 'actions', 'results'],
     ['?step=improve', 'actions', 'improve'], ['/opportunities', 'actions', 'opportunities'],
     ['/tasks', 'actions', 'tasks'], ['/work-items/id/versions', 'actions', 'tasks'],
-    ['/result/id', 'actions', 'results'], ['/visibility', 'actions', 'visibility'],
-    ['/outcomes', 'actions', 'outcomes'], ['/reports', 'reports', 'reports'],
+    ['/result/id', 'actions', 'results'], ['/visibility', 'actions', 'results'],
+    ['/outcomes', 'actions', 'results'], ['/reports', 'reports', 'reports'],
     ['/reports?kind=monthly', 'reports', 'month'], ['/month/report', 'reports', 'month'],
     ['/enterprise', 'reports', 'enterprise'], ['/entities', 'account', 'entities'],
     ['/sources', 'account', 'sources'], ['/assets', 'account', 'assets'],
@@ -88,9 +94,12 @@ describe('guided operating navigation', () => {
 
   it('preserves a scan in the source brand but discards it on a brand switch', () => {
     const actions = buildOperatingNav({ lang: 'en', clientId: brand, features: {}, scanId: 'scan-1' }).find(section => section.key === 'actions')!
-    expect(actions.items.find(item => item.key === 'scan')?.href).toBe(`${base}?step=scan&scanId=scan-1`)
-    expect(operatingBrandHref('en', other, locate(`${base}?step=scan&scanId=scan-1`))).toBe(`/en/dashboard/${other}?step=scan`)
-    expect(operatingBrandHref('en', other, locate(`${base}/observations?run=stale`))).toBe(`/en/dashboard/${other}/observations`)
+    expect(actions.items.find(item => item.key === 'scan')?.href).toBe(`${base}/actions/scan?scanId=scan-1`)
+    expect(actions.items.find(item => item.key === 'tasks')?.href).toBe(`${base}/actions`)
+    expect(actions.items.find(item => item.key === 'opportunities')?.href).toBe(`${base}/actions?view=opportunities`)
+    expect(operatingBrandHref('en', other, locate(`${base}?step=scan&scanId=scan-1`))).toBe(`/en/dashboard/${other}/actions/scan`)
+    expect(operatingBrandHref('en', other, locate(`${base}/observations?run=stale`))).toBe(`/en/dashboard/${other}/monitor/answers`)
+    expect(operatingBrandHref('en', other, locate(`${base}/monitor/answers`))).toBe(`/en/dashboard/${other}/monitor/answers`)
     expect(operatingBrandHref('en', other, locate(`${base}/studio?thread=old`), true)).toBe(`/en/dashboard/${other}/studio`)
     expect(operatingBrandHref('en', other, locate(`${base}/studio?thread=old`))).toBe(`/en/dashboard/${other}`)
   })

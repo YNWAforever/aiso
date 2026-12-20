@@ -6864,6 +6864,208 @@
     "upgrade_body": "Upgrade to combine the website scan with Pulse visibility.",
     "upgrade_cta": "View plans"
   },
+  "operatingLoop": {
+    "status": {
+      "suggested": "Suggested",
+      "drafting": "In progress",
+      "awaiting_review": "Ready for review",
+      "changes_requested": "Changes requested",
+      "approved": "Approved",
+      "delivered": "Delivered",
+      "outcome_recorded": "Result recorded",
+      "dismissed": "Dismissed"
+    },
+    "why": {
+      "suggested": "Decide whether to turn this evidence into work.",
+      "drafting": "Finish the draft and submit it for an independent review.",
+      "awaiting_review": "A submitted version is waiting for an eligible reviewer.",
+      "changes_requested": "Read the reviewer's feedback and revise the draft.",
+      "approved": "The version is approved and ready for delivery.",
+      "delivered": "Delivery was recorded; check what changed next.",
+      "outcome_recorded": "A result observation is recorded for this work.",
+      "dismissed": "This item is no longer in the active queue."
+    },
+    "taskAction": {
+      "draft": "Continue draft",
+      "in_review": "Open review",
+      "changes_requested": "Read feedback and revise",
+      "approved": "Arrange delivery",
+      "delivered": "View delivery and evidence",
+      "saveDraft": "Save as draft",
+      "continueDraft": "Continue draft",
+      "limitedEvidence": "Evidence is limited"
+    },
+    "loop": {
+      "label": "Operating loop",
+      "allStages": "All stages",
+      "stages": {
+        "monitor": "Monitor",
+        "decide": "Decide",
+        "act": "Act",
+        "deliver": "Deliver",
+        "measure": "Measure"
+      },
+      "state": {
+        "active": "Current step",
+        "complete": "Done",
+        "idle": "Waiting",
+        "blocked": "Needs attention",
+        "unavailable": "Unavailable"
+      }
+    },
+    "groups": {
+      "attention": "Needs attention",
+      "progress": "In progress",
+      "review": "Ready for review",
+      "approved": "Approved",
+      "delivered": "Delivered",
+      "results": "Results"
+    },
+    "filters": {
+      "attention": "Needs attention",
+      "progress": "In progress",
+      "review": "Ready for review",
+      "approved": "Approved",
+      "delivered": "Delivered",
+      "results": "Results",
+      "all": "All"
+    },
+    "home": {
+      "nextMove": "Next move",
+      "openAction": "Open next step",
+      "whyNext": "Based on the latest stored evidence for this brand.",
+      "whyNoAction": "No stored evidence calls for a change yet.",
+      "recentTitle": "Recent changes",
+      "recentEmpty": "No saved work or deliveries yet.",
+      "recentUnavailable": "Recent changes could not be loaded.",
+      "viewAll": "View all work",
+      "metricsLabel": "Key measures",
+      "moreDetail": "More detail and setup",
+      "setupTitle": "Setup checklist",
+      "moreLinks": "More destinations",
+      "promptsUnlocked": "Question editing is included in this plan.",
+      "promptsLocked": "Question editing needs a Pro plan.",
+      "asOf": "Last evidence update: {date} (UTC)",
+      "noAsOf": "Evidence freshness is not yet recorded."
+    },
+    "evidence": {
+      "drawerDescription": "Sources, coverage and limits behind this state.",
+      "noSources": "No source detail is available for this state yet.",
+      "limitations": "Limitations",
+      "openRecord": "Open the source record",
+      "kind": {
+        "answer": "AI answer",
+        "scan-check": "Scan check",
+        "pulse-metric": "Monitoring metric",
+        "source": "Report source",
+        "delivery": "Delivery",
+        "outcome": "Outcome"
+      },
+      "taskSummary": "The saved work record for this task.",
+      "scanSummary": "Based on the latest stored scan checks.",
+      "visibilitySummary": "Latest recorded mention rate: {rate}.",
+      "notMeasuredSummary": "No usable measurement is stored yet.",
+      "scoreSummary": "Latest recorded scan score: {score} / 100.",
+      "reportSummary": "A monthly report is saved for this brand."
+    },
+    "monitor": {
+      "rawDetail": "Raw platform charts, prompts and tools"
+    },
+    "actions": {
+      "title": "Actions",
+      "subtitle": "One queue from evidence to delivery. Open a row to work on its single record.",
+      "opportunitiesSubtitle": "Suggested work from the latest evidence. Save one as a draft to start.",
+      "resultsTitle": "Results",
+      "resultsSubtitle": "Recorded visibility and outcomes for this brand.",
+      "resultsLayers": "Result layers",
+      "resultsUnavailable": "No result layer is enabled for this workspace.",
+      "layerVisibility": "Visibility",
+      "layerOutcomes": "Outcomes",
+      "filters": "Filter work by state",
+      "emptyTitle": "Nothing needs attention",
+      "emptyBody": "New suggestions or feedback will appear here.",
+      "emptyAction": "Run a scan",
+      "emptyOpportunitiesTitle": "No suggested work right now",
+      "emptyOpportunitiesBody": "Run a scan or add monitoring questions to refresh the evidence.",
+      "emptyFilterTitle": "No items in this view",
+      "emptyFilterBody": "Try another state filter or view all work.",
+      "unavailable": "Tasks could not be loaded right now.",
+      "retry": "Try again",
+      "suggestionsUnavailable": "Suggested opportunities could not be loaded right now.",
+      "saveError": "Could not save this suggestion as a draft. Try again shortly.",
+      "saveConflict": "The evidence changed since this suggestion was prepared. Refresh to see the latest evidence.",
+      "refresh": "Refresh",
+      "scansTitle": "Scans",
+      "startScan": "Start a scan",
+      "noScans": "No completed scan yet.",
+      "scanUnknown": "Score unavailable",
+      "scanContext": "Showing work from the selected scan."
+    },
+    "work": {
+      "viewLabel": "Work sections",
+      "views": {
+        "overview": "Overview",
+        "evidence": "Evidence",
+        "draft": "Draft",
+        "review": "Review",
+        "delivery": "Delivery",
+        "outcome": "Outcome"
+      },
+      "backToActions": "Back to Actions",
+      "nextMoveTitle": "Next move",
+      "next": {
+        "draft": "Continue the draft",
+        "waiting": "Waiting for an independent reviewer",
+        "review": "Review this version",
+        "revise": "Read the feedback and revise",
+        "deliver": "Arrange delivery",
+        "measure": "Check what changed"
+      },
+      "nextWhy": {
+        "draft": "Edit the saved draft, then submit it for an independent review.",
+        "waiting": "The submitted version is waiting for an eligible reviewer.",
+        "review": "Read the frozen version and record an approval or request changes.",
+        "revise": "Read why changes were requested, then update the draft.",
+        "deliver": "The version is approved. Record how it was delivered.",
+        "measure": "Delivery is recorded. Check the measured outcome."
+      },
+      "timelineTitle": "History",
+      "submitTitle": "Submit for review",
+      "noUnsubmittedChanges": "This version already covers the saved draft. Edit the draft to create a newer version.",
+      "evidenceEmpty": "No evidence is available for this work yet.",
+      "noSubmittedVersion": "No submitted version yet. Submit the draft for review first.",
+      "selectVersion": "Select a version to inspect it.",
+      "deliveryNeedsReview": "Delivery is available after a version is approved."
+    },
+    "timeline": {
+      "draftSaved": "Draft created",
+      "draftUpdated": "Draft saved",
+      "versionSubmitted": "Version {number} submitted",
+      "approved": "Version {number} approved",
+      "changesRequested": "Changes requested on version {number}",
+      "loading": "Loading history…",
+      "unavailable": "History could not be loaded right now.",
+      "empty": "No recorded events yet.",
+      "label": "Work history",
+      "open": "Open record"
+    },
+    "review": {
+      "label": "Review decision",
+      "unknownActor": "Team member",
+      "submittedBy": "Submitted by {name} · {date}",
+      "decidedBy": "Decided by {name} · {date}",
+      "decisionApproved": "Approved",
+      "decisionChanges": "Changes requested",
+      "reason": {
+        "submitter": "You submitted this version. An independent reviewer must decide it.",
+        "not_latest": "This is an earlier version. Only the latest version can be decided.",
+        "no_grant": "Your account does not have review authority for this work.",
+        "already_decided": "A decision is already recorded for this version.",
+        "inactive": "Review authority is not active for your account.",
+        "unavailable": "Review capability could not be confirmed right now."
+      }
+    }
+  },
   "planNames": {
     "free": "Free",
     "basic": "Basic",

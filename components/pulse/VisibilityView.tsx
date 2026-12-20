@@ -1,11 +1,14 @@
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { StatCard } from '@/components/ui/stat-card'
+import { EvidenceDrawerButton } from '@/components/operating/EvidenceDrawer'
 import { MonitorSignals } from '@/components/pulse/MonitorSignals'
 import { PulseCoverage } from '@/components/pulse/PulseCoverage'
 import { RunProgress } from '@/components/pulse/RunProgress'
 import { MonitorRunProgress } from '@/components/pulse/MonitorRunProgress'
 import { observationsHref } from '@/lib/observations/links'
+import { guidedMonitorAnswersHref, guidedMonitorSubHref } from '@/lib/operating-loop/links'
+import type { EvidenceSource, EvidenceSummary } from '@/lib/operating-loop/contracts'
 import { formatDisplayDate } from '@/lib/format/date'
 import { platformLabel } from '@/lib/view-models/monitor-signals'
 import { SovChart } from '@/components/pulse/SovChart'
@@ -23,7 +26,7 @@ import zhHK from '@/messages/zh-HK.json'
  * from. All numbers come from saved, classified answers; empty and error states
  * are deliberately distinct from a measured zero.
  */
-export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress = false, canEditPrompts }: { view: PulseView; lang: string; now: Date; requestedRun?: string; syncRunProgress?: boolean; canEditPrompts?: boolean }) {
+export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress = false, canEditPrompts, guided = false }: { view: PulseView; lang: string; now: Date; requestedRun?: string; syncRunProgress?: boolean; canEditPrompts?: boolean; guided?: boolean }) {
   const messages = lang === 'zh-HK' ? zhHK : en
   const copy = messages.pulseView.visibility
   const baseCopy = messages.pulseView
@@ -31,7 +34,16 @@ export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress 
   const overview = buildVisibilityOverview(view)
   const week = overview.latestWeek ?? undefined
   const evidenceScope = { week, run: overview.runId }
-  const evidenceHref = observationsHref(lang, view.client.id, evidenceScope)
+  const answersHref = (selection: Record<string, string | undefined> = {}) => {
+    if (!guided) return observationsHref(lang, view.client.id, selection)
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(selection)) if (value) query.set(key, value)
+    return guidedMonitorAnswersHref(lang, view.client.id, query)
+  }
+  const questionsHref = guided
+    ? guidedMonitorSubHref(lang, view.client.id, 'questions')
+    : `${base}/prompts`
+  const evidenceHref = answersHref(evidenceScope)
   const hasNumbers = overview.sov !== null
   const status = monitorStatus(hasNumbers ? overview.latestWeek : null, now)
   const weekLabel = formatDisplayDate(week, lang)
@@ -53,11 +65,34 @@ export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress 
     : status.state === 'stale'
       ? copy.staleWeek.replace('{week}', weekLabel)
       : copy.never
+  const evidence: EvidenceSummary = overview.state === 'error' || overview.state === 'failed' || overview.state === 'blocked'
+    ? { state: 'unavailable', ...(week ? { asOf: week } : {}) }
+    : overview.state === 'ready' && hasNumbers
+      ? { state: 'measured', ...(week ? { asOf: week } : {}) }
+      : overview.state === 'partial' || overview.state === 'pending' || overview.state === 'running'
+        ? { state: 'partial', ...(week ? { asOf: week } : {}) }
+        : { state: 'not_measured' }
+  const evidenceSources: EvidenceSource[] = [{
+    id: 'visibility',
+    title: copy.mentionRate,
+    kind: 'pulse-metric',
+    summary: hasNumbers && sample
+      ? copy.sampleMentions.replace('{classified}', String(sample.classified)).replace('{mentioned}', String(sample.mentioned))
+      : week ? copy.week.replace('{week}', weekLabel) : baseCopy.unknown,
+    ...(week ? { observedAt: week } : {}),
+    href: evidenceHref,
+    limitations: overview.state === 'partial' ? [copy.partialEvidence] : [],
+  }]
 
   return (
     <div className="min-w-0 space-y-6">
       {syncRunProgress ? <MonitorRunProgress {...runProps} canonical={view.observations.canonical} /> : <RunProgress {...runProps} />}
       <section className="rounded-2xl border border-border bg-card p-5 shadow-e2 sm:p-6" aria-labelledby="visibility-headline">
+        {guided && (
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <EvidenceDrawerButton evidence={evidence} title={copy.mentionRate} sources={evidenceSources} primaryAction={{ label: copy.viewAnswers, href: evidenceHref }} />
+          </div>
+        )}
         <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
             <h2 id="visibility-headline" className="text-sm font-semibold text-muted-foreground">{copy.mentionRate}</h2>
@@ -89,8 +124,8 @@ export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress 
         {overview.state === 'error' ? (
           <div className="mt-5 rounded-xl border border-tone-danger/40 bg-tone-danger-soft p-3 text-sm text-tone-danger-fg">
             <p role="alert">{baseCopy.error}</p>
-            <form method="get" action={base}>
-              <input name="step" type="hidden" value="monitor" />
+            <form method="get" action={guided ? `${base}/monitor` : base}>
+              {!guided && <input name="step" type="hidden" value="monitor" />}
               {requestedRun && <input name="run" type="hidden" value={requestedRun} />}
               <button className="min-h-11 underline" type="submit">{copy.availabilityRetry}</button>
             </form>
@@ -105,7 +140,7 @@ export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress 
             <PulseCoverage
               coverage={overview.coverage}
               lang={lang}
-              href={observationsHref(lang, view.client.id, { ...evidenceScope, result: 'incomplete' })}
+              href={answersHref({ ...evidenceScope, result: 'incomplete' })}
             />
             {explanation && <p className="mt-2 text-sm font-semibold text-tone-warning-fg">{explanation}</p>}
             {overview.trend.filter(point => point.sov !== null).length > 1 && <SovChart data={overview.trend} lang={lang} />}
@@ -116,7 +151,7 @@ export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress 
           {week && (overview.coverage?.recorded || hasNumbers) ? (
             <Button asChild variant="outline" className="min-h-11"><Link href={evidenceHref}>{copy.viewAnswers}</Link></Button>
           ) : null}
-          {!week && <Button asChild variant="outline" className="min-h-11"><Link href={`${base}/prompts`}>{copy.manageQuestions}</Link></Button>}
+          {!week && <Button asChild variant="outline" className="min-h-11"><Link href={questionsHref}>{copy.manageQuestions}</Link></Button>}
         </div>
       </section>
 
@@ -130,18 +165,18 @@ export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress 
         <StatCard
           label={copy.questions}
           value={overview.activeQuestions === null ? '—' : String(overview.activeQuestions)}
-          href={`${base}/prompts`}
+          href={questionsHref}
           compactOnMobile
         />
         <StatCard
           label={copy.missed}
           value={overview.coverage?.classified && view.missed.state !== 'error' ? String(overview.missedGroups.length) : '—'}
-          href={week ? observationsHref(lang, view.client.id, { ...evidenceScope, mention: 'absent' }) : undefined}
+          href={week ? answersHref({ ...evidenceScope, mention: 'absent' }) : undefined}
           compactOnMobile
         />
       </section>
 
-      <MonitorSignals view={view} lang={lang} now={now} showStatus={false} />
+      <MonitorSignals view={view} lang={lang} now={now} showStatus={false} guided={guided} />
 
       {view.missed.state === 'error' ? (
         <p role="alert" className="rounded-xl border border-tone-danger/40 bg-tone-danger-soft p-3 text-sm text-tone-danger-fg">
@@ -160,13 +195,13 @@ export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress 
                   {group.competitors.length > 0 && ` · ${copy.namedCompetitors.replace('{names}', group.competitors.slice(0, 3).join(', '))}`}
                 </p>
                 {Array.from(group.question).length <= 500 && <Link className="inline-flex min-h-11 items-center text-sm underline"
-                  href={observationsHref(lang, view.client.id, { ...evidenceScope, question: group.question, promptId: group.promptId, mention: 'absent' })}>
+                  href={answersHref({ ...evidenceScope, question: group.question, promptId: group.promptId, mention: 'absent' })}>
                   {copy.reviewMissedQuestion}
                 </Link>}
               </li>
             ))}
           </ul>
-          <Link href={observationsHref(lang, view.client.id, { ...evidenceScope, mention: 'absent' })} className="mt-4 inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline">
+          <Link href={answersHref({ ...evidenceScope, mention: 'absent' })} className="mt-4 inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline">
             {copy.missedMore}
           </Link>
         </section>
