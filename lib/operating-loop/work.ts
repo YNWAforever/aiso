@@ -2,10 +2,14 @@ import type { OpportunityResponse } from '@/lib/opportunities/types'
 import type { VersionDetail, VersionSummary } from '@/lib/change-sets/types'
 import type { DraftSnapshotV1 } from '@/lib/opportunities/types'
 import type { TaskRow, TaskStatus } from '@/lib/tasks/status'
+import type { DeliveryPage } from '@/lib/delivery/types'
+import type { DeliveryVerificationView } from '@/lib/delivery/verification'
+import type { OutcomeWindow } from '@/lib/outcomes/types'
+import type { SelectedOutcomeResponse } from '@/lib/outcomes/client-context'
 import {
   guidedScanHref, guidedWorkHref, workViewForTaskStatus,
 } from './links'
-import type { EvidenceSummary, LoopStage, WorkEvent, WorkState, WorkSummary } from './contracts'
+import type { EvidenceSummary, LoopStage, WorkEvent, WorkState, WorkSummary, WorkTimelineSnapshot } from './contracts'
 
 export type GuidedTranslate = (key: string, values?: Record<string, string | number>) => string
 
@@ -169,16 +173,152 @@ export function workStateFromVersion(input: {
   hasDraft: boolean
   latestDecision?: 'approved' | 'changes_requested' | null
   latestSubmitted?: boolean
+  delivered?: boolean
+  outcomeRecorded?: boolean
 }): WorkState {
+  if (input.outcomeRecorded) return 'outcome_recorded'
+  if (input.delivered) return 'delivered'
   if (!input.latestSubmitted) return input.hasDraft ? 'drafting' : 'suggested'
   if (input.latestDecision === 'changes_requested') return 'changes_requested'
   if (input.latestDecision === 'approved') return 'approved'
   return 'awaiting_review'
 }
 
+function outcomeWindows(response: SelectedOutcomeResponse): OutcomeWindow[] {
+  return response.schemaVersion === 1
+    ? response.windows
+    : response.sources.flatMap(source => source.windows)
+}
+
+function measuredOutcomeWindow(window: OutcomeWindow): boolean {
+  return window.timeState === 'observation-available'
+    && window.selected !== null
+    && window.evidenceState === 'available'
+    && !window.provisional
+    && window.comparison.status === 'comparable'
+    && (window.comparison.outcome === 'improved' || window.comparison.outcome === 'unchanged' || window.comparison.outcome === 'regressed')
+}
+
+/** A delivery claim requires the current authorised delivery read, not a handoff or a stale check. */
+export function hasRecordedDelivery(
+  delivery?: WorkTimelineSnapshot<DeliveryPage> | null,
+): boolean {
+  return delivery?.status === 'ready' && Boolean(delivery.value?.activeAttestationId)
+}
+
+export function hasObservedOutcome(
+  outcomes?: WorkTimelineSnapshot<SelectedOutcomeResponse> | null,
+  delivery?: WorkTimelineSnapshot<DeliveryPage> | null,
+): boolean {
+  if (outcomes?.status !== 'ready' || !outcomes.value) return false
+  const response = outcomes.value
+  if (response.versionId !== outcomes.versionId || response.contentHash !== outcomes.contentHash) return false
+  if (response.anchorState !== 'active' || !response.anchor) return false
+  if (!hasRecordedDelivery(delivery) || delivery?.value?.activeAttestationId !== response.anchor.id) return false
+  return outcomeWindows(response).some(window => window.timeState === 'observation-available' && window.selected !== null)
+}
+
+function deliveryTimelineEvents(
+  snapshot: WorkTimelineSnapshot<DeliveryPage>,
+  version: VersionSummary,
+  translate: GuidedTranslate,
+  lang: string,
+  clientId: string,
+): WorkEvent[] {
+  if (snapshot.status !== 'ready' || !snapshot.value) return []
+  const href = guidedWorkHref(lang, clientId, version.workItemId, 'delivery')
+  return snapshot.value.events
+    .filter(event => event.versionId === version.id && event.contentHash === version.contentHash)
+    .map((event): WorkEvent => {
+      const actor = event.actor.displayName ? { displayName: event.actor.displayName } : null
+      if (event.kind === 'withdraw') {
+        return {
+          id: `delivery:${event.eventId}`, at: event.recordedAt, stage: 'deliver', kind: 'delivered',
+          title: translate('timeline.deliveryWithdrawn'), detail: event.reason, actor, href, tone: 'attention',
+        }
+      }
+      const verifiedLive = event.provenance === 'verified_live'
+      return {
+        id: `delivery:${event.eventId}`, at: event.recordedAt, stage: 'deliver', kind: 'delivered',
+        title: translate(verifiedLive ? 'timeline.deliveryVerifiedLive' : 'timeline.deliverySelfReported'),
+        detail: event.destination, actor, href, tone: verifiedLive ? 'success' : 'neutral',
+      }
+    })
+}
+
+function verificationTimelineEvents(
+  snapshot: WorkTimelineSnapshot<DeliveryVerificationView>,
+  version: VersionSummary,
+  translate: GuidedTranslate,
+  lang: string,
+  clientId: string,
+): WorkEvent[] {
+  if (snapshot.status !== 'ready' || !snapshot.value) return []
+  const view = snapshot.value
+  if (view.versionId !== snapshot.versionId || view.contentHash !== snapshot.contentHash ||
+    view.versionId !== version.id || view.contentHash !== version.contentHash) return []
+  const check = view.check
+  if (!check?.checkedAt) return []
+  const titleKey = check.state === 'confirmed' ? 'timeline.verificationConfirmed'
+    : check.state === 'not_matched' ? 'timeline.verificationNotMatched'
+      : check.state === 'unavailable' ? 'timeline.verificationUnavailable'
+        : null
+  if (!titleKey) return []
+  const tone: WorkEvent['tone'] = check.state === 'confirmed' ? 'success' : 'attention'
+  return [{
+    id: `verification:${view.versionId}:${check.checkedAt}`, at: check.checkedAt, stage: 'measure', kind: 'verification',
+    title: translate(titleKey), href: guidedWorkHref(lang, clientId, version.workItemId, 'delivery'), tone,
+  }]
+}
+
+function outcomeTimelineEvents(
+  snapshot: WorkTimelineSnapshot<SelectedOutcomeResponse>,
+  delivery: WorkTimelineSnapshot<DeliveryPage> | null | undefined,
+  version: VersionSummary,
+  translate: GuidedTranslate,
+  lang: string,
+  clientId: string,
+): WorkEvent[] {
+  if (snapshot.status !== 'ready' || !snapshot.value) return []
+  const response = snapshot.value
+  if (response.versionId !== snapshot.versionId || response.contentHash !== snapshot.contentHash ||
+    response.versionId !== version.id || response.contentHash !== version.contentHash) return []
+  if (response.anchorState !== 'active' || !response.anchor) return []
+  if (!hasRecordedDelivery(delivery) || delivery?.value?.activeAttestationId !== response.anchor.id) return []
+  const byDay = new Map<number, OutcomeWindow[]>()
+  const add = (window: OutcomeWindow) => {
+    const list = byDay.get(window.day) ?? []
+    list.push(window)
+    byDay.set(window.day, list)
+  }
+  if (response.schemaVersion === 1) response.windows.forEach(add)
+  else response.sources.forEach(source => source.windows.forEach(add))
+  const href = guidedWorkHref(lang, clientId, version.workItemId, 'outcome')
+  return [...byDay.entries()].sort(([left], [right]) => left - right).flatMap(([day, windows]): WorkEvent[] => {
+    const observed = windows.filter(window => window.timeState === 'observation-available' && window.selected !== null)
+    if (observed.length === 0) return []
+    const measured = windows.length > 0 && windows.every(measuredOutcomeWindow)
+    const observedAt = windows
+      .flatMap(window => [window.selected?.recordedAt, window.selected?.collectedAt])
+      .filter((value): value is string => Boolean(value))
+      .sort()
+      .at(-1)
+    const at = observedAt ?? response.anchor?.recordedAt ?? response.anchor?.deliveredAt
+    if (!at) return []
+    return [{
+      id: `outcome:${response.versionId}:${day}`, at, stage: 'measure', kind: 'outcome_recorded',
+      title: translate(measured ? 'timeline.outcomeMeasured' : 'timeline.outcomeObservedLimited', { day }),
+      href, tone: measured ? 'success' : 'attention',
+    }]
+  })
+}
+
 export function buildWorkTimeline(input: {
   draft?: { createdAt: string; updatedAt: string } | null
   versions: readonly VersionSummary[]
+  delivery?: WorkTimelineSnapshot<DeliveryPage> | null
+  verification?: WorkTimelineSnapshot<DeliveryVerificationView> | null
+  outcomes?: WorkTimelineSnapshot<SelectedOutcomeResponse> | null
   translate: GuidedTranslate
   lang: string
   clientId: string
@@ -232,6 +372,17 @@ export function buildWorkTimeline(input: {
       })
     }
   }
+  const matching = (snapshot: WorkTimelineSnapshot<unknown> | null | undefined) => {
+    if (!snapshot) return null
+    const version = versions.find(item => item.id === snapshot.versionId && item.contentHash === snapshot.contentHash)
+    return version ? { snapshot, version } : null
+  }
+  const delivery = matching(input.delivery)
+  if (delivery) events.push(...deliveryTimelineEvents(input.delivery!, delivery.version, translate, input.lang, input.clientId))
+  const verification = matching(input.verification)
+  if (verification) events.push(...verificationTimelineEvents(input.verification!, verification.version, translate, input.lang, input.clientId))
+  const outcomes = matching(input.outcomes)
+  if (outcomes) events.push(...outcomeTimelineEvents(input.outcomes!, input.delivery, outcomes.version, translate, input.lang, input.clientId))
   return events.sort((left, right) => Date.parse(right.at) - Date.parse(left.at))
 }
 

@@ -8,6 +8,7 @@ import {
 } from '@/lib/delivery/verification'
 import { handoffTimestamp } from '@/lib/site-edit/handoff-read-view'
 import { LIVE_CHECK_SPACING_MS } from '@/lib/site-edit/live-check-policy'
+import type { WorkTimelineSnapshot } from '@/lib/operating-loop/contracts'
 
 const MAX_COOLDOWN_READS = 2
 const COOLDOWN_BUFFER_MS = 1_000
@@ -35,13 +36,14 @@ type DeliveryVerificationProps = {
   version: VersionDetail
   refreshKey?: number
   onRecordedChange?: () => void
+  onSnapshot?: (snapshot: WorkTimelineSnapshot<DeliveryVerificationView>) => void
 }
 
-export function DeliveryVerification({ clientId, version, refreshKey, onRecordedChange }: DeliveryVerificationProps): ReactNode {
+export function DeliveryVerification({ clientId, version, refreshKey, onRecordedChange, onSnapshot }: DeliveryVerificationProps): ReactNode {
   const { workItemId, id: versionId, contentHash, decision } = version
   const endpoint = `/api/clients/${encodeURIComponent(clientId)}/work-items/${encodeURIComponent(workItemId)}/versions/${encodeURIComponent(versionId)}/delivery/verification`
   return <ScopedVerification key={JSON.stringify([endpoint, contentHash, decision?.decision, decision?.decidedAt])}
-    endpoint={endpoint} versionId={versionId} contentHash={contentHash} refreshKey={refreshKey} onRecordedChange={onRecordedChange} />
+    endpoint={endpoint} versionId={versionId} contentHash={contentHash} refreshKey={refreshKey} onRecordedChange={onRecordedChange} onSnapshot={onSnapshot} />
 }
 
 type Snapshot = {
@@ -64,14 +66,23 @@ function cooldownDelay(nextCheckAt: string, responseDate: string | null, remaini
   return waitMs + COOLDOWN_BUFFER_MS
 }
 
-function ScopedVerification({ endpoint, versionId, contentHash, refreshKey, onRecordedChange }: {
+function ScopedVerification({ endpoint, versionId, contentHash, refreshKey, onRecordedChange, onSnapshot }: {
   endpoint: string
   versionId: string
   contentHash: string
   refreshKey?: number
   onRecordedChange?: () => void
+  onSnapshot?: (snapshot: WorkTimelineSnapshot<DeliveryVerificationView>) => void
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot>({ view: null, loading: true, busy: false, error: null, cooldown: null })
+  const snapshotReport = useRef(onSnapshot)
+  useLayoutEffect(() => { snapshotReport.current = onSnapshot }, [onSnapshot])
+  const resourceStatus: WorkTimelineSnapshot<DeliveryVerificationView>['status'] = snapshot.error ? 'unavailable'
+    : snapshot.loading || snapshot.busy ? 'loading' : snapshot.view ? 'ready' : 'unavailable'
+  const resourceView = resourceStatus === 'ready' ? snapshot.view : null
+  useEffect(() => {
+    snapshotReport.current?.({ versionId, contentHash, status: resourceStatus, value: resourceView })
+  }, [versionId, contentHash, resourceStatus, resourceView])
   const viewRef = useRef<DeliveryVerificationView | null>(null)
   const active = useRef<VerificationRequest | null>(null)
   const mounted = useRef(false)

@@ -81,6 +81,16 @@ export interface WorkEvent {
   tone?: 'neutral' | 'attention' | 'success'
 }
 
+export type WorkTimelineSnapshotStatus = 'loading' | 'ready' | 'unavailable'
+
+/** Last read result handed from an existing Work child reader to the parent timeline. */
+export interface WorkTimelineSnapshot<T> {
+  versionId: string
+  contentHash: string
+  status: WorkTimelineSnapshotStatus
+  value: T | null
+}
+
 export const GUIDED_WORK_VIEWS = ['overview', 'evidence', 'draft', 'review', 'delivery', 'outcome'] as const
 
 export type GuidedWorkView = (typeof GUIDED_WORK_VIEWS)[number]

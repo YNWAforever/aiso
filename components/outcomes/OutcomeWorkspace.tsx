@@ -1,18 +1,22 @@
 'use client'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { VersionDetail } from '@/lib/change-sets/types'
 import { parseSelectedOutcome, selectedOutcomeExpectation, selectedOutcomeReadKey, type SelectedOutcomeExpectation, type SelectedOutcomeResponse } from '@/lib/outcomes/client-context'
+import type { WorkTimelineSnapshot } from '@/lib/operating-loop/contracts'
 import { OutcomeReadError, OutcomeWindows } from './OutcomeWindows'
 import { MultiSourceOutcomeWindows } from '@/components/outcomes/MultiSourceOutcomeWindows'
 type ReadState = { key: string; value: SelectedOutcomeResponse | null; error: string; loading: boolean }
-export function OutcomeWorkspace({ clientId, itemId, version, viewerKey, refreshKey }: {
+export function OutcomeWorkspace({ clientId, itemId, version, viewerKey, refreshKey, onSnapshot }: {
   clientId: string; itemId: string; version: VersionDetail; viewerKey: string; refreshKey: number
+  onSnapshot?: (snapshot: WorkTimelineSnapshot<SelectedOutcomeResponse>) => void
 }) {
   const t = useTranslations('outcomes')
   const [retry, setRetry] = useState(0)
   const [read, setRead] = useState<ReadState | null>(null)
   const generation = useRef(0)
+  const snapshotReport = useRef(onSnapshot)
+  useLayoutEffect(() => { snapshotReport.current = onSnapshot }, [onSnapshot])
   let expectationJson = '', key = JSON.stringify(['invalid-outcome-context', clientId, itemId, version.id, version.contentHash, version.schemaVersion, viewerKey, refreshKey, retry])
   try {
     const expected = selectedOutcomeExpectation(clientId, itemId, version)
@@ -48,6 +52,14 @@ export function OutcomeWorkspace({ clientId, itemId, version, viewerKey, refresh
     const start = expected ? setTimeout(() => { void load() }, 0) : undefined
     return () => { clearTimeout(start); controller.abort(); requests.current++ }
   }, [expectationJson, key])
+  const snapshotStatus: WorkTimelineSnapshot<SelectedOutcomeResponse>['status'] = loading ? 'loading'
+    : current?.error ? 'unavailable' : current?.value ? 'ready' : 'unavailable'
+  const snapshotValue = snapshotStatus === 'ready' ? current?.value ?? null : null
+  useEffect(() => {
+    snapshotReport.current?.({
+      versionId: version.id, contentHash: version.contentHash, status: snapshotStatus, value: snapshotValue,
+    })
+  }, [version.id, version.contentHash, snapshotStatus, snapshotValue])
   return <section className="min-w-0 space-y-4 rounded-xl border border-border p-4 break-words" aria-label={t('title')} aria-busy={loading}>
     <h2 className="text-xl font-semibold">{t('title')}</h2>
     <p>{t('limitation')}</p>
