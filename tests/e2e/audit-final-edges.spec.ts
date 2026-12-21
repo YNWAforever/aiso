@@ -1,6 +1,8 @@
 import{test,expect}from'@playwright/test'
 import{readFileSync}from'node:fs'
 import{openOnboardingComponent}from'../fixtures/onboarding-browser'
+import en from '@/messages/en.json'
+import zh from '@/messages/zh-HK.json'
 for(const lang of ['en','zh-HK']){
  test('T36 storage denied reload retains immutable unknown onboarding intent '+lang,async({page})=>{
   await page.addInitScript(()=>{for(const key of ['getItem','setItem','removeItem']as const)Storage.prototype[key]=()=>{throw new DOMException('Synthetic denied','SecurityError')}})
@@ -13,12 +15,13 @@ for(const lang of ['en','zh-HK']){
  })
  test('T36 frozen retest workload gates quota without sending a doomed request '+lang,async({page})=>{
   const dir=process.env.AISO_FIRST_PULSE_HTML_DIR;if(!dir)throw Error('Actual Pulse fixture required')
+  const copy=(lang==='en'?en:zh).runProgress
   await page.route('**/*',r=>r.abort());await page.route('https://pulse-edge.fixture/'+lang,r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+lang+'"><head><meta charset="utf-8"><title>Retest availability</title><style>'+readFileSync(dir+'/build.css','utf8')+'</style></head><body><div id="root"></div><script>'+readFileSync(dir+'/fixture.js','utf8')+'</script></body></html>'}))
   let remaining=4,posts=0;const id='22222222-2222-4222-8222-222222222222'
   await page.route('**/api/dashboard/clients/*/pulse-runs',r=>{if(r.request().method()==='POST')posts++;return r.fulfill({json:{enabled:true,prompts:2,variants:5,expected:10,remaining,contextConfirmed:true,week:'2026-10-05',currentCanonicalId:id,legacyCurrentWeek:false,legacyObservationIds:[],search:{requested:'off'},latest:{id,week:'2026-10-05',purpose:'canonical',retryable:false,reasons:[],coverage:{expected:5,succeeded:5,classified:5,pending:0,failed:0,blocked:0,mentioned:0,status:'completed'}}}})})
-  await page.goto('https://pulse-edge.fixture/'+lang);const retest=page.getByRole('button',{name:lang==='en'?'Start a separate retest':'建立獨立重測',exact:true})
+  await page.goto('https://pulse-edge.fixture/'+lang);const card=page.locator('#first-monitoring');await card.locator('details summary').click();const retest=card.getByRole('button',{name:copy.retest,exact:true})
   await expect(retest).toBeDisabled();expect(posts).toBe(0)
-  remaining=5;await page.reload();await expect(retest).toBeEnabled();expect(posts).toBe(0)
+  remaining=5;await page.reload();await card.locator('details summary').click();await expect(retest).toBeEnabled();expect(posts).toBe(0)
  })
 }
 
@@ -45,12 +48,14 @@ for(const lang of ['en','zh-HK']){
 
 for(const lang of ['en','zh-HK'])test('T36 paused configured monitoring offers read-only refresh '+lang,async({page})=>{
  const dir=process.env.AISO_FIRST_PULSE_HTML_DIR;if(!dir)throw Error('Actual Pulse fixture required')
+ const copy=(lang==='en'?en:zh).runProgress
  await page.route('**/*',r=>r.abort());await page.route('https://paused-edge.fixture/'+lang,r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+lang+'"><head><title>Paused monitoring</title><style>'+readFileSync(dir+'/build.css','utf8')+'</style></head><body><div id="root"></div><script>'+readFileSync(dir+'/fixture.js','utf8')+'</script></body></html>'}))
  await page.route('**/api/dashboard/clients/*/pulse-runs',r=>r.fulfill({json:{enabled:false,prompts:2,variants:5,expected:10,remaining:20,contextConfirmed:true,week:'2026-10-05',currentCanonicalId:null,legacyCurrentWeek:false,legacyObservationIds:[],search:{requested:'off'},latest:null}}))
  await page.goto('https://paused-edge.fixture/'+lang)
- await expect(page.getByRole('button',{name:lang==='en'?'Start first monitoring':'開始首次監測',exact:true})).toBeDisabled()
- await expect(page.getByRole('link',{name:lang==='en'?'Review tracking questions':'覆核監測問題',exact:true})).toHaveCount(0)
- await expect(page.getByRole('button',{name:lang==='en'?'Refresh saved status':'重新讀取已保存的狀態',exact:true})).toBeEnabled()
+ await expect(page.getByRole('button',{name:copy.sme.start,exact:true})).toHaveCount(0)
+ await expect(page.getByText(copy.sme.paused,{exact:true}).first()).toBeVisible()
+ await expect(page.getByRole('link',{name:copy.reviewQuestions,exact:true})).toHaveCount(0)
+ await expect(page.getByRole('button',{name:copy.refresh,exact:true})).toBeEnabled()
 })
 
 for(const lang of ['en','zh-HK'])test('T36 unavailable status refresh is read only and never starts work '+lang,async({page})=>{
