@@ -7,7 +7,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const lang = (await searchParams).lang === 'zh-HK' ? 'zh-HK' : 'en'
   const admin = await requireAdmin(lang)
   const messages = await getMessages({ locale: lang })
-  return <NextIntlClientProvider locale={lang} messages={{ adminBilling: messages.adminBilling }} timeZone="UTC">
+  return <NextIntlClientProvider locale={lang} messages={{ adminBilling: messages.adminBilling, ui: messages.ui }} timeZone="UTC">
     <AdminBilling administratorId={admin.id} />
   </NextIntlClientProvider>
 }

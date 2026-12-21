@@ -30,7 +30,8 @@ describe('CI component fixture preparation',()=>{
     expect(args).toContain('__tests__/components/studio-shell-fixture.test.tsx')
     expect(args).toContain('__tests__/components/studio-chat-fixture.test.tsx')
     expect(args).toContain('__tests__/components/journey-render.test.tsx')
-    expect(args.filter(a=>a.endsWith('.test.tsx'))).toHaveLength(27)
+    expect(args).toContain('__tests__/components/report-document-convergence.test.tsx')
+    expect(args.filter(a=>a.endsWith('.test.tsx'))).toHaveLength(28)
     for(const slice of ['C8B','C8G','C9A','C9B','C9D','C9D_APPROVERS','C9E','C9F','C9J']){expect(options.env[`${slice}_HTML_DIR`]).toBe(join(root,'.next/component-fixtures',slice));expect(options.env[`${slice}_CSS_PATH`]).toBe(join(root,'.next/component-fixtures/build.css'))}
     return {status:0}
    })

@@ -1,22 +1,24 @@
 import { SessionRefresh } from '@/components/auth/SessionRefresh'
-import Link from 'next/link'
+import { Suspense } from 'react'
+import { getTranslations } from 'next-intl/server'
+import { AdminNavigation } from '@/components/admin/AdminNavigation'
 import { requireAdmin } from '@/lib/auth'
+
+async function navigationLabels(locale: 'en' | 'zh-HK') {
+  const translate = await getTranslations({ locale, namespace: 'adminDirectory' })
+  return { console: translate('eyebrow'), dashboard: translate('dashboard') }
+}
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   await requireAdmin() // Redirects non-admins to /en/dashboard
+  const [english, chinese] = await Promise.all([navigationLabels('en'), navigationLabels('zh-HK')])
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-background text-foreground [overflow-wrap:anywhere]">
       <SessionRefresh />
-      <nav className="bg-slate-900 px-6 py-3 flex items-center gap-4">
-        <span className="font-black text-white text-sm">
-          <Link href="/admin">Fimmick <span className="text-blue-400">AISO</span>{' '}
-          <span className="text-slate-400 font-normal">Super Admin</span></Link>
-        </span>
-        <Link href="/en/dashboard" className="text-xs text-slate-400 hover:text-white ml-auto">
-          ← Back to Dashboard
-        </Link>
-      </nav>
-      <main className="max-w-6xl mx-auto px-6 py-8">{children}</main>
+      <Suspense fallback={<div className="h-15 bg-slate-900" />}>
+        <AdminNavigation labels={{ en: english, 'zh-HK': chinese }} />
+      </Suspense>
+      <main className="mx-auto max-w-6xl px-3 py-6 sm:px-6">{children}</main>
     </div>
   )
 }

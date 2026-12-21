@@ -1,7 +1,11 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { PlanId } from '@/lib/plans/catalog'
+import { DataTable } from '@/components/ui/data-table'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 
 type BillingMode = 'included' | 'metered' | null
 
@@ -62,6 +66,8 @@ export function PerFixBillingPanel({ administratorId }: { administratorId: strin
   const [notice, setNotice] = useState('')
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [planChoice, setPlanChoice] = useState<Record<string, PlanId>>({})
+  const [pendingMode, setPendingMode] = useState<{ account: OverviewAccount; mode: 'included' | 'metered' } | null>(null)
+  const modeTrigger = useRef<HTMLButtonElement>(null)
 
   // Invoice form state.
   const [invoiceAccountId, setInvoiceAccountId] = useState('')
@@ -76,28 +82,28 @@ export function PerFixBillingPanel({ administratorId }: { administratorId: strin
 
   const reload = () => {
     fetchOverview().then(result => {
-      if (result === null) setError('Failed to load per-fix billing.')
+      if (result === null) setError(t('meterError'))
       else {
         setData(result)
         setError('')
       }
       setLoading(false)
     }).catch(() => {
-      setError('Failed to load per-fix billing.')
+      setError(t('meterError'))
       setLoading(false)
     })
   }
 
   useEffect(() => {
     fetchOverview().then(result => {
-      if (result === null) setError('Failed to load per-fix billing.')
+      if (result === null) setError(t('meterError'))
       else setData(result)
       setLoading(false)
     }).catch(() => {
-      setError('Failed to load per-fix billing.')
+      setError(t('meterError'))
       setLoading(false)
     })
-  }, [])
+  }, [t])
 
   const setMode = async (account: OverviewAccount, mode: 'included' | 'metered') => {
     setBusyKey(account.accountId)
@@ -109,14 +115,14 @@ export function PerFixBillingPanel({ administratorId }: { administratorId: strin
         body.plan = planChoice[account.accountId] ?? 'basic'
         body.createSubscription = true
       }
-      const { ok, data: payload } = await postJson('/api/admin/billing/accounts', body)
-      if (!ok) setError(String(payload.message ?? payload.error ?? 'Billing control failed.'))
+      const { ok } = await postJson('/api/admin/billing/accounts', body)
+      if (!ok) setError(t('saveError'))
       else {
-        setNotice(`Billing opened as ${mode} for ${account.ownerEmail ?? account.accountId}.`)
+        setNotice(t('changeSaved', { account: account.ownerEmail ?? account.accountId }))
         reload()
       }
     } catch {
-      setError('Billing control failed.')
+      setError(t('saveError'))
     } finally {
       setBusyKey(null)
     }
@@ -127,14 +133,14 @@ export function PerFixBillingPanel({ administratorId }: { administratorId: strin
     setError('')
     setNotice('')
     try {
-      const { ok, data: payload } = await postJson(`/api/admin/billing/usage/${eventId}/retry`, {})
-      if (!ok) setError(String(payload.error ?? 'Retry failed.'))
+      const { ok } = await postJson(`/api/admin/billing/usage/${eventId}/retry`, {})
+      if (!ok) setError(t('retryFailed'))
       else {
-        setNotice(`Meter event ${eventId.slice(0, 8)} reported to Stripe.`)
+        setNotice(t('retried', { id: eventId.slice(0, 8) }))
         reload()
       }
     } catch {
-      setError('Retry failed.')
+      setError(t('retryFailed'))
     } finally {
       setBusyKey(null)
     }
@@ -241,156 +247,93 @@ export function PerFixBillingPanel({ administratorId }: { administratorId: strin
     }
   }
 
-  if (loading) return <p className="text-sm text-slate-400">Loading per-fix billing…</p>
-  if (!data) return <p className="text-sm text-red-600">{error || 'Failed to load per-fix billing.'}</p>
+  const control = 'h-auto min-h-11 max-w-full whitespace-normal px-3'
+  if (loading) return <p role="status">{t('loading')}</p>
+  if (!data) return <div role="alert">
+    <p>{error || t('meterError')}</p>
+    <Button variant="outline" className={control} onClick={reload}>{t('retry')}</Button>
+  </div>
+  const failed = data.accounts.flatMap(account => account.failedEvents.map(event => ({
+    ...event, account: account.ownerEmail ?? account.accountId,
+  })))
 
   return (
     <div className="space-y-6">
       <section>
-        <h2 className="mb-1 text-lg font-black text-slate-900">Per-fix billing</h2>
-        <p className="mb-3 text-sm text-slate-500">
-          Meter counts cover the Hong Kong month {data.month}. Reported means Stripe accepted the meter event;
-          pending and failed are <strong>not billed</strong>.
-        </p>
-        {error && <p className="mb-2 text-sm text-red-600">{error}</p>}
-        {notice && <p className="mb-2 text-sm text-emerald-700">{notice}</p>}
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-left">
-                <th className="px-4 py-3 font-medium text-slate-500">Account</th>
-                <th className="px-4 py-3 font-medium text-slate-500">Mode</th>
-                <th className="px-4 py-3 font-medium text-slate-500">Reported</th>
-                <th className="px-4 py-3 font-medium text-slate-500">Pending</th>
-                <th className="px-4 py-3 font-medium text-slate-500">Failed</th>
-                <th className="px-4 py-3 font-medium text-slate-500">Controls</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.accounts.map(account => (
-                <tr key={account.accountId} className="border-b border-slate-100 align-top last:border-0">
-                  <td className="px-4 py-3">
-                    <p className="font-medium text-slate-900">{account.ownerEmail ?? '(no owner email)'}</p>
-                    <p className="text-xs text-slate-400">{account.accountId}</p>
-                    <p className="text-xs text-slate-500">
-                      {account.plan ?? 'free'} · {account.status ?? 'unknown'}
-                      {account.hasSubscription ? ' · subscription' : ' · no subscription'}
-                    </p>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${account.mode === 'metered' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : account.mode === 'included' ? 'bg-slate-50 text-slate-600 ring-slate-200' : 'bg-amber-50 text-amber-700 ring-amber-200'}`}>
-                      {account.mode ?? 'not opened'}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 font-medium text-slate-900">{account.usage.reported}</td>
-                  <td className="px-4 py-3 text-amber-700">{account.usage.pending}</td>
-                  <td className="px-4 py-3 text-red-600">{account.usage.failed}</td>
-                  <td className="px-4 py-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={busyKey !== null || account.mode === 'included'}
-                        onClick={() => setMode(account, 'included')}
-                        className="min-h-9 rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold text-slate-700 disabled:opacity-40"
-                      >
-                        Set included
-                      </button>
-                      {account.hasSubscription ? (
-                        <button
-                          type="button"
-                          disabled={busyKey !== null || account.mode === 'metered'}
-                          onClick={() => setMode(account, 'metered')}
-                          className="min-h-9 rounded-lg bg-slate-900 px-3 py-1 text-xs font-semibold text-white disabled:opacity-40"
-                        >
-                          Set metered
-                        </button>
-                      ) : (
-                        <span className="flex items-center gap-1">
-                          <select
-                            aria-label={`Plan for ${account.ownerEmail ?? account.accountId}`}
-                            value={planChoice[account.accountId] ?? 'basic'}
-                            onChange={event => setPlanChoice(current => ({
-                              ...current,
-                              [account.accountId]: event.target.value as PlanId,
-                            }))}
-                            className="min-h-9 rounded-lg border border-slate-300 px-2 text-xs"
-                          >
-                            {PLAN_OPTIONS.map(plan => <option key={plan} value={plan}>{plan}</option>)}
-                          </select>
-                          <button
-                            type="button"
-                            disabled={busyKey !== null}
-                            onClick={() => setMode(account, 'metered')}
-                            className="min-h-9 rounded-lg bg-slate-900 px-3 py-1 text-xs font-semibold text-white disabled:opacity-40"
-                          >
-                            Start metered subscription
-                          </button>
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <h2 className="mb-1 text-lg font-bold">{t('meter')}</h2>
+        <p className="mb-3 text-sm text-muted-foreground">{t('meterHelp', { month: data.month })}</p>
+        {error && <p role="alert" className="mb-2 text-sm text-tone-danger-fg">{error}</p>}
+        {notice && <p role="status" className="mb-2 text-sm text-tone-success-fg">{notice}</p>}
+        <DataTable singleTable caption={t('meter')} rows={data.accounts} getRowId={account => account.accountId}
+          empty={<p>{t('empty')}</p>}
+          columns={[
+            { key: 'account', header: t('account'), cell: account => <>
+              <p className="font-medium">{account.ownerEmail}</p>
+              <p className="text-xs text-muted-foreground">{account.accountId}</p>
+              <p className="text-xs">{account.plan ?? 'free'} · {account.status ?? '—'} · {t(account.hasSubscription ? 'subscription' : 'noSubscription')}</p>
+            </> },
+            { key: 'mode', header: t('mode'), cell: account => <Badge variant="outline">{t(account.mode ?? 'unopened')}</Badge> },
+            { key: 'reported', header: t('reported'), align: 'right', cell: account => account.usage.reported },
+            { key: 'pending', header: t('pending'), align: 'right', cell: account => account.usage.pending },
+            { key: 'failed', header: t('failed'), align: 'right', cell: account => account.usage.failed },
+            { key: 'controls', header: t('controls'), cell: account => <div className="flex flex-wrap items-center gap-2">
+              <Button className={control} variant="outline" disabled={busyKey !== null || account.mode === 'included'}
+                onClick={event => { modeTrigger.current = event.currentTarget; setPendingMode({ account, mode: 'included' }) }}>
+                {t('setIncluded')}
+              </Button>
+              {!account.hasSubscription && <select
+                aria-label={`${t('plan')} · ${account.ownerEmail ?? account.accountId}`}
+                value={planChoice[account.accountId] ?? 'basic'} disabled={busyKey !== null}
+                onChange={event => {
+                  const plan = event.target.value as PlanId
+                  setPlanChoice(current => ({ ...current, [account.accountId]: plan }))
+                }}
+                className="min-h-11 max-w-full rounded-lg border border-border bg-background px-2">
+                {PLAN_OPTIONS.map(plan => <option key={plan} value={plan}>{plan}</option>)}
+              </select>}
+              <Button className={control} variant="outline" disabled={busyKey !== null || account.mode === 'metered'}
+                onClick={event => { modeTrigger.current = event.currentTarget; setPendingMode({ account, mode: 'metered' }) }}>
+                {t(account.hasSubscription ? 'setMetered' : 'startMetered')}
+              </Button>
+            </div> },
+          ]}
+        />
+        <ConfirmDialog open={!!pendingMode} onOpenChange={open => { if (!open) setPendingMode(null) }}
+          title={t('reviewMode')} returnFocusRef={modeTrigger}
+          description={pendingMode ? [
+            pendingMode.account.ownerEmail, pendingMode.account.accountId,
+            pendingMode.mode === 'included' ? t('setIncluded') : pendingMode.account.hasSubscription
+              ? t('setMetered') : `${t('startMetered')} · ${planChoice[pendingMode.account.accountId] ?? 'basic'}`,
+          ].filter(Boolean).join(' · ') : undefined}
+          onConfirm={async () => { if (pendingMode) await setMode(pendingMode.account, pendingMode.mode) }}
+        />
       </section>
 
       <section>
-        <h2 className="mb-1 text-lg font-black text-slate-900">Failed meter events</h2>
-        <p className="mb-3 text-sm text-slate-500">
-          Retrying re-sends the same Stripe identifier, so it cannot double-charge. The 24-hour retry window and attempt
-          cap are enforced server-side.
-        </p>
-        {data.accounts.every(account => account.failedEvents.length === 0) ? (
-          <p className="text-sm text-slate-500">No failed meter events.</p>
-        ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 text-left">
-                  <th className="px-4 py-3 font-medium text-slate-500">Event</th>
-                  <th className="px-4 py-3 font-medium text-slate-500">Account</th>
-                  <th className="px-4 py-3 font-medium text-slate-500">Attempts</th>
-                  <th className="px-4 py-3 font-medium text-slate-500">Last error</th>
-                  <th className="px-4 py-3 font-medium text-slate-500">Created</th>
-                  <th className="px-4 py-3 font-medium text-slate-500" />
-                </tr>
-              </thead>
-              <tbody>
-                {data.accounts.flatMap(account => account.failedEvents.map(event => (
-                  <tr key={event.eventId} className="border-b border-slate-100 last:border-0">
-                    <td className="px-4 py-3 font-mono text-xs text-slate-700">{event.eventId.slice(0, 8)}</td>
-                    <td className="px-4 py-3 text-xs text-slate-600">{account.ownerEmail ?? account.accountId}</td>
-                    <td className="px-4 py-3 text-slate-700">{event.attempts}</td>
-                    <td className="px-4 py-3 font-mono text-xs text-red-600">{event.lastErrorCode ?? '—'}</td>
-                    <td className="px-4 py-3 text-xs text-slate-500">{new Date(event.createdAt).toISOString().slice(0, 16).replace('T', ' ')}</td>
-                    <td className="px-4 py-3">
-                      <button
-                        type="button"
-                        disabled={busyKey !== null}
-                        onClick={() => retry(event.eventId)}
-                        className="min-h-9 rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold text-slate-700 disabled:opacity-40"
-                      >
-                        Retry
-                      </button>
-                    </td>
-                  </tr>
-                )))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <h2 className="mb-1 text-lg font-bold">{t('failures')}</h2>
+        <p className="mb-3 text-sm text-muted-foreground">{t('retryHelp')}</p>
+        <DataTable singleTable caption={t('failures')} rows={failed} getRowId={event => event.eventId}
+          empty={<p className="text-sm text-muted-foreground">{t('noFailures')}</p>}
+          columns={[
+            { key: 'event', header: t('event'), cell: event => event.eventId.slice(0, 8) },
+            { key: 'account', header: t('account'), cell: event => event.account },
+            { key: 'attempts', header: t('attempts'), cell: event => event.attempts },
+            { key: 'code', header: t('lastError'), cell: event => event.lastErrorCode ?? '—' },
+            { key: 'created', header: t('created'), cell: event => new Date(event.createdAt).toISOString().slice(0, 16).replace('T', ' ') },
+            { key: 'actions', header: t('controls'), cell: event => <Button variant="outline" className={control}
+              disabled={busyKey !== null} onClick={() => retry(event.eventId)}>{t('retry')}</Button> },
+          ]}
+        />
       </section>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="mb-1 text-lg font-black text-slate-900">{t('issueTitle')}</h2>
-        <p className="mb-3 text-sm text-slate-500">
+      <section className="min-w-0 rounded-xl border border-border bg-card p-3 text-card-foreground sm:p-5 [&_input]:min-w-0 [&_input]:bg-background [&_label]:min-w-0 [&_select]:min-w-0 [&_select]:bg-background">
+        <h2 className="mb-1 text-lg font-bold">{t('issueTitle')}</h2>
+        <p className="mb-3 text-sm text-muted-foreground">
           {t('issueHelp')}
         </p>
-        <fieldset disabled={busyKey === 'invoice'} className="grid gap-3 sm:grid-cols-2">
+        <fieldset disabled={busyKey === 'invoice'} className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="text-sm">
-            <span className="mb-1 block text-slate-600">{t('account')}</span>
+            <span className="mb-1 block">{t('account')}</span>
             <select
               value={invoiceAccountId}
               onChange={event => {
@@ -409,7 +352,7 @@ export function PerFixBillingPanel({ administratorId }: { administratorId: strin
             </select>
           </label>
           <label className="text-sm">
-            <span className="mb-1 block text-slate-600">{t('description')}</span>
+            <span className="mb-1 block">{t('description')}</span>
             <input
               value={description}
               onChange={event => setDescription(event.target.value)}
@@ -418,7 +361,7 @@ export function PerFixBillingPanel({ administratorId }: { administratorId: strin
             />
           </label>
           <label className="text-sm">
-            <span className="mb-1 block text-slate-600">{t('amount')}</span>
+            <span className="mb-1 block">{t('amount')}</span>
             <input
               value={amount}
               onChange={event => setAmount(event.target.value)}
@@ -427,7 +370,7 @@ export function PerFixBillingPanel({ administratorId }: { administratorId: strin
             />
           </label>
           <label className="text-sm">
-            <span className="mb-1 block text-slate-600">{t('currency')}</span>
+            <span className="mb-1 block">{t('currency')}</span>
             <select
               value={currency}
               onChange={event => setCurrency(event.target.value === 'hkd' ? 'hkd' : 'usd')}
@@ -448,17 +391,17 @@ export function PerFixBillingPanel({ administratorId }: { administratorId: strin
             {t('issue')}
           </button>
           {invoiceResult && (
-            <a className="text-sm underline" href={invoiceResult} rel="noreferrer">{t('openInvoice')}</a>
+            <a className="inline-flex min-h-11 items-center text-sm underline" href={invoiceResult} rel="noreferrer">{t('openInvoice')}</a>
           )}
         </div>
         <div className="mt-5 border-t border-slate-200 pt-4">
-          <h3 className="text-sm font-semibold text-slate-900">{t('repairTitle')}</h3>
-          <p className="mb-2 text-xs text-slate-500">
+          <h3 className="text-sm font-semibold">{t('repairTitle')}</h3>
+          <p className="mb-2 text-xs text-muted-foreground">
             {t('repairHelp')}
           </p>
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-sm">
-              <span className="mb-1 block text-slate-600">{t('invoiceId')}</span>
+              <span className="mb-1 block">{t('invoiceId')}</span>
               <input
                 value={stripeInvoiceId}
                 disabled={busyKey === 'mirror'}
@@ -466,7 +409,7 @@ export function PerFixBillingPanel({ administratorId }: { administratorId: strin
                 className="min-h-11 w-full rounded-lg border border-slate-300 px-3"
               />
             </label>
-            {awaitingConfirmation && awaitingConfirmation === stripeInvoiceId.trim() && <label className="text-sm">
+            {awaitingConfirmation && awaitingConfirmation === stripeInvoiceId.trim() && <label className="inline-flex min-h-11 items-center gap-2 text-sm">
               <input type="checkbox" checked={confirmedSent} disabled={busyKey !== null} onChange={event => setConfirmedSent(event.target.checked)} />
               {' '}{t('confirmSent', { id: awaitingConfirmation })}
             </label>}
@@ -474,7 +417,7 @@ export function PerFixBillingPanel({ administratorId }: { administratorId: strin
               type="button"
               disabled={busyKey !== null || !stripeInvoiceId.trim() || (awaitingConfirmation === stripeInvoiceId.trim() && !confirmedSent)}
               onClick={repairMirror}
-              className="min-h-11 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 disabled:opacity-40"
+              className="min-h-11 rounded-lg border border-border px-4 py-2 text-sm font-semibold disabled:opacity-40"
             >
               {t('repair')}
             </button>

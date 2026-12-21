@@ -25,6 +25,8 @@ async function fixture(
   const dir = process.env[slice + '_HTML_DIR'],
     css = process.env[slice + '_CSS_PATH']
   if (!dir || !css) throw Error('C9d fixture paths required')
+  const content = readFileSync(dir + '/' + lang + '-' + variant + '.html', 'utf8')
+  const pageBody = slice === 'C9D_APPROVERS' ? `<main>${content}</main>` : content
   const reviewFixtureCss = slice === 'C9D'
     ? '@layer base{section[hidden]{display:block!important}main>section:nth-of-type(1),main>section:nth-of-type(6){display:none!important}}'
     : ''
@@ -37,7 +39,7 @@ async function fixture(
       contentType: 'text/html; charset=utf-8',
       // Cross-section state regressions exercise draft, review, delivery and outcome
       // controls together. Production tab navigation is covered by guided-core-loop.
-      body: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>Review fixture</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${readFileSync(css, 'utf8')}${reviewFixtureCss}</style></head><body>${readFileSync(dir + '/' + lang + '-' + variant + '.html', 'utf8')}<script>${readFileSync(dir + '/fixture.js', 'utf8')}</script></body></html>`,
+      body: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>Review fixture</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${readFileSync(css, 'utf8')}${reviewFixtureCss}</style></head><body>${pageBody}<script>${readFileSync(dir + '/fixture.js', 'utf8')}</script></body></html>`,
     }),
   )
   await page.route('**/versions/*/delivery', route => route.fulfill({ json: { events: [], activeAttestationId: null, nextCursor: null, capabilities: { canExport: false, canAttest: false, canWithdraw: false, attestReason: 'not_approved', withdrawReason: 'no_active_attestation' } } }))
@@ -335,7 +337,7 @@ for (const lang of ['en', 'zh-HK']) {
       'memberCursor=' + clientId,
       'memberCursor=' + clientId + '&eventCursor=opaque-event-cursor',
     ])
-    await expect(page.getByText(/Second member —/)).toBeVisible()
+    await expect(page.getByRole('row').filter({ hasText: 'Second member' })).toBeVisible()
     await page.route('**/api/admin/accounts/*/approvers', (route) => {
       bodies.push(route.request().postDataJSON())
       expect(route.request().postDataJSON()).toMatchObject({

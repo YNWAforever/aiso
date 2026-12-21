@@ -8,6 +8,9 @@ import { ActivationHealth } from '@/components/admin/ActivationHealth'
 import { decodeActivationCohorts, type ActivationCohortsResponse } from '@/lib/admin/activation-cohorts-model'
 import { ActivationCohorts, type ActivationCohortsState } from '@/components/admin/ActivationCohorts'
 import { guidedAssistantHref } from '@/lib/operating-loop/links'
+import { DataTable } from '@/components/ui/data-table'
+import { Badge } from '@/components/ui/badge'
+import { PageHeader } from '@/components/ui/page-header'
 
 export function AdminDirectory({ lang, query, children, activationEnabled = false, cohortsEnabled = false }: { lang: string; query: DirectoryQuery; children?: React.ReactNode; activationEnabled?: boolean; cohortsEnabled?: boolean }) {
   const t = useTranslations('adminDirectory')
@@ -101,18 +104,18 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
   function cell(row: DirectoryRow, key: string) {
     const value = row[key]
     if (value === null || value === undefined || value === '') return <span className="text-slate-500">{t('unknown')}</span>
-    if (key === 'excerpt') return <details className="min-w-56 max-w-lg"><summary className="cursor-pointer py-3 font-medium">{t('readExcerpt')}</summary><p className="whitespace-pre-wrap break-words">{String(value)}</p><p className="mt-2 text-xs text-slate-500">{t('excerptLimit')}</p></details>
+    if (key === 'excerpt') return <details className="max-w-lg md:min-w-56"><summary className="min-h-11 cursor-pointer py-3 font-medium">{t('readExcerpt')}</summary><p className="whitespace-pre-wrap break-words">{String(value)}</p><p className="mt-2 text-xs text-muted-foreground">{t('excerptLimit')}</p></details>
     if (typeof value === 'boolean') return t(value ? 'yes' : 'no')
-    if (['status', 'role'].includes(key) && t.has(`states.${value}`)) return t(`states.${value}`)
+    if (['status', 'role'].includes(key) && t.has(`states.${value}`)) return <Badge variant="outline">{t(`states.${value}`)}</Badge>
     return String(value)
   }
   const retry = <button type="button" onClick={() => setRevision(n => n + 1)} className={`${link} mt-3`}>{t('retry')}</button>
-  return <div className="min-w-0 space-y-6 text-foreground">
-    <header><p className="text-sm font-semibold text-blue-700 dark:text-blue-300">{t('eyebrow')}</p><h1 className="mt-2 text-3xl font-bold">{t('title')}</h1><p className="mt-3 max-w-3xl text-sm leading-relaxed text-muted-foreground">{t('intro')}</p></header>
+  return <div lang={lang} className="min-w-0 space-y-6 text-foreground [overflow-wrap:anywhere]">
+    <PageHeader title={t('title')} description={t('intro')} />
     {children}
     <nav aria-label={t('controls')} className="flex flex-wrap gap-2">
       <Link href={allAccountsHref} className={link}>{t('allAccounts')}</Link>
-      <Link href="/admin/billing" className={link}>{t('billing')}</Link>
+      <Link href={`/admin/billing?lang=${lang}`} className={link}>{t('billing')}</Link>
       <Link href={languageHref} className={link}>{lang === 'en' ? '繁體中文' : 'English'}</Link>
     </nav>
     <p aria-live="polite" className="break-all text-sm">{t('currentScope')}: {accountId ?? t('allAccounts')}</p>
@@ -120,7 +123,7 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
     <nav aria-label={t('datasets')} className="flex flex-wrap gap-2">{views.map(v => <Link key={v} href={href({ view: v, page: 1, q: '' })} aria-current={v === view ? 'page' : undefined} className={`${control} ${v === view ? 'border-blue-700 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-900'}`}>{t(`views.${v}`)}</Link>)}</nav>
     <form action="/admin" method="get" className="flex flex-wrap items-end gap-3">
       <input type="hidden" name="view" value={blockedActivation ? 'accounts' : view} /><input type="hidden" name="lang" value={lang} />{accountId && <input type="hidden" name="accountId" value={accountId} />}
-      <label className="flex-1 text-sm font-medium" htmlFor="admin-search">{view === 'activation' ? t('activation.search') : t('search')}<input key={params} id="admin-search" name="q" defaultValue={q} maxLength={120} className="mt-1 block min-h-11 w-full min-w-44 rounded-lg border border-slate-300 bg-white px-3 text-slate-900" /></label>
+      <label className="min-w-0 flex-[1_1_14rem] text-sm font-medium" htmlFor="admin-search">{view === 'activation' ? t('activation.search') : t('search')}<input key={params} id="admin-search" name="q" defaultValue={q} maxLength={120} className="mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-slate-900" /></label>
       <button type="submit" className={link}>{t('searchButton')}</button>
       {showRuns && <Link href={runsHref} className={link}>{t('activation.accountRuns')}</Link>}
     </form>
@@ -133,13 +136,17 @@ export function AdminDirectory({ lang, query, children, activationEnabled = fals
         {cohortsView && <ActivationCohorts state={cohortsView} onRetry={() => setCohortRetry(n => n + 1)} />}
         {result.rows.length === 0 ? <p className="rounded-xl border border-slate-200 bg-white p-6 text-slate-900">{t('empty')}</p>
           : view === 'activation' ? (activationPage ? <ActivationHealth result={activationPage} /> : <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-slate-900"><p>{t('activation.invalid')}</p>{retry}</div>)
-          : <div className="max-w-full overflow-x-auto rounded-xl border border-slate-200 bg-white text-slate-900" tabIndex={0} role="region" aria-label={t('table')}>
-          <table className="w-full text-left text-sm"><caption className="sr-only">{t(`views.${view}`)}</caption><thead><tr className="border-b bg-slate-50">{DIRECTORY_COLUMNS[view].map(key => <th scope="col" key={key} className="px-4 py-3 font-semibold">{t(`columns.${key}`)}</th>)}<th scope="col" className="px-4 py-3">{t('account')}</th></tr></thead>
-            <tbody>{result.rows.map(row => <tr key={row.id} className="border-b last:border-0">{DIRECTORY_COLUMNS[view].map(key => <td key={key} className="min-w-28 max-w-sm break-words px-4 py-3 align-top">{cell(row, key)}</td>)}<td className="px-4 py-3 align-top">{row.account_id ? <Link href={href({ accountId: row.account_id, page: 1, q: '' })} className={link} aria-label={t('openAccountId', { id: row.account_id })}>{t('openAccount')}</Link> : t('unassigned')}
-              {/* R3 A1: a brand row opens that brand's Studio in the read-only staff view. */}
-              {view === 'brands' && <Link href={guidedAssistantHref(lang, String(row.id))} className={`${link} mt-2`} aria-label={t('openStudioFor', { name: String(row.name ?? row.id) })}>{t('openStudio')}</Link>}</td></tr>)}</tbody>
-          </table>
-        </div>}
+          : <DataTable<DirectoryRow> singleTable caption={t(`views.${view}`)} rows={result.rows} getRowId={row => row.id}
+              columns={[
+                ...DIRECTORY_COLUMNS[view].map(key => ({
+                  key, header: t(`columns.${key}`), cell: (row: DirectoryRow) => cell(row, key),
+                })),
+                { key: 'account', header: t('account'), cell: row => <div className="flex flex-wrap gap-2">
+                  {row.account_id ? <Link href={href({ accountId: row.account_id, page: 1, q: '' })} className={link} aria-label={t('openAccountId', { id: row.account_id })}>{t('openAccount')}</Link> : t('unassigned')}
+                  {view === 'brands' && <Link href={guidedAssistantHref(lang, String(row.id))} className={link} aria-label={t('openStudioFor', { name: String(row.name ?? row.id) })}>{t('openStudio')}</Link>}
+                </div> },
+              ]}
+            />}
         <nav aria-label={t('pagination')} className="mt-4 flex flex-wrap gap-3">{page > 1 && <Link href={href({ page: page - 1 })} className={link}>{t('previous')}</Link>}{result.hasMore && <Link href={href({ page: page + 1 })} className={link}>{t('next')}</Link>}</nav>
       </section>}
   </div>

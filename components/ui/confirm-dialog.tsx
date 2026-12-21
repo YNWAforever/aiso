@@ -35,14 +35,14 @@ export function ConfirmDialog({ open, onOpenChange, title, description, confirmL
 
   return (
     <Dialog open={open} onOpenChange={next => { if (!busy) onOpenChange(next) }}>
-      <DialogContent hideClose role="alertdialog" onCloseAutoFocus={event => { const target = returnFocusRef?.current; if (target && target.isConnected) { event.preventDefault(); target.focus() } }}>
+      <DialogContent hideClose role="alertdialog" className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto p-4 [overflow-wrap:anywhere] sm:p-6" onCloseAutoFocus={event => { const target = returnFocusRef?.current; if (target && target.isConnected) { event.preventDefault(); target.focus() } }}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>{cancelLabel ?? t('cancel')}</Button>
-          <Button variant={destructive ? 'destructive' : 'default'} onClick={confirm} disabled={busy} aria-busy={busy}>
+          <Button className="h-auto min-h-11 whitespace-normal" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>{cancelLabel ?? t('cancel')}</Button>
+          <Button className="h-auto min-h-11 whitespace-normal" variant={destructive ? 'destructive' : 'default'} onClick={confirm} disabled={busy} aria-busy={busy}>
             {confirmLabel ?? t('confirm')}
           </Button>
         </DialogFooter>

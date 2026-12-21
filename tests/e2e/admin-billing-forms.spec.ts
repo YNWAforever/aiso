@@ -2,6 +2,9 @@ import { resolve } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import type { AccessPageDTO } from '../../lib/approvals/access-store'
 import en from '../../messages/en.json'
+import zh from '../../messages/zh-HK.json'
+import AxeBuilder from '@axe-core/playwright'
+import { readFileSync } from 'node:fs'
 
 let bundle: string
 const ids = ['account-a', 'account-b']
@@ -11,7 +14,7 @@ const overview = { month: '2026-05', accounts: ids.map(accountId => ({ accountId
 test.beforeAll(async () => {
   const { build } = await import('vite')
   const result = await build({ configFile: false, envDir: false, logLevel: 'error',
-    resolve: { alias: { '@': resolve('.') } }, oxc: { jsx: { development: false } },
+    resolve: { alias: { '@': resolve('.'), 'next/link': resolve('tests/fixtures/admin-link.tsx') } }, oxc: { jsx: { development: false } },
     define: { 'process.env.NODE_ENV': '"production"' },
     build: { write: false, lib: { entry: resolve('tests/fixtures/admin-billing-forms.tsx'), name: 'AdminForms', formats: ['iife'] } } })
   const output = Array.isArray(result) ? result[0] : result
@@ -19,12 +22,83 @@ test.beforeAll(async () => {
   bundle = output.output[0].code
 })
 
-async function mount(page: Page, roster: AccessPageDTO | null = null, getOverview: () => unknown = () => overview) {
+async function mount(page: Page, roster: AccessPageDTO | null = null, getOverview: () => unknown = () => overview, lang?: string) {
+  const styles = readFileSync(resolve(process.env.AISO_ADMIN_HTML_DIR ?? '.next/component-fixtures/AISO_ADMIN', 'build.css'), 'utf8')
   await page.route('https://admin.fixture/forms', route => route.fulfill({ contentType: 'text/html; charset=utf-8',
-    body: `<main id="app"></main><script type="application/json" id="roster">${JSON.stringify(roster)}</script>` }))
+    body: `<!doctype html><html lang="${lang ?? 'en'}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin</title><style>${styles}</style></head><body ${lang ? 'data-accounts="yes"' : ''}><main id="app"></main><script type="application/json" id="roster">${JSON.stringify(roster)}</script></body></html>` }))
   await page.route('**/api/admin/billing/per-fix', route => route.fulfill({ json: getOverview() }))
   await page.goto('https://admin.fixture/forms')
   await page.addScriptTag({ content: bundle })
+  expect(await page.pageErrors()).toEqual([])
+}
+
+for (const lang of ['en', 'zh-HK']) {
+  test(`billing mode confirmation keeps the selected account and plan in ${lang}`, async ({ page }) => {
+    const { adminBilling: copy, ui } = lang === 'en' ? en : zh
+    const changes: unknown[] = []
+    await page.route('**/api/admin/clients', route => route.fulfill({ json: [] }))
+    await page.route('**/api/admin/billing/accounts', route => {
+      changes.push(route.request().postDataJSON())
+      return route.fulfill({ json: { ok: true } })
+    })
+    await mount(page, null, () => overview, lang)
+    const row = page.getByRole('row').filter({ hasText: ids[1] })
+    await row.getByRole('combobox').selectOption('pro')
+    const start = row.getByRole('button', { name: copy.startMetered })
+    await start.click()
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog).toContainText(`${ids[1]} · ${copy.startMetered} · pro`)
+    await dialog.getByRole('button', { name: ui.cancel }).click()
+    await expect(start).toBeFocused()
+    expect(changes).toHaveLength(0)
+    await start.click()
+    await dialog.getByRole('button', { name: ui.confirm, exact: true }).click()
+    await expect(page.getByRole('status')).toContainText(ids[1])
+    expect(changes).toEqual([{ accountId: ids[1], mode: 'metered', plan: 'pro', createSubscription: true }])
+  })
+
+  test(`operator reviews a scoped override and retains a failed reason in ${lang}`, async ({ page }) => {
+    const copy = (lang === 'en' ? en : zh).adminBilling
+    const changes: unknown[] = []
+    const account = { id: '11111111-1111-4111-8111-111111111111', display_name: 'Example Workspace',
+      plan: 'basic', status: 'active', hasSubscription: true, clients: [], override_plan: null,
+      entitlement: { plan: 'basic', source: 'stripe', features: { max_brands: 1, history_weeks: 4 } } }
+    await page.route('**/api/admin/clients', route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: [account] })
+      changes.push(route.request().postDataJSON())
+      return route.fulfill({ status: changes.length === 1 ? 503 : 200, json: {} })
+    })
+    await mount(page, null, () => overview, lang)
+    const trigger = page.getByRole('button', { name: copy.manage })
+    await expect(trigger).toBeVisible()
+    await expect(page.getByRole('link', { name: copy.approvers })).toHaveAttribute('href', `/admin/accounts/${account.id}/approvers?lang=${lang}`)
+    for (const width of [1440, 768, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    }
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText(account.id)
+    await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
+    expect(changes).toHaveLength(0)
+    await trigger.click()
+    const grant = dialog.getByRole('button', { name: copy.grant })
+    await expect(grant).toBeDisabled()
+    const reason = dialog.getByLabel(copy.reason)
+    await reason.fill('  Fixture only  ')
+    await grant.click()
+    await expect(dialog.getByRole('alert')).toBeVisible()
+    await expect(reason).toHaveValue('  Fixture only  ')
+    expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await grant.click()
+    await expect(dialog).toBeHidden()
+    expect(changes).toEqual(Array(2).fill({ accountId: account.id, action: 'grant', plan: 'pro', reason: 'Fixture only', expiresAt: null }))
+    await page.evaluate(() => { document.documentElement.style.fontSize = '100%' })
+    expect((await new AxeBuilder({ page }).analyze()).violations.filter(issue => ['serious', 'critical'].includes(issue.impact ?? ''))).toEqual([])
+  })
 }
 
 test('a replayed grant refreshes the current roster and shows the subsequent revocation first', async ({ page }) => {

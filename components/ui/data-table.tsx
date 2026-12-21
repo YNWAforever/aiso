@@ -21,6 +21,7 @@ export interface DataTableProps<T> {
   caption: string
   /** Shows a text filter over every column that has a `value`. */
   filterable?: boolean
+  singleTable?: boolean
   /** Rendered instead of the table when there are no rows at all. */
   empty?: ReactNode
   className?: string
@@ -33,7 +34,7 @@ type Sort = { key: string; dir: 'asc' | 'desc' } | null
  * renderings are in the DOM and the inactive one is display:none, so assistive
  * tech only ever meets one of them.
  */
-export function DataTable<T>({ columns, rows, getRowId, caption, filterable, empty, className }: DataTableProps<T>) {
+export function DataTable<T>({ columns, rows, getRowId, caption, filterable, singleTable = false, empty, className }: DataTableProps<T>) {
   const t = useTranslations('ui.table')
   const [sort, setSort] = useState<Sort>(null)
   const [query, setQuery] = useState('')
@@ -78,10 +79,10 @@ export function DataTable<T>({ columns, rows, getRowId, caption, filterable, emp
       )}
       <p aria-live="polite" className="sr-only">{t('count', { shown: visible.length, total: rows.length })}</p>
 
-      <div role="region" aria-label={caption} tabIndex={0} className="relative hidden overflow-x-auto rounded-xl border border-border bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:block">
-        <table className="w-full text-sm">
+      <div role="region" aria-label={caption} tabIndex={0} className={cn('relative min-w-0 overflow-x-auto rounded-xl border border-border bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', !singleTable && 'hidden sm:block')}>
+        <table className={cn('w-full text-sm', singleTable && 'max-md:block')}>
           <caption className="sr-only">{caption}</caption>
-          <thead className="border-b border-border bg-neutral-2 text-left">
+          <thead className={cn('border-b border-border bg-neutral-2 text-left', singleTable && 'max-md:sr-only')}>
             <tr>
               {columns.map(col => {
                 const active = sort?.key === col.key
@@ -104,11 +105,14 @@ export function DataTable<T>({ columns, rows, getRowId, caption, filterable, emp
               })}
             </tr>
           </thead>
-          <tbody>
+          <tbody className={singleTable ? 'max-md:block' : undefined}>
             {visible.map(row => (
-              <tr key={getRowId(row)} className="border-b border-border last:border-0 hover:bg-neutral-2">
+              <tr key={getRowId(row)} className={cn('border-b border-border last:border-0 hover:bg-neutral-2', singleTable && 'align-top max-md:block max-md:py-2')}>
                 {columns.map(col => (
-                  <td key={col.key} className={cn('px-4 py-3 text-foreground', col.align === 'right' && 'text-right tabular-nums')}>{col.cell(row)}</td>
+                  <td key={col.key} className={cn('px-4 py-3 text-foreground', col.align === 'right' && 'text-right tabular-nums', singleTable && '[overflow-wrap:anywhere] max-md:block max-md:px-3 max-md:py-1.5 max-md:text-left')}>
+                    {singleTable && <span aria-hidden="true" className="block text-xs font-medium text-muted-foreground md:hidden">{col.header}</span>}
+                    {singleTable ? <div className="min-w-0">{col.cell(row)}</div> : col.cell(row)}
+                  </td>
                 ))}
               </tr>
             ))}
@@ -119,7 +123,7 @@ export function DataTable<T>({ columns, rows, getRowId, caption, filterable, emp
         </table>
       </div>
 
-      <ul aria-label={caption} className="flex flex-col gap-2 sm:hidden">
+      {!singleTable && <ul aria-label={caption} className="flex flex-col gap-2 sm:hidden">
         {visible.map(row => (
           <li key={getRowId(row)} className="rounded-xl border border-border bg-card p-4">
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
@@ -133,7 +137,7 @@ export function DataTable<T>({ columns, rows, getRowId, caption, filterable, emp
           </li>
         ))}
         {!visible.length && <li className="py-6 text-center text-sm text-muted-foreground">{t('noMatches')}</li>}
-      </ul>
+      </ul>}
     </div>
   )
 }

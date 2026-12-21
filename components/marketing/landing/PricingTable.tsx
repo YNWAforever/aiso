@@ -26,7 +26,7 @@ export function PricingTable({ lang }: { lang: string }) {
   }
 
   return (
-    <section aria-labelledby="pricing-title" className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-24">
+    <section aria-labelledby="pricing-title" className="mx-auto min-w-0 max-w-6xl px-4 py-16 sm:px-6 sm:py-24">
       <SectionHeading id="pricing-title" eyebrow={t('eyebrow')} title={t('title')} subtitle={t('subtitle')} />
 
       <div role="region" aria-label={t('table_label')} tabIndex={0} className="relative mt-10 hidden overflow-x-auto rounded-2xl border border-border bg-card shadow-e1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:block">
@@ -54,18 +54,18 @@ export function PricingTable({ lang }: { lang: string }) {
         </table>
       </div>
 
-      <ul className="mt-10 grid gap-4 md:hidden">
+      <ul className="mt-10 grid min-w-0 grid-cols-1 gap-4 md:hidden">
         {CHECKOUT_PLAN_IDS.map(plan => (
-          <li key={plan} className="rounded-2xl border border-border bg-card p-5 shadow-e1">
-            <p className="flex items-baseline justify-between gap-3">
-              <span className="text-lg font-black text-foreground">{planName[plan]}</span>
-              <span className="text-sm font-semibold text-muted-foreground">{usd(planPriceUsd(plan))}{p('per_month')}</span>
+          <li key={plan} className="min-w-0 rounded-2xl border border-border bg-card p-5 shadow-e1">
+            <p className="flex min-w-0 flex-wrap items-baseline justify-between gap-3">
+              <span className="min-w-0 text-lg font-black text-foreground">{planName[plan]}</span>
+              <span className="min-w-0 text-sm font-semibold text-muted-foreground">{usd(planPriceUsd(plan))}{p('per_month')}</span>
             </p>
-            <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 text-sm">
+            <dl className="mt-3 grid min-w-0 grid-cols-1 gap-y-2 text-sm">
               {rows.map(row => (
-                <div key={row.key} className="contents">
-                  <dt className="text-muted-foreground">{rowLabel(row.key)}</dt>
-                  <dd className="text-right text-foreground">{cell(row.cells[plan])}</dd>
+                <div key={row.key} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+                  <dt className="min-w-0 text-muted-foreground">{rowLabel(row.key)}</dt>
+                  <dd className="min-w-0 text-right text-foreground">{cell(row.cells[plan])}</dd>
                 </div>
               ))}
             </dl>

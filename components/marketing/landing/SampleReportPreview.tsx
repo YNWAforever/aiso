@@ -17,11 +17,11 @@ export function SampleReportPreview({ lang }: { lang: string }) {
   const fixes = sampleTopFixes()
 
   return (
-    <section aria-labelledby="sample-title" className="border-y border-border bg-neutral-2 py-16 sm:py-24">
-      <div className="mx-auto max-w-6xl px-4 sm:px-6">
+    <section aria-labelledby="sample-title" className="min-w-0 border-y border-border bg-neutral-2 py-16 sm:py-24">
+      <div className="mx-auto min-w-0 max-w-6xl px-4 sm:px-6">
         <SectionHeading id="sample-title" eyebrow={t('eyebrow')} title={t('title')} subtitle={t('subtitle')} />
-        <div data-reveal className="mt-10 grid gap-6 rounded-3xl border border-border bg-card p-5 shadow-e2 sm:p-8 lg:grid-cols-[auto_1fr] lg:gap-10">
-          <div className="flex flex-col items-center gap-3 text-center">
+        <div data-reveal className="mt-10 grid min-w-0 grid-cols-1 gap-6 rounded-3xl border border-border bg-card p-4 shadow-e2 sm:p-8 lg:grid-cols-[auto_1fr] lg:gap-10">
+          <div className="flex min-w-0 flex-col items-center gap-3 text-center">
             <RevealScoreRing score={summary.score} grade={summary.grade} size="lg" />
             <ScoreBadge grade={summary.grade} />
             <p className="text-sm font-semibold text-muted-foreground">{t('domain', { domain: SAMPLE_DOMAIN })}</p>
@@ -37,8 +37,8 @@ export function SampleReportPreview({ lang }: { lang: string }) {
                     <li key={fix.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-border px-3 py-2.5">
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-tone-danger-soft text-tone-danger-fg"><Icon aria-hidden="true" className="size-4" /></span>
                       <span className="min-w-0 flex-1 text-sm font-semibold text-foreground">{t(`fix.${fix.key}`)}</span>
-                      <span className="rounded-full bg-tone-success-soft px-2 py-0.5 text-xs font-semibold text-tone-success-fg">{t('impact', { points: fix.weight })}</span>
-                      <span className="rounded-full bg-neutral-3 px-2 py-0.5 text-xs font-semibold text-neutral-11">{t(`effort.${fix.key}`)}</span>
+                      <span className="inline-block max-w-full rounded-full bg-tone-success-soft px-2 py-0.5 text-xs font-semibold text-tone-success-fg">{t('impact', { points: fix.weight })}</span>
+                      <span className="inline-block max-w-full rounded-full bg-neutral-3 px-2 py-0.5 text-xs font-semibold text-neutral-11">{t(`effort.${fix.key}`)}</span>
                     </li>
                   )
                 })}

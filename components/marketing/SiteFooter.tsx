@@ -78,7 +78,7 @@ export function SiteFooter() {
 
           <nav
             aria-label={t('footer_label')}
-            className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-x-6 gap-y-10 lg:col-span-4"
+            className="grid grid-cols-[repeat(auto-fit,minmax(min(9rem,100%),1fr))] gap-x-6 gap-y-10 lg:col-span-4"
           >
             {columns.map((column) => (
               <div key={column.key}>
