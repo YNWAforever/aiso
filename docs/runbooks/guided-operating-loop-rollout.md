@@ -37,8 +37,9 @@ the deployment. Record user acceptance and observation windows separately.
 
 Run the following on isolated accounts with separate author and approver sessions.
 Use `en` and `zh-HK` on desktop and mobile. For every row record build, time, locale,
-viewport, expected and observed result, and evidence class (fixture, hosted test or
-production). Mark unexercised rows **unobserved**. Store evidence privately.
+viewport, expected and observed result, and evidence class (`fixture`,
+`hosted-test`, `production-observation` or `unobserved`). Mark unexercised rows
+**unobserved**. Store evidence privately.
 
 | Journey | Pass condition |
 | --- | --- |
@@ -86,3 +87,45 @@ from approved aggregate data, incident count, error numerator and denominator, a
 redirect count divided by dashboard page views for each day. Missing denominators or
 legacy baselines stay unknown. A proxy based on logged views is directional only.
 Keep the post-convergence window distinct from the original allow-listed pilot.
+
+## Phase 5 hosted acceptance
+
+The initial Phase 5 baseline and its dated observations live in
+[`docs/ux/phase5-baseline.md`](../ux/phase5-baseline.md). The rows below are the
+hosted write-side checks that baseline cannot supply. They remain **unobserved**
+until the prerequisites are met and the evidence is recorded.
+
+### Prerequisites
+
+- Isolated test owner account(s), never the shared production account containing
+  real customer brands. A second distinct test identity is invited through the
+  supported flow and granted approver access only for that test workspace.
+- Designated test mailbox access for sign-in and email receipt. Do not read
+  unrelated mailbox messages or copy session tokens, magic links or passwords
+  into the repository, logs or PR descriptions.
+- Stripe is confirmed in **test mode** before checkout. Use test cards and test
+  prices with no live charge; record simulation or an unconfirmed mode as
+  `unobserved`, never as completed production billing.
+- A controlled scan domain or approved fixture target for scan creation; never a
+  real customer property or hostile target.
+- Record the locale (`en`, `zh-HK`), desktop/mobile viewport, build SHA and UTC
+  time for every attempt. A fixture or read-only production check never upgrades
+  a hosted write row.
+- Scheduled Pulse collection remains paused unless separately authorized. Record
+  the paused state as an operating condition, not a product failure.
+
+### Hosted rows
+
+| Journey | Pass condition | Status at 21 December 2026 |
+| --- | --- | --- |
+| Scan creation | Controlled domain produces an owned scan result on the deployed build and the scan ID is retained. | `unobserved` — no dedicated test-owner session/target recorded |
+| Onboarding to Home | Scan → result → claim/sign-in → onboarding completion lands on the owned brand Home with the selected scan preserved and one concrete next move. | `unobserved` — fresh test-owner sign-in/mail access required |
+| Independent approval | Test author submits; distinct granted test approver requests changes or approves; submitter cannot decide own version; reasons survive refresh/conflict. | `unobserved` — two test identities required |
+| Delivery and outcome | Approved version records manual delivery, shows verification state honestly and renders stored outcome windows without claiming improvement. | `unobserved` — approval journey prerequisite |
+| Email delivery | Designated test inbox receives the intended flow email (sign-in, notification or report) and sender/link target matches the released origin. | `unobserved` — designated test mailbox not connected |
+| Payment test mode | Test-mode checkout and webhook produce the expected entitlement without a live charge; a simulation is labelled simulated. | `unobserved` — production Stripe mode unconfirmed, no test checkout |
+
+Update this register and `docs/ux/phase5-baseline.md` with the dated evidence class
+after each hosted check. A missing prerequisite stays a named blocker; it is not
+worked around by reading unrelated mail, borrowing a real customer account or
+submitting a live transaction.
