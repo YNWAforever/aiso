@@ -8,7 +8,7 @@ import { requireAuth } from '@/lib/auth'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { readMonthQueue } from '@/lib/brand-month/queue'
 import { SITE_EDIT_MONTHLY_SENDS_PER_BRAND } from '@/lib/site-edit/handoff'
-import { guidedMonthlyReportHref } from '@/lib/operating-loop/links'
+import { MONTH_CLOSE_STATES, type MonthCloseState } from '@/lib/brand-month/queue-rules'
 
 /** Retainer OS Slice B: this Hong Kong month's open items across the account's brands (canonical Reports view). */
 export async function MonthQueueScreen({ params }: { params: Promise<{ lang: string }> }) {
@@ -29,12 +29,15 @@ export async function MonthQueueScreen({ params }: { params: Promise<{ lang: str
     )
   }
   const t = await getTranslations('monthQueue')
+  const mc = await getTranslations('monthlyClose')
   const rows = await readMonthQueue(profile.account_id)
+  const states = Object.fromEntries(MONTH_CLOSE_STATES.map(state => [state, mc(`states.${state}`)])) as Record<MonthCloseState, string>
+  const actions = Object.fromEntries(MONTH_CLOSE_STATES.map(state => [state, mc(`actions.${state}`)])) as Record<MonthCloseState, string>
   return (
     <MonthQueue lang={locale} rows={rows} sendCap={SITE_EDIT_MONTHLY_SENDS_PER_BRAND}
-      monthHref={clientId => guidedMonthlyReportHref(locale, clientId)}
       copy={{ title: t('title'), brand: t('brand'), approvals: t('approvals'), editsUnverified: t('edits_unverified'), sends: t('sends'),
         pulse: t('pulse'), searchConsole: t('search_console'), monthRecord: t('month_record'), overdue: t('overdue'), notEnabled: t('not_enabled'),
-        notConnected: t('not_connected'), stale: t('stale'), recorded: t('recorded'), notRecorded: t('not_recorded'), none: t('none'), allClear: t('all_clear'), empty: t('empty') }} />
+        notConnected: t('not_connected'), stale: t('stale'), recorded: t('recorded'), notRecorded: t('not_recorded'), none: t('none'), allClear: t('all_clear'), empty: t('empty'),
+        monthlyClose: mc('title'), states, actions, actionLabel: mc.raw('action_label') }} />
   )
 }

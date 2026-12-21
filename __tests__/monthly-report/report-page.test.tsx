@@ -154,8 +154,69 @@ describe('monthly report page', () => {
     h.review = new Error('Review lookup unavailable')
     const html = await render()
     expect(html).toContain(en.monthlyReview.status_unavailable)
+    expect(html).toContain(en.monthlyClose.unavailable)
     expect(html).toContain('Publish this version')
     expect(html).not.toContain(en.monthlyReview.no_decision)
+  })
+
+  it.each(['en', 'zh-HK'] as const)('shows the same version-bound close state and share detail as the queue in %s', async locale => {
+    const messages = locale === 'zh-HK' ? zh : en
+    const slug = 's'.repeat(32)
+    const base = { reportId: 'r1', status: 'draft' as const, versionId: 'v2', versionNumber: 2, publicSlug: slug, shareVersion: 1, snapshot: snapshot(locale, 'Draft.') }
+    h.report = base
+    let html = await render('2026-11', locale)
+    expect(html).toContain(messages.monthlyClose.states.draft)
+    expect(html).toContain(messages.monthlyClose.version.replace('{n}', '2'))
+    expect(html).toContain(messages.monthlyReport.not_shared)
+
+    h.review = { current: { versionId: 'v2', versionNumber: 2, decision: 'changes_requested', reviewerName: null, comment: 'Fix section 2', decidedAt: '2026-12-04T02:00:00.000Z' }, earlier: null }
+    html = await render('2026-11', locale)
+    expect(html).toContain(messages.monthlyClose.states.changes_requested)
+
+    h.review = { current: { versionId: 'v2', versionNumber: 2, decision: 'approved', reviewerName: null, comment: null, decidedAt: '2026-12-05T02:00:00.000Z' }, earlier: null }
+    html = await render('2026-11', locale)
+    expect(html).toContain(messages.monthlyClose.states.approved)
+
+    h.report = { ...base, status: 'published', publishedVersionId: 'v2', publishedVersionNumber: 2, publishedLocale: locale }
+    h.review = { current: null, earlier: null }
+    html = await render('2026-11', locale)
+    expect(html).toContain(messages.monthlyClose.states.published)
+    expect(html).toContain(messages.monthlyClose.shared_version.replace('{n}', '2'))
+    expect(html).toContain(messages.monthlyClose.slug.replace('{slug}', slug))
+  })
+
+  it('shows the latest version awaiting review after an earlier decision, never the older approval', async () => {
+    const slug = 'p'.repeat(32)
+    h.report = { reportId: 'r1', status: 'published', versionId: 'v2', versionNumber: 2, publicSlug: slug, shareVersion: 2,
+      publishedVersionId: 'v1', publishedVersionNumber: 1, publishedLocale: 'en', snapshot: snapshot('en', 'Newer draft.') }
+    h.review = { current: null, earlier: { versionId: 'v1', versionNumber: 1, decision: 'approved', reviewerName: null, comment: null, decidedAt: '2026-12-01T00:00:00.000Z' } }
+    const html = await render('2026-11')
+    expect(html).toContain(en.monthlyClose.states.awaiting_review)
+    expect(html).toContain(en.monthlyClose.version.replace('{n}', '2'))
+    expect(html).toContain(en.monthlyClose.shared_version.replace('{n}', '1'))
+    expect(html).toContain(en.monthlyClose.slug.replace('{slug}', slug))
+    expect(html).not.toContain(`>${en.monthlyClose.states.approved}<`)
+    expect(html).toContain('>Draft<')
+  })
+
+  it('distinguishes a stopped share and shows the last shared version and slug', async () => {
+    const slug = 'q'.repeat(32)
+    h.report = { reportId: 'r1', status: 'revoked', versionId: 'v2', versionNumber: 2, publicSlug: slug, shareVersion: 3,
+      publishedVersionId: 'v2', publishedVersionNumber: 2, publishedLocale: 'en', snapshot: snapshot('en', 'Stopped report.') }
+    h.review = { current: null, earlier: null }
+    const html = await render('2026-11')
+    expect(html).toContain(en.monthlyClose.states.revoked)
+    expect(html).toContain(en.monthlyClose.last_shared_version.replace('{n}', '2'))
+    expect(html).toContain(en.monthlyClose.slug.replace('{slug}', slug))
+    expect(html).toContain(en.monthlyReport.sharing_stopped)
+    expect(html).not.toContain('>Draft<')
+  })
+
+  it('shows not started before the month has a report', async () => {
+    h.report = null
+    const html = await render()
+    expect(html).toContain(en.monthlyClose.states.not_started)
+    expect(html).not.toContain(en.monthlyClose.slug.replace('{slug}', ''))
   })
 
   it('uses the dashboard language for review controls and the report language for its review link', async () => {

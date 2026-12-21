@@ -36,7 +36,7 @@ function publisher(locale = 'en', overrides: Partial<Parameters<typeof MonthlyRe
   const t = copyFor(locale)
   h.cursor = 0
   return MonthlyReportPublish({ clientId, month: '2026-10', versionId, latestIsPublished: false, shareUrl: link, publishedVersionId: versionId, shareVersion: 1,
-    copy: { shared: t.shared, notShared: t.not_shared, shareLink: t.share_link, publish: t.publish_latest,
+    copy: { shared: t.shared, notShared: t.not_shared, revoked: t.sharing_stopped, shareLink: t.share_link, publish: t.publish_latest,
       revoke: t.revoke, failed: t.publish_failed, stale: t.stale, sharingChanged: t.sharing_changed }, ...overrides })
 }
 function editor(locale: 'en' | 'zh-HK', overrides: Partial<Parameters<typeof MonthlyReportEditor>[0]> = {}) {
@@ -127,6 +127,15 @@ describe.each(['en', 'zh-HK'] as const)('monthly report interaction in %s', loca
     expect(old).not.toContain(copyFor(locale).publish_latest)
     const current = renderToStaticMarkup(publisher(locale, { latestIsPublished: true, shareUrl: null }))
     expect(current).not.toContain('<button')
+  })
+
+  it('says sharing stopped, not "not shared", once a published link was revoked', () => {
+    const html = renderToStaticMarkup(publisher(locale, { shareUrl: null, publishedVersionId: versionId, revoked: true }))
+    expect(html).toContain(copyFor(locale).sharing_stopped)
+    expect(html).not.toContain(copyFor(locale).not_shared)
+    const neverShared = renderToStaticMarkup(publisher(locale, { shareUrl: null, publishedVersionId: null, revoked: false }))
+    expect(neverShared).toContain(copyFor(locale).not_shared)
+    expect(neverShared).not.toContain(copyFor(locale).sharing_stopped)
   })
 
   it('fills the textarea with an AI draft but never saves it', async () => {

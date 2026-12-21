@@ -2,7 +2,7 @@ import 'server-only'
 import { db } from '@/lib/db'
 import { isFeatureEnabled } from '@/lib/flags'
 import { SITE_EDIT_CAP_TIME_ZONE } from '@/lib/site-edit/handoff'
-import { NEAR_CAP_SENDS, PULSE_OVERDUE_DAYS, SEARCH_CONSOLE_STALE_DAYS, type QueueRow } from './queue-rules'
+import { monthCloseState, NEAR_CAP_SENDS, PULSE_OVERDUE_DAYS, SEARCH_CONSOLE_STALE_DAYS, type QueueRow } from './queue-rules'
 export { needsAttention, type QueueRow } from './queue-rules'
 import { CLOSE_GRACE_DAYS, hongKongMonthKey, periodOf, shiftMonth } from './period'
 import type { CommercialAccount } from '@/lib/tier'
@@ -16,7 +16,9 @@ import type { CommercialAccount } from '@/lib/tier'
  * - month sends: the S8 cap's own rule (sent/unknown, or a still-open claim, this Hong Kong month);
  * - Pulse overdue: active questions but no rollup for a recent week;
  * - Search Console stale: bound, but no metric row synced under the current binding recently;
- * - snapshots pending: this month's opening, or last month's closing once due, not recorded.
+ * - snapshots pending: this month's opening, or last month's closing once due, not recorded;
+ * - monthly close: this month's monthly report and the decision on its latest
+ *   version (read in the same query, never a per-brand follow-up).
  */
 export async function readMonthQueue(accountId: string, now: Date = new Date()): Promise<QueueRow[]> {
   const sql = db()
@@ -78,9 +80,29 @@ export async function readMonthQueue(accountId: string, now: Date = new Date()):
       not exists (select 1 from brand_month_snapshots m where m.account_id = c.account_id and m.client_id = c.id
           and m.month = ${current.month}::date and m.kind = 'opening')
         or (${closeDue}::boolean and not exists (select 1 from brand_month_snapshots m where m.account_id = c.account_id
-          and m.client_id = c.id and m.month = ${previous.month}::date and m.kind = 'closing')) as snapshots_pending
+          and m.client_id = c.id and m.month = ${previous.month}::date and m.kind = 'closing')) as snapshots_pending,
+      mr.status as monthly_status, mr.latest_version_id as monthly_latest_version_id,
+      mr.published_version_id as monthly_published_version_id,
+      mr.latest_decision as monthly_latest_decision,
+      coalesce(mr.earlier_decision, false) as monthly_earlier_decision
     from clients c
     left join search_console_bindings b on b.account_id = c.account_id and b.client_id = c.id
+    left join lateral (
+      select r.id, r.status, r.latest_version_id, r.published_version_id,
+        (select rv.decision from client_report_reviews rv
+          where rv.account_id = r.account_id and rv.client_id = r.client_id and rv.report_id = r.id
+            and rv.version_id = r.latest_version_id
+          limit 1) as latest_decision,
+        exists (
+          select 1 from client_report_reviews rv
+          where rv.account_id = r.account_id and rv.client_id = r.client_id and rv.report_id = r.id
+            and rv.version_id <> r.latest_version_id
+        ) as earlier_decision
+      from client_reports r
+      where r.account_id = c.account_id and r.client_id = c.id
+        and r.kind = 'monthly' and r.report_month = ${current.month}::date
+      limit 1
+    ) mr on true
     where c.account_id = ${accountId}::uuid
     order by lower(coalesce(c.brand_name, c.domain, '')), c.id`
   const hkToday = new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10)
@@ -90,6 +112,17 @@ export async function readMonthQueue(accountId: string, now: Date = new Date()):
     const lastSync = r.last_sync ? new Date(r.last_sync as string).toISOString() : null
     const lastPulseWeek = r.last_pulse_week ? String(r.last_pulse_week) : null
     const activeQuestions = Number(r.active_questions), monthSends = Number(r.month_sends)
+    const monthlyStatus = r.monthly_status === 'draft' || r.monthly_status === 'published' || r.monthly_status === 'revoked'
+      ? r.monthly_status : null
+    const monthlyClose = monthCloseState({
+      report: monthlyStatus && r.monthly_latest_version_id ? {
+        status: monthlyStatus, latestVersionId: String(r.monthly_latest_version_id),
+        publishedVersionId: r.monthly_published_version_id ? String(r.monthly_published_version_id) : null,
+      } : null,
+      latestDecision: r.monthly_latest_decision === 'approved' || r.monthly_latest_decision === 'changes_requested'
+        ? r.monthly_latest_decision : null,
+      earlierDecision: r.monthly_earlier_decision === true,
+    })
     return {
       clientId: String(r.id), brandName: String(r.brand_name),
       approvalsWaiting: Number(r.approvals_waiting), editsUnverified: Number(r.edits_unverified),
@@ -98,6 +131,7 @@ export async function readMonthQueue(accountId: string, now: Date = new Date()):
       pulseOverdue: activeQuestions > 0 && (!lastPulseWeek || lastPulseWeek < overdueBefore),
       searchConsole: r.bound !== true ? 'not_connected' : lastSync && Date.parse(lastSync) >= staleBefore ? 'ok' : 'stale',
       lastSync, snapshotsPending: r.snapshots_pending === true,
+      reportMonth: current.key, monthlyClose,
     }
   })
 }

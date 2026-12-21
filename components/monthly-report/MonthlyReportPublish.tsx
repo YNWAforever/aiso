@@ -3,16 +3,18 @@ import { startTransition, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 
-type Copy = { shared: string; notShared: string; shareLink: string; publish: string; revoke: string; failed: string; stale: string; sharingChanged: string }
+type Copy = { shared: string; notShared: string; revoked: string; shareLink: string; publish: string; revoke: string; failed: string; stale: string; sharingChanged: string }
 
 /**
  * Publishes the draft on screen (its version id is what the server checks), or
  * stops sharing. The share link comes from the server and is shown only while
  * the report is published.
  */
-export function MonthlyReportPublish({ clientId, month, versionId, publishedVersionId, shareVersion, latestIsPublished, shareUrl, copy, canPublish = true }: {
+export function MonthlyReportPublish({ clientId, month, versionId, publishedVersionId, shareVersion, latestIsPublished, shareUrl, revoked = false, copy, canPublish = true }: {
   clientId: string; month: string; versionId: string; publishedVersionId: string | null; shareVersion: number
-  latestIsPublished: boolean; shareUrl: string | null; copy: Copy
+  latestIsPublished: boolean; shareUrl: string | null
+  /** True only while sharing is stopped; an absent share link is not by itself a revocation. */
+  revoked?: boolean; copy: Copy
   /** False for a month outside the view's lookback: it can still stop sharing, never publish. */
   canPublish?: boolean
 }) {
@@ -41,7 +43,7 @@ export function MonthlyReportPublish({ clientId, month, versionId, publishedVers
   }
   return (
     <section className="space-y-3 rounded-lg border border-border p-5" aria-label={copy.shareLink}>
-      <p className="text-sm font-medium">{shareUrl ? copy.shared : copy.notShared}</p>
+      <p className="text-sm font-medium">{shareUrl ? copy.shared : revoked ? copy.revoked : copy.notShared}</p>
       {shareUrl && !pending ? (
         <label className="block space-y-1 text-sm">
           <span className="text-muted-foreground">{copy.shareLink}</span>
@@ -50,8 +52,8 @@ export function MonthlyReportPublish({ clientId, month, versionId, publishedVers
       ) : null}
       {error ? <p role="alert" className="text-sm text-tone-danger-fg">{error}</p> : null}
       <div className="flex flex-wrap gap-2">
-        {canPublish && !latestIsPublished ? <Button type="button" className="min-h-11" disabled={pending !== null} aria-busy={pending === 'publish'} onClick={() => void call('publish')}>{copy.publish}</Button> : null}
-        {shareUrl && publishedVersionId ? <Button type="button" variant="outline" className="min-h-11" disabled={pending !== null} aria-busy={pending === 'revoke'} onClick={() => void call('revoke')}>{copy.revoke}</Button> : null}
+        {canPublish && !latestIsPublished ? <Button type="button" className="min-h-11 max-w-full whitespace-normal text-center" disabled={pending !== null} aria-busy={pending === 'publish'} onClick={() => void call('publish')}>{copy.publish}</Button> : null}
+        {shareUrl && publishedVersionId ? <Button type="button" variant="outline" className="min-h-11 max-w-full whitespace-normal text-center" disabled={pending !== null} aria-busy={pending === 'revoke'} onClick={() => void call('revoke')}>{copy.revoke}</Button> : null}
       </div>
     </section>
   )

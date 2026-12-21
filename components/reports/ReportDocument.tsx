@@ -17,6 +17,7 @@ const STATE_TONE: Record<ReportDocumentState, string> = {
   published: 'border-tone-success/30 bg-tone-success-soft text-tone-success-fg',
   shared: 'border-tone-success/30 bg-tone-success-soft text-tone-success-fg',
   approved: 'border-tone-success/30 bg-tone-success-soft text-tone-success-fg',
+  revoked: 'border-tone-warning/40 bg-tone-warning-soft text-tone-warning-fg',
 }
 
 /** Document chrome accepts only same-origin API proxies for logo/contact links. */

@@ -1,5 +1,6 @@
 import { test as base, type Page } from '@playwright/test'
-import { resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import type { ListData } from './report-lists'
 
 export const test = base.extend<object, { bundle: string }>({
@@ -15,10 +16,17 @@ export const test = base.extend<object, { bundle: string }>({
     await use(result.output[0].code)
   }, { scope: 'worker' }],
 })
+const fixtureStyles = () => {
+  const dir = process.env.AISO_REPORT_HTML_DIR ?? resolve('.next/component-fixtures/AISO_REPORT')
+  const css = join(dir, 'build.css')
+  return existsSync(css) ? readFileSync(css, 'utf8') : ''
+}
 export async function mount(page: Page, bundle: string, data: ListData) {
+  const styles = fixtureStyles()
+  const lang = 'lang' in data && data.lang ? data.lang : 'en'
   await page.route('**/*', route => route.abort())
   await page.route('http://reports.test/list', route => route.fulfill({ contentType: 'text/html; charset=utf-8',
-    body: `<!doctype html><main id="root"></main><script type="application/json" id="list-data">${JSON.stringify(data)}</script>` }))
+    body: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Report fixture</title><style>${styles}</style></head><body><main id="root"></main><script type="application/json" id="list-data">${JSON.stringify(data)}</script></body></html>` }))
   await page.goto('http://reports.test/list')
   const ready = Promise.race([
     page.getByRole('button', { name: 'Refresh rows' }).waitFor(),

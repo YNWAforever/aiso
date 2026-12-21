@@ -6481,6 +6481,34 @@
     "all_clear": "Nothing waiting this month.",
     "empty": "No brands yet. Set up a brand to see its month here."
   },
+  "monthlyClose": {
+    "title": "Monthly close",
+    "states": {
+      "not_started": "Not started",
+      "draft": "Draft",
+      "changes_requested": "Changes requested",
+      "awaiting_review": "Awaiting review",
+      "approved": "Approved",
+      "published": "Published",
+      "revoked": "Sharing stopped"
+    },
+    "actions": {
+      "not_started": "Create report",
+      "draft": "Continue draft",
+      "changes_requested": "Read feedback and revise",
+      "awaiting_review": "Open report",
+      "approved": "Publish report",
+      "published": "Open shared report",
+      "revoked": "Open report"
+    },
+    "action_label": "{action} · {brand}",
+    "version": "Version {n}",
+    "shared_version": "Shared as version {n}",
+    "last_shared_version": "Last shared version {n}",
+    "slug": "Public slug {slug}",
+    "not_shared": "Not shared yet",
+    "unavailable": "Close status is unavailable. Reload to check this version."
+  },
   "monthlyReview": {
     "title": "Client review",
     "intro": "Review this version, then approve it or tell the agency what to change. You can send one decision per version.",
@@ -6569,6 +6597,7 @@
     "share_link": "Share link",
     "shared": "Shared",
     "not_shared": "Not shared",
+    "sharing_stopped": "Sharing stopped — the public link no longer works.",
     "publish_failed": "We could not confirm the change. Check the sharing status before trying again.",
     "sharing_changed": "Sharing has changed. Review the current status before trying again.",
     "stale": "A newer version is available. Review it before publishing."
@@ -7009,7 +7038,8 @@
         "ready": "Ready",
         "published": "Published",
         "shared": "Shared",
-        "approved": "Approved"
+        "approved": "Approved",
+        "revoked": "Sharing stopped"
       },
       "actions": {
         "monthly": "Open monthly report"

@@ -25,7 +25,7 @@ export interface ReportSection {
   emptyState?: { title: string; body?: string }
 }
 
-export type ReportDocumentState = 'draft' | 'ready' | 'published' | 'shared' | 'approved'
+export type ReportDocumentState = 'draft' | 'ready' | 'published' | 'shared' | 'approved' | 'revoked'
 
 export interface ReportSectionOption {
   id: string

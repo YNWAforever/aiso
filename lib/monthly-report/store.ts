@@ -14,6 +14,8 @@ export type MonthlyReportRead = {
   shareVersion: number
   publishedVersionId: string | null
   publishedLocale: 'en' | 'zh-HK' | null
+  /** Version number currently (or last) shared; null before the first publish. */
+  publishedVersionNumber: number | null
   versionId: string
   versionNumber: number
   createdAt: string
@@ -98,6 +100,8 @@ export async function loadMonthlyReport(accountId: string, clientId: string, mon
     select r.id as report_id, r.status, r.public_slug, r.share_version, r.published_version_id,
            (select p.locale from client_report_versions p where p.id = r.published_version_id and p.report_id = r.id
              and p.account_id = r.account_id) as published_locale,
+           (select p.version_number from client_report_versions p where p.id = r.published_version_id and p.report_id = r.id
+             and p.account_id = r.account_id) as published_version_number,
            v.id as version_id, v.version_number, v.created_at, v.snapshot, v.snapshot_schema_version
     from client_reports r
     join client_report_versions v on v.id = r.latest_version_id and v.report_id = r.id and v.account_id = r.account_id
@@ -111,6 +115,7 @@ export async function loadMonthlyReport(accountId: string, clientId: string, mon
     publicSlug: String(row.public_slug), shareVersion: Number(row.share_version),
     publishedVersionId: row.published_version_id ? String(row.published_version_id) : null,
     publishedLocale: row.published_locale === 'en' || row.published_locale === 'zh-HK' ? row.published_locale : null,
+    publishedVersionNumber: row.published_version_number === null || row.published_version_number === undefined ? null : Number(row.published_version_number),
     versionId: String(row.version_id),
     versionNumber: Number(row.version_number), createdAt: iso(row.created_at), snapshot }
 }

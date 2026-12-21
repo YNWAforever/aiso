@@ -53,7 +53,7 @@ export default async function GuidedReportsPage({
     brands = null
   }
   if (single(raw.view) === 'this-month') {
-    return <MonthQueueScreen params={Promise.resolve({ lang })} />
+    return await MonthQueueScreen({ params: Promise.resolve({ lang }) })
   }
   if (brands !== null && brands.length === 0) {
     return (
