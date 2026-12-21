@@ -1,5 +1,7 @@
 import { getTranslations } from 'next-intl/server'
 import Link from 'next/link'
+import { PageHeader } from '@/components/ui/page-header'
+import { Button } from '@/components/ui/button'
 
 export default async function AuthorityUnavailablePage({
   params,
@@ -11,11 +13,10 @@ export default async function AuthorityUnavailablePage({
 
   return (
     <main className="mx-auto max-w-lg px-6 py-24 text-center">
-      <h1 className="text-2xl font-semibold">{t('title')}</h1>
-      <p className="mt-4 text-muted-foreground">{t('body')}</p>
-      <Link href={`/${lang}/dashboard`} className="mt-8 inline-block underline">
-        {t('back')}
-      </Link>
+      <PageHeader title={t('title')} description={t('body')} />
+      <Button asChild variant="outline" className="mt-6 h-auto min-h-11 whitespace-normal">
+        <Link href={`/${lang}/dashboard`}>{t('back')}</Link>
+      </Button>
     </main>
   )
 }

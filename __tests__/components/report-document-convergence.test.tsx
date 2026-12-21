@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { NextIntlClientProvider } from 'next-intl'
 import { ReportDocument } from '@/components/reports/ReportDocument'
@@ -185,6 +187,17 @@ function renderType(type: 'scan' | 'monthly' | 'combined' | 'executive', locale:
     locale,
   )
 }
+
+afterAll(() => {
+  const directory = process.env.AISO_REPORT_HTML_DIR
+  if (!directory) return
+  mkdirSync(directory, { recursive: true })
+  for (const locale of LOCALES) {
+    for (const type of ['scan', 'monthly', 'combined', 'executive'] as const) {
+      writeFileSync(join(directory, `${locale}-document-${type}.html`), renderType(type, locale, 'print'), 'utf8')
+    }
+  }
+})
 
 describe('ReportDocument sole-renderer convergence', () => {
   for (const locale of LOCALES) {

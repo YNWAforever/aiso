@@ -24,6 +24,7 @@ export async function prepareComponentFixtures(root, environment = process.env, 
     await copyFile(join(output,'build.css'),join(output,slice,'build.css'))
   }
   const files = ['portfolio','settings','entity','observation','draft','change-set','approver-access','delivery','outcomes'].map(name=>`__tests__/components/${name}-render.test.tsx`)
+  files.push('__tests__/components/report-document-convergence.test.tsx')
   files.push(...['domain-verification-first-use','onboarding-wizard-bilingual','prompt-bank-editor','top-issue-card','auth-return-fixture','source-maintenance-fixture','first-pulse-fixture','audit-loop-fixture','app-shell-fixture','report-print-fixture','post-login-fixture'].map(name=>`__tests__/components/${name}.test.tsx`))
   files.push('__tests__/components/admin-directory.test.tsx')
   files.push('__tests__/components/outreach-targets.test.tsx')

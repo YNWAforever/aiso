@@ -1,6 +1,10 @@
 'use client'
 import { useId, useRef, useState, type FormEvent } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
+import { DataTable } from '@/components/ui/data-table'
+import { PageHeader } from '@/components/ui/page-header'
+import { Badge } from '@/components/ui/badge'
+import { ReviewRecord } from '@/components/ui/review-record'
 import type {
   AccessPageDTO,
   AccessEventDTO,
@@ -14,6 +18,7 @@ export function ApproverAccessWorkspace({
   initial: AccessPageDTO | null
   verified: boolean
 }) {
+  const locale = useLocale()
   const t = useTranslations('approverAccess'),
     id = useId(),
     [page, setPage] = useState(initial),
@@ -181,12 +186,12 @@ export function ApproverAccessWorkspace({
     }
   }
   return (
-    <main
-      className="mx-auto max-w-5xl space-y-6 p-4 text-foreground sm:p-8"
+    <div
+      lang={locale}
+      className="mx-auto max-w-5xl space-y-6 text-foreground [overflow-wrap:anywhere]"
       aria-busy={busy}
     >
-      <h1 className="text-2xl font-semibold">{t('title')}</h1>
-      <p>{t('scope')}</p>
+      <PageHeader title={t('title')} description={t('scope')} />
       {error && <p role="alert">{t(error)}</p>}
       <p role="status" tabIndex={-1} ref={statusRef}>
         {busy ? t('loading') : status ? t(status) : ''}
@@ -201,15 +206,15 @@ export function ApproverAccessWorkspace({
             {!page.nextMemberCursor && !page.members.some((m) => m.active) && (
               <p>{t('noApprovers')}</p>
             )}
-            <ul>
-              {page.members.map((m) => (
-                <li className="break-words py-2" key={m.profileId}>
-                  {m.displayName ?? m.profileId} —{' '}
-                  {t(m.active ? 'active' : 'inactive')} ·{' '}
-                  {t('revision', { revision: m.revision })}
-                </li>
-              ))}
-            </ul>
+            {page.members.length > 0 && <DataTable
+              singleTable caption={t('members')} rows={page.members} getRowId={row => row.profileId}
+              columns={[
+                { key: 'name', header: t('name'), cell: row => row.displayName ?? row.profileId },
+                { key: 'access', header: t('access'), cell: row =>
+                  <Badge variant={row.active ? 'secondary' : 'outline'}>{t(row.active ? 'active' : 'inactive')}</Badge> },
+                { key: 'revision', header: t('revisionLabel'), cell: row => row.revision },
+              ]}
+            />}
             {page.nextMemberCursor && (
               <button
                 className={button}
@@ -293,17 +298,11 @@ export function ApproverAccessWorkspace({
                   className="space-y-2 border-b border-border py-3"
                   key={event.id}
                 >
-                  <p>
-                    {t(event.action)} · {event.profileId} · {event.createdAt}
-                  </p>
-                  <p>
-                    {event.administrator.displayName ??
-                      event.administrator.profileId}
-                  </p>
-                  <p>{t('revision', { revision: event.newRevision })}</p>
-                  <p className="whitespace-pre-wrap break-words">
-                    {event.reason}
-                  </p>
+                  <ReviewRecord
+                    title={`${t(event.action)} · ${event.profileId}`}
+                    detail={<>{event.administrator.displayName ?? event.administrator.profileId} · {event.createdAt} · {t('revision', { revision: event.newRevision })}</>}
+                    reason={event.reason}
+                  />
                 </li>
               ))}
             </ul>
@@ -319,6 +318,6 @@ export function ApproverAccessWorkspace({
           </section>
         </>
       )}
-    </main>
+    </div>
   )
 }
