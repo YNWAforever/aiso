@@ -6494,6 +6494,34 @@
     "all_clear": "本月沒有待處理事項。",
     "empty": "尚未有品牌。設定品牌後即可在此查看每月記錄。"
   },
+  "monthlyClose": {
+    "title": "月度交付",
+    "states": {
+      "not_started": "未開始",
+      "draft": "草稿",
+      "changes_requested": "要求修改",
+      "awaiting_review": "等待審閱",
+      "approved": "已核准",
+      "published": "已發佈",
+      "revoked": "已停止分享"
+    },
+    "actions": {
+      "not_started": "建立報告",
+      "draft": "繼續草稿",
+      "changes_requested": "查看意見並修改",
+      "awaiting_review": "開啟報告",
+      "approved": "發佈報告",
+      "published": "開啟已分享報告",
+      "revoked": "開啟報告"
+    },
+    "action_label": "{action} · {brand}",
+    "version": "版本 {n}",
+    "shared_version": "已分享版本 {n}",
+    "last_shared_version": "最後分享版本 {n}",
+    "slug": "公開代碼 {slug}",
+    "not_shared": "尚未分享",
+    "unavailable": "暫時未能讀取月度交付狀態。請重新載入以查看此版本的狀態。"
+  },
   "monthlyReview": {
     "title": "客戶審閱",
     "intro": "請審閱此版本，然後核准或向代理公司說明需要修改之處。每個版本只可提交一次決定。",
@@ -6582,6 +6610,7 @@
     "share_link": "分享連結",
     "shared": "已分享",
     "not_shared": "未分享",
+    "sharing_stopped": "已停止分享，公開連結已失效。",
     "publish_failed": "未能確認操作結果。請先查看分享狀態，再決定是否重試。",
     "sharing_changed": "分享狀態已有變更。請先查看目前狀態，再決定是否重試。",
     "stale": "草稿已有新版本，請先檢視再發佈。"
@@ -7022,7 +7051,8 @@
         "ready": "準備好",
         "published": "已發佈",
         "shared": "已分享",
-        "approved": "已批准"
+        "approved": "已批准",
+        "revoked": "已停止分享"
       },
       "actions": {
         "monthly": "開啟月報"

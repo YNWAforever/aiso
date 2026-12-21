@@ -62,6 +62,11 @@ const legacySchema = `
   create table pulse_weekly_summary(client_id uuid, scan_week date, platform text);
   create table search_console_bindings(account_id uuid, client_id uuid, bound_at timestamptz);
   create table search_console_daily(account_id uuid, client_id uuid, synced_at timestamptz);
+  create table client_reports(id uuid primary key default gen_random_uuid(), account_id uuid, client_id uuid, kind text not null default 'scan',
+    report_month date, status text not null default 'draft', latest_version_id uuid, published_version_id uuid);
+  create table client_report_versions(id uuid primary key default gen_random_uuid(), report_id uuid, account_id uuid, client_id uuid, version_number int);
+  create table client_report_reviews(id uuid primary key default gen_random_uuid(), account_id uuid, client_id uuid, report_id uuid, version_id uuid,
+    decision text, decided_at timestamptz default now(), unique (report_id, version_id));
 `
 const optInSchema = `
   alter table site_edit_jobs add column work_item_id uuid, add column version_id uuid, add column content_hash text;
@@ -91,7 +96,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   await state.pg!.exec(`delete from work_item_versions; delete from work_item_decisions; delete from site_edit_jobs; delete from site_edit_job_events;
     delete from site_edit_receipts; delete from site_edit_live_checks; delete from work_item_delivery_events; delete from prompt_bank; delete from pulse_weekly_summary;
-    delete from search_console_bindings; delete from search_console_daily; delete from brand_month_snapshots`)
+    delete from search_console_bindings; delete from search_console_daily; delete from brand_month_snapshots;
+    delete from client_report_reviews; delete from client_report_versions; delete from client_reports`)
 })
 afterEach(() => { vi.unstubAllEnvs() })
 afterAll(async () => { await state.pg?.close() })
@@ -265,6 +271,79 @@ describe('readMonthQueue', () => {
     expect((await row(bakery)).snapshotsPending).toBe(true)
     await q(`insert into brand_month_snapshots (account_id, client_id, month, kind, as_of, figures) values ($1, $2, '2025-10-01', 'closing', '2025-10-31T16:00:00Z', '{}')`, [account, bakery])
     expect((await row(bakery)).snapshotsPending).toBe(false)
+  })
+})
+
+describe('monthly close', () => {
+  const reportId = '80000000-0000-4000-8000-000000000001'
+  const rv1 = '81000000-0000-4000-8000-000000000001', rv2 = '81000000-0000-4000-8000-000000000002'
+  const seedReport = async ({ clientId = bakery, status = 'draft', latest = rv1, published = null as string | null, month = '2025-11-01' } = {}) => {
+    await q(`insert into client_reports (id, account_id, client_id, kind, report_month, status, latest_version_id, published_version_id)
+      values ($1, $2, $3, 'monthly', $4::date, $5, $6, $7)`, [reportId, account, clientId, month, status, latest, published])
+    await q(`insert into client_report_versions (id, report_id, account_id, client_id, version_number)
+      values ($1, $3, $4, $5, 1), ($2, $3, $4, $5, 2)`, [rv1, rv2, reportId, account, clientId])
+  }
+  const decide = async (versionId: string, decision: 'approved' | 'changes_requested') => {
+    await q(`insert into client_report_reviews (account_id, client_id, report_id, version_id, decision) values ($1, $2, $3, $4, $5)`,
+      [account, bakery, reportId, versionId, decision])
+  }
+
+  it('reports not_started for the current Hong Kong month when no report exists', async () => {
+    expect(await row(bakery)).toMatchObject({ reportMonth: '2025-11', monthlyClose: 'not_started' })
+  })
+
+  it('reads a draft and then changes requested on the latest version', async () => {
+    await seedReport()
+    expect((await row(bakery)).monthlyClose).toBe('draft')
+    await decide(rv1, 'changes_requested')
+    expect((await row(bakery)).monthlyClose).toBe('changes_requested')
+  })
+
+  it('reads approved only from a decision on the latest version', async () => {
+    await seedReport()
+    await decide(rv1, 'approved')
+    expect((await row(bakery)).monthlyClose).toBe('approved')
+  })
+
+  it('keeps an older approval off a newer version and shows that version awaiting review', async () => {
+    await seedReport({ status: 'published', latest: rv2, published: rv1 })
+    await decide(rv1, 'approved')
+    expect((await row(bakery)).monthlyClose).toBe('awaiting_review')
+  })
+
+  it('reads a newer draft after publishing as draft when no review happened on it', async () => {
+    await seedReport({ status: 'published', latest: rv2, published: rv1 })
+    expect((await row(bakery)).monthlyClose).toBe('draft')
+  })
+
+  it('reads published only when the shared version is the latest version', async () => {
+    await seedReport({ status: 'published', latest: rv1, published: rv1 })
+    expect((await row(bakery)).monthlyClose).toBe('published')
+    await decide(rv1, 'approved')
+    expect((await row(bakery)).monthlyClose).toBe('published')
+  })
+
+  it('reads revoked when sharing was stopped', async () => {
+    await seedReport({ status: 'revoked', latest: rv1, published: rv1 })
+    expect((await row(bakery)).monthlyClose).toBe('revoked')
+  })
+
+  it('ignores a report from another month and keeps the brand scope', async () => {
+    await seedReport({ month: '2025-10-01' })
+    expect((await row(bakery)).monthlyClose).toBe('not_started')
+    await q(`update client_reports set report_month = '2025-11-01' where id = $1`, [reportId])
+    expect((await row(bakery)).monthlyClose).toBe('draft')
+    expect((await row(cafe)).monthlyClose).toBe('not_started')
+  })
+
+  it('does not let another account\'s report reach this account\'s rows', async () => {
+    await q(`insert into client_reports (id, account_id, client_id, kind, report_month, status, latest_version_id, published_version_id)
+      values ($1, $2, $3, 'monthly', '2025-11-01', 'draft', $4, null)`, [reportId, other, foreign, rv1])
+    await q(`insert into client_report_versions (id, report_id, account_id, client_id, version_number) values ($1, $2, $3, $4, 1)`,
+      [rv1, reportId, other, foreign])
+    await q(`insert into client_report_reviews (account_id, client_id, report_id, version_id, decision) values ($1, $2, $3, $4, 'approved')`,
+      [other, foreign, reportId, rv1])
+    expect((await readMonthQueue(account, NOW)).map(r => [r.brandName, r.monthlyClose])).toEqual([['Bakery', 'not_started'], ['Cafe', 'not_started']])
   })
 })
 

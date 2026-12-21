@@ -11,6 +11,7 @@ import { resolveCommercialEntitlement } from '@/lib/tier'
 import { db } from '@/lib/db'
 import { dueSnapshots, hongKongMonthKey, isViewableMonth, periodOf } from '@/lib/brand-month/period'
 import { readRecordedSnapshotKinds } from '@/lib/brand-month/store'
+import { monthCloseState, type MonthCloseState } from '@/lib/brand-month/queue-rules'
 import { loadMonthlyReport } from '@/lib/monthly-report/store'
 import { monthLabel, monthlyShareUrl } from '@/lib/monthly-report/service'
 import { monthlyReviewLink, readReviewState } from '@/lib/monthly-report/review'
@@ -46,10 +47,33 @@ export async function MonthlyReportScreen({ params, searchParams }: {
   const pendingMessage = pendingFigures.length === 2 ? 'figures_pending'
     : pendingFigures[0] === 'opening' ? 'opening_figures_pending' : 'closing_figures_pending'
   const t = await getTranslations('monthlyReport')
+  const mc = await getTranslations('monthlyClose')
   const recordFailed = pendingFigures.length ? (await getTranslations('month'))('record_failed') : ''
   // The report renders in its own language, whatever the dashboard's: a zh-HK report reads the same from /en and /zh-HK.
   const reportLang = report?.snapshot.locale ?? locale
   const latestIsPublished = report?.status === 'published' && report.publishedVersionId === report.versionId
+  // The same version-bound state the Reports queue shows, from the same read
+  // of the latest version's decision. A failed review read leaves it unknown
+  // rather than guessing draft or approved.
+  const reviewState = report
+    ? await readReviewState({
+        accountId: profile.account_id, clientId, reportId: report.reportId, latestVersionId: report.versionId, versionNumber: report.versionNumber,
+      }).catch(() => null)
+    : null
+  const closeState: MonthCloseState | null = report
+    ? reviewState === null ? null : monthCloseState({
+        report: { status: report.status, latestVersionId: report.versionId, publishedVersionId: report.publishedVersionId },
+        latestDecision: reviewState.current?.decision ?? null,
+        earlierDecision: Boolean(reviewState.earlier),
+      })
+    : 'not_started'
+  const shareUrl = report ? monthlyShareUrl(report) : null
+  const shareState: 'shared' | 'revoked' | 'not_shared' | null = report
+    ? shareUrl ? 'shared' : report.status === 'revoked' ? 'revoked' : 'not_shared'
+    : null
+  const publishedVersionNumber = report
+    ? report.publishedVersionNumber ?? (report.publishedVersionId === report.versionId ? report.versionNumber : null)
+    : null
   const brandName = String(client.brand_name ?? client.domain ?? '')
   const brandDomain = client.domain ? String(client.domain) : undefined
   const r = await getTranslations({ locale: reportLang, namespace: 'monthlyReport' })
@@ -63,9 +87,7 @@ export async function MonthlyReportScreen({ params, searchParams }: {
   } | null = null
   if (report && canDraft) {
     const rv = await getTranslations({ locale, namespace: 'monthlyReview' })
-    const state = await readReviewState({
-      accountId: profile.account_id, clientId, reportId: report.reportId, latestVersionId: report.versionId, versionNumber: report.versionNumber,
-    }).catch(() => null)
+    const state = reviewState
     const date = (value: string) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'Asia/Hong_Kong' }).format(new Date(value))
     const review = state?.current ?? state?.earlier
     let statusLine = state ? rv('no_decision') : rv('status_unavailable')
@@ -112,6 +134,17 @@ export async function MonthlyReportScreen({ params, searchParams }: {
           {recordedKinds === null ? <p role="status">{t('figures_unavailable')}</p> : null}
         </section>
       ) : null}
+      <section aria-label={mc('title')} className="space-y-1 rounded-lg border border-border bg-card p-4 text-sm print:hidden">
+        <h2 className="text-base font-semibold">{mc('title')}</h2>
+        <p className="font-medium">{closeState ? mc(`states.${closeState}`) : mc('unavailable')}</p>
+        {report ? <p className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
+          <span>{mc('version', { n: report.versionNumber })}</span>
+          {shareState === 'shared' ? <span>{mc('shared_version', { n: publishedVersionNumber ?? report.versionNumber })}</span> : null}
+          {shareState === 'revoked' && publishedVersionNumber !== null ? <span>{mc('last_shared_version', { n: publishedVersionNumber })}</span> : null}
+          {shareState === 'not_shared' ? <span>{mc('not_shared')}</span> : null}
+          {shareState !== 'not_shared' ? <span className="break-all">{mc('slug', { slug: report.publicSlug })}</span> : null}
+        </p> : null}
+      </section>
       {report ? (
         <ReportDocument
           locale={reportLang}
@@ -121,15 +154,15 @@ export async function MonthlyReportScreen({ params, searchParams }: {
           brand={{ name: brandName, domain: brandDomain }}
           preparedBy={{ name: report.snapshot.branding.agencyName, logoUrl: report.snapshot.branding.logoUrl }}
           periodLabel={period.month}
-          state={latestIsPublished ? 'published' : 'draft'}
+          state={report.status === 'revoked' ? 'revoked' : latestIsPublished ? 'published' : 'draft'}
           accentColor={report.snapshot.branding.primaryColor}
           returnHref={guidedMonthlyReportHref(locale, clientId, key)}
         >{body}</ReportDocument>
       ) : null}
       {report ? <MonthlyReportPublish key={`sharing/${clientId}/${key}`} clientId={clientId} month={key} versionId={report.versionId} canPublish={canDraft}
-        latestIsPublished={latestIsPublished} shareUrl={monthlyShareUrl(report)}
+        latestIsPublished={latestIsPublished} shareUrl={shareUrl} revoked={report.status === 'revoked'}
         shareVersion={report.shareVersion} publishedVersionId={report.publishedVersionId}
-        copy={{ shared: t('shared'), notShared: t('not_shared'), shareLink: t('share_link'), publish: t('publish_latest'), revoke: t('revoke'),
+        copy={{ shared: t('shared'), notShared: t('not_shared'), revoked: t('sharing_stopped'), shareLink: t('share_link'), publish: t('publish_latest'), revoke: t('revoke'),
           failed: t('publish_failed'), stale: t('stale'), sharingChanged: t('sharing_changed') }} /> : null}
       {reviewBlock ? <MonthlyReviewStatus copy={reviewBlock.copy} reviewUrl={reviewBlock.reviewUrl}
         statusLine={reviewBlock.statusLine} comment={reviewBlock.comment} /> : null}

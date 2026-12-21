@@ -6,7 +6,7 @@ import zh from '@/messages/zh-HK.json'
 
 vi.mock('server-only', () => ({}))
 const h = vi.hoisted(() => ({
-  brands: vi.fn(), reports: vi.fn(), monthly: vi.fn(), notFound: vi.fn(() => { throw new Error('NEXT_NOT_FOUND') }),
+  brands: vi.fn(), reports: vi.fn(), monthly: vi.fn(), queue: vi.fn(), notFound: vi.fn(() => { throw new Error('NEXT_NOT_FOUND') }),
 }))
 vi.mock('next-intl/server', () => ({
   getTranslations: async (arg: string | { locale: string; namespace: string }) => {
@@ -19,6 +19,7 @@ vi.mock('@/lib/auth', () => ({ requireAuth: async () => ({ id: 'u1', account_id:
 vi.mock('@/lib/workspace/list-owned-brands', () => ({ listOwnedBrands: h.brands }))
 vi.mock('@/lib/reports/service', () => ({ listAuthenticatedClientReports: h.reports }))
 vi.mock('@/lib/monthly-report/store', () => ({ listMonthlyReports: h.monthly }))
+vi.mock('@/lib/brand-month/queue', () => ({ readMonthQueue: h.queue }))
 
 import GuidedReportsPage from '@/app/[lang]/dashboard/reports/page'
 
@@ -43,6 +44,7 @@ beforeEach(() => {
   h.brands.mockResolvedValue([{ id: CLIENT, name: 'Northwind Coffee', domain: 'northwind.example' }])
   h.reports.mockResolvedValue({ reports: [] })
   h.monthly.mockResolvedValue([])
+  h.queue.mockResolvedValue([])
 })
 
 describe('account Reports library', () => {
@@ -89,5 +91,18 @@ describe('account Reports library', () => {
     expect(html).toContain(en.operatingLoop.reports.unavailable)
     expect(html).not.toContain('PRIVATE_')
     expect(html).not.toContain(en.operatingLoop.reports.emptyTitle)
+  })
+
+  it('routes view=this-month to the cross-brand monthly close queue with report links', async () => {
+    h.queue.mockResolvedValue([{
+      clientId: CLIENT, brandName: 'Northwind Coffee', approvalsWaiting: 0, editsUnverified: 0, monthSends: 0, nearCap: false,
+      activeQuestions: 0, lastPulseWeek: null, pulseOverdue: false, searchConsole: 'not_connected', lastSync: null,
+      snapshotsPending: false, reportMonth: '2026-12', monthlyClose: 'approved',
+    }])
+    const html = await render({ view: 'this-month' })
+    expect(h.queue).toHaveBeenCalledWith('acc')
+    expect(html).toContain(en.monthlyClose.states.approved)
+    expect(html).toContain(en.monthlyClose.actions.approved)
+    expect(html).toContain(`href="/en/dashboard/reports/monthly/${CLIENT}?m=2026-12&amp;view=report"`)
   })
 })
