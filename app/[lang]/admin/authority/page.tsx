@@ -12,7 +12,7 @@ export default async function AuthorityUnavailablePage({
   const t = await getTranslations('unavailable')
 
   return (
-    <main className="mx-auto max-w-lg px-6 py-24 text-center">
+    <main className="mx-auto min-w-0 max-w-lg px-4 py-24 text-center [overflow-wrap:anywhere] sm:px-6">
       <PageHeader title={t('title')} description={t('body')} />
       <Button asChild variant="outline" className="mt-6 h-auto min-h-11 whitespace-normal">
         <Link href={`/${lang}/dashboard`}>{t('back')}</Link>

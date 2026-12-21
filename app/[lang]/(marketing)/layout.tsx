@@ -26,7 +26,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
         dangerouslySetInnerHTML={{ __html: JSON.stringify(buildOrganizationJsonLd()).replace(/</g, '\\u003c') }}
       />
       <SiteHeader />
-      <main id="main" className="flex-1">
+      <main id="main" className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         {children}
       </main>
       <SiteFooter />

@@ -9,7 +9,7 @@ import { test, expect } from '@playwright/test'
  * escaped the overflow-x:auto region (it was not their containing block), and
  * md:grid-cols-3 kept 197px plan cards that the price could not fit.
  */
-for (const locale of ['en', 'zh-HK']) for (const width of [375, 768, 1024, 1440]) {
+for (const locale of ['en', 'zh-HK']) for (const width of [320, 375, 768, 1024, 1440]) {
   test(`pricing reflows at 200% text ${locale} ${width}`, async ({ page }) => {
     await page.route('**/api/**', route => route.abort())
     await page.setViewportSize({ width, height: 900 })

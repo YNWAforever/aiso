@@ -35,7 +35,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           })();
         `}} />
       </head>
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col [&>main]:w-full [&>main]:min-w-0">{children}</body>
     </html>
   )
 }

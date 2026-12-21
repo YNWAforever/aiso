@@ -43,12 +43,12 @@ export function WhatWeCheck() {
     <section aria-labelledby="checks-title" className="border-y border-border bg-neutral-2 py-16 sm:py-24">
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <SectionHeading id="checks-title" eyebrow={t('eyebrow')} title={t('title')} subtitle={t('subtitle')} />
-        <ul data-reveal className="mt-10 grid gap-5 md:grid-cols-3">
+        <ul data-reveal className="mt-10 grid min-w-0 grid-cols-1 gap-5 md:grid-cols-3">
           {pillars.map(({ pillar, keys, points }, i) => (
-            <li key={pillar} className="reveal-up flex flex-col gap-4 rounded-2xl border border-border bg-card p-6 shadow-e1" style={revealDelay(i * 3)}>
-              <div className="flex items-baseline justify-between gap-3">
-                <h3 className="text-lg font-black text-foreground">{t(`${pillar}_title`)}</h3>
-                <span className="text-sm font-semibold tabular-nums text-muted-foreground">{t('points', { points })}</span>
+            <li key={pillar} className="reveal-up flex min-w-0 flex-col gap-4 rounded-2xl border border-border bg-card p-6 shadow-e1" style={revealDelay(i * 3)}>
+              <div className="flex min-w-0 items-baseline justify-between gap-3">
+                <h3 className="min-w-0 text-lg font-black text-foreground">{t(`${pillar}_title`)}</h3>
+                <span className="shrink-0 text-sm font-semibold tabular-nums text-muted-foreground">{t('points', { points })}</span>
               </div>
               <p className="text-sm text-muted-foreground">{t(`${pillar}_body`)}</p>
               <ul aria-label={t('checks_in', { pillar: t(`${pillar}_title`), count: keys.length })} className="flex flex-wrap gap-1.5">
@@ -77,7 +77,7 @@ export function WhatWeCheck() {
                 aria-label={band.maxExclusive === null
                   ? home('score_grade_last_label', { grade: band.grade, min: band.minInclusive, max: 100 })
                   : home('score_grade_interval_label', { grade: band.grade, min: band.minInclusive, max: band.maxExclusive })}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground"
+                className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground"
               >
                 <span className="font-black text-foreground">{band.grade}</span>
                 {band.maxExclusive === null
@@ -92,7 +92,7 @@ export function WhatWeCheck() {
           <ul aria-labelledby="checks-sources" className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
             {(Object.keys(SOURCES) as Array<keyof typeof SOURCES>).map(key => (
               <li key={key}>
-                <a href={SOURCES[key]} className="inline-flex min-h-6 items-center text-primary underline-offset-4 hover:underline">
+                <a href={SOURCES[key]} className="inline-flex min-h-6 max-w-full items-center text-primary underline-offset-4 hover:underline">
                   {t(`sources.${key}`)}
                 </a>
               </li>
