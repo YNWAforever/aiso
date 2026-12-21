@@ -262,7 +262,7 @@ describe('public result route access boundary', () => {
       getProfileMock.mockResolvedValue({ account_id: 'account-1' })
       const props = await renderPage(linkedScan)
       expect(props.continuation).toBe('owner')
-      expect(props.workspaceHref).toBe(`/en/dashboard/${linkedClient}?step=overview&scanId=${linkedScan}`)
+      expect(props.workspaceHref).toBe(`/en/dashboard/${linkedClient}?scanId=${linkedScan}`)
     })
 
     it('sends a verified owner of an unassigned scan to onboarding with that scan', async () => {

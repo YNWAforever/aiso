@@ -107,6 +107,16 @@ describe('guided core loop rendering', () => {
     expect(html).toContain(messages.dashboard.operating.evidence.unavailable)
   })
 
+  it.each(['en', 'zh-HK'] as const)('shows the paused collection notice while keeping one next move in %s', lang => {
+    const html = render(<GuidedBrandHome workspace={workspaceHome()} lang={lang} clientReportsOnline={false} collectionPaused />, lang)
+    const c = copy(lang)
+    expect(html).toContain(c.collectionPaused.title)
+    expect(html).toContain(c.collectionPaused.body)
+    expect(html).toContain(c.collectionPaused.action)
+    expect(html.match(/data-testid="next-move-card"/g)).toHaveLength(1)
+    expect(html).toContain(`href="/${lang}/dashboard/${clientId}/actions"`)
+  })
+
   it.each(['en', 'zh-HK'] as const)('renders the unified Work detail with six views and an honest timeline in %s', lang => {
     const html = render(<VersionWorkspace
       outcomeViewerKey="reviewer"

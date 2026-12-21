@@ -452,7 +452,7 @@ function WizardForm({
       submitted.current = true
       trackFunnelEvent({ name: 'onboarding_completed', locale: lang === 'zh-HK' ? 'zh-HK' : 'en' })
       try { removeBrowserDraft(draftKey) } catch { /* optional storage */ }
-      navigateToWorkspace(data.clientId, deferQuestions && data.progress.prompts !== 'ready', confirmedScan)
+      navigateToWorkspace(data.clientId, confirmedScan)
     } catch { if (!request.signal.aborted) setError(t('genericError')) }
     finally {
       completionRequest.current = null
@@ -460,13 +460,8 @@ function WizardForm({
     }
   }
 
-  function navigateToWorkspace(targetClientId: string, questionsDeferred = false, associatedScanId: string | null = null) {
-    if (continuity) {
-      router.push(workspaceAfterSetup(lang, targetClientId, associatedScanId))
-      return
-    }
-    const workspace = `/${lang}/dashboard/${targetClientId}`
-    router.push(questionsDeferred ? `${workspace}?step=overview` : workspace)
+  function navigateToWorkspace(targetClientId: string, associatedScanId: string | null = null) {
+    router.push(workspaceAfterSetup(lang, targetClientId, associatedScanId))
   }
 
   const needsQuestionContext = partial && (!language || !market)
@@ -885,7 +880,7 @@ function WizardForm({
                 {!loading && <ChevronRight className="size-4" />}
               </button>
             </div>
-            {(partial || recoveredReady) && clientId && clientVerified && <button type="button" onClick={() => navigateToWorkspace(clientId, partial, confirmedScanId)} className={`${btnBack} mt-3 w-full`}>{t('openWorkspace')}</button>}
+            {(partial || recoveredReady) && clientId && clientVerified && <button type="button" onClick={() => navigateToWorkspace(clientId, confirmedScanId)} className={`${btnBack} mt-3 w-full`}>{t('openWorkspace')}</button>}
             {!partial && !recoveredReady && <button type="button" onClick={() => void complete(true)} disabled={loading || (continuity && !brand.trim())} className="mt-2 min-h-11 w-full rounded-lg text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60">
               {t('s4Skip')}
             </button>}

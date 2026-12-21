@@ -12,6 +12,7 @@ import { currentScanWeek } from '@/lib/pulse/schedule'
 import { withVerifiedCurrentRate } from '@/lib/view-models/visibility-summary'
 import { guidedMonitorHref, isUuid } from '@/lib/operating-loop/links'
 import { resolveCommercialEntitlement } from '@/lib/tier'
+import { isPulseCollectionPaused } from '@/lib/pulse/collection-status'
 
 export default async function MonitorPage({
   params,
@@ -53,6 +54,7 @@ export default async function MonitorPage({
         view={view}
         now={now}
         requestedRun={requestedRun}
+        collectionPaused={isPulseCollectionPaused()}
         brandIdentity={owned.brandIdentity ?? { name: owned.client.brand_name, aliases: [] }}
       />
     </WhatAiSaysPage>

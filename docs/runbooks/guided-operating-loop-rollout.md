@@ -113,6 +113,10 @@ until the prerequisites are met and the evidence is recorded.
   a hosted write row.
 - Scheduled Pulse collection remains paused unless separately authorized. Record
   the paused state as an operating condition, not a product failure.
+- The Home/Monitor pause notice reads the non-secret server setting
+  `PULSE_COLLECTION_PAUSED=1`. Set it only when the deployed Worker schedule
+  actually excludes Pulse; leave it unset or `0` otherwise. The setting changes
+  display text only and never edits a schedule or starts collection.
 
 ### Hosted rows
 

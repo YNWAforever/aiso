@@ -6713,6 +6713,11 @@
     "upgrade_cta": "查看方案"
   },
   "operatingLoop": {
+    "collectionPaused": {
+      "title": "已暫停定期收集",
+      "body": "現有證據及工作仍可查閱。收集暫停期間，不會安排新的每週執行。",
+      "action": "查看現有工作"
+    },
     "status": {
       "suggested": "建議",
       "drafting": "進行中",

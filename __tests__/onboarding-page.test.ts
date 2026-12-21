@@ -153,7 +153,7 @@ describe('onboarding page scan pre-fill', () => {
 
   it('routes an owner of a linked scan directly to that brand workspace', async () => {
     mocks.readScan.mockResolvedValue({ clientId, domain: 'testbrand.com', industry: 'technology', region: 'HK' })
-    await expect(renderPage(scanId)).rejects.toThrow(`redirect:/en/dashboard/${clientId}?step=overview&scanId=${scanId}`)
+    await expect(renderPage(scanId)).rejects.toThrow(`redirect:/en/dashboard/${clientId}?scanId=${scanId}`)
   })
 
   it('passes only a server-verified progress association to a resumed draft', async () => {

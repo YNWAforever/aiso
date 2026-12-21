@@ -170,6 +170,7 @@ describe('step redirect adapter', () => {
     const step = (raw: RawSearchParams, lang = 'en') => capture(() => legacyStepRedirect(lang, BRAND, raw))
     expect(step({ step: 'home' })).toBe(base)
     expect(step({ step: 'overview' })).toBe(base)
+    expect(step({ step: 'overview', scanId: 'scan-a' })).toBe(`${base}?scanId=scan-a`)
     expect(step({ step: '' })).toBe(base)
     expect(step({ step: 'roi' })).toBe(`${base}?view=roi`)
     expect(step({ step: 'monitor', run: VERSION.toUpperCase() })).toBe(`${base}/monitor?run=${VERSION}`)

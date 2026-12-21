@@ -5,9 +5,10 @@ const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 export function workspaceAfterSetup(lang: string, clientId: string, scanId: string | null): string {
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
   if (!UUID.test(clientId)) return `/${locale}/dashboard`
-  const query = new URLSearchParams({ step: 'overview' })
+  const query = new URLSearchParams()
   if (scanId && UUID.test(scanId)) query.set('scanId', scanId)
-  return `/${locale}/dashboard/${clientId}?${query}`
+  const suffix = query.size ? `?${query}` : ''
+  return `/${locale}/dashboard/${clientId}${suffix}`
 }
 
 function normalizedDomain(value: string): string | null {
