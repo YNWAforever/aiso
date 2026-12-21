@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { useTranslations } from 'next-intl'
 import type { VersionDetail } from '@/lib/change-sets/types'
 import type { AttestInput, DeliveryEvent, DeliveryPage } from '@/lib/delivery/types'
+import type { WorkTimelineSnapshot } from '@/lib/operating-loop/contracts'
 import { deliveryId, deliveryText } from '@/lib/delivery/input'
 import { deliveryEventDTO } from '@/lib/delivery/dto'
 import { DeliveryForm, type DeliveryFields } from './DeliveryForm'
@@ -32,13 +33,14 @@ function responseError(status: number) {
   return status === 401 ? 'unauthenticated' : status === 403 ? 'denied' : status === 409 ? 'conflict' : status === 400 || status === 413 || status === 422 ? 'invalid' : 'unavailable'
 }
 export function DeliveryWorkspace({
-  clientId, version, onDirtyChange, onDeliveryChange, onExportRecorded, emphasize = true, refreshKey = 0,
+  clientId, version, onDirtyChange, onDeliveryChange, onExportRecorded, onSnapshot, emphasize = true, refreshKey = 0,
 }: {
   clientId: string
   version: VersionDetail
   onDirtyChange: (dirty: boolean) => void
   onDeliveryChange?: () => void
   onExportRecorded?: () => void
+  onSnapshot?: (snapshot: WorkTimelineSnapshot<DeliveryPage>) => void
   emphasize?: boolean
   refreshKey?: number
 }) {
@@ -53,6 +55,10 @@ export function DeliveryWorkspace({
   const generation = useRef(0), lock = useRef(false), dirty = useRef(false), alive = useRef(true)
   const exportScope = useRef(0)
   const operation = useRef<{ payload: string; requestId: string } | null>(null), statusRef = useRef<HTMLParagraphElement>(null), reasonRef = useRef<HTMLTextAreaElement>(null)
+  const snapshotReport = useRef(onSnapshot)
+  useLayoutEffect(() => { snapshotReport.current = onSnapshot }, [onSnapshot])
+  const snapshotStatus: WorkTimelineSnapshot<DeliveryPage>['status'] = error ? 'unavailable' : loading || !authorized ? 'loading' : page ? 'ready' : 'unavailable'
+  const snapshotValue = snapshotStatus === 'ready' ? page : null
   const base = `/api/clients/${encodeURIComponent(clientId)}/work-items/${encodeURIComponent(version.workItemId)}/versions/${encodeURIComponent(version.id)}`
   const endpoint = base + '/delivery'
   useLayoutEffect(() => {
@@ -95,6 +101,11 @@ export function DeliveryWorkspace({
     window.addEventListener('beforeunload', unload); document.addEventListener('click', navigate, true)
     return () => { window.removeEventListener('beforeunload', unload); document.removeEventListener('click', navigate, true) }
   }, [t])
+  useEffect(() => {
+    snapshotReport.current?.({
+      versionId: version.id, contentHash: version.contentHash, status: snapshotStatus, value: snapshotValue,
+    })
+  }, [version.id, version.contentHash, snapshotStatus, snapshotValue])
   function changed(next: DeliveryFields) { setFields(next); markDirty(Boolean(next.destination || next.deliveredAt || next.note || reason || target)) }
   async function mutate(kind: 'attest' | 'withdraw', value: Omit<AttestInput, 'requestId'> | { reason: string }) {
     if (lock.current || !authorized || !(kind === 'attest' ? page?.capabilities.canAttest : page?.capabilities.canWithdraw)) return

@@ -5,12 +5,17 @@ import {
 } from '@/lib/operating-loop/links'
 import { guidedLegacyRedirect, guidedStepRedirect } from '@/lib/operating-loop/redirects'
 import {
-  buildWorkSummaries, buildWorkTimeline, evidenceForSnapshot, evidenceForVersion,
+  buildWorkSummaries, buildWorkTimeline, evidenceForSnapshot, evidenceForVersion, hasObservedOutcome, hasRecordedDelivery,
   groupWorkSummaries, readActionStatusFilter, taskEvidence, taskWorkSummary, workStateFromVersion,
   type SuggestionItem,
 } from '@/lib/operating-loop/work'
 import type { TaskRow } from '@/lib/tasks/status'
 import type { VersionDetail, VersionSummary } from '@/lib/change-sets/types'
+import type { DeliveryEvent, DeliveryPage } from '@/lib/delivery/types'
+import type { DeliveryVerificationView } from '@/lib/delivery/verification'
+import type { OutcomeWindow } from '@/lib/outcomes/types'
+import type { SelectedOutcomeResponse } from '@/lib/outcomes/client-context'
+import type { WorkTimelineSnapshot } from '@/lib/operating-loop/contracts'
 
 const clientId = '11111111-1111-4111-8111-111111111111'
 const other = '22222222-2222-4222-8222-222222222222'
@@ -187,6 +192,148 @@ describe('work projection', () => {
     expect(events.map(event => event.kind)).toEqual(['approved', 'submitted', 'draft_saved'])
     expect(events[0]!.detail).toBe('Looks right')
     expect(events[0]!.tone).toBe('success')
+  })
+
+  const timelineVersion: VersionSummary = {
+    schemaVersion: 1 as const, id: versionId, versionNumber: 1, workItemId: workId, draftRevision: 2,
+    contentHash: 'h', submittedBy: { profileId: 'p1', displayName: 'Owner', role: 'account_member' as const },
+    submittedAt: '2026-12-10T00:00:00.000Z', capabilities: { canDecide: false },
+    decision: { decision: 'approved' as const, reason: 'Looks right', decidedAt: '2026-12-11T00:00:00.000Z',
+      decidedBy: { profileId: 'p2', displayName: 'Reviewer', role: 'account_approver' as const } },
+  }
+  const timelineBase = { versions: [timelineVersion], lang: 'en', clientId }
+  const actor = { profileId: 'p1', displayName: 'Owner', role: 'account_member' as const }
+  const deliveryEvent = (kind: 'attest' | 'withdraw', id: string, at: string, extra: Record<string, unknown> = {}): DeliveryEvent => kind === 'attest'
+    ? { schemaVersion: 1, eventId: id, versionId, contentHash: 'h', actor, recordedAt: at, kind, destination: 'Website CMS',
+        deliveredAt: at, note: 'Published', provenance: 'self_reported', ...extra } as DeliveryEvent
+    : { schemaVersion: 1, eventId: id, versionId, contentHash: 'h', actor, recordedAt: at, kind, targetAttestationId: 'event-1',
+        reason: 'Wrong page', ...extra } as DeliveryEvent
+  const deliveryPage = (events: DeliveryEvent[]): DeliveryPage => ({
+    events, activeAttestationId: null, nextCursor: null,
+    capabilities: { canExport: true, canAttest: false, canWithdraw: false, attestReason: 'active_attestation', withdrawReason: 'no_active_attestation' },
+  })
+  const deliverySnapshot = (value: DeliveryPage | null, status: WorkTimelineSnapshot<DeliveryPage>['status'] = 'ready'): WorkTimelineSnapshot<DeliveryPage> => ({
+    versionId, contentHash: 'h', status, value,
+  })
+  const verificationView = (state: 'confirmed' | 'not_matched' | 'unavailable' | 'unchecked' | null = null, checkedAt = '2026-12-14T00:00:00.000Z'): DeliveryVerificationView => ({
+    versionId, contentHash: 'h', block: null, canCheck: false, nextCheckAt: null,
+    delivery: { state: 'self_reported', at: '2026-12-12T00:00:00.000Z' },
+    check: state === null || state === 'unchecked' ? null : { outcome: 'found', checkedAt, state, structuredData: null },
+  })
+  const verificationSnapshot = (value: DeliveryVerificationView | null, status: WorkTimelineSnapshot<DeliveryVerificationView>['status'] = 'ready'): WorkTimelineSnapshot<DeliveryVerificationView> => ({
+    versionId, contentHash: 'h', status, value,
+  })
+  const outcomeWindow = (timeState: OutcomeWindow['timeState'], overrides: Partial<OutcomeWindow> = {}): OutcomeWindow => ({
+    day: 7, startsAt: '2026-12-12T00:00:00.000Z', endsAt: '2026-12-19T00:00:00.000Z', timeState,
+    evidenceState: timeState === 'observation-available' ? 'available' : 'unavailable',
+    provisional: false, selected: timeState === 'observation-available' ? {
+      source: { kind: 'scan-check', id: 'observation-1', checkKey: 'c1_robots' },
+      recordedAt: '2026-12-15T00:00:00.000Z', collectedAt: '2026-12-15T00:00:00.000Z', verdict: 'pass', reasons: [],
+    } : null, reasons: [], comparison: { status: 'comparable', outcome: 'improved', baselineVerdict: 'fail', observedVerdict: 'pass' },
+    ...overrides,
+  })
+  const outcomeResponse = (windows: OutcomeWindow[]): SelectedOutcomeResponse => ({
+    schemaVersion: 1, policyVersion: 'stored-outcomes.v1', clientId, itemId: workId, versionId, contentHash: 'h',
+    evaluatedAt: '2026-12-16T00:00:00.000Z', anchorState: 'active',
+    anchor: { id: 'event-1', deliveredAt: '2026-12-12T00:00:00.000Z', recordedAt: '2026-12-12T00:00:00.000Z' },
+    baseline: null, windows, diagnostics: [], truncated: false, reasons: [],
+  })
+  const outcomeSnapshot = (value: SelectedOutcomeResponse | null, status: WorkTimelineSnapshot<SelectedOutcomeResponse>['status'] = 'ready'): WorkTimelineSnapshot<SelectedOutcomeResponse> => ({
+    versionId, contentHash: 'h', status, value,
+  })
+
+  it('projects self-reported, verified-live and withdrawn delivery records only from a ready matching snapshot', () => {
+    const events = buildWorkTimeline({
+      ...timelineBase,
+      delivery: deliverySnapshot(deliveryPage([
+        deliveryEvent('attest', 'event-1', '2026-12-12T00:00:00.000Z'),
+        deliveryEvent('attest', 'event-2', '2026-12-13T00:00:00.000Z', { provenance: 'verified_live' }),
+        deliveryEvent('withdraw', 'event-3', '2026-12-14T00:00:00.000Z'),
+      ])),
+      translate,
+    })
+    const delivered = events.filter(event => event.kind === 'delivered')
+    expect(delivered).toHaveLength(3)
+    expect(delivered.map(event => event.title)).toEqual(['timeline.deliveryWithdrawn', 'timeline.deliveryVerifiedLive', 'timeline.deliverySelfReported'])
+    expect(delivered[2]).toMatchObject({ detail: 'Website CMS', tone: 'neutral', stage: 'deliver', actor: { displayName: 'Owner' } })
+    expect(delivered[1]).toMatchObject({ tone: 'success' })
+    expect(delivered[0]).toMatchObject({ detail: 'Wrong page', tone: 'attention' })
+    expect(delivered[0]!.href).toBe(`${base}/actions/${workId}?view=delivery`)
+    expect(buildWorkTimeline({ ...timelineBase, delivery: deliverySnapshot(null, 'loading'), translate }).filter(event => event.kind === 'delivered')).toHaveLength(0)
+    expect(buildWorkTimeline({ ...timelineBase, delivery: { ...deliverySnapshot(deliveryPage([])), contentHash: 'other' }, translate }).filter(event => event.kind === 'delivered')).toHaveLength(0)
+  })
+
+  it.each([
+    ['confirmed', 'timeline.verificationConfirmed', 'success'],
+    ['not_matched', 'timeline.verificationNotMatched', 'attention'],
+    ['unavailable', 'timeline.verificationUnavailable', 'attention'],
+  ] as const)('projects verification state %s only from a recorded check', (state, title, tone) => {
+    const [event] = buildWorkTimeline({ ...timelineBase, verification: verificationSnapshot(verificationView(state)), translate })
+    expect(event).toMatchObject({ kind: 'verification', stage: 'measure', title, tone, at: '2026-12-14T00:00:00.000Z' })
+    expect(event!.href).toBe(`${base}/actions/${workId}?view=delivery`)
+    expect(buildWorkTimeline({ ...timelineBase, verification: verificationSnapshot(verificationView('unchecked')), translate }).filter(event => event.kind === 'verification')).toHaveLength(0)
+    expect(buildWorkTimeline({ ...timelineBase, verification: verificationSnapshot(null, 'unavailable'), translate }).filter(event => event.kind === 'verification')).toHaveLength(0)
+    expect(buildWorkTimeline({ ...timelineBase, verification: { ...verificationSnapshot(verificationView('confirmed')), contentHash: 'other' }, translate }).filter(event => event.kind === 'verification')).toHaveLength(0)
+  })
+
+  it('records an outcome only for an observed window and keeps limited comparisons distinct from measured ones', () => {
+    const projected = (window: OutcomeWindow) => buildWorkTimeline({
+      ...timelineBase, delivery: deliverySnapshot({ ...deliveryPage([deliveryEvent('attest', 'event-1', '2026-12-12T00:00:00.000Z')]), activeAttestationId: 'event-1' }),
+      outcomes: outcomeSnapshot(outcomeResponse([window])), translate,
+    }).find(event => event.kind === 'outcome_recorded')
+    expect(projected(outcomeWindow('not-due', { evidenceState: 'unavailable' }))).toBeUndefined()
+    expect(projected(outcomeWindow('awaiting-evidence', { evidenceState: 'unavailable' }))).toBeUndefined()
+    expect(projected(outcomeWindow('missing-evidence', { evidenceState: 'unavailable' }))).toBeUndefined()
+    expect(projected(outcomeWindow('observation-available'))).toMatchObject({ kind: 'outcome_recorded', stage: 'measure', title: 'timeline.outcomeMeasured', tone: 'success', at: '2026-12-15T00:00:00.000Z' })
+    expect(projected(outcomeWindow('observation-available', { comparison: { status: 'not_comparable', outcome: 'cannot_determine', baselineVerdict: null, observedVerdict: null } }))).toMatchObject({ title: 'timeline.outcomeObservedLimited', tone: 'attention' })
+    expect(projected(outcomeWindow('observation-available', { comparison: { status: 'partially_comparable', outcome: 'improved', baselineVerdict: 'fail', observedVerdict: 'pass' } }))).toMatchObject({ title: 'timeline.outcomeObservedLimited', tone: 'attention' })
+    expect(projected(outcomeWindow('observation-available', { provisional: true }))).toMatchObject({ title: 'timeline.outcomeObservedLimited', tone: 'attention' })
+    expect(buildWorkTimeline({ ...timelineBase, outcomes: outcomeSnapshot(null, 'loading'), translate }).filter(event => event.kind === 'outcome_recorded')).toHaveLength(0)
+    expect(buildWorkTimeline({ ...timelineBase, outcomes: { ...outcomeSnapshot(outcomeResponse([outcomeWindow('observation-available')])), versionId: other }, translate }).filter(event => event.kind === 'outcome_recorded')).toHaveLength(0)
+    expect(buildWorkTimeline({
+      ...timelineBase,
+      outcomes: outcomeSnapshot({ ...outcomeResponse([outcomeWindow('observation-available')]), anchorState: 'withdrawn', anchor: null }),
+      translate,
+    }).filter(event => event.kind === 'outcome_recorded')).toHaveLength(0)
+  })
+
+  it('does not call a multi-source day measured when one frozen source is still limited', () => {
+    const measured = outcomeWindow('observation-available')
+    const limited = outcomeWindow('observation-available', { comparison: { status: 'partially_comparable', outcome: 'improved', baselineVerdict: 'fail', observedVerdict: 'pass' } })
+    const response: SelectedOutcomeResponse = {
+      schemaVersion: 2, policyVersion: 'stored-outcomes.v2', clientId, itemId: workId, versionId, contentHash: 'h',
+      evaluatedAt: '2026-12-16T00:00:00.000Z', anchorState: 'active',
+      anchor: { id: 'event-1', deliveredAt: '2026-12-12T00:00:00.000Z', recordedAt: '2026-12-12T00:00:00.000Z' },
+      sources: [
+        { sourceIndex: 0, baseline: null, windows: [measured], diagnostics: [], truncated: false, reasons: [] },
+        { sourceIndex: 1, baseline: null, windows: [limited], diagnostics: [], truncated: false, reasons: [] },
+      ],
+    }
+    const active = deliverySnapshot({ ...deliveryPage([deliveryEvent('attest', 'event-1', '2026-12-12T00:00:00.000Z')]), activeAttestationId: 'event-1' })
+    const [event] = buildWorkTimeline({ ...timelineBase, delivery: active, outcomes: outcomeSnapshot(response), translate }).filter(item => item.kind === 'outcome_recorded')
+    expect(event).toMatchObject({ title: 'timeline.outcomeObservedLimited', tone: 'attention' })
+  })
+
+  it('keeps delivery and outcome state derivation on the current authorised delivery read', () => {
+    const active = deliverySnapshot({ ...deliveryPage([deliveryEvent('attest', 'event-1', '2026-12-12T00:00:00.000Z')]), activeAttestationId: 'event-1' })
+    const withdrawn = deliverySnapshot(deliveryPage([
+      deliveryEvent('withdraw', 'event-2', '2026-12-14T00:00:00.000Z'),
+      deliveryEvent('attest', 'event-1', '2026-12-12T00:00:00.000Z'),
+    ]))
+    expect(workStateFromVersion({ hasDraft: true, latestSubmitted: true, latestDecision: 'approved', delivered: true })).toBe('delivered')
+    expect(workStateFromVersion({ hasDraft: true, latestSubmitted: true, latestDecision: 'approved', delivered: true, outcomeRecorded: true })).toBe('outcome_recorded')
+    expect(hasRecordedDelivery(deliverySnapshot(deliveryPage([deliveryEvent('attest', 'event-1', '2026-12-12T00:00:00.000Z')])))).toBe(false)
+    expect(hasRecordedDelivery(active)).toBe(true)
+    expect(hasRecordedDelivery(deliverySnapshot(null, 'unavailable'))).toBe(false)
+    expect(hasRecordedDelivery(withdrawn)).toBe(false)
+    expect(hasObservedOutcome(outcomeSnapshot(outcomeResponse([outcomeWindow('awaiting-evidence')])), active)).toBe(false)
+    expect(hasObservedOutcome(outcomeSnapshot(outcomeResponse([outcomeWindow('observation-available')])), active)).toBe(true)
+    expect(hasObservedOutcome(outcomeSnapshot(outcomeResponse([outcomeWindow('observation-available')])), withdrawn)).toBe(false)
+    expect(hasObservedOutcome(outcomeSnapshot(outcomeResponse([outcomeWindow('observation-available')])), deliverySnapshot(null, 'loading'))).toBe(false)
+    expect(hasObservedOutcome(outcomeSnapshot(null, 'unavailable'), active)).toBe(false)
+    expect(buildWorkTimeline({
+      ...timelineBase, delivery: withdrawn, outcomes: outcomeSnapshot(outcomeResponse([outcomeWindow('observation-available')])), translate,
+    }).filter(event => event.kind === 'outcome_recorded')).toHaveLength(0)
   })
 
   it('maps snapshot and version evidence without turning limitation into measured certainty', () => {

@@ -3,6 +3,9 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import type { WorkItem } from '@/lib/work-items/schema'
 import type { VersionDetail, VersionSummary } from '@/lib/change-sets/types'
+import type { DeliveryPage } from '@/lib/delivery/types'
+import type { DeliveryVerificationView } from '@/lib/delivery/verification'
+import type { SelectedOutcomeResponse } from '@/lib/outcomes/client-context'
 import { parseVersionDetail, parseVersionPage } from '@/lib/change-sets/read-view'
 import { installReportNavigationBlocker } from '@/lib/reports/navigation-blocker'
 import { VersionDetails } from './VersionDetails'
@@ -25,10 +28,11 @@ import {
 } from '@/lib/operating-loop/links'
 import {
   GUIDED_WORK_VIEWS, type EvidenceSummary, type GuidedWorkView, type LoopStage, type LoopStageView, type WorkSummary,
+  type WorkTimelineSnapshot,
 } from '@/lib/operating-loop/contracts'
 import {
-  buildWorkTimeline, evidenceForSnapshot, evidenceForVersion, stageForWorkState, workStateFromVersion,
-  type GuidedTranslate,
+  buildWorkTimeline, evidenceForSnapshot, evidenceForVersion, hasObservedOutcome, hasRecordedDelivery,
+  stageForWorkState, workStateFromVersion, type GuidedTranslate,
 } from '@/lib/operating-loop/work'
 import { trackGuidedEvent } from '@/lib/funnel-client'
 export type VersionPageDTO = {
@@ -75,6 +79,10 @@ function mergeDetailDecision(page: VersionPageDTO, detail: VersionDetail): Versi
 function canonicalScopeId(value: string): string {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
     ? value.toLowerCase() : value
+}
+function snapshotForVersion<T>(snapshot: WorkTimelineSnapshot<T> | null, version: VersionDetail | null): WorkTimelineSnapshot<T> | null {
+  return version && snapshot && snapshot.versionId === version.id && snapshot.contentHash === version.contentHash
+    ? snapshot : null
 }
 function readDraft(value: unknown, clientId: string, workItemId: string): WorkItem {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error()
@@ -129,6 +137,9 @@ function ScopedVersionWorkspace({
     [deliveryDirty, setDeliveryDirty] = useState(false), [outcomeRefresh, setOutcomeRefresh] = useState(0),
     [deliveryRefresh, setDeliveryRefresh] = useState(0), [mutationFloor, setMutationFloor] = useState(0)
   const [verificationRefresh, setVerificationRefresh] = useState(0)
+  const [deliverySnapshot, setDeliverySnapshot] = useState<WorkTimelineSnapshot<DeliveryPage> | null>(null)
+  const [verificationSnapshot, setVerificationSnapshot] = useState<WorkTimelineSnapshot<DeliveryVerificationView> | null>(null)
+  const [outcomeSnapshot, setOutcomeSnapshot] = useState<WorkTimelineSnapshot<SelectedOutcomeResponse> | null>(null)
   const [view, setView] = useState<GuidedWorkView>(initialView)
   const funnelLocale = lang === 'zh-HK' ? 'zh-HK' : 'en'
   const seenWorkViews = useRef(new Set<string>())
@@ -185,6 +196,18 @@ function ScopedVersionWorkspace({
     refreshDeliveryAndOutcome()
     if (deliveryVerificationEnabled) setVerificationRefresh(value => value + 1)
   }, [deliveryVerificationEnabled, refreshDeliveryAndOutcome])
+  const reportDeliverySnapshot = useCallback((snapshot: WorkTimelineSnapshot<DeliveryPage>) => {
+    const current = selectedRef.current
+    if (alive.current && current && snapshot.versionId === current.id && snapshot.contentHash === current.contentHash) setDeliverySnapshot(snapshot)
+  }, [])
+  const reportVerificationSnapshot = useCallback((snapshot: WorkTimelineSnapshot<DeliveryVerificationView>) => {
+    const current = selectedRef.current
+    if (alive.current && current && snapshot.versionId === current.id && snapshot.contentHash === current.contentHash) setVerificationSnapshot(snapshot)
+  }, [])
+  const reportOutcomeSnapshot = useCallback((snapshot: WorkTimelineSnapshot<SelectedOutcomeResponse>) => {
+    const current = selectedRef.current
+    if (alive.current && current && snapshot.versionId === current.id && snapshot.contentHash === current.contentHash) setOutcomeSnapshot(snapshot)
+  }, [])
   const deliveryDirtyChange = useCallback((next: boolean) => {
     if (!alive.current) return
     deliveryDirtyRef.current = next
@@ -404,7 +427,7 @@ function ScopedVersionWorkspace({
       if (details) { details.open = true; details.querySelector('summary')?.focus() }
     }} />
   const manualDelivery = selected && <DeliveryWorkspace key={selected.id + selected.contentHash} clientId={clientId} version={selected} onDirtyChange={deliveryDirtyChange} onDeliveryChange={deliveryChanged}
-    onExportRecorded={deliveryVerificationEnabled ? exportRecorded : undefined} emphasize={deliveryEmphasize} refreshKey={deliveryRefresh} />
+    onExportRecorded={deliveryVerificationEnabled ? exportRecorded : undefined} onSnapshot={reportDeliverySnapshot} emphasize={deliveryEmphasize} refreshKey={deliveryRefresh} />
   const deliveryChoice = `${clientId}:${workItemId}:${selected?.id ?? ''}:delivery`
   const deliveryPanels = selected && <>
     <div className="space-y-3">
@@ -421,19 +444,25 @@ function ScopedVersionWorkspace({
       </details>
     </div>
     {deliveryVerificationEnabled && selected.editSpec && selected.decision?.decision === 'approved' &&
-      <DeliveryVerification clientId={clientId} version={selected} refreshKey={verificationRefresh} onRecordedChange={refreshDeliveryAndOutcome} />}
+      <DeliveryVerification clientId={clientId} version={selected} refreshKey={verificationRefresh} onRecordedChange={refreshDeliveryAndOutcome} onSnapshot={reportVerificationSnapshot} />}
   </>
   const outcomePanels = selected && <>
     {answerRecheckEnabled && selected.decision?.decision === 'approved' && selected.editSpec &&
       <AnswerRecheck clientId={clientId} version={selected} viewerKey={outcomeViewerKey} refreshKey={outcomeRefresh} />}
-    <OutcomeWorkspace clientId={clientId} itemId={workItemId} version={selected} viewerKey={outcomeViewerKey} refreshKey={outcomeRefresh} />
+    <OutcomeWorkspace clientId={clientId} itemId={workItemId} version={selected} viewerKey={outcomeViewerKey} refreshKey={outcomeRefresh} onSnapshot={reportOutcomeSnapshot} />
   </>
   const translate: GuidedTranslate = (key, values) => tLoop(key, values)
+    const selectedDeliverySnapshot = snapshotForVersion(deliverySnapshot, selected)
+    const selectedVerificationSnapshot = snapshotForVersion(verificationSnapshot, selected)
+    const selectedOutcomeSnapshot = snapshotForVersion(outcomeSnapshot, selected)
+    const currentApproved = Boolean(selected && latestIsCurrent && !historical && !canFreeze && selected.decision?.decision === 'approved' && (!page?.latestVersionId || selected.id === page.latestVersionId))
     const workTitle = draft?.title ?? selected?.title ?? t('sme.title')
     const workState = workStateFromVersion({
       hasDraft: Boolean(draft),
       latestDecision: latest?.decision?.decision ?? null,
       latestSubmitted: Boolean(page?.latestVersionId),
+      delivered: currentApproved && hasRecordedDelivery(selectedDeliverySnapshot),
+      outcomeRecorded: currentApproved && hasObservedOutcome(selectedOutcomeSnapshot, selectedDeliverySnapshot),
     })
     const workEvidence: EvidenceSummary = selected
       ? evidenceForVersion(selected)
@@ -441,6 +470,9 @@ function ScopedVersionWorkspace({
     const timelineEvents = buildWorkTimeline({
       draft: draft ? { createdAt: draft.createdAt, updatedAt: draft.updatedAt } : null,
       versions: page?.versions ?? (selected ? [selected] : []),
+      delivery: selectedDeliverySnapshot,
+      verification: selectedVerificationSnapshot,
+      outcomes: selectedOutcomeSnapshot,
       translate, lang, clientId,
     })
     const activeStage = stageForWorkState(workState)
