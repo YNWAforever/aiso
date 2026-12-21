@@ -23,6 +23,19 @@ function source(file: string): string {
 }
 
 describe('route inventory manifest', () => {
+  it('publishes every route and direct destination in manifest order', () => {
+    const rows = source('docs/ux/guided-route-map.md').split(/\r?\n/).filter(line => line.startsWith('| `/'))
+    expect(rows).toEqual(ROUTE_MANIFEST.map(entry =>
+      `| \`${routePatternOf(entry.file)}\` | ${entry.disposition} | ${entry.target ? `\`${entry.target}\`` : '—'} |`,
+    ))
+  })
+
+  it('keeps presentation switches out of the server flags and example environment', () => {
+    for (const file of ['lib/flags.ts', '.env.example']) {
+      expect(source(file), file).not.toMatch(/guided_operating_loop|guided_rollout|sme_copilot_ui/i)
+    }
+  })
+
   it('classifies every page.tsx under app/[lang] and app/admin', () => {
     expect([...byFile.keys()].sort()).toEqual(pageFiles)
     const dispositions = new Set(ROUTE_DISPOSITIONS)
