@@ -24,13 +24,7 @@ vi.mock('next-intl/server', () => ({ getTranslations: async (namespace: string) 
   return createTranslator({ locale: copy.lang, messages, namespace })
 } }))
 vi.mock('next/link', () => ({ default: ({ href, prefetch, children, ...props }: ComponentPropsWithoutRef<'a'> & { href: string; prefetch?: boolean }) => { void prefetch; return <a href={href} {...props}>{children}</a> } }))
-vi.mock('@/components/dashboard/today/TodayAsk', () => ({ TodayAsk: () => null }))
-vi.mock('@/components/reports/MonthlyReportEntry', () => ({ MonthlyReportEntry: () => null }))
-vi.mock('@/components/dashboard/overview/OverviewStats', () => ({ OverviewStats: () => null }))
-vi.mock('@/components/dashboard/overview/ScoreTrend', () => ({ ScoreTrend: () => null }))
-vi.mock('@/components/PillarScoreCards', () => ({ PillarScoreCards: () => null }))
-vi.mock('@/components/pulse/RunProgress', () => ({ RunProgress: () => null }))
-import { BrandToday } from '@/components/dashboard/today/BrandToday'
+import { GuidedBrandHome } from '@/components/operating/GuidedBrandHome'
 
 const stages: JourneyStage[] = ['draft', 'pending', 'approved', 'delivered']
 const messages = (lang: JourneyScenario['lang']) => lang === 'en' ? en : zh
@@ -55,7 +49,11 @@ async function todayStates(scenario: JourneyScenario): Promise<Record<JourneySta
       visibility: { state: 'empty', data: null, observedAt: null, freshness: 'unknown' },
       recommendations: { state: 'empty', data: null, observedAt: null, freshness: 'unknown', generated: true },
     }
-    result[stage] = renderToStaticMarkup(await BrandToday({ workspace, lang: scenario.lang, chatEnabled: false, clientReportsOnline: false }))
+    result[stage] = renderToStaticMarkup(
+      <NextIntlClientProvider locale={scenario.lang} messages={messages(scenario.lang)} timeZone="UTC">
+        <GuidedBrandHome workspace={workspace} lang={scenario.lang} clientReportsOnline={false} canEditPrompts={false} />
+      </NextIntlClientProvider>,
+    )
   }
   return result
 }
@@ -127,6 +125,7 @@ describe.each(journeyKinds.flatMap(kind => (['en', 'zh-HK'] as const).map(lang =
   it('accepts only exact sample destinations and never discards an unsupported query', () => {
     const scenario = createJourneyScenario(lang, kind), base = `/${lang}/dashboard/${scenario.ids.clientId}`
     expect(journeyDestination(base, scenario)).toBe('today')
+    expect(journeyDestination(`${base}/actions/${scenario.ids.itemId}?view=draft`, scenario)).toBe('draft')
     expect(journeyDestination(`${base}/opportunities`, scenario)).toBe('draft')
     expect(journeyDestination(`${base}/opportunities?draft=${scenario.ids.itemId}`, scenario)).toBe('draft')
     expect(journeyDestination(`${base}/tasks`, scenario)).toBe('draft')
@@ -136,6 +135,7 @@ describe.each(journeyKinds.flatMap(kind => (['en', 'zh-HK'] as const).map(lang =
       `${base}/opportunities?draft=another-item`, `${base}/opportunities?draft=${scenario.ids.itemId}&extra=1`,
       `${base}/opportunities?draft=${scenario.ids.itemId}&draft=${scenario.ids.itemId}`,
       `${base}/tasks?status=approved`, `${base}/actions/${scenario.ids.itemId}`,
+      `${base}/actions/${scenario.ids.itemId}?view=delivery`,
       `${base}/actions/${scenario.ids.itemId}?view=review&other=1`,
       `${base}/work-items/${scenario.ids.itemId}/versions`,
       `https://journey.fixture${base}`, `//example.test${base}`,
@@ -144,8 +144,9 @@ describe.each(journeyKinds.flatMap(kind => (['en', 'zh-HK'] as const).map(lang =
   it('renders actual Today and draft runtime with friendly sample data and exact native destinations', async () => {
     const scenario = createJourneyScenario(lang, kind), all = await packets(scenario)
     expect(render(all.today)).toContain(scenario.brandName)
-    expect(render(all.today)).toContain(`/${lang}/dashboard/${scenario.ids.clientId}/opportunities?draft=${scenario.ids.itemId}`)
-    expect(render(all.draft)).toContain(messages(lang).opportunities.sme.title)
+    expect(render(all.today)).toContain(`/${lang}/dashboard/${scenario.ids.clientId}/actions/${scenario.ids.itemId}?view=draft`)
+    expect(render(all.draft)).toContain(messages(lang).opportunities.sme.prepareReview)
+    expect(render(all.draft)).toContain(messages(lang).opportunities.notes)
     expect(render(all.today)).not.toMatch(/<script>|alert\(1\)|verified_live/)
   })
   it('starts the edited canonical draft with no frozen version and preserves actual actor-specific review gates', async () => {
@@ -249,6 +250,5 @@ afterAll(async () => {
     clientGraph: { checked: true, forbidden: ['node:*', 'server-only', 'browser-external', 'lib/db', 'scenario.node', 'projection.node'] },
     nodeFactory: { runtime: 'node24', crypto: 'real node:crypto', database: 'throwing fixture guard', serverOnlySentinel: 'empty in this Node build', projectedSnapshotsChecked },
     standaloneCss: { productionArtifact: 'build.css', productionSha256: sha(css), embeddedSha256: sha(standaloneCss), fontFacesOmitted: fontFaces.length, scope: 'Production font-face rules omitted only from self-contained HTML; local Arial and platform CJK fallbacks remain. CSP is unchanged.' },
-    omittedTodayComponents: ['TodayAsk', 'MonthlyReportEntry', 'OverviewStats', 'ScoreTrend', 'PillarScoreCards', 'RunProgress'],
   }, null, 2))
 })

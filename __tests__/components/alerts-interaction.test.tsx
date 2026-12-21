@@ -12,7 +12,7 @@ vi.mock('react',async original=>({...await original<typeof import('react')>(),
 }))
 vi.mock('next-intl',async original=>{
  const actual=await original<typeof import('next-intl')>()
- return {...actual,useTranslations:(namespace:'generatedWork'|'dashboard'|'alertFeedback')=>hooks.locale
+ return {...actual,useTranslations:(namespace:'dashboard'|'alertFeedback')=>hooks.locale
   ? actual.createTranslator({locale:hooks.locale,messages:hooks.locale==='en'?en:zhHK,namespace})
   : (key:string)=>key}
 })

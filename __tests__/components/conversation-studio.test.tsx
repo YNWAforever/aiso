@@ -25,8 +25,7 @@ import { StudioLiveReplyView, StudioLiveEvidence } from '@/components/dashboard/
 it.each(['en', 'zh-HK'])('renders templates and a composer without recurring scope and privacy notices in %s', lang => {
   const copy = (lang === 'en' ? en : zh).conversationStudio
   const html = renderWithIntl(<ConversationStudio brandName="Example Brand" evidence={emptyStudioEvidence} />, lang)
-  expect(html).toContain(copy.title)
-  expect(html).toContain('Example Brand')
+  expect(html).toContain(copy.copilotTitle)
   expect(html).toContain(copy.recentThreadsEmpty)
   for (const removed of [copy.privacyBody, copy.privateLabel, copy.scopeNote, copy.savedNotice, copy.featureShellNote, copy.honesty.noEstimatedNumbers, copy.honesty.mentionsCoverage, copy.honesty.missingIsNotZero]) {
     expect(html).not.toContain(removed.replaceAll("'", '&#x27;'))
@@ -35,17 +34,9 @@ it.each(['en', 'zh-HK'])('renders templates and a composer without recurring sco
   for (const key of STUDIO_TEMPLATES) expect(html).toContain(copy.templates[key].label)
   expect(html).not.toContain('<form action=')
 })
-it.each(['en', 'zh-HK'])('starts on home with six tasks, five filters and no conversation log in %s', lang => {
-  const html = renderWithIntl(<ConversationStudio brandName="Example Brand" evidence={emptyStudioEvidence} />, lang)
-  expect(html).not.toContain('role="log"')
-  expect(html.match(/class="as-template /g)).toHaveLength(6)
-  expect(html.match(/aria-pressed="(?:true|false)"/g)).toHaveLength(5)
-  expect(html).toContain('disabled=""') // Choose documents disabled without clientId (no brand context)
-  expect(html).not.toMatch(/Harbour Home|Harbour Tea|WI-DEMO/)
-})
 it.each(['en', 'zh-HK'])('renders the SME copilot landing with one-tap skills and no model or quota notices in %s', lang => {
   const copy = (lang === 'en' ? en : zh).conversationStudio
-  const html = renderWithIntl(<ConversationStudio brandName="Example Brand" evidence={emptyStudioEvidence} smeCopilot />, lang)
+  const html = renderWithIntl(<ConversationStudio brandName="Example Brand" evidence={emptyStudioEvidence} />, lang)
   expect(html).toContain(copy.copilotTitle)
   expect(html).toContain(copy.copilotDescription.replace(/'/g, '&#x27;'))
   expect(html).toContain(copy.oneTapHint)
@@ -64,18 +55,11 @@ it.each(['en', 'zh-HK'])('renders the SME copilot landing with one-tap skills an
 })
 it('keeps secondary Studio destinations reachable from the copilot landing without a rail', () => {
   const copy = en.conversationStudio
-  const html = renderWithIntl(<ConversationStudio brandName="Example Brand" clientId="11111111-1111-4111-8111-111111111111" evidence={emptyStudioEvidence} smeCopilot />)
+  const html = renderWithIntl(<ConversationStudio brandName="Example Brand" clientId="11111111-1111-4111-8111-111111111111" evidence={emptyStudioEvidence} />)
   expect(html).toContain(copy.chatMoreTitle)
   for (const path of ['?panel=history', '?panel=weekly', '?panel=documents', '/connections', '?panel=tools']) {
     expect(html).toContain(`/dashboard/11111111-1111-4111-8111-111111111111/assistant${path}`)
   }
-})
-it.each(['en', 'zh-HK'])('keeps the legacy task-prefill landing when the SME flag is off in %s', lang => {
-  const html = renderWithIntl(<ConversationStudio brandName="Example Brand" evidence={emptyStudioEvidence} />, lang)
-  expect(html.match(/class="as-filter"/g)).toHaveLength(5)
-  expect(html.match(/aria-pressed="(?:true|false)"/g)).toHaveLength(5)
-  // Example asks belong to the copilot landing only.
-  expect(html).not.toContain(en.conversationStudio.examplesTitle)
 })
 it.each(['en', 'zh-HK'])('keeps Choose documents enabled when attach candidates are unavailable in %s', lang => {
   const copy = (lang === 'en' ? en : zh).conversationStudio
@@ -626,7 +610,7 @@ const opportunities=params.get('opps')==='empty'?emptyStudioOpportunities:params
 const inspector=params.has('reads')?{documents:{items:[{id:'fixture-doc',label:'Approved brand facts',versionId:'fixture-version-2',versionNumber:2,approvedAt:'2026-10-27T04:00:00Z',importedAt:'2026-10-26T04:00:00Z'}],truncated:false},searchConsole:{kind:params.get('gsc')||'synced',dataThrough:'2026-10-26'}}:undefined;
 const live=params.has('live')?{cap:Number(params.get('live')),platforms:params.has('free')?[]:['gemini-flash','gpt-4o'],streaming:params.has('streaming'),...(params.has('remaining')?{remaining:Number(params.get('remaining')),week:'2026-11-16'}:{})}:undefined;
 const attachCandidates=params.get('attach')==='empty'?[]:params.get('attach')==='unavailable'?null:[{id:'33333333-3333-4333-8333-333333333333',label:'Approved brand facts',versionNumber:2,contentHash:'${'a'.repeat(64)}'}];
-createRoot(document.getElementById('root')).render(React.createElement(NextIntlClientProvider,{locale,messages:locale==='en'?en:zh,timeZone:'UTC'},React.createElement(ConversationStudio,{brandName:'Example Brand',clientId:'11111111-1111-4111-8111-111111111111',smeCopilot:params.has('actions'),brandDomain:'example.test',features:{agent_recs:true,client_reports_online:true},evidence,opportunities,live,inspector,attachCandidates,sourceStatus:params.has('reads')?'bound':'unavailable'})));`)
+createRoot(document.getElementById('root')).render(React.createElement(NextIntlClientProvider,{locale,messages:locale==='en'?en:zh,timeZone:'UTC'},React.createElement(ConversationStudio,{brandName:'Example Brand',clientId:'11111111-1111-4111-8111-111111111111',brandDomain:'example.test',features:{agent_recs:true,client_reports_online:true},evidence,opportunities,live,inspector,attachCandidates,sourceStatus:params.has('reads')?'bound':'unavailable'})));`)
   await build({
     configFile: false, envDir: false, oxc: { jsx: { development: false } },
     resolve: { alias: { 'next/link': link, '@': resolve('.') } },

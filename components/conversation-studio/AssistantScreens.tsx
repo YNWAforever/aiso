@@ -2,7 +2,7 @@ import { notFound, redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { requireAuth } from '@/lib/auth'
 import { db } from '@/lib/db'
-import { isConversationStudioEnabled, isFeatureEnabled, isSmeCopilotUiEnabled, isStudioMcpEnabled } from '@/lib/flags'
+import { isConversationStudioEnabled, isFeatureEnabled, isStudioMcpEnabled } from '@/lib/flags'
 import { requireStudioBrand } from '@/lib/conversation-studio/secondary'
 import { StudioImprovementStart } from '@/components/dashboard/StudioImprovementStart'
 import { ConversationStudio } from '@/components/dashboard/ConversationStudio'
@@ -64,7 +64,7 @@ export async function AssistantChatScreen({ params, searchParams }: {
     const nav = await getTranslations('dashboard')
     return <main className="mx-auto w-full max-w-3xl space-y-4 p-6">
       {/* Name the area as the sidebar does: "Chat" in the copilot IA. */}
-      <h1 className="text-2xl font-bold">{isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id }) ? nav('nav_chat') : t('title')}</h1>
+      <h1 className="text-2xl font-bold">{nav('nav_chat')}</h1>
       <p role="alert">{t('loadError')}</p>
       {brands?.[0]?.status === 'active' && brands[0].domain && <StudioImprovementStart lang={lang} clientId={clientId}
         home={await loadImprovementHome({ accountId: profile.account_id, clientId }, String(brands[0].domain),
@@ -122,7 +122,7 @@ export async function AssistantChatScreen({ params, searchParams }: {
   const improvementHome = brand.status === 'active' && brand.domain
     ? await loadImprovementHome({ accountId: profile.account_id, clientId }, String(brand.domain), sourceStatus === 'bound')
     : undefined
-  return <ConversationStudio key={clientId} clientId={clientId} linkedThread={linkedThread} improvementHome={improvementHome} brandName={brand.brand_name} evidence={evidence} opportunities={opportunities} live={live} sourceStatus={sourceStatus} inspector={inspector} attachCandidates={attachCandidates} initialDraft={initialDraft} initialTask={initialTask} smeCopilot={isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })} brandDomain={brand.domain ?? null} features={resolveCommercialEntitlement(profile.accounts).features} searchConsoleOffered={isFeatureEnabled('search_console') && Boolean(resolveCommercialEntitlement(profile.accounts).features.search_console)} />
+  return <ConversationStudio key={clientId} clientId={clientId} linkedThread={linkedThread} improvementHome={improvementHome} brandName={brand.brand_name} evidence={evidence} opportunities={opportunities} live={live} sourceStatus={sourceStatus} inspector={inspector} attachCandidates={attachCandidates} initialDraft={initialDraft} initialTask={initialTask} brandDomain={brand.domain ?? null} features={resolveCommercialEntitlement(profile.accounts).features} searchConsoleOffered={isFeatureEnabled('search_console') && Boolean(resolveCommercialEntitlement(profile.accounts).features.search_console)} />
 }
 
 /**

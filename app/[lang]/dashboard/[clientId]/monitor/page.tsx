@@ -4,7 +4,7 @@ import { LoadError } from '@/components/dashboard/states/LoadError'
 import { WhatAiSaysPage } from '@/components/dashboard/sme/WhatAiSaysPage'
 import { MonitorStep } from '@/components/dashboard/MonitorStep'
 import { requireAuth } from '@/lib/auth'
-import { isFeatureEnabled, isGuidedOperatingLoopEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isFeatureEnabled } from '@/lib/flags'
 import { loadOwnedPulse } from '@/lib/workspace/load-owned-pulse'
 import { buildPulseView } from '@/lib/view-models/pulse'
 import { readAnswerEvidence } from '@/lib/pulse/answer-evidence'
@@ -27,7 +27,6 @@ export default async function MonitorPage({
   const features = resolveCommercialEntitlement(profile.accounts).features
   const { run } = await searchParams
   const requestedRun = typeof run === 'string' && isUuid(run) ? run.toLowerCase() : undefined
-  const guided = isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })
   let owned
   try {
     owned = await loadOwnedPulse({ clientId, profile, withSignals: true })
@@ -38,15 +37,14 @@ export default async function MonitorPage({
   const now = new Date()
   const week = currentScanWeek(now)
   let view = buildPulseView(owned)
-  const smeCopilot = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })
-  if (smeCopilot && isFeatureEnabled('pulse_first_answer') && view.observations.latestWeek === week && view.observations.latestKpi) {
+  if (isFeatureEnabled('pulse_first_answer') && view.observations.latestWeek === week && view.observations.latestKpi) {
     const evidence = await readAnswerEvidence({ clientId, accountId: profile.account_id }, week).catch(() => null)
     view = withVerifiedCurrentRate(view, evidence)
   }
   return (
     <WhatAiSaysPage
-      title={t(smeCopilot ? 'step_monitor_sme_title' : 'step_monitor_title')}
-      description={t(smeCopilot ? 'step_monitor_sme_body' : 'step_monitor_body')}
+      title={t('step_monitor_sme_title')}
+      description={t('step_monitor_sme_body')}
     >
       <MonitorStep
         features={features}
@@ -56,8 +54,6 @@ export default async function MonitorPage({
         now={now}
         requestedRun={requestedRun}
         brandIdentity={owned.brandIdentity ?? { name: owned.client.brand_name, aliases: [] }}
-        smeCopilot={smeCopilot}
-        guided={guided}
       />
     </WhatAiSaysPage>
   )

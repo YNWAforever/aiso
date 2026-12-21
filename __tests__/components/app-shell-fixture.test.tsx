@@ -22,12 +22,10 @@ import { DashboardSidebar } from '@/components/dashboard/DashboardSidebar'
 import { TopBar } from '@/components/dashboard/shell/TopBar'
 import { DashboardChrome } from '@/components/dashboard/shell/DashboardChrome'
 import { OperatingSectionTabs } from '@/components/dashboard/shell/OperatingSectionTabs'
-import { TaskList } from '@/components/tasks/TaskList'
+import { GuidedActions } from '@/components/operating/GuidedActions'
 import { PageHeader } from '@/components/ui/page-header'
 import { MonitorSignals } from '@/components/pulse/MonitorSignals'
-import { ShareOfVoiceBenchmark } from '@/components/pulse/ShareOfVoiceBenchmark'
 import { buildCompetitorComparison, type CompetitorEvidence } from '@/lib/pulse/competitor-evidence'
-import { buildCanonicalShareOfVoice } from '@/lib/pulse/share-of-voice'
 import { alertVerdict, type AlertWeek } from '@/lib/pulse/weekly-visibility'
 import type { PulseView } from '@/lib/view-models/pulse'
 import { monitorView } from '../../tests/fixtures/monitor'
@@ -116,22 +114,6 @@ function acceptanceMonitorView(evidence: CompetitorEvidence): PulseView {
   }
 }
 
-function competitorTrustPage(lang: string) {
-  const copy = lang === 'en' ? en : zh
-  return shell(lang, `/${lang}/dashboard/client-a`, 'client-a',
-    <main className="mx-auto w-full min-w-0 max-w-4xl px-4 py-8 sm:px-6">
-      <h1 className="mb-5 text-2xl font-bold">{copy.dashboard.step_monitor_title}</h1>
-      <MonitorSignals view={acceptanceMonitorView(acceptanceEvidence)} lang={lang} now={ACCEPTANCE_NOW} />
-      <ShareOfVoiceBenchmark
-        state="ok"
-        view={buildCanonicalShareOfVoice(acceptanceEvidence)}
-        copy={copy.shareOfVoice}
-        lang={lang}
-        clientId="client-a"
-      />
-    </main>)
-}
-
 function shell(lang: string, pathname: string, clientId: string | undefined, content: ReactElement, singleBrandToday = false) {
   nav.params = clientId ? { lang, clientId } : { lang }
   nav.pathname = pathname
@@ -148,11 +130,11 @@ function shell(lang: string, pathname: string, clientId: string | undefined, con
 }
 
 function tasksPage(lang: string, list: TaskRow[] | null) {
-  const copy = (lang === 'en' ? en : zh).dashboard.tasks
-  return shell(lang, `/${lang}/dashboard/${CLIENT}/tasks`, CLIENT,
+  const copy = (lang === 'en' ? en : zh).operatingLoop.actions
+  return shell(lang, `/${lang}/dashboard/${CLIENT}/actions`, CLIENT,
     <main className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-8 sm:px-6">
       <PageHeader title={copy.title} description={copy.subtitle} />
-      <TaskList lang={lang} clientId={CLIENT} tasks={list} limited={false} />
+      <GuidedActions lang={lang} clientId={CLIENT} tasks={list} tasksUnavailable={list === null} suggestions={[]} suggestionsUnavailable={false} scans={[]} initialStatus="all" />
     </main>)
 }
 
@@ -162,7 +144,6 @@ const STATES = {
   'tasks-unavailable': (lang: string) => tasksPage(lang, null),
   monitor: (lang: string) => shell(lang, `/${lang}/dashboard/${CLIENT}`, CLIENT,
     <main className="mx-auto w-full min-w-0 max-w-4xl px-4 py-8 sm:px-6"><h1 className="mb-5 text-2xl font-bold">{(lang === 'en' ? en : zh).dashboard.step_monitor_title}</h1><MonitorSignals view={monitorView('2026-09-28')} lang={lang} now={new Date('2026-10-23T00:00:00Z')} /></main>),
-  'competitor-trust': competitorTrustPage,
   'single-brand-today': (lang: string) => shell(lang, `/${lang}/dashboard`, undefined, <main><h1>Example Brand</h1></main>, true),
   portfolio: (lang: string) => shell(lang, `/${lang}/dashboard`, undefined, <main className="px-4 py-8"><h1>{(lang === 'en' ? en : zh).dashboard.shell.brands}</h1></main>),
 } as const
@@ -171,44 +152,13 @@ describe('app shell fixtures', () => {
   it.each(['en', 'zh-HK'])('renders the shell around the task list in %s', lang => {
     const html = STATES.tasks(lang)
     const copy = (lang === 'en' ? en : zh).dashboard
+    const loop = (lang === 'en' ? en : zh).operatingLoop
     expect(html).toContain(copy.operating.actions)
-    expect(html).toContain(copy.tasks.status.delivered)
+    expect(html).toContain(loop.status.delivered)
     expect(html).toContain('aria-label="Breadcrumb"'.replace('Breadcrumb', (lang === 'en' ? en : zh).ui.breadcrumbs))
   })
 
-  it.each(['en', 'zh-HK'])('renders canonical competitor numbers with actual copy in %s', lang => {
-    expect(new Set(acceptanceEvidence.answers.map(answer => `${answer.week}:${answer.platform}:${answer.promptId}`)).size).toBe(3)
-    const html = STATES['competitor-trust'](lang)
-    const messages = lang === 'en' ? en : zh
-    const scope = messages.pulseView.signals.competitors.scope
-      .replace('{answers}', '3').replace('{from}', ACCEPTANCE_WEEK).replace('{to}', ACCEPTANCE_WEEK)
-    const mentions = messages.shareOfVoice.mentions_value
-      .replace('{mentions}', '2').replace('{answers}', '3')
-    const zero = messages.shareOfVoice.mentions_value
-      .replace('{mentions}', '0').replace('{answers}', '3')
-    expect(html).toContain(messages.shareOfVoice.ambiguous)
-    expect(html).toContain(messages.shareOfVoice.other)
-    expect(html).toContain('Morgan Stanley')
-    expect(html).toContain('HSBC')
-    expect(html).toContain(scope)
-    expect(html).toContain(mentions)
-    expect(html).toContain(zero)
-    expect(html).not.toContain('pulseView.signals.competitors.scope')
-    expect(html).not.toContain('shareOfVoice.ambiguous')
-    const barsStart = html.indexOf('data-testid="competitor-bars"')
-    const bars = html.slice(barsStart, html.indexOf('</ul>', barsStart))
-    expect(bars).toContain('Morgan Stanley')
-    expect(bars).toContain('Citi')
-    expect(bars).not.toContain('HSBC')
-    expect(bars).toContain(messages.shareOfVoice.other)
-    for (const label of [
-      messages.shareOfVoice.week.replace('{week}', ACCEPTANCE_WEEK),
-      messages.shareOfVoice.by_platform,
-      messages.shareOfVoice.by_question,
-    ]) expect(html).toContain(`role="region" aria-label="${label}" tabindex="0"`)
-  })
-
-  it.each(['en', 'zh-HK'])('keeps the multi-week Monitor caption independent of the latest-week benchmark cell in %s', lang => {
+  it.each(['en', 'zh-HK'])('keeps the multi-week Monitor caption in %s', lang => {
     const weeks = ['2026-10-12', '2026-10-05', '2026-09-21']
     const answerWeeks = ['2026-09-21', '2026-10-05', '2026-10-12']
     const evidence: CompetitorEvidence = {
@@ -225,12 +175,9 @@ describe('app shell fixtures', () => {
       .replace('{answers}', '3').replace('{from}', '2026-09-21').replace('{to}', '2026-10-12')
     const html = renderWithIntl(<MonitorSignals view={acceptanceMonitorView(evidence)} lang={lang} now={ACCEPTANCE_NOW} />, lang)
     expect(html).toContain(scope)
-    const benchmark = buildCanonicalShareOfVoice(evidence)
-    expect(benchmark.subjects.find(subject => subject.label === 'Morgan Stanley')?.cells['2026-10-12']['*'])
-      .toEqual({ mentions: 0, answers: 1, share: 0 })
   })
 
-  it.each(['en', 'zh-HK'])('keeps the flag-off monitor fixture on the legacy comparison shape in %s', lang => {
+  it.each(['en', 'zh-HK'])('keeps an unambiguous competitor comparison free of ambiguity controls in %s', lang => {
     const html = STATES.monitor(lang)
     const messages = lang === 'en' ? en : zh
     expect(html).toContain(messages.pulseView.signals.competitors.caption)

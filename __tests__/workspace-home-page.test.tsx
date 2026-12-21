@@ -2,25 +2,21 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 
 vi.mock('server-only', () => ({}))
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), load: vi.fn(), project: vi.fn(), sql: vi.fn(), roi: vi.fn(), pulse: vi.fn(), today: vi.fn(), savedTask: vi.fn() }))
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), load: vi.fn(), project: vi.fn(), sql: vi.fn(), roi: vi.fn(), pulse: vi.fn() }))
 vi.mock('@/lib/workspace/load-owned-pulse', () => ({ loadOwnedPulse: mocks.pulse }))
 const answerRead = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/pulse/answer-evidence', () => ({ readAnswerEvidence: answerRead }))
 vi.mock('@/lib/auth', () => ({ requireAuth: mocks.auth }))
 vi.mock('@/lib/workspace/load-owned-workspace', () => ({ loadOwnedWorkspace: mocks.load }))
 vi.mock('@/lib/view-models/workspace-home', () => ({ buildWorkspaceHome: mocks.project }))
-vi.mock('@/lib/view-models/today', () => ({ buildTodayView: mocks.today }))
-vi.mock('@/lib/conversation-studio/saved-task', () => ({ loadSavedTaskThread: mocks.savedTask }))
 vi.mock('@/lib/db', () => ({ db: () => mocks.sql }))
 vi.mock('@/lib/localTrust/store', () => ({ getLocalTrustProfile: vi.fn(), getOrCreateLocalTrustSnapshot: mocks.roi }))
 vi.mock('next/navigation', () => ({ redirect: (href: string) => { throw new Error(`REDIRECT:${href}`) }, notFound: () => { throw new Error('NOT_FOUND') } }))
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key }))
-vi.mock('@/components/dashboard/WorkspaceHome', () => ({ WorkspaceHome: () => null }))
 import { BrandHomeScreen } from '@/components/workspace/BrandHomeScreen'
 import { BrandRoiScreen } from '@/components/workspace/BrandRoiScreen'
 import DashboardPage from '@/app/[lang]/dashboard/[clientId]/page'
-import { WorkspaceHome } from '@/components/dashboard/WorkspaceHome'
-import { BrandToday } from '@/components/dashboard/today/BrandToday'
+import { GuidedBrandHome } from '@/components/operating/GuidedBrandHome'
 
 afterEach(() => vi.unstubAllEnvs())
 const profile = { id: 'profile-a', account_id: 'account-a', accounts: { plan: 'free' } }
@@ -31,59 +27,35 @@ beforeEach(() => {
   mocks.auth.mockResolvedValue(profile)
   mocks.load.mockResolvedValue({ client: {} })
   mocks.project.mockReturnValue({ client: { id: 'client-a' } })
-  mocks.today.mockReturnValue({ chatTask: null })
-  mocks.savedTask.mockResolvedValue({ state: 'empty' })
   mocks.sql.mockResolvedValue([])
   mocks.pulse.mockResolvedValue(null)
 })
 
-it.each([['1', '1'], ['1', '0'], ['0', '1']])('requests first-answer facts only with SME %s and first answer %s', async (sme, activation) => {
-  vi.stubEnv('FEATURE_SME_COPILOT_UI', sme)
+it.each(['0', '1'])('requests first-answer facts only when pulse_first_answer is %s', async activation => {
   vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', activation)
   const page = await render()
-  if (sme === '1' && activation === '1') expect(page.props.canEditPrompts).toBe(false)
-  expect(mocks.load.mock.calls[0][0].withActivation).toBe(sme === '1' && activation === '1' ? true : undefined)
+  expect(page.type).toBe(GuidedBrandHome)
+  expect(mocks.load.mock.calls[0][0].withActivation).toBe(activation === '1' ? true : undefined)
 })
-it.each(['0', '1'])('opts in to saved work only for authenticated SME home flag %s', async flag => {
-  vi.stubEnv('FEATURE_SME_COPILOT_UI', flag)
+it('loads saved work only after authentication', async () => {
   const page = await render({ scanId: 'selected-scan' })
-  expect(page.type).toBe(flag === '1' ? BrandToday : WorkspaceHome)
-  expect(mocks.load).toHaveBeenCalledExactlyOnceWith({ clientId: 'client-a', profile, scanId: 'selected-scan', withTaskCount: true, ...(flag === '1' ? { withSavedWork: true } : {}) })
+  expect(page.type).toBe(GuidedBrandHome)
+  expect(mocks.load).toHaveBeenCalledExactlyOnceWith({ clientId: 'client-a', profile, scanId: 'selected-scan', withTaskCount: true, withSavedWork: true })
   expect(mocks.auth.mock.invocationCallOrder[0]).toBeLessThan(mocks.load.mock.invocationCallOrder[0]!)
   expect(mocks.sql).not.toHaveBeenCalled()
   expect(mocks.roi).not.toHaveBeenCalled()
 })
-it('lands a bare brand entry on WorkspaceHome when the flags are off', async () => {
-  expect((await render()).type).toBe(WorkspaceHome)
-})
-it('loads the saved discussion for the same task the SME home hands to Chat', async () => {
-  vi.stubEnv('FEATURE_SME_COPILOT_UI', '1')
-  vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '1')
-  mocks.today.mockReturnValue({ chatTask: 'pulse' })
-  mocks.savedTask.mockResolvedValue({ state: 'ready', thread: { id: 'thread-a', title: 'Saved answer', updatedAt: '2026-11-17T00:00:00Z', turnCount: 1, outcomeExcerpt: null, skill: 'visibility_now', visibility: 'private', mine: true } })
-  const page = await render()
-  expect(mocks.savedTask).toHaveBeenCalledExactlyOnceWith({ accountId: 'account-a', profileId: 'profile-a', clientId: 'client-a', task: 'pulse' })
-  expect(page.props.savedDiscussion).toMatchObject({ state: 'ready', thread: { id: 'thread-a' } })
-})
-it('does not read a saved discussion when the card hands no task to Chat', async () => {
-  vi.stubEnv('FEATURE_SME_COPILOT_UI', '1')
-  vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '1')
-  const page = await render()
-  expect(mocks.today).toHaveBeenCalledWith({ client: { id: 'client-a' } }, { lang: 'en', client_reports_online: false })
-  expect(mocks.savedTask).not.toHaveBeenCalled()
-  expect(page.props.savedDiscussion).toBeNull()
-})
 it('defaults to the independently authenticated read-only home and preserves selected scan', async () => {
   const page = await render({ scanId: 'selected-scan' })
   expect(mocks.auth).toHaveBeenCalledWith('en')
-  expect(mocks.load).toHaveBeenCalledWith({ clientId: 'client-a', profile, scanId: 'selected-scan', withTaskCount: true })
+  expect(mocks.load).toHaveBeenCalledWith({ clientId: 'client-a', profile, scanId: 'selected-scan', withTaskCount: true, withSavedWork: true })
   expect(page.props.workspace.client.id).toBe('client-a')
   expect(mocks.sql).not.toHaveBeenCalled()
   expect(mocks.roi).not.toHaveBeenCalled()
 })
 it('keeps brand Home reachable when Assistant is enabled', async () => {
   vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '1')
-  expect((await render()).type).toBe(WorkspaceHome)
+  expect((await render()).type).toBe(GuidedBrandHome)
   expect(mocks.auth).toHaveBeenCalledWith('en')
   expect(mocks.load).toHaveBeenCalled()
   expect(mocks.sql).not.toHaveBeenCalled()
@@ -132,15 +104,6 @@ it('serves the ROI section and Home screen from the canonical brand root', async
   expect((await dispatch({})).type).toBe(BrandHomeScreen)
 })
 
-it('uses the single operating navigation model for the shell sidebar', () => {
-  const source = readFileSync('components/dashboard/DashboardSidebar.tsx', 'utf8')
-  const navSource = readFileSync('lib/dashboard-nav.ts', 'utf8')
-  expect(source).toContain('buildOperatingNav')
-  expect(source).not.toContain('buildDashboardNav')
-  expect(navSource).not.toContain('buildDashboardNav')
-  expect(source).toContain('md:w-60')
-  expect(source).toContain('id="dashboard-sidebar"')
-})
 it('keeps mobile navigation in a scrollable drawer controlled from the top bar', () => {
   const source = readFileSync('components/dashboard/DashboardSidebar.tsx', 'utf8')
   const topbar = readFileSync('components/dashboard/shell/TopBar.tsx', 'utf8')

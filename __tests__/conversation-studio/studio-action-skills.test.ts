@@ -59,6 +59,6 @@ describe('Studio action skills slice 4', () => {
   })
 
   it('never renders actions for a staff view', () => {
-    expect(read('components/dashboard/ConversationStudio.tsx')).toContain('enabled: smeCopilot && !staffView')
+    expect(read('components/dashboard/ConversationStudio.tsx')).toContain('enabled: !staffView')
   })
 })

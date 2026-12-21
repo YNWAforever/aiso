@@ -17,7 +17,7 @@ const panel = 'min-w-0 rounded-2xl border border-border bg-card p-5 shadow-sm sm
  * platform × week, brand vs competitors, and alert status. Every panel reads
  * stored rows only, and says so plainly when there are none.
  */
-export function MonitorSignals({ view, lang, now, showStatus = true, guided = false }: { view: PulseView; lang: string; now: Date; showStatus?: boolean; guided?: boolean }) {
+export function MonitorSignals({ view, lang, now, showStatus = true }: { view: PulseView; lang: string; now: Date; showStatus?: boolean }) {
   const { pulseView, shareOfVoice } = lang === 'zh-HK' ? zhHK : en
   const copy = pulseView.signals
   const status = monitorStatus(view.observations.latestWeek, now)
@@ -88,7 +88,7 @@ export function MonitorSignals({ view, lang, now, showStatus = true, guided = fa
             <div className="mt-3 text-sm">
               <p className="text-muted-foreground">{shareOfVoice.ambiguous}</p>
               <Link
-                href={`/${lang}/dashboard/${view.client.id}${guided ? '/monitor' : ''}/competitors`}
+                href={`/${lang}/dashboard/${encodeURIComponent(view.client.id)}/monitor/competitors`}
                 className="inline-flex min-h-11 min-w-11 items-center font-semibold text-primary-accessible underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
                 {shareOfVoice.manage}
@@ -98,7 +98,7 @@ export function MonitorSignals({ view, lang, now, showStatus = true, guided = fa
         </section>
       )}
 
-      <WeeklyEvidence view={view} lang={lang} guided={guided} />
+      <WeeklyEvidence view={view} lang={lang} />
       {alerts && (
         <section className={cn(panel, 'flex items-center gap-3')} aria-labelledby="alert-status-heading" data-testid="alert-status">
           {alerts.state === 'ready' && alerts.data.enabled

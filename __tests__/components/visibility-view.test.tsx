@@ -71,7 +71,7 @@ it.each(['en', 'zh-HK'])('shows the measured mention rate, evidence date and sco
   expect(html).toContain(copy.freshWeek.replace('{week}', formatDisplayDate('2026-11-16', lang)))
   expect(html).toContain('id="first-monitoring"')
   expect(html).toContain(copy.viewAnswers)
-  expect(html).toContain('/observations?week=2026-11-16')
+  expect(html).toContain('/monitor/answers?week=2026-11-16')
   expect(html).toContain(copy.missedTitle)
   // The freshness banner belongs to the legacy Monitor view; the hero owns it here.
   expect(html).not.toContain('data-testid="monitor-status"')

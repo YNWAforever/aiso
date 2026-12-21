@@ -6,7 +6,7 @@ import { EnterpriseWorkspace } from '@/components/enterprise/EnterpriseWorkspace
 import { ExecutiveReportBody } from '@/components/enterprise/ExecutiveReportBody'
 import { requireAuth } from '@/lib/auth'
 import { db } from '@/lib/db'
-import { isFeatureEnabled, isGuidedOperatingLoopEnabled } from '@/lib/flags'
+import { isFeatureEnabled } from '@/lib/flags'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { loadOwnedWorkspace } from '@/lib/workspace/load-owned-workspace'
 import { UUID } from '@/lib/outcome-integrations/input'
@@ -27,7 +27,6 @@ export default async function GuidedExecutiveReportPage({
   const { lang: requestedLang, clientId } = await params
   const lang = requestedLang === 'zh-HK' ? 'zh-HK' : 'en'
   const profile = await requireAuth(lang)
-  const guided = isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })
   if (!isFeatureEnabled('enterprise_os') || !await loadOwnedWorkspace({ clientId, profile })) notFound()
   const copy = lang === 'zh-HK' ? zhHK : en
   if (!resolveCommercialEntitlement(profile.accounts).features.enterprise_workflows) {
@@ -53,7 +52,6 @@ export default async function GuidedExecutiveReportPage({
           locale={lang}
           mode="print"
           reportType="executive"
-          telemetry={guided}
           title={t('reports.rows.executiveTitle', { brand: brandName })}
           brand={{ name: brandName, domain: brandDomain }}
           preparedBy={{ name: selected.branding.companyName, logoUrl: selected.branding.logoUrl }}

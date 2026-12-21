@@ -61,6 +61,24 @@ const response = (result: 'success' | 'incomplete' = 'success') => ({
   nextCursor: null as string | null,
 })
 
+async function openFilters(page: Page, copy: ObservationCopy) {
+  const details = page.locator('details').filter({
+    has: page.locator('summary', { hasText: copy.smeFilter }),
+  }).first()
+  if ((await details.getAttribute('open')) === null) {
+    await details.locator(':scope > summary').click()
+  }
+}
+
+async function openRecordingDetails(page: Page, copy: ObservationCopy) {
+  const details = page.locator('details').filter({
+    has: page.locator('summary', { hasText: copy.smeDetails }),
+  }).first()
+  if ((await details.getAttribute('open')) === null) {
+    await details.locator(':scope > summary').click()
+  }
+}
+
 for (const lang of ['en', 'zh-HK']) {
   for (const width of [390, 1440]) {
     test(`SME empty answers offer scoped read-only monitoring status at ${width}px in ${lang}`, async ({ page }) => {
@@ -200,13 +218,14 @@ for (const lang of ['en', 'zh-HK']) {
       if(calls===3){detail.rawAnswer='';detail.hasAnswer=false}
       await route.fulfill({json:{observation:detail}})
     })
-    const trigger=page.getByRole('button',{name:copy.viewDetails})
+    const trigger=page.getByRole('button',{name:copy.smeViewAnswer})
     await trigger.focus();await page.keyboard.press('Enter')
     const modal=page.getByRole('dialog',{name:copy.detailTitle})
     await expect(modal).toBeVisible();await expect(modal.getByRole('alert')).toContainText(copy.detailError)
     await modal.getByRole('button',{name:copy.retry}).click()
     await expect(modal.getByText('<script>window.bad=true</script> Original answer.',{exact:true})).toBeVisible()
     expect(await page.evaluate(()=>Object.hasOwn(window,'bad'))).toBe(false)
+    await modal.locator('summary').filter({hasText:copy.smeTechnical}).click()
     await expect(modal.getByText('synthetic/old-served-model',{exact:true})).toBeVisible()
     await expect(modal.getByText(copy.textLink+':',{exact:true})).toBeVisible()
     expect((await new AxeBuilder({page}).analyze()).violations).toEqual([])
@@ -225,28 +244,26 @@ for (const lang of ['en', 'zh-HK']) {
     await page.route('**/api/clients/*/observations?*', (route) =>
       route.fulfill({ json: response() }),
     )
+    await openFilters(page, copy)
     await page
       .getByRole('combobox', { name: copy.result, exact: true })
       .selectOption('success')
     await expect(
       page.getByRole('heading', {
-        name: `${copy.historicalQuestion}: Response historical question`,
+        name: 'Response historical question',
       }),
     ).toBeVisible()
+    const stats = page.locator(`section[aria-label="${copy.smeStatsLabel}"]`)
+    await expect(stats).toContainText(copy.smeRecorded)
+    await expect(stats.locator('div').filter({ hasText: copy.smeRecorded })).toContainText('1')
     await expect(
-      page.getByText(lang === 'en' ? '3 recorded rows' : '已記錄 3 列', {
-        exact: true,
-      }),
+      page.getByText(copy.smeGroupMeta.replace('{platforms}', '1').replace('{mentioned}', '0').replace('{notMentioned}', '1'), { exact: true }),
     ).toBeVisible()
-    await expect(
-      page.getByText(lang === 'en' ? '1 successful row' : '成功 1 列', {
-        exact: true,
-      }),
-    ).toBeVisible()
+    await openRecordingDetails(page, copy)
     await expect(
       page.getByText(copy.unknownModel, { exact: true }),
     ).toBeVisible()
-    await expect(page.getByText(copy.brandNotMentioned)).toBeVisible()
+    await expect(page.getByRole('listitem').getByText(copy.smeNotMentioned, { exact: true })).toBeVisible()
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -273,6 +290,7 @@ for (const lang of ['en', 'zh-HK']) {
         })
       } else await route.fulfill({ json: response() })
     })
+    await openFilters(page, copy)
     const result = page.getByRole('combobox', {
       name: copy.result,
       exact: true,
@@ -289,7 +307,7 @@ for (const lang of ['en', 'zh-HK']) {
     await page.getByRole('button', { name: copy.retry }).click()
     await expect(
       page.getByRole('heading', {
-        name: `${copy.historicalQuestion}: Response historical question`,
+        name: 'Response historical question',
       }),
     ).toBeVisible()
     await expect(page.getByRole('alert')).toHaveCount(0)
@@ -319,6 +337,7 @@ for (const lang of ['en', 'zh-HK']) {
           .catch(() => {})
       } else await route.fulfill({ json: response('incomplete') })
     })
+    await openFilters(page, copy)
     const result = page.getByRole('combobox', {
       name: copy.result,
       exact: true,
@@ -329,10 +348,8 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.getByText(copy.noAnswer, { exact: true })).toBeVisible()
     release()
     await expect(
-      page.getByText(copy.recordedRows.replace('{count}', '99'), {
-        exact: true,
-      }),
-    ).toHaveCount(0)
+      page.locator(`section[aria-label="${copy.smeStatsLabel}"]`),
+    ).not.toContainText('99')
     await expect(result).toHaveValue('incomplete')
   })
 
@@ -364,6 +381,7 @@ for (const lang of ['en', 'zh-HK']) {
     page,
   }) => {
     const copy = await fixture(page, lang)
+    await openFilters(page, copy)
     const requests: URLSearchParams[] = []
     await page.route('**/api/clients/*/observations?*', async (route) => {
       requests.push(new URL(route.request().url()).searchParams)
@@ -400,6 +418,7 @@ for (const lang of ['en', 'zh-HK']) {
     page,
   }) => {
     const copy = await fixture(page, lang)
+    await openFilters(page, copy)
     const requests: URLSearchParams[] = []
     let failPage = true
     await page.route('**/api/clients/*/observations?*', async (route) => {
@@ -423,7 +442,7 @@ for (const lang of ['en', 'zh-HK']) {
       .selectOption(promptId)
     await expect(
       page.getByRole('heading', {
-        name: `${copy.historicalQuestion}: Response historical question`,
+        name: 'Response historical question',
       }),
     ).toBeVisible()
     await expect(
@@ -443,7 +462,7 @@ for (const lang of ['en', 'zh-HK']) {
     await page.getByRole('button', { name: copy.retry }).click()
     await expect(
       page.getByRole('heading', {
-        name: `${copy.historicalQuestion}: Second page question`,
+        name: 'Second page question',
       }),
     ).toBeVisible()
     expect(requests[2].toString()).toBe(requests[3].toString())

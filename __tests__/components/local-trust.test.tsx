@@ -81,10 +81,10 @@ describe('Local Trust dashboard wiring', () => {
     // Phase 4 moved it out of the sidebar into Overview's "Local visibility"
     // card. The link is never removed for a plan limit: the step renders its
     // own locked state with the upgrade path.
-    const home = read('components/dashboard/WorkspaceHome.tsx')
+    const home = read('components/operating/GuidedBrandHome.tsx')
     const step = read('components/dashboard/local-trust/LocalTrustStep.tsx')
 
-    expect(home).toContain('?step=roi')
+    expect(home).toContain('?view=roi')
     expect(home).not.toContain('local_trust_roi')
     expect(step).toContain('if (!features.local_trust_roi)')
     expect(home + step).not.toContain('🔒')

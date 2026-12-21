@@ -11,7 +11,7 @@ import { listStaffAudit, listStaffGrants } from '@/lib/staff-grants/store'
 import { MAX_ACCOUNT_MEMBERS } from '@/lib/members/schema'
 import { loadAccountMembers } from '@/lib/members/store'
 import { resolveCommercialEntitlement } from '@/lib/tier'
-import { isConversationStudioEnabled, isFeatureEnabled, isGuidedOperatingLoopEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isConversationStudioEnabled, isFeatureEnabled } from '@/lib/flags'
 import { listConnections } from '@/lib/integrations/search-console/store'
 import { GoogleConnectionsPanel } from '@/components/integrations/GoogleConnectionsPanel'
 import { isConsentErrorReason } from '@/lib/integrations/google/consent-reasons'
@@ -30,13 +30,10 @@ export default async function SettingsPage({
   const reportT = await getTranslations('reportBranding')
   const advancedT = await getTranslations('settings')
   const brands = await listOwnedBrands(profile.account_id).catch(() => null)
-  const guidedScopeInput = { accountId: profile.account_id, ownedClientIds: brands?.map(brand => brand.id) }
   // Approved IA: an SME sees plan/members first; staff grants, Search Console and
   // report branding are real but not day-to-day, so they sit behind one disclosure.
-  const smeCopilot = isSmeCopilotUiEnabled(guidedScopeInput)
-  const guided = isGuidedOperatingLoopEnabled(guidedScopeInput)
-  const guidedView = guided && typeof search.view === 'string' && ['overview', 'team', 'integrations'].includes(search.view) ? search.view : null
-  const operatingT = guided ? await getTranslations('dashboard.operating') : null
+  const guidedView = typeof search.view === 'string' && ['overview', 'team', 'integrations'].includes(search.view) ? search.view : null
+  const operatingT = await getTranslations('dashboard.operating')
   const billingT = await getTranslations('billing')
   const entitlement = resolveCommercialEntitlement(profile.accounts)
   const plan = entitlement.plan
@@ -49,7 +46,7 @@ export default async function SettingsPage({
   // second party available for approval, and AC-08 asks that of every account
   // rather than of paying ones. The account comes from the session profile —
   // this page never reads an account id from the URL.
-  const selectedBrand = guided && typeof search.brand === 'string' ? brands?.find(brand => brand.id === search.brand)?.id : undefined
+  const selectedBrand = typeof search.brand === 'string' ? brands?.find(brand => brand.id === search.brand)?.id : undefined
   const assistantConnections = Boolean(selectedBrand && isConversationStudioEnabled(selectedBrand))
   const mentionT = await getTranslations('mentionReview')
   const membership = !guidedView || guidedView === 'team' ? await loadAccountMembers(profile.account_id) : null
@@ -95,13 +92,13 @@ export default async function SettingsPage({
     loadFailed={connectionsLoadFailed}
   /> : null
 
-  if (guidedView === 'team' && operatingT) return <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-8 sm:px-6">
+  if (guidedView === 'team') return <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-8 sm:px-6">
     <PageHeader title={operatingT('team')} />
     {teamPanel}
     {staffPanel}
   </main>
 
-  if (guidedView === 'integrations' && operatingT) return <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-8 sm:px-6">
+  if (guidedView === 'integrations') return <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-8 sm:px-6">
     <PageHeader title={operatingT('integrations')} />
     {connectionPanel}
     {assistantConnections && <Link href={`/${lang}/dashboard/${selectedBrand}/assistant/connections`} className="inline-flex min-h-11 items-center underline">{operatingT('assistantConnections')}</Link>}
@@ -141,19 +138,19 @@ export default async function SettingsPage({
 
   return (
     <SettingsView lang={lang} plan={plan} status={status} hasStripe={hasStripe}
-      heading={operatingT?.('account')}
+      heading={operatingT('account')}
       billingDetails={{ href: `/${lang}/dashboard/billing${selectedBrand ? `?brand=${encodeURIComponent(selectedBrand)}` : ''}`, label: billingT('settings_link'), body: billingT('settings_body') }}>
         {(!brands || brands.length>0) && <section className="rounded-xl border bg-card p-6"><h2 className="font-semibold">{mentionT('title')}</h2>
           {brands ? <ul>{brands.map(b=><li key={b.id}><Link className="inline-flex min-h-11 items-center underline" href={`/${lang}/dashboard/${b.id}/entities`}>{b.name}</Link></li>)}</ul> : <p>{mentionT('error')}</p>}
         </section>}
         {guidedView !== 'overview' && teamPanel}
-        {guidedView === 'overview' ? reportBrandingPanel : smeCopilot ? <details className="scroll-mt-6 rounded-xl border border-border bg-card p-6">
+        {guidedView === 'overview' ? reportBrandingPanel : <details className="scroll-mt-6 rounded-xl border border-border bg-card p-6">
           <summary className="cursor-pointer text-lg font-bold text-foreground">{advancedT('advancedTitle')}</summary>
           <p className="mt-1 text-sm text-muted-foreground">{advancedT('advancedBody')}</p>
           <div className="mt-6 space-y-8">
             {advancedPanels}
           </div>
-        </details> : <>{advancedPanels}</>}
+        </details>}
     </SettingsView>
   )
 }

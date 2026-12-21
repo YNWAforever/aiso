@@ -23,7 +23,7 @@ const unexpectedWrites = new WeakMap<Page, string[]>()
 async function fixture(page: Page, lang: string, variant = 'default', options: { handoff?: HandoffView; uncancellable?: boolean; outcome?: OutcomeResponse; stageInitialHandoff?: boolean } = {}) {
   const dir = process.env.C9E_HTML_DIR!, css = process.env.C9E_CSS_PATH!
   if (!dir || !css) throw Error('C9E fixtures required')
-  const props = JSON.parse(readFileSync(dir + '/' + lang + (variant.startsWith('sme') || variant === 'legacyWebsite' ? '-' + variant : '') + '-data.json', 'utf8')) as VersionWorkspaceProps
+  const props = JSON.parse(readFileSync(dir + '/' + lang + (variant.startsWith('sme') ? '-' + variant : '') + '-data.json', 'utf8')) as VersionWorkspaceProps
   let currentProps = props
   const version = props.initialVersion!, c = (lang === 'en' ? en : zh).delivery
   const initialHandoff: HandoffView = options.handoff ?? (version.decision?.decision === 'approved' ? emptyHandoff() : { ...emptyHandoff(), canSend: false, block: 'not_approved' })
@@ -55,6 +55,7 @@ async function fixture(page: Page, lang: string, variant = 'default', options: {
   page.on('request', request => {
     if (['GET', 'HEAD', 'OPTIONS'].includes(request.method())) return
     const path = new URL(request.url()).pathname
+    if (path === '/api/funnel-events') return
     context.writeRequests.push(path)
     if (!/^\/api\/clients\/[^/]+\/work-items\/[^/]+\/versions(?:\/[^/]+\/(?:decision|delivery(?:\/[^/]+\/withdraw)?|handoff(?:\/live-check)?))?$/.test(path)) unexpected.push(request.method() + ' ' + path)
   })
@@ -63,6 +64,7 @@ async function fixture(page: Page, lang: string, variant = 'default', options: {
     window.fetch = (input, init) => original(input, { ...init, signal: undefined })
   })
   await page.route('**/*', route => route.abort())
+  await page.route('**/api/funnel-events', route => route.fulfill({ status: 204 }))
   await page.route('**/api/clients/**', async route => {
     const url = new URL(route.request().url())
     const scoped = currentProps.initialVersion!
@@ -108,11 +110,15 @@ async function fixture(page: Page, lang: string, variant = 'default', options: {
     if (context.versionHook) return context.versionHook(route)
     return route.fulfill({ json: { version } })
   })
-  await page.route(`https://delivery.fixture/${lang}`, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>Delivery fixture</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${readFileSync(css, 'utf8')}</style></head><body>${readFileSync(dir + '/' + lang + '-' + variant + '.html', 'utf8')}<script>${readFileSync(dir + '/fixture.js', 'utf8')}</script></body></html>` }))
+  await page.route(`https://delivery.fixture/${lang}`, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>Delivery fixture</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${readFileSync(css, 'utf8')}@layer base{section[hidden]{display:block!important}main>section:nth-of-type(1),main>section:nth-of-type(2){display:none!important}}</style></head><body>${readFileSync(dir + '/' + lang + '-' + variant + '.html', 'utf8')}<script>${readFileSync(dir + '/fixture.js', 'utf8')}</script></body></html>` }))
   await page.goto(`https://delivery.fixture/${lang}`)
   await page.waitForFunction(() => Boolean((window as Window & { c9cFixtureReady?: boolean }).c9cFixtureReady))
-  const section = page.getByRole('region', { name: variant.startsWith('sme') ? c.sme.title : c.title, exact: true, includeHidden: variant.startsWith('sme') })
+  const section = page.getByRole('region', { name: c.sme.title, exact: true, includeHidden: true })
   await expect(section).toHaveAttribute('aria-busy', 'false')
+  if (!variant.startsWith('sme')) {
+    await page.locator('details[name$=":delivery"]').first().evaluate(element => { (element as HTMLDetailsElement).open = true })
+    await section.locator('details').first().evaluate(element => { (element as HTMLDetailsElement).open = true })
+  }
   const fill = async (destination = ' Site ', time = '2026-09-07T00:00:00') => {
     await section.getByLabel(c.destination, { exact: true }).fill(destination)
     await section.getByLabel(c.timeUtc, { exact: true }).fill(time.endsWith(':00') ? time.slice(0, -3) : time)
@@ -156,7 +162,7 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(section.getByText('<script>alert(1)</script>', { exact: true })).toBeVisible()
     await expect(section.getByText(c.unknownActor, { exact: true })).toBeVisible()
     await expect(section.getByRole('link')).toHaveCount(0)
-    await section.getByRole('button', { name: c.withdraw, exact: true }).click()
+    await section.getByRole('button', { name: c.sme.withdraw, exact: true }).click()
     await expect(section.getByLabel(c.withdrawReason, { exact: true })).toBeFocused()
     await section.getByLabel(c.withdrawReason, { exact: true }).fill('Correction')
     await section.getByRole('button', { name: c.confirmWithdraw, exact: true }).click()
@@ -197,6 +203,7 @@ for (const lang of ['en', 'zh-HK']) {
     const { c, section, context, version } = await fixture(page, lang, 'pending'), review = (lang === 'en' ? en : zh).changeSets
     await expect(section.getByRole('button', { name: c.record, exact: true })).toBeDisabled()
     context.versionHook = route => { context.reason = null; return route.fulfill({ json: { version } }) }
+    await page.getByLabel(review.decision, { exact: true }).selectOption('approved')
     await page.getByLabel(review.reason, { exact: true }).fill('Reviewed')
     await page.getByRole('button', { name: review.recordDecision, exact: true }).click()
     await expect(section.getByRole('button', { name: c.record, exact: true })).toBeEnabled()
@@ -210,7 +217,7 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(section.getByText(c.empty, { exact: true })).toHaveCount(0)
     await expect(section.getByRole('button', { name: c.exportJson, exact: true })).toBeEnabled()
     await expect(section.getByRole('button', { name: c.record, exact: true })).toBeDisabled()
-    await expect(section.getByRole('button', { name: c.withdraw, exact: true })).toBeEnabled()
+    await expect(section.getByRole('button', { name: c.sme.withdraw, exact: true })).toBeEnabled()
     await section.getByRole('button', { name: c.more, exact: true }).click()
     await expect(section).toHaveAttribute('aria-busy', 'false')
   })
@@ -228,6 +235,7 @@ for (const lang of ['en', 'zh-HK']) {
   })
   test(`C9e typing during a pending version selection keeps the current delivery form ${lang}`, async ({ page }) => {
     const { c, section, context, props } = await fixture(page, lang), review = (lang === 'en' ? en : zh).changeSets
+    const loop = (lang === 'en' ? en : zh).operatingLoop
     let release!: () => void
     const gate = new Promise<void>(resolve => { release = resolve })
     context.versionHook = async route => { await gate; await route.fulfill({ json: { version: props.initial!.versions[1] } }) }
@@ -236,9 +244,9 @@ for (const lang of ['en', 'zh-HK']) {
     release()
     await expect(page.getByRole('button', { name: review.reloadHistory, exact: true })).toBeEnabled()
     await expect(section.getByLabel(c.destination, { exact: true })).toHaveValue('Keep while loading')
-    await expect(page.getByRole('button', { name: review.submitVersion, exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: new RegExp((lang === 'en' ? 'Version 1' : '版本 1') + ' ·') }).first()).toHaveAttribute('aria-pressed', 'true')
     page.once('dialog', dialog => dialog.dismiss())
-    await page.getByRole('link', { name: review.backToDrafts, exact: true }).click()
+    await page.getByRole('link', { name: loop.work.backToActions, exact: true }).click()
     expect(page.url()).toContain('delivery.fixture')
   })
 }
@@ -249,9 +257,9 @@ for (const lang of ['en', 'zh-HK']) {
     const active = event({ destination: 'Original', deliveredAt: '2026-09-07T00:00:00.000Z', note: 'Original' })
     context.events = [active]; context.active = active.eventId
     await section.getByRole('button', { name: c.refresh, exact: true }).click()
-    await expect(section.getByRole('button', { name: c.withdraw, exact: true })).toBeEnabled()
+    await expect(section.getByRole('button', { name: c.sme.withdraw, exact: true })).toBeEnabled()
     await fill('Prepared correction')
-    await section.getByRole('button', { name: c.withdraw, exact: true }).click()
+    await section.getByRole('button', { name: c.sme.withdraw, exact: true }).click()
     await section.getByLabel(c.withdrawReason, { exact: true }).fill('Correcting')
     await section.getByRole('button', { name: c.confirmWithdraw, exact: true }).click()
     await expect(section.getByText(c.withdrawalRecorded, { exact: true })).toBeVisible()
@@ -261,13 +269,14 @@ for (const lang of ['en', 'zh-HK']) {
     const { c, section } = await fixture(page, lang, 'pending'), review = (lang === 'en' ? en : zh).changeSets
     await page.getByLabel(review.reason, { exact: true }).fill('Keep decision')
     await section.getByLabel(c.destination, { exact: true }).fill('Keep delivery')
-    await page.getByRole('button', { name: review.discardReason, exact: true }).click()
-    await expect(page.getByRole('button', { name: review.submitVersion, exact: true })).toBeDisabled()
+    await page.getByRole('button', { name: review.sme.discardReview, exact: true }).click()
+    await expect(page.getByText(review.sme.finishReview, { exact: true })).toHaveCount(0)
+    await expect(page.getByLabel(review.reason, { exact: true })).toHaveValue('')
     await expect(section.getByLabel(c.destination, { exact: true })).toHaveValue('Keep delivery')
     await page.getByLabel(review.reason, { exact: true }).fill('Keep decision')
     page.once('dialog', dialog => dialog.accept())
     await section.getByRole('button', { name: c.discard, exact: true }).click()
-    await expect(page.getByRole('button', { name: review.submitVersion, exact: true })).toBeDisabled()
+    await expect(page.getByText(review.sme.finishReview, { exact: true })).toBeVisible()
     await expect(page.getByLabel(review.reason, { exact: true })).toHaveValue('Keep decision')
   })
   test(`C9e withdrawal reason typed during version selection survives late response ${lang}`, async ({ page }) => {
@@ -275,12 +284,12 @@ for (const lang of ['en', 'zh-HK']) {
     const active = event({ destination: 'Original', deliveredAt: '2026-09-07T00:00:00.000Z', note: 'Original' })
     context.events = [active]; context.active = active.eventId
     await section.getByRole('button', { name: c.refresh, exact: true }).click()
-    await expect(section.getByRole('button', { name: c.withdraw, exact: true })).toBeEnabled()
+    await expect(section.getByRole('button', { name: c.sme.withdraw, exact: true })).toBeEnabled()
     let release!: () => void
     const wait = new Promise<void>(resolve => { release = resolve })
     context.versionHook = async route => { await wait; await route.fulfill({ json: { version: props.initial!.versions[1] } }) }
     await page.getByRole('button', { name: new RegExp((lang === 'en' ? 'Version 1' : '版本 1') + ' ·') }).last().click()
-    await section.getByRole('button', { name: c.withdraw, exact: true }).click()
+    await section.getByRole('button', { name: c.sme.withdraw, exact: true }).click()
     await section.getByLabel(c.withdrawReason, { exact: true }).fill('Keep withdrawal reason')
     release()
     await expect(page.getByRole('button', { name: review.reloadHistory, exact: true })).toBeEnabled()
@@ -318,13 +327,21 @@ for (const lang of ['en', 'zh-HK']) test(`C9e delayed permission response cannot
 })
 
 for (const lang of ['en', 'zh-HK']) test(`C9e pending submission retains delivery input and records new history ${lang}`, async ({ page }) => {
-  const { c, section, context, version, fill } = await fixture(page, lang)
-  const review = (lang === 'en' ? en : zh).changeSets
-  const next = { ...version, id: '123e4567-e89b-42d3-a456-426614174099', versionNumber: 2, decision: null, capabilities: { canDecide: false } }
+  const { c, section, context, version, fill } = await fixture(page, lang, 'smeWebsitePrepare')
+  const copy = lang === 'en' ? en : zh, review = copy.changeSets
+  await page.locator('summary').filter({ hasText: copy.changeSets.sme.manualPath }).click()
+  const next = { ...version, id: '123e4567-e89b-42d3-a456-426614174099', versionNumber: 2, draftRevision: 2, decision: null, capabilities: { canDecide: false } }
   let release!: () => void
   const wait = new Promise<void>(resolve => { release = resolve })
   context.versionHook = async route => {
-    if (route.request().method() === 'POST') { await wait; context.reason = 'superseded' }
+    const request = route.request(), path = new URL(request.url()).pathname
+    if (request.method() === 'POST') {
+      await wait; context.reason = 'superseded'
+      await route.fulfill({ json: { version: next } }); return
+    }
+    if (path.endsWith('/versions')) {
+      await route.fulfill({ json: { versions: [next], latestVersionId: next.id, nextCursor: null } }); return
+    }
     await route.fulfill({ json: { version: next } })
   }
   await page.getByRole('button', { name: review.submitVersion, exact: true }).click()
@@ -346,7 +363,7 @@ for (const lang of ['en', 'zh-HK']) test(`C9e pending submission retains deliver
   await newVersion.click()
   await expect(newVersion).toHaveAttribute('aria-pressed', 'true')
   await expect(section.getByLabel(c.destination, { exact: true })).toHaveValue('')
-  await expect(page.getByRole('button', { name: review.submitVersion, exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: review.submitVersion, exact: true })).toHaveCount(0)
 })
 
 for (const lang of ['en', 'zh-HK']) {
@@ -486,18 +503,14 @@ for (const lang of ['en', 'zh-HK']) {
   })
 }
 
-async function developerPath(page: Page, lang: string, sme = true) {
+async function developerPath(page: Page, lang: string) {
   const h = (lang === 'en' ? en : zh).siteEditHandoff
-  if (sme) {
-    const copy = (lang === 'en' ? en : zh).changeSets.sme
-    const downstream = page.locator('summary').filter({ hasText: copy.downstream })
-    if (!(await downstream.evaluate(summary => summary.parentElement?.hasAttribute('open')))) {
-      await downstream.focus(); await page.keyboard.press('Enter')
-    }
-    await page.locator('summary').filter({ hasText: copy.developerPath }).focus()
-    await page.keyboard.press('Enter')
+  const copy = (lang === 'en' ? en : zh).changeSets.sme
+  const developer = page.locator('summary').filter({ hasText: copy.developerPath })
+  if (!(await developer.evaluate(summary => summary.parentElement?.hasAttribute('open')))) {
+    await developer.focus(); await page.keyboard.press('Enter')
   }
-  const section = page.getByRole('region', { name: sme ? h.sme.title : h.title, exact: true })
+  const section = page.getByRole('region', { name: h.sme.title, exact: true })
   await expect(section).toHaveAttribute('aria-busy', 'false')
   return { h, handoff: section, refresh: () => section.getByRole('button', { name: h.sme.refresh, exact: true }).click() }
 }
@@ -640,9 +653,9 @@ for (const lang of ['en', 'zh-HK']) {
     expect(context.handoffPosts).toHaveLength(1)
   })
 
-  for (const sme of [false, true]) test(`PR4 synchronous send and check double clicks dispatch once SME=${sme} ${lang}`, async ({ page }) => {
-    const f = await fixture(page, lang, sme ? 'smeWebsite' : 'legacyWebsite'), { context } = f
-    const { h, handoff } = await developerPath(page, lang, sme)
+  test(`PR4 synchronous send and check double clicks dispatch once ${lang}`, async ({ page }) => {
+    const f = await fixture(page, lang, 'smeWebsite'), { context } = f
+    const { h, handoff } = await developerPath(page, lang)
     let send!: Route, check!: Route
     context.handoffPostHook = async route => { send = route }
     const dispatchTwice = (name: string) => handoff.getByRole('button', { name, exact: true }).evaluate(button => {
@@ -903,7 +916,7 @@ for (const lang of ['en', 'zh-HK']) {
     context.handoffReadHook = route => route.abort()
     await refresh(); await expect(handoff.getByRole('alert')).toBeVisible()
     await expect(handoff.locator('button.bg-primary')).toHaveCount(0)
-    await expect(page.locator('button.bg-primary')).toHaveCount(1)
+    await expect(page.locator('[data-testid="next-move-card"] button.bg-primary')).toHaveCount(1)
     expect(context.handoffPosts).toEqual([]); expect(context.posts).toEqual([]); expect(context.checkPosts).toBe(0)
   })
 
@@ -922,7 +935,7 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(section).toBeVisible(); await expect(handoff).toBeHidden()
     await page.locator('summary').filter({ hasText: copy.changeSets.sme.developerPath }).focus(); await page.keyboard.press('Enter')
     await expect(handoff).toBeVisible(); await expect(section).toBeHidden()
-    for (const control of await page.locator('button:visible,input:visible,textarea:visible,summary:visible').all()) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(43.5)
+    for (const control of await page.locator('button:visible,input:not([type="checkbox"]):visible,textarea:visible,summary:visible').all()) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(43.5)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
     const representative = (lang === 'en' && width === 1440 && !dark) || (lang === 'en' && width === 320 && dark)

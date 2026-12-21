@@ -5,7 +5,7 @@ import { GuidedActions, type GuidedScanRow } from '@/components/operating/Guided
 import { OutcomeWorkspace } from '@/components/integrations/OutcomeWorkspace'
 import { VisibilityWorkspace } from '@/components/integrations/VisibilityWorkspace'
 import { requireAuth } from '@/lib/auth'
-import { isFeatureEnabled, isGuidedOperatingLoopEnabled } from '@/lib/flags'
+import { isFeatureEnabled } from '@/lib/flags'
 import { loadOwnedDraftClient } from '@/lib/work-items/store'
 import { listTasks } from '@/lib/tasks/list'
 import { loadAuthenticatedOpportunities, OpportunityServiceError } from '@/lib/opportunities/service'
@@ -42,7 +42,6 @@ export default async function ActionsPage({
   const raw = await searchParams
   const viewParam = single(raw.view)
   const view = viewParam === 'opportunities' || viewParam === 'results' ? viewParam : 'queue'
-  const guided = isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })
   const t = await getTranslations({ locale: lang, namespace: 'operatingLoop' })
   const copy = lang === 'zh-HK' ? zhHK : en
   const entitlement = resolveCommercialEntitlement(profile.accounts)
@@ -165,7 +164,6 @@ export default async function ActionsPage({
         scans={scans}
         view={view}
         initialStatus={status}
-        telemetry={guided}
       />
     </main>
   )

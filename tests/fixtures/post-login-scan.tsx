@@ -3,7 +3,6 @@ import { ScanPicker } from '@/components/dashboard/ScanPicker'
 import { OperatingSectionTabs } from '@/components/dashboard/shell/OperatingSectionTabs'
 import { ResultsStep } from '@/components/dashboard/ResultsStep'
 import { ScanStep } from '@/components/dashboard/ScanStep'
-import { ImproveStep } from '@/components/dashboard/ImproveStep'
 import { ReportBuilder } from '@/components/reports/ReportBuilder'
 import LogoutPage from '@/app/[lang]/auth/logout/page'
 import { safeReturnTo } from '@/lib/auth-return-to'
@@ -32,21 +31,6 @@ export function PostLoginScanFixture({ href }: { href: string }) {
     : url.pathname.includes('/actions') ? (url.searchParams.get('view') === 'opportunities' ? 'improve' : 'results')
       : null
   const step = url.searchParams.get('step') ?? pathStep ?? 'results'
-  const improveReceipt = {
-    version: 1, producer: 'native-improve.v1', token: 'fixture-token', state: 'complete' as const,
-    fingerprint: 'fixture-fingerprint', startedAt: '2026-10-20T08:00:00Z', leaseUntil: '2026-10-20T08:01:00Z', providerStarted: true,
-    outcomes: { recommendations: 'available' as const, progress: 'unavailable' as const, competitors: 'unavailable' as const },
-    counts: { recommendations: 1, progress: 0, competitors: 0 },
-    reasons: { progress: 'no-classified-observations', competitors: 'no-sourced-competitor-evidence' },
-    sourceCheckIds: ['c1_robots'],
-    recommendationBasis: [{ checkId: 'c1_robots', assessment: 'fail' as const, action: 'Review the saved crawler access check.',
-      source: { scanId: scan.id, checkId: 'c1_robots' }, limitations: ['no-page-or-provider-excerpts'] }],
-  }
-  const improveScan = step === 'improve' ? { ...scan, results: { ...scan.results, _agent_generation: improveReceipt } } : scan
-  const recommendations = step === 'improve'
-    ? [{ id: 'fixture-recommendation', scan_id: scan.id, platform: 'gpt4o', category: 'content', priority: 'high' as const,
-      recommendation: 'Synthetic saved review action.', impact_score: 4, created_at: '2026-10-20T08:00:00Z' }]
-    : []
   const copy = lang === 'en' ? en : zh
   return <NextIntlClientProvider locale={lang} timeZone="UTC" messages={copy}>
     <main className="mx-auto max-w-3xl p-4">
@@ -61,8 +45,7 @@ export function PostLoginScanFixture({ href }: { href: string }) {
             <ScanPicker lang={lang} action={`/${lang}/dashboard/reports/new`} params={{ brand: fixtureBrand }} scans={fixtureScans} selectedScanId={selected} />
             {selected && <ReportBuilder key={selected} lang={lang} clientId={fixtureBrand} scanId={scan.id} initialReport={null}
               initialSnapshot={sampleReportSnapshot(lang, { agency: 'Synthetic agency', brand: 'Synthetic brand', summary: 'Synthetic saved scan summary.', method: 'Synthetic evidence only.' })} />}
-          </> : step === 'scan' ? <ScanStep lang={lang} clientId={fixtureBrand} scan={url.searchParams.has('first') ? null : scan} scanHistory={url.searchParams.has('first') ? [] : fixtureScans} client={{ domain: 'example.invalid', industry: 'energy_utilities', region: 'SG' }} /> : step === 'improve' ?
-            <ImproveStep scan={improveScan} features={features} recommendations={recommendations} progress={[]} competitors={[]} scanChoices={fixtureScans} /> : <>
+          </> : step === 'scan' ? <ScanStep lang={lang} clientId={fixtureBrand} scan={url.searchParams.has('first') ? null : scan} scanHistory={url.searchParams.has('first') ? [] : fixtureScans} client={{ domain: 'example.invalid', industry: 'energy_utilities', region: 'SG' }} /> : <>
               <ScanPicker lang={lang} action={base} step="results" scans={fixtureScans} selectedScanId={scan.id} />
               <ResultsStep scan={scan} lang={lang} clientId={fixtureBrand} />
             </>}

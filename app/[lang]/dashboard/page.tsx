@@ -3,21 +3,13 @@ import { getTranslations } from 'next-intl/server'
 import { redirect } from 'next/navigation'
 import { requireAuth } from '@/lib/auth'
 import { loadOwnedPortfolio } from '@/lib/workspace/load-owned-portfolio'
-import { loadOwnedWorkspace } from '@/lib/workspace/load-owned-workspace'
 import { buildPortfolio } from '@/lib/view-models/portfolio'
-import { buildWorkspaceHome } from '@/lib/view-models/workspace-home'
-import { buildTodayView } from '@/lib/view-models/today'
-import { loadSavedTaskThread, type SavedTaskRead } from '@/lib/conversation-studio/saved-task'
-import { readCurrentMonthReportEntry } from '@/lib/monthly-report/store'
 import { buildActivationProgress } from '@/lib/view-models/activation-progress'
 import { readActivation } from '@/lib/telemetry/activation'
 import { CLAIM_INTENT_COOKIE, verifyScanClaimIntent } from '@/lib/security/scan-claim-intent'
 import { PortfolioView } from '@/components/dashboard/PortfolioView'
 import { AddBrandWizard } from '@/components/dashboard/AddBrandWizard'
-import { BrandToday } from '@/components/dashboard/today/BrandToday'
 import { LoadError } from '@/components/dashboard/states/LoadError'
-import { isConversationStudioEnabled, isFeatureEnabled, isGuidedOperatingLoopEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
-import { resolveCommercialEntitlement } from '@/lib/tier'
 import { readOperatingPickerDestination } from '@/lib/operating-nav'
 
 /**
@@ -52,46 +44,8 @@ export default async function DashboardPage({ params, searchParams }: {
   // half-built tree (react-hooks/error-boundaries).
   const {view, scan, destination} = await searchParams ?? {}
   const showBrandList = (Array.isArray(view) ? view[0] : view) === 'brands'
-  const guidedScopeInput = { accountId: profile.account_id, ownedClientIds: portfolio.clients.map(client => client.id) }
-  const guided = isGuidedOperatingLoopEnabled(guidedScopeInput)
-  if (guided && portfolio.clients.length === 1 && !showBrandList) {
+  if (portfolio.clients.length === 1 && !showBrandList) {
     redirect(`/${lang}/dashboard/${encodeURIComponent(portfolio.clients[0]!.id)}`)
-  }
-  if (isSmeCopilotUiEnabled(guidedScopeInput) && portfolio.clients.length === 1 && !showBrandList) {
-    const client = portfolio.clients[0]!
-    const entitlement = resolveCommercialEntitlement(profile.accounts)
-    const todayT = await getTranslations({ locale: lang, namespace: 'today' })
-    let workspace: ReturnType<typeof buildWorkspaceHome> | null = null
-    try {
-      const owned = await loadOwnedWorkspace({
-        clientId: client.id, profile, scanId: undefined, withTaskCount: true, withSavedWork: true,
-        ...(isFeatureEnabled('pulse_first_answer') ? { withActivation: true } : {}),
-      })
-      if (owned) {
-        const monthlyReport = entitlement.features.client_reports_online ? await readCurrentMonthReportEntry(profile.account_id, client.id) : null
-        workspace = buildWorkspaceHome(owned, monthlyReport)
-      }
-    } catch {
-      return <LoadError title={todayT('loadError')} body={todayT('loadErrorBody')} retryHref={`/${lang}/dashboard`} />
-    }
-    if (workspace) {
-      const chatEnabled = isConversationStudioEnabled(client.id)
-      let savedDiscussion: SavedTaskRead | null = null
-      if (chatEnabled) {
-        const today = buildTodayView(workspace, { lang, client_reports_online: entitlement.features.client_reports_online })
-        if (today.chatTask) savedDiscussion = await loadSavedTaskThread({ accountId: profile.account_id, profileId: profile.id, clientId: client.id, task: today.chatTask })
-      }
-      return <BrandToday
-        workspace={workspace}
-        lang={lang}
-        chatEnabled={chatEnabled}
-        clientReportsOnline={entitlement.features.client_reports_online}
-        canEditPrompts={entitlement.features.edit_prompts}
-        savedDiscussion={savedDiscussion}
-        accountHome
-        creationControl={creationControl}
-      />
-    }
   }
   const activation = await readActivation(profile.account_id).catch(() => null)
   const savedScanId = portfolio.capacity.count === 0 && typeof scan === 'string'
@@ -99,5 +53,5 @@ export default async function DashboardPage({ params, searchParams }: {
     : undefined
   return <PortfolioView portfolio={portfolio} lang={lang} creationControl={creationControl}
     activation={buildActivationProgress(activation)} firstRunScanId={savedScanId ?? await pendingClaimScanId()}
-    destination={guided && view === 'brands' ? readOperatingPickerDestination(destination) : undefined}/>
+    destination={view === 'brands' ? readOperatingPickerDestination(destination) : undefined}/>
 }

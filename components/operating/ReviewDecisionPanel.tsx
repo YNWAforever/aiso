@@ -9,12 +9,13 @@ import type { VersionDetail } from '@/lib/change-sets/types'
 import { evidenceForVersion } from '@/lib/operating-loop/work'
 
 export function ReviewDecisionPanel({
-  endpoint, version, latest, canDecide, busy = false, onCompleted, onDirty, onReviewStarted, viewerProfileId,
+  endpoint, version, latest, canDecide, dirty = false, busy = false, onCompleted, onDirty, onReviewStarted, viewerProfileId,
 }: {
   endpoint: string
   version: VersionDetail
   latest: boolean
   canDecide: boolean
+  dirty?: boolean
   busy?: boolean
   onCompleted: (value: VersionDetail) => void
   onDirty: (dirty: boolean) => void
@@ -65,12 +66,11 @@ export function ReviewDecisionPanel({
           {t(`review.reason.${reason}`)}
         </p>
       ) : null}
-      {!version.decision && latest && canDecide && (
+      {!version.decision && latest && (canDecide || dirty) && (
         <DecisionForm
           key={`${endpoint}:${version.id}:${version.contentHash}`}
           endpoint={endpoint + '/' + encodeURIComponent(version.id) + '/decision'}
           version={version}
-          smeCopilot
           emphasize
           onCompleted={onCompleted}
           onDirty={onDirty}

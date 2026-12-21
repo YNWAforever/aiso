@@ -5,6 +5,7 @@ import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 vi.mock('next-intl/server', () => ({ getTranslations: async ({ locale, namespace }: { locale: string; namespace: string }) => createTranslator({ locale, messages: locale === 'zh-HK' ? zh : en, namespace: namespace as never }) }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('@/components/marketing/GuidedLoopExplainer', () => ({ GuidedLoopExplainer: () => <section id="guided-loop" /> }))
 import HomePage from '@/app/[lang]/(marketing)/page'
 
 const catalogs = { en, 'zh-HK': zh } as const
@@ -27,6 +28,7 @@ describe('landing page', () => {
     for (const id of ['how-title', 'checks-title', 'compare-title', 'sample-title', 'pricing-title', 'faq-title', 'final-title']) expect(html).toContain(`id="${id}"`)
     expect(html).toContain('"@type":"FAQPage"')
     expect(html).toContain(copy.compare.illustration)
+    expect(html).toContain('id="guided-loop"')
   })
 
   it('renders different copy per language rather than an English fallback', async () => {

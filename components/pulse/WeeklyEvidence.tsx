@@ -1,10 +1,9 @@
 import { createTranslator } from 'next-intl'
-import { observationsHref } from '@/lib/observations/links'
 import type { PulseView } from '@/lib/view-models/pulse'
 import en from '@/messages/en.json'
 import zhHK from '@/messages/zh-HK.json'
 
-export function WeeklyEvidence({ view, lang, guided = false }: { view: PulseView; lang: string; guided?: boolean }) {
+export function WeeklyEvidence({ view, lang }: { view: PulseView; lang: string }) {
   const weekly = view.weekly
   if (!weekly) return null
 
@@ -44,9 +43,7 @@ export function WeeklyEvidence({ view, lang, guided = false }: { view: PulseView
         {settings?.enabledWow && <p>{t('alertOn', { rule: 'wow', threshold: settings.wowThreshold })}</p>}
         {settings && !settings.enabled && <p>{t('alertOff')}</p>}
       </div>
-      {latest && <a className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline" href={guided
-        ? `/${lang}/dashboard/${encodeURIComponent(view.client.id)}/monitor/answers?week=${encodeURIComponent(latest.week)}`
-        : observationsHref(lang, view.client.id, { week: latest.week })}>{t('review')}</a>}
+      {latest && <a className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline" href={`/${lang}/dashboard/${encodeURIComponent(view.client.id)}/monitor/answers?week=${encodeURIComponent(latest.week)}`}>{t('review')}</a>}
     </section>
   )
 }

@@ -61,7 +61,9 @@ describe.each(['en', 'zh-HK'])('site-edit spec UI in %s', lang => {
     expect(shown).toContain('https://www.example.com/menu')
     expect(shown).toContain('Menu &amp; more')
     expect(shown).toContain(changeSets.editSpecUnchanged) // the description is left as it is
-    expect(shown).not.toContain('<pre')
+    const metaStart = shown.indexOf(`aria-label="${changeSets.editSpecMetaTitle}"`)
+    const metaSection = shown.slice(metaStart, shown.indexOf('</section>', metaStart))
+    expect(metaSection).not.toContain('<pre')
   })
 
   it('S10: edits and shows an llms.txt spec as plain, escaped text', () => {

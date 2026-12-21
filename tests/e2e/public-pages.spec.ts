@@ -23,7 +23,7 @@ for (const locale of ['en', 'zh-HK']) for (const colorScheme of ['light', 'dark'
       expect(response?.status(), route).toBe(200)
       const main = page.getByRole('main')
       await expect(main.getByRole('heading', { level: 1 })).toHaveCount(1)
-      await expect(main.getByRole('heading', { level: 2 })).toHaveCount(4)
+      await expect(main.getByRole('heading', { level: 2 })).toHaveCount(route === '/how-it-works' ? 5 : 4)
       const title = await page.title()
       expect(titles.has(title), route).toBe(false)
       titles.add(title)
@@ -55,7 +55,11 @@ for (const locale of ['en', 'zh-HK']) for (const colorScheme of ['light', 'dark'
       const accessibility = await new AxeBuilder({ page }).options({ rules: { 'target-size': { enabled: true } } }).analyze()
       expect(accessibility.violations, route).toEqual([])
       const links = await main.locator('a').evaluateAll(elements => elements.map(element => element.getAttribute('href')!))
-      for (const link of links) expect([`/${locale}#scan`, `/${locale}/auth/login`, `/${locale}/pricing`, ...routes.map(path => `/${locale}${path}`)]).toContain(link)
+      const allowedLinks = [
+        `/${locale}#scan`, `/${locale}/auth/login`, `/${locale}/pricing`, `/${locale}/scan`, `/${locale}/sample-report`,
+        ...routes.map(path => `/${locale}${path}`),
+      ]
+      for (const link of links) expect(allowedLinks).toContain(link)
     }
   })
 }

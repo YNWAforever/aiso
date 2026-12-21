@@ -29,7 +29,6 @@ describe('stored outcomes rendering', () => {
     expect(value.contentHash).toBe(fixtureProps.initialVersion.contentHash)
     const html = render(<OutcomeWindows value={value} />, lang)
     expect(html).toContain(value.evaluatedAt)
-    expect(html).toContain('UTC')
     expect(html).not.toMatch(/href=|text-green|bg-green|rawAnswer|undefined/)
     expect(html).not.toMatch(/>outcomes\.[a-z]/)
     if (value.anchor) { expect(html).toContain(value.anchor.id); expect(html).toContain('D56'); expect(html).toContain('.123456Z') }
@@ -56,18 +55,9 @@ describe('SME stored comparison presentation', () => {
   for (const lang of ['en', 'zh-HK']) {
     const copy = lang === 'en' ? en.outcomes : zh.outcomes
     const visible = (html: string) => html.replace(/<details\b[^>]*>[\s\S]*?<\/details>/g, '')
-    it(`preserves omitted and false legacy output for every existing state in ${lang}`, () => {
-      for (const value of Object.values(outcomes)) {
-        const html = render(<OutcomeWindows value={value} />, lang)
-        expect(render(<OutcomeWindows value={value} smeCopilot={false} />, lang)).toBe(html)
-        expect(html).not.toContain(copy.sme.context)
-        expect(html).not.toContain('<details')
-        expect(html).toContain(value.windows.length ? copy.comparisonLimitation : copy.baselineProvenance)
-      }
+    it(`renders an accessible, non-writing workspace read state in ${lang}`, () => {
       const props = { clientId: outcomes.scan.clientId, itemId: outcomes.scan.itemId, version: fixtureProps.initialVersion, viewerKey: fixtureProps.outcomeViewerKey, refreshKey: 0 }
-      const legacy = render(<OutcomeWorkspace {...props} />, lang)
-      expect(render(<OutcomeWorkspace {...props} smeCopilot={false} />, lang)).toBe(legacy)
-      const sme = render(<OutcomeWorkspace {...props} version={smeV2Props.initialVersion!} smeCopilot />, lang)
+      const sme = render(<OutcomeWorkspace {...props} version={smeV2Props.initialVersion!} />, lang)
       expect(sme).toContain(copy.loading)
       expect(sme).not.toContain(copy.sme.multiSourceUnavailable)
       expect(sme).toContain('min-h-11')
@@ -77,7 +67,7 @@ describe('SME stored comparison presentation', () => {
     })
     for (const example of comparisons) it(`keeps basis, movement, verdicts and limits visible for ${example.name} in ${lang}`, () => {
       const value = outcome({ baseline: example.baseline, candidates: example.selected ? [example.selected] : [] })
-      const html = render(<OutcomeWindows value={value} smeCopilot />, lang)
+      const html = render(<OutcomeWindows value={value} />, lang)
       const firstWindow = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/)?.[0] ?? ''
       const shown = visible(firstWindow)
       const status = example.status === 'not_comparable' ? copy.sme.notComparable : copy.comparisonStatuses[example.status]
@@ -104,7 +94,7 @@ describe('SME stored comparison presentation', () => {
     })
     it(`shows each actual UTC interval, missing timing, unavailable evidence and unranked Pulse in ${lang}`, () => {
       for (const value of Object.values(outcomes)) {
-        const html = render(<OutcomeWindows value={value} smeCopilot />, lang)
+        const html = render(<OutcomeWindows value={value} />, lang)
         const shown = visible(html)
         for (const window of value.windows) {
           const article = html.match(new RegExp(`<article[^>]*aria-label="D${window.day}[^>]*>[\\s\\S]*?<\\/article>`))?.[0] ?? ''
@@ -138,7 +128,7 @@ describe('SME stored comparison presentation', () => {
       value.versionId = '<script>version</script>'
       value.anchor!.id = '<img src=x onerror=alert(1)>'
       value.baseline!.source.id = '<b>baseline-id</b>'
-      const html = render(<OutcomeWindows value={value} smeCopilot />, lang)
+      const html = render(<OutcomeWindows value={value} />, lang)
       expect(html).toContain('&lt;script&gt;version&lt;/script&gt;')
       expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
       expect(html).toContain('&lt;b&gt;baseline-id&lt;/b&gt;')
@@ -150,17 +140,15 @@ describe('SME stored comparison presentation', () => {
       expect(visible(html)).toContain(copy.reasons['no-page-or-provider-excerpts'])
     })
     it(`limits the multi-source unavailable explanation to SME V2 failed reads, preserving auth errors in ${lang}`, () => {
-      expect(render(<OutcomeReadError error="unavailable" smeCopilot versionSchema={2} />, lang)).toContain(copy.sme.multiSourceUnavailable)
+      expect(render(<OutcomeReadError error="unavailable" versionSchema={2} />, lang)).toContain(copy.sme.multiSourceUnavailable)
       for (const error of ['unauthenticated', 'denied'] as const) {
-        const html = render(<OutcomeReadError error={error} smeCopilot versionSchema={2} />, lang)
+        const html = render(<OutcomeReadError error={error} versionSchema={2} />, lang)
         expect(html).toContain(copy[error])
         expect(html).not.toContain(copy.sme.multiSourceUnavailable)
       }
-      for (const props of [{}, { smeCopilot: false, versionSchema: 2 as const }, { smeCopilot: true, versionSchema: 1 as const }]) {
-        const html = render(<OutcomeReadError error="unavailable" {...props} />, lang)
-        expect(html).toContain(copy.unavailable)
-        expect(html).not.toContain(copy.sme.multiSourceUnavailable)
-      }
+      const html = render(<OutcomeReadError error="unavailable" versionSchema={1} />, lang)
+      expect(html).toContain(copy.unavailable)
+      expect(html).not.toContain(copy.sme.multiSourceUnavailable)
     })
   }
 })

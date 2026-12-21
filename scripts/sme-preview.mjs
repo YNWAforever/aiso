@@ -43,7 +43,9 @@ if (args.includes('--help')) {
     const sourceFiles = [
       '__tests__/sme-journey/types.ts', '__tests__/sme-journey/scenario.node.ts', '__tests__/sme-journey/projection.node.ts', '__tests__/sme-journey/transport.ts',
       '__tests__/sme-journey/JourneyFixture.tsx', '__tests__/components/journey-render.test.tsx', 'scripts/sme-preview.mjs',
-      'components/dashboard/today/BrandToday.tsx', 'lib/view-models/today.ts', 'components/opportunities/OpportunityWorkspace.tsx',
+      'components/operating/GuidedBrandHome.tsx', 'components/operating/ActionCard.tsx', 'components/operating/LoopSummary.tsx',
+      'components/operating/MetricStrip.tsx', 'components/operating/WorkStatusPill.tsx', 'lib/view-models/today.ts',
+      'components/work-items/WorkOperationsPanel.tsx', 'components/opportunities/EvidenceDetails.tsx',
       'components/work-items/DraftEditor.tsx', 'components/change-sets/VersionWorkspace.tsx', 'components/change-sets/DecisionForm.tsx',
       'components/change-sets/ReviewHelp.tsx', 'components/delivery/DeliveryWorkspace.tsx', 'components/delivery/DeliveryForm.tsx',
       'components/delivery/DeliveryHistory.tsx', 'components/outcomes/OutcomeWorkspace.tsx', 'components/outcomes/OutcomeWindows.tsx',

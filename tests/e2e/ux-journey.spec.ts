@@ -6,7 +6,7 @@ import en from '../../messages/en.json'
 import zh from '../../messages/zh-HK.json'
 
 const directory = process.env.AISO_SHELL_HTML_DIR
-const cssPath = process.env.AISO_SHELL_CSS_PATH ?? process.env.C8A_CSS_PATH
+const cssPath = process.env.AISO_SHELL_CSS_PATH
 const fixtureReady = Boolean(directory && cssPath)
 const origin = 'https://ux-journey.fixture'
 const brand = '00000000-0000-4000-8000-000000000001'
@@ -140,7 +140,7 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
   test(`today-style brand header and scan history stay usable at 320px · ${lang}`, async ({ page }) => {
     const labels = copy.dashboard
     await page.setViewportSize({ width: 320, height: 740 })
-    await journey(page, `/${lang}/dashboard/${brand}?step=scan`, 'dark')
+    await journey(page, `/${lang}/dashboard/${brand}/actions/scan`, 'dark')
     await expect(page.getByRole('button', { name: labels.shell.brand_menu.replace('{name}', longName) })).toBeVisible()
     await expectNoHorizontalOverflow(page)
     await expectTouchTargets(page)
@@ -171,7 +171,7 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
 test('desktop sidebar stays visible and names long brands without clipping', async ({ page }) => {
   const labels = en.dashboard
   await page.setViewportSize({ width: 1440, height: 960 })
-  await journey(page, `/en/dashboard/${brand}?step=scan`, 'dark')
+  await journey(page, `/en/dashboard/${brand}/actions/scan`, 'dark')
   const navigation = page.getByRole('navigation', { name: labels.workspace_navigation, exact: true })
   await expect(navigation).toBeVisible()
   const brandSwitcher = page.getByRole('button', { name: labels.shell.brand_menu.replace('{name}', longName) })
@@ -185,7 +185,7 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
   for (const width of [320, 1440]) {
     test(`guided shell Account and Brand profile navigation · ${lang} · ${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
-      await journey(page, `/${lang}/dashboard/${brand}/entities?guided=1`, width === 320 ? 'dark' : 'light')
+      await journey(page, `/${lang}/dashboard/${brand}/entities`, width === 320 ? 'dark' : 'light')
       const labels = copy.dashboard
       const expected = ['home', 'monitor', 'actions', 'reports', 'account'].map(key => labels.operating[key as 'home' | 'monitor' | 'actions' | 'reports' | 'account'])
       const navigation = page.getByRole('navigation', { name: labels.workspace_navigation, exact: true })
@@ -214,7 +214,7 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
 
   test(`guided shell brand selection preserves the chosen destination · ${lang}`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
-    await journey(page, `/${lang}/dashboard?guided=1`)
+    await journey(page, `/${lang}/dashboard`)
     const labels = copy.dashboard
     const navigation = page.getByRole('navigation', { name: labels.workspace_navigation, exact: true })
     await navigation.getByRole('link', { name: labels.operating.monitor, exact: true }).click()

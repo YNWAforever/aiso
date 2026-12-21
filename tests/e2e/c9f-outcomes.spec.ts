@@ -12,6 +12,12 @@ import type { C9EVersionWorkspaceFixtureProps } from '../../__tests__/components
 import type { SelectedOutcomeResponse } from '../../lib/outcomes/client-context'
 import type { MultiSourceOutcomeResponse } from '../../lib/outcomes/multi-source'
 const errors = new WeakMap<Page, string[]>()
+async function showOutcomeDetails(section: Locator) {
+  await expect(section).toHaveAttribute('aria-busy', 'false')
+  for (const detail of await section.locator('details').all()) {
+    await detail.evaluate(element => { (element as HTMLDetailsElement).open = true })
+  }
+}
 async function fixture(page: Page, lang: string, initial: OutcomeResponse = outcomes.noDelivery, variant = 'default') {
   const dir = process.env.C9F_HTML_DIR!, css = process.env.C9F_CSS_PATH!
   if (!dir || !css) throw Error('C9F fixtures required')
@@ -22,7 +28,7 @@ async function fixture(page: Page, lang: string, initial: OutcomeResponse = outc
     hook: null as ((route: Route) => Promise<void>) | null, mutationHook: null as ((route: Route) => Promise<void>) | null }
   const pageErrors: string[] = []; errors.set(page, pageErrors); page.on('pageerror', e => pageErrors.push(e.message))
   page.on('request', request => {
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) state.mutations.push(new URL(request.url()).pathname)
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method()) && new URL(request.url()).pathname !== '/api/funnel-events') state.mutations.push(new URL(request.url()).pathname)
   })
   // Deliberately model an uncancellable transport so request-generation guards,
   // independently of AbortController, must reject late fulfilled bodies.
@@ -31,6 +37,7 @@ async function fixture(page: Page, lang: string, initial: OutcomeResponse = outc
     window.fetch = (input, options) => original(input, String(input).endsWith('/outcomes') ? { ...options, signal: undefined } : options)
   })
   await page.route('**/*', route => route.abort())
+  await page.route('**/api/funnel-events', route => route.fulfill({ status: 204 }))
   await page.route('**/api/clients/**', async route => {
     const req = route.request(), path = new URL(req.url()).pathname
     if (path.endsWith('/outcomes')) {
@@ -56,10 +63,11 @@ async function fixture(page: Page, lang: string, initial: OutcomeResponse = outc
     }
     return route.fulfill({ json: { version: path.includes(older.id) ? older : version } })
   })
-  await page.route(`https://outcomes.fixture/${lang}`, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>Outcomes</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${readFileSync(css, 'utf8')}</style></head><body>${readFileSync(dir + '/' + lang + '-' + variant + '.html', 'utf8')}<script>${readFileSync(dir + '/fixture.js', 'utf8')}</script></body></html>` }))
+  await page.route(`https://outcomes.fixture/${lang}`, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>Outcomes</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${readFileSync(css, 'utf8')}@layer base{section[hidden]{display:block!important}main>section:nth-of-type(1),main>section:nth-of-type(2),main>section:nth-of-type(3){display:none!important}}</style></head><body>${readFileSync(dir + '/' + lang + '-' + variant + '.html', 'utf8')}<script>${readFileSync(dir + '/fixture.js', 'utf8')}</script></body></html>` }))
   await page.goto(`https://outcomes.fixture/${lang}`)
   await page.waitForFunction(() => Boolean((window as Window & { c9cFixtureReady?: boolean }).c9cFixtureReady))
-  const section = page.getByRole('region', { name: c.title, exact: true }), delivery = page.getByRole('region', { name: variant === 'default' ? d.title : d.sme.title, exact: true, includeHidden: variant !== 'default' })
+  await page.locator('details[name$=":delivery"]').first().evaluate(element => { (element as HTMLDetailsElement).open = true })
+  const section = page.getByRole('region', { name: c.title, exact: true }), delivery = page.getByRole('region', { name: d.sme.title, exact: true })
   await expect(section).toHaveAttribute('aria-busy', 'false')
   await expect(delivery).toHaveAttribute('aria-busy', 'false')
   const refresh = () => section.getByRole('button', { name: c.refresh, exact: true }).click()
@@ -74,15 +82,16 @@ test.afterEach(({ page }) => expect(errors.get(page) ?? []).toEqual([]))
 for (const lang of ['en', 'zh-HK']) {
   for (const [name, value] of Object.entries(outcomes)) test(`C9f ${name} separates timing and limitations ${lang}`, async ({ page }) => {
     const { c, section, state, refresh } = await fixture(page, lang, value)
-    await expect(section.getByText(c.anchorState + ': ' + c.anchorStates[value.anchorState], { exact: true })).toBeVisible()
-    await expect(section.getByText(value.baseline?.source.id ?? c.reasons['baseline-missing'], { exact: true }).first()).toBeVisible()
+    await showOutcomeDetails(section)
+    await expect(section.getByText(c.sme.anchorState + ': ' + c.sme.anchorStates[value.anchorState], { exact: true })).toBeVisible()
+    await expect(section.getByText(value.baseline ? c.source + ': ' + value.baseline.source.id : c.reasons['baseline-missing'], { exact: true }).first()).toBeVisible()
     for (const w of value.windows) {
       const card = section.getByRole('article', { name: c.window.replace('{day}', String(w.day)), exact: true })
       await expect(card.getByText(c.timeState + ': ' + c.timeStates[w.timeState], { exact: true })).toBeVisible()
       await expect(card.getByText(c.evidenceState + ': ' + c.evidenceStates[w.evidenceState], { exact: true })).toBeVisible()
       if (w.provisional) await expect(card.getByText(c.provisional, { exact: true })).toBeVisible()
     }
-    if (name === 'pulse') await expect(section.getByText('retained-pulse', { exact: true })).toBeVisible()
+    if (name === 'pulse') await expect(section.getByText(c.source + ': retained-pulse', { exact: true })).toBeVisible()
     await refresh(); await expect(section).toHaveAttribute('aria-busy', 'false')
     expect(state.mutations).toEqual([])
     await expect(section.getByRole('link')).toHaveCount(0)
@@ -107,11 +116,13 @@ for (const lang of ['en', 'zh-HK']) {
     state.hook = route => failure === 'network' ? route.abort() : failure === 'malformed' ? route.fulfill({ json: { ...outcomes.scan, rawAnswer: 'forbidden' } }) : failure === 'scope' ? route.fulfill({ json: { ...outcomes.scan, clientId: 'other-client' } }) : route.fulfill({ status: Number(failure), json: { error: 'failure' } })
     await refresh()
     await expect(section.getByRole('alert')).toHaveText(failure === '401' ? c.unauthenticated : failure === '403' ? c.denied : c.unavailable)
-    await expect(section.getByText('selected-scan', { exact: true })).toHaveCount(0)
+    await expect(section.getByText(c.source + ': selected-scan', { exact: true })).toHaveCount(0)
     await expect(delivery.getByLabel(d.destination, { exact: true })).toHaveValue('Keep my destination')
     state.hook = null; state.value = outcomes.pulse
     await section.getByRole('button', { name: c.retry, exact: true }).click()
-    await expect(section.getByText('retained-pulse', { exact: true })).toBeVisible()
+    await expect(section.getByText(c.sme.anchorState + ': ' + c.sme.anchorStates.active, { exact: true })).toBeVisible()
+    await showOutcomeDetails(section)
+    await expect(section.getByText(c.source + ': retained-pulse', { exact: true })).toBeVisible()
     expect(state.mutations).toEqual([])
   })
   test(`C9f late result cannot replace a newly selected version ${lang}`, async ({ page }) => {
@@ -125,18 +136,19 @@ for (const lang of ['en', 'zh-HK']) {
     }
     await refresh(); await expect.poll(() => calls).toBe(1)
     await page.getByRole('button', { name: new RegExp((lang === 'en' ? 'Version 1' : '版本 1') + ' ·') }).last().click()
-    await expect(section.getByText(c.anchorState + ': ' + c.anchorStates['no-delivery'], { exact: true })).toBeVisible()
+    await expect(section.getByText(c.sme.anchorState + ': ' + c.sme.anchorStates['no-delivery'], { exact: true })).toBeVisible()
+    await showOutcomeDetails(section)
     const response = page.waitForResponse(r => r.headers()['x-fixture-stale'] === '1')
     release(); await response
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
     await expect(section.getByText(older.id, { exact: true })).toBeVisible()
-    await expect(section.getByText('selected-scan', { exact: true })).toHaveCount(0)
+    await expect(section.getByText(c.source + ': selected-scan', { exact: true })).toHaveCount(0)
     expect(state.mutations).toEqual([])
   })
   test(`C9f withdrawal replacement invalidates pending reads and retains correction input ${lang}`, async ({ page }) => {
     const { c, d, state, section, delivery, fill, refresh } = await fixture(page, lang)
     await fill(); await delivery.getByRole('button', { name: d.record, exact: true }).click()
-    await expect(section.getByText(c.anchorState + ': ' + c.anchorStates.active, { exact: true })).toBeVisible()
+    await expect(section.getByText(c.sme.anchorState + ': ' + c.sme.anchorStates.active, { exact: true })).toBeVisible()
     const oldAnchor = state.value.anchor!.id, stale = state.value
     let release!: () => void, calls = 0
     const wait = new Promise<void>(resolve => { release = resolve })
@@ -146,19 +158,20 @@ for (const lang of ['en', 'zh-HK']) {
       else await route.fulfill({ json: state.value })
     }
     await fill(); await refresh(); await expect.poll(() => calls).toBe(1)
-    await delivery.getByRole('button', { name: d.withdraw, exact: true }).click()
+    await delivery.getByRole('button', { name: d.sme.withdraw, exact: true }).click()
     await delivery.getByLabel(d.withdrawReason, { exact: true }).fill('Correcting')
     await delivery.getByRole('button', { name: d.confirmWithdraw, exact: true }).click()
-    await expect(section.getByText(c.anchorState + ': ' + c.anchorStates.withdrawn, { exact: true })).toBeVisible()
+    await expect(section.getByText(c.sme.anchorState + ': ' + c.sme.anchorStates.withdrawn, { exact: true })).toBeVisible()
     await expect(delivery.getByLabel(d.destination, { exact: true })).toHaveValue('Keep my destination')
     await expect(section.getByText(oldAnchor, { exact: true })).toHaveCount(0)
     await delivery.getByRole('button', { name: d.record, exact: true }).click()
-    await expect(section.getByText(c.anchorState + ': ' + c.anchorStates.active, { exact: true })).toBeVisible()
+    await expect(section.getByText(c.sme.anchorState + ': ' + c.sme.anchorStates.active, { exact: true })).toBeVisible()
     const replacement = state.value.anchor!.id
     expect(replacement).not.toBe(oldAnchor)
     const response = page.waitForResponse(r => r.headers()['x-fixture-stale'] === '1')
     release(); await response
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+    await showOutcomeDetails(section)
     await expect(section.getByText(replacement, { exact: true })).toBeVisible()
     await expect(section.getByText(oldAnchor, { exact: true })).toHaveCount(0)
     expect(state.mutations).toHaveLength(3)
@@ -252,7 +265,6 @@ for (const lang of ['en', 'zh-HK']) {
 
   test(`PR4 SME withdrawal replacement wins over an older observation read ${lang}`, async ({ page }) => {
     const { c, d, state, section, delivery, fill, refresh } = await fixture(page, lang, outcomes.noDelivery, 'sme')
-    await page.locator('summary').filter({ hasText: (lang === 'en' ? en : zh).changeSets.sme.manualPath }).click()
     await fill(); await delivery.getByRole('button', { name: d.record, exact: true }).click()
     await expect(section.getByText(c.sme.anchorState + ': ' + c.sme.anchorStates.active, { exact: true })).toBeVisible()
     const stale = state.value, original = stale.anchor!.id
@@ -350,7 +362,7 @@ async function nodeFixture(page: Page, lang: 'en' | 'zh-HK', variant: PacketVari
   readOnlyHealth.set(page, state)
   const pageErrors: string[] = []; errors.set(page, pageErrors)
   page.on('pageerror', failure => pageErrors.push(failure.message))
-  page.on('request', request => { if (request.method() !== 'GET') state.mutations.push(request.method() + ' ' + new URL(request.url()).pathname) })
+  page.on('request', request => { if (request.method() !== 'GET' && new URL(request.url()).pathname !== '/api/funnel-events') state.mutations.push(request.method() + ' ' + new URL(request.url()).pathname) })
   if (options.width) await page.setViewportSize({ width: options.width, height: 900 })
   await page.emulateMedia({ colorScheme: options.dark ? 'dark' : 'light', reducedMotion: 'reduce' })
   await page.addInitScript(() => {
@@ -387,11 +399,12 @@ async function nodeFixture(page: Page, lang: 'en' | 'zh-HK', variant: PacketVari
   await page.routeWebSocket('**/*', socket => { state.unexpected.push('WebSocket ' + socket.url()); socket.close() })
   await page.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url())
+    if (url.pathname === '/api/funnel-events') { await route.fulfill({ status: 204 }); return }
     if (request.method() !== 'GET' || url.origin !== origin || url.search) {
       state.unexpected.push(request.method() + ' ' + request.url()); await route.abort(); return
     }
     if (url.pathname === `/${lang}`) {
-      await route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="${lang}" class="${options.dark ? 'dark' : ''}"><head><meta charset="utf-8"><title>Stored source comparisons</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${readFileSync(css, 'utf8')}</style></head><body>${readFileSync(`${dir}/${lang}-${variant}.html`, 'utf8')}<script>${readFileSync(`${dir}/fixture.js`, 'utf8')}</script></body></html>` }); return
+      await route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="${lang}" class="${options.dark ? 'dark' : ''}"><head><meta charset="utf-8"><title>Stored source comparisons</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${readFileSync(css, 'utf8')}@layer base{section[hidden]{display:block!important}main>section:nth-of-type(1),main>section:nth-of-type(2),main>section:nth-of-type(3){display:none!important}}</style></head><body>${readFileSync(`${dir}/${lang}-${variant}.html`, 'utf8')}<script>${readFileSync(`${dir}/fixture.js`, 'utf8')}</script></body></html>` }); return
     }
     if (url.pathname === '/favicon.ico') { await route.fulfill({ status: 204 }); return }
     if (url.pathname === selected + '/outcomes') {

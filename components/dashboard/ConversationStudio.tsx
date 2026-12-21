@@ -4,7 +4,7 @@ import { closeThreadMenu, dismissThreadMenu } from './studio-thread-menu'
 
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Activity, ArrowLeft, ArrowUpRight, Ellipsis, FilePenLine, FileText, Globe2, NotebookPen, Paperclip, ScanSearch, Search, Send, Sparkles } from 'lucide-react'
+import { Activity, ArrowLeft, ArrowUpRight, Ellipsis, FilePenLine, FileText, NotebookPen, Paperclip, ScanSearch, Search, Send, Sparkles } from 'lucide-react'
 import type { ComposerDraft } from '@/lib/conversation-studio/composer-drafts'
 import { studioDate } from '@/lib/conversation-studio/format-date'
 import { focusWeeklyReply, selectedWeekFocus } from '@/lib/conversation-studio/selected-week'
@@ -33,7 +33,7 @@ import { STUDIO_PROMPT_LIMIT, type StudioAttachCandidate, type StudioLiveConfig,
 import { requestStudioAnswer } from '@/lib/conversation-studio/stream-client'
 import { StudioImprovementStart } from './StudioImprovementStart'
 import type { ImprovementHome } from '@/lib/conversation-studio/improvement-starts'
-import { evidenceForHomeTask, HOME_TASKS, STUDIO_FILTERS, STUDIO_HOME_TEMPLATES, type StudioFilter, type StudioHomeTemplate, type StudioSourceStatus } from '@/lib/conversation-studio/home'
+import { evidenceForHomeTask, HOME_TASKS, type StudioHomeTemplate, type StudioSourceStatus } from '@/lib/conversation-studio/home'
 import { skillForTask } from '@/lib/conversation-studio/skills'
 import { readStudioTask } from '@/lib/conversation-studio/task-handoff'
 import { useStudioActions } from '@/components/dashboard/StudioActionPanel'
@@ -156,8 +156,6 @@ type Props = { brandName: string; evidence: StudioEvidence; clientId?: string; o
   initialTask?: StudioHomeTemplate | null
   /** The page was opened from a link to one saved discussion. */
   linkedThread?: boolean
-  /** Approved SME copilot IA: question-first landing and one-tap skills. */
-  smeCopilot?: boolean
   /** Slice 4 action skills: the brand's domain (scan) and plan features (gates). */
   brandDomain?: string | null
   improvementHome?: ImprovementHome
@@ -168,7 +166,7 @@ export function ConversationStudio(props: Props) {
   const session = useOptionalStudioSession()
   return session ? <StudioConversation {...props} embedded /> : <StudioSessionProvider key={props.clientId ?? props.brandName} clientId={props.clientId} initialDraft={props.initialDraft}><StudioConversation {...props} /></StudioSessionProvider>
 }
-function StudioConversation({ linkedThread = false, brandName, evidence, clientId, opportunities, live, sourceStatus = 'unavailable', inspector = { documents: null, searchConsole: null }, attachCandidates = null, embedded = false, staffView = false, smeCopilot = false, brandDomain = null, improvementHome, features, initialDraft = '', initialTask = null, searchConsoleOffered = true }: Props & { embedded?: boolean }) {
+function StudioConversation({ linkedThread = false, brandName, evidence, clientId, opportunities, live, sourceStatus = 'unavailable', inspector = { documents: null, searchConsole: null }, attachCandidates = null, embedded = false, staffView = false, brandDomain = null, improvementHome, features, initialDraft = '', initialTask = null, searchConsoleOffered = true }: Props & { embedded?: boolean }) {
   const t = useTranslations('conversationStudio')
   const language = useLocale()
   const [platforms, setPlatforms] = useState<string[]>(live?.platforms.slice(0, 1) ?? [])
@@ -180,7 +178,6 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
   const [attachment, setAttachment] = useState<StudioAttachCandidate | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   const { busy, isInFlight, beginLive, endLive, threads, setThreads, activeId, linkedTurnId, navigationVersion, setActiveId, selectThread, saveThread, saveTurn, refreshThread, refreshingThreadId, selectionError, feedback, setFeedback, composerDraft, drafts, setHomeDraft, allocateId, allocateThreadId, hydrated, readFailed, updateThread, archiveThread } = useStudioSession()
-  const [filter, setFilter] = useState<StudioFilter>('all')
   const [lastThreadId, setLastThreadId] = useState<string | null>(null)
   const lastThreadKey = clientId ? `aiso:studio:last-thread:${clientId}` : null
   const [inspection, setInspection] = useState<{ navigationVersion: number; turnId: number; target: StudioEvidenceTarget; trigger: HTMLButtonElement } | null>(null)
@@ -202,7 +199,7 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
 
   // A native GET preserves a tap made before any client event handler is ready.
   useEffect(() => {
-    if (!smeCopilot || activeId) return
+    if (activeId) return
     const url = new URL(window.location.href)
     const skill = readStudioTask(url.searchParams.get('skill'))
     if (!skill) return
@@ -210,7 +207,7 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
     url.searchParams.delete('skill')
     window.history.replaceState(window.history.state, '', url)
     composer.current?.focus()
-  }, [activeId, smeCopilot, setHomeDraft, t])
+  }, [activeId, setHomeDraft, t])
 
   // The session restores a linked discussion when it mounts. If it mounted earlier, on
   // another Studio page, open the link here so its loading state cannot stay up.
@@ -316,7 +313,7 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
   const sendBlocked = unsupportedSelection || lostSuggestionContext || busy || conversationPending || unsavedThread || Boolean(current && (!current.turnsLoaded || current.turnsError))
   const home = !current
   const basePath = clientId ? `/${language}/dashboard/${encodeURIComponent(clientId)}` : null
-  const actionPanel = useStudioActions({ clientId, brandName, brandDomain, features, evidence, enabled: smeCopilot && !staffView })
+  const actionPanel = useStudioActions({ clientId, brandName, brandDomain, features, evidence, enabled: !staffView })
 
   // Anchor once at the beginning of a new or reopened answer. Streaming, saving
   // and settling the same turn must leave a reader's scroll position alone.
@@ -673,7 +670,6 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
           <span className="as-badge">{t('attach.badge')} · {attachment.label}</span>
           <button type="button" onClick={() => setAttachment(null)} className="as-button px-2 text-sm">{t('attach.clear')}</button>
         </>}
-        {home && !smeCopilot && <span className="as-badge">{t('localeBadge')}</span>}
         {live && live.platforms.length > 0 && <details className="as-platform-picker">
           <summary>{liveReady ? t('live.selector', { count: platforms.length }) : t('live.savedMode')}</summary>
           <fieldset className="space-y-2" disabled={busy || !liveAvailable}>
@@ -715,7 +711,7 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
   const continueSection = lastThread ? <button type="button" onClick={() => openOtherThread(lastThread.id)} className="as-thread as-resume flex w-full items-center justify-between gap-3 text-left">
     <span className="min-w-0"><span className="as-badge">{t('resumeLast')}</span><span className="mt-1 block truncate font-semibold">{lastThread.title}</span><span className="as-muted as-small block">{threadMeta(lastThread)}</span></span>
     <ArrowUpRight className="size-4 shrink-0" aria-hidden="true" />
-  </button> : smeCopilot && hydrated && !readFailed && visibleThreads.length === 0 && <section className="space-y-2" aria-labelledby="studio-examples-title">
+  </button> : hydrated && !readFailed && visibleThreads.length === 0 && <section className="space-y-2" aria-labelledby="studio-examples-title">
     <h2 id="studio-examples-title">{t('examplesTitle')}</h2>
     <div className="flex flex-wrap gap-2">
       {(['exampleOne', 'exampleTwo', 'exampleThree'] as const).map(key => <button key={key} type="button" onClick={() => { updateDraft(t(key)); composer.current?.focus() }} className="as-button px-3 text-left">{t(key)}</button>)}
@@ -733,10 +729,6 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
   const showChatHistory = !staffView
   return (
     <main id={embedded ? undefined : "aiso-studio"} className={embedded ? "as-page space-y-6" : "mx-auto w-full min-w-0 max-w-6xl space-y-6"}>
-      {!embedded && !smeCopilot && <div className="as-topbar">
-        <p className="as-breadcrumb"><span>{brandName}</span><span aria-hidden="true">/</span><span>{t(home ? 'title' : 'discussionTitle')}</span></p>
-        {home && <span className="as-locale"><Globe2 className="size-3.5 shrink-0" aria-hidden="true" />{t('localeLabel')}</span>}
-      </div>}
       <div className={showChatHistory ? 'as-chat-layout' : undefined}><div className={showChatHistory ? 'as-chat-columns' : undefined}>
       {showChatHistory && <StudioChatHistory base={basePath ? `${basePath}/assistant` : undefined} activeId={activeId} onSelect={openOtherThread} onNew={() => { setHomeDraft(''); openHome(); requestAnimationFrame(() => composer.current?.focus()) }} />}
       <div className="min-w-0">
@@ -748,15 +740,15 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
       </section> : home ? <div id="studio-home" className="as-home space-y-6">
         <header className="space-y-3">
           <div className="as-home-intro">
-            <p className="as-eyebrow">{t(smeCopilot ? 'copilotEyebrow' : 'heroEyebrow')}</p>
-            {smeCopilot && <form method="get" onSubmit={selectSkill} className="as-mobile-weekly">
+            <p className="as-eyebrow">{t('copilotEyebrow')}</p>
+            <form method="get" onSubmit={selectSkill} className="as-mobile-weekly">
               <button name="skill" value="pulse" disabled={busy} className="as-button">
                 <Activity aria-hidden="true" />{t('templates.pulse.label')}
               </button>
-            </form>}
+            </form>
           </div>
-          <h1>{t(smeCopilot ? 'copilotTitle' : 'heroTitle')}</h1>
-          <p className="as-muted">{t(smeCopilot ? 'copilotDescription' : 'description')}</p>
+          <h1>{t('copilotTitle')}</h1>
+          <p className="as-muted">{t('copilotDescription')}</p>
         </header>
         {composerForm}
         <div className="as-source-bar" aria-label={t('savedDataLabel')}>
@@ -767,40 +759,22 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
           </>}
           {embedded && basePath && !staffView && <Link href={`${basePath}/assistant/connections`} className="underline">{t('manageConnections')}</Link>}
         </div>
-        {!smeCopilot && homeActivity}
         <details className="as-disclosure" open>
           {/* The summary is the section heading, so the label is not shown twice. */}
-          <summary><h2 id="studio-templates-title" className="inline">{t('templatesTitle')}</h2> <span className="as-muted as-small">{t(smeCopilot ? 'oneTapHint' : 'templatesDescription')}</span></summary>
+          <summary><h2 id="studio-templates-title" className="inline">{t('templatesTitle')}</h2> <span className="as-muted as-small">{t('oneTapHint')}</span></summary>
           <section aria-labelledby="studio-templates-title" className="mt-1 space-y-3 pb-3">
-          {smeCopilot ? <form method="get" onSubmit={selectSkill} className="space-y-3">
+          <form method="get" onSubmit={selectSkill} className="space-y-3">
             <div className="as-template-grid">{COPILOT_PRIMARY.map(skillButton)}</div>
             <details className="as-note as-disclosure">
               <summary>{t('moreSkills')}</summary>
               <div className="as-template-grid mt-3">{COPILOT_SECONDARY.map(skillButton)}</div>
             </details>
-          </form> : <>
-            <div className="as-filters" role="group" aria-label={t('templatesTitle')}>
-              {STUDIO_FILTERS.map(key => <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)} className="as-filter">{t(`filters.${key}`)}</button>)}
-            </div>
-            <div className="as-template-grid">
-              {STUDIO_HOME_TEMPLATES.filter(key => filter === 'all' || HOME_TASKS[key].category === filter).map(key => {
-                const Icon = templateIcons[key]
-                return <button key={key} type="button" aria-labelledby={`studio-template-${key}`} aria-describedby={`studio-template-${key}-description`} onClick={() => { updateDraft(t(`templates.${key}.prompt`), key); composer.current?.focus() }} className="as-template space-y-2 text-left">
-                  <span className="flex items-start gap-2 font-semibold"><Icon className="as-blue mt-0.5 size-4 shrink-0" aria-hidden="true" /><span id={`studio-template-${key}`}>{t(`templates.${key}.label`)}</span></span>
-                  <span id={`studio-template-${key}-description`} className="block space-y-2 as-muted">
-                    <span className="block">{t(`templates.${key}.description`)}</span>
-                    <span className="as-small block">{t(`templates.${key}.output`)}</span>
-                    <span className="as-small block">{t(`templates.${key}.limit`)}</span>
-                  </span>
-                </button>
-              })}
-            </div>
-          </>}
+          </form>
           </section>
         </details>
-        {smeCopilot && homeActivity}
+        {homeActivity}
         {actionPanel}
-        {smeCopilot && basePath && !staffView && <details className="as-note as-disclosure">
+        {basePath && !staffView && <details className="as-note as-disclosure">
           <summary>{t('chatMoreTitle')}</summary>
           <ul className="as-record-list mt-3">
             {([
@@ -815,7 +789,7 @@ function StudioConversation({ linkedThread = false, brandName, evidence, clientI
           </ul>
         </details>}
       </div> : <div id="studio-discussion" className={`space-y-5${inspectedTurn ? ' as-inspector-open' : ''}`}>
-        <StudioThreadHeader key={current.id} thread={current} onHome={openHome} originTitle={branchOrigin?.title ?? null} onOpenOrigin={branchOrigin ? () => openOtherThread(branchOrigin.id, current.branchOf?.turnId) : undefined} onUpdate={current.mine && !staffView ? async patch => (await updateThread(current.id, patch)).ok : undefined} onArchive={() => archiveThread(current.id, current.title)} onArchived={openHome} homeLabel={smeCopilot ? t('sections.backToStudioHome') : undefined} />
+        <StudioThreadHeader key={current.id} thread={current} onHome={openHome} originTitle={branchOrigin?.title ?? null} onOpenOrigin={branchOrigin ? () => openOtherThread(branchOrigin.id, current.branchOf?.turnId) : undefined} onUpdate={current.mine && !staffView ? async patch => (await updateThread(current.id, patch)).ok : undefined} onArchive={() => archiveThread(current.id, current.title)} onArchived={openHome} homeLabel={t('sections.backToStudioHome')} />
         {current.saveState === 'failed' && <div role="alert" className="as-note space-y-2">
           <p>{t(current.saveError === 'STUDIO_THREAD_FULL' ? (unsavedThread ? 'saveLimits.threads' : 'saveLimits.turns') : unsavedThread ? 'saveLimits.unconfirmed' : 'saveFailed')}</p>
           {(unsavedThread || current.saveError === 'STUDIO_THREAD_FULL') && <div className="flex flex-wrap gap-2">

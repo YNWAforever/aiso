@@ -14,6 +14,8 @@ import { outcome } from '../../__tests__/components/c9f-fixtures'
 import type { VersionDetail } from '../../lib/change-sets/types'
 import type { VersionWorkspaceProps } from '../../components/change-sets/VersionWorkspace'
 const errors = new WeakMap<Page, string[]>()
+const loopFor = (lang: string) => (lang === 'en' ? en : zh).operatingLoop
+const mainStatus = (page: Page) => page.locator('main > p[role="status"]')
 async function fixture(
   page: Page,
   lang: string,
@@ -23,6 +25,9 @@ async function fixture(
   const dir = process.env[slice + '_HTML_DIR'],
     css = process.env[slice + '_CSS_PATH']
   if (!dir || !css) throw Error('C9d fixture paths required')
+  const reviewFixtureCss = slice === 'C9D'
+    ? '@layer base{section[hidden]{display:block!important}main>section:nth-of-type(1),main>section:nth-of-type(6){display:none!important}}'
+    : ''
   const pageErrors: string[] = []
   errors.set(page, pageErrors)
   page.on('pageerror', (error) => pageErrors.push(error.message))
@@ -30,7 +35,9 @@ async function fixture(
   await page.route(`https://review.fixture/${lang}`, (route) =>
     route.fulfill({
       contentType: 'text/html; charset=utf-8',
-      body: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>Review fixture</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${readFileSync(css, 'utf8')}</style></head><body>${readFileSync(dir + '/' + lang + '-' + variant + '.html', 'utf8')}<script>${readFileSync(dir + '/fixture.js', 'utf8')}</script></body></html>`,
+      // Cross-section state regressions exercise draft, review, delivery and outcome
+      // controls together. Production tab navigation is covered by guided-core-loop.
+      body: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>Review fixture</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${readFileSync(css, 'utf8')}${reviewFixtureCss}</style></head><body>${readFileSync(dir + '/' + lang + '-' + variant + '.html', 'utf8')}<script>${readFileSync(dir + '/fixture.js', 'utf8')}</script></body></html>`,
     }),
   )
   await page.route('**/versions/*/delivery', route => route.fulfill({ json: { events: [], activeAttestationId: null, nextCursor: null, capabilities: { canExport: false, canAttest: false, canWithdraw: false, attestReason: 'not_approved', withdrawReason: 'no_active_attestation' } } }))
@@ -58,22 +65,23 @@ for (const lang of ['en', 'zh-HK']) {
   test(`C9d saved submission conflict, explicit revision reload and immutable history ${lang}`, async ({
     page,
   }) => {
-    const { changeSets: c } = await fixture(page, lang)
+    const { changeSets: c } = await fixture(page, lang, 'C9D', 'submission')
+    const savedDraft = { ...draft, revision: draft.revision + 1 }
     let posts = 0
     const newer = {
       ...version,
       id: '66666666-6666-4666-8666-666666666666',
       versionNumber: 2,
-      draftRevision: draft.revision + 1,
+      draftRevision: savedDraft.revision + 1,
       title: 'New saved title',
       capabilities: { canDecide: false },
     }
     await page.route('**/api/clients/*/work-items/*/versions', (route) => {
       if (route.request().method() === 'GET')
-        return route.fulfill({ json: initial })
+        return route.fulfill({ json: posts >= 2 ? { ...initial, versions: [newer, ...initial.versions], latestVersionId: newer.id } : initial })
       posts++
       expect(route.request().postDataJSON()).toEqual({
-        expectedRevision: posts === 1 ? draft.revision : draft.revision + 1,
+        expectedRevision: posts === 1 ? savedDraft.revision : savedDraft.revision + 1,
       })
       return route.fulfill(
         posts === 1
@@ -87,7 +95,7 @@ for (const lang of ['en', 'zh-HK']) {
           item: {
             ...draft,
             title: 'New saved title',
-            revision: draft.revision + 1,
+            revision: savedDraft.revision + 1,
           },
         },
       }),
@@ -96,17 +104,15 @@ for (const lang of ['en', 'zh-HK']) {
       .getByRole('button', { name: c.submitVersion, exact: true })
       .click()
     await expect(page.getByRole('alert')).toHaveText(c.conflict)
-    await expect(
-      page.getByRole('heading', { name: draft.title, exact: true }),
-    ).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: draft.title, exact: true })).toBeVisible()
     await page.getByRole('button', { name: c.reloadDraft, exact: true }).click()
-    await expect(page.getByRole('status')).toHaveText(c.draftReloaded)
+    await expect(mainStatus(page)).toHaveText(c.draftReloaded)
     await page
       .getByRole('button', { name: c.submitVersion, exact: true })
       .click()
-    await expect(page.getByRole('status')).toHaveText(c.versionSubmitted)
+    await expect(mainStatus(page)).toHaveText(c.versionSubmitted)
     expect(posts).toBe(2)
-    await expect(page.getByText(c.notDelivery, { exact: true })).toBeVisible()
+    await expect(page.getByText(loopFor(lang).work.deliveryNeedsReview, { exact: true })).toBeVisible()
     await page.route('**/versions/' + version.id, (route) =>
       route.fulfill({
         json: { version: { ...version, capabilities: { canDecide: false } } },
@@ -180,8 +186,8 @@ for (const lang of ['en', 'zh-HK']) {
       await page
         .getByRole('button', { name: c.recordDecision, exact: true })
         .click()
-      await expect(page.getByRole('status')).toHaveText(c.decisionRecorded)
-      await expect(page.getByRole('status')).toBeFocused()
+      await expect(mainStatus(page)).toHaveText(c.decisionRecorded)
+      await expect(mainStatus(page)).toBeFocused()
       expect(bodies).toHaveLength(2)
       expect(bodies[1]).toEqual(bodies[0])
       await expect(
@@ -202,6 +208,7 @@ for (const lang of ['en', 'zh-HK']) {
         json: { error: 'CHANGE_SET_DENIED' },
       })
     })
+    await page.getByLabel(c.decision, { exact: true }).selectOption('approved')
     await page.getByLabel(c.reason, { exact: true }).fill('First reason')
     await page
       .getByRole('button', { name: c.recordDecision, exact: true })
@@ -225,7 +232,7 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(
       page.getByRole('button', { name: c.recordDecision, exact: true }),
     ).toHaveCount(0)
-    await expect(page.getByText(c.denied, { exact: true })).toBeVisible()
+    await expect(page.getByText(loopFor(lang).review.reason.no_grant, { exact: true })).toBeVisible()
     await fixture(page, lang, 'C9D', 'unavailable')
     await expect(page.getByRole('alert')).toHaveText(c.unavailable)
     await expect(
@@ -411,46 +418,6 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.getByText(c.noApprovers, { exact: true })).toHaveCount(0)
     await expect(page.getByLabel(c.reason, { exact: true })).toHaveCount(0)
   })
-  test(`C9d draft version link protects unsaved text and uses current locale ${lang}`, async ({
-    page,
-  }) => {
-    const { opportunities: c } = await fixture(page, lang, 'C9C_DRAFT')
-    const link = page.getByRole('link', { name: c.versionHistory, exact: true })
-    await expect(link).toHaveAttribute(
-      'href',
-      `/${lang}/dashboard/${clientId}/actions/${draft.id}?view=review`,
-    )
-    await page.getByLabel(c.titleField, { exact: true }).fill('Unsaved title')
-    await expect(link).toHaveCount(0)
-    await expect(
-      page.getByText(c.saveBeforeVersions, { exact: true }),
-    ).toBeVisible()
-    await page.route('**/api/clients/*/work-items/*', (route) => {
-      expect(route.request().postDataJSON()).toEqual({
-        title: 'Unsaved title',
-        action: draft.action,
-        notes: draft.notes,
-        expectedRevision: draft.revision,
-      })
-      return route.fulfill({
-        json: {
-          item: {
-            ...draft,
-            title: 'Unsaved title',
-            revision: draft.revision + 1,
-          },
-        },
-      })
-    })
-    await page.getByRole('button', { name: c.saveChanges, exact: true }).click()
-    await expect(link).toHaveAttribute(
-      'href',
-      `/${lang}/dashboard/${clientId}/actions/${draft.id}?view=review`,
-    )
-    await expect(page.getByLabel(c.titleField, { exact: true })).toHaveValue(
-      'Unsaved title',
-    )
-  })
 }
 
 for (const lang of ['en', 'zh-HK'])
@@ -469,6 +436,7 @@ for (const lang of ['en', 'zh-HK'])
         },
       }),
     )
+    await page.getByLabel(c.decision, { exact: true }).selectOption('approved')
     await page.getByLabel(c.reason, { exact: true }).fill('Retained review')
     await page
       .getByRole('button', { name: c.recordDecision, exact: true })
@@ -534,17 +502,18 @@ for (const lang of ['en', 'zh-HK']) {
       .click()
     await expect.poll(() => reads).toBe(1)
     try {
+      await page.getByLabel(c.decision, { exact: true }).selectOption('approved')
       await page.getByLabel(c.reason, { exact: true }).fill(reason)
       await page
         .getByRole('button', { name: c.recordDecision, exact: true })
         .click()
-      await expect(page.getByText(reason, { exact: true })).toBeVisible()
+      await expect(page.getByTestId('review-decision-panel').getByText(reason, { exact: true })).toBeVisible()
     } finally {
       release()
     }
     await expect(page.getByRole('main')).toHaveAttribute('aria-busy', 'false')
-    await expect(page.getByRole('status')).toHaveText(c.decisionRecorded)
-    await expect(page.getByText(reason, { exact: true })).toBeVisible()
+    await expect(mainStatus(page)).toHaveText(c.decisionRecorded)
+    await expect(page.getByTestId('review-decision-panel').getByText(reason, { exact: true })).toBeVisible()
     await expect(
       page.getByRole('button', { name: c.recordDecision, exact: true }),
     ).toHaveCount(0)
@@ -584,6 +553,7 @@ for (const lang of ['en', 'zh-HK']) {
       .click()
     await expect.poll(() => reads).toBe(1)
     try {
+      await page.getByLabel(c.decision, { exact: true }).selectOption('approved')
       await page
         .getByLabel(c.reason, { exact: true })
         .fill('Typed while older version loads')
@@ -623,7 +593,7 @@ for (const lang of ['en','zh-HK']) {
     await expect(page.getByText(c.sme.finishReview, { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: new RegExp((lang === 'en' ? 'Version 1' : '版本 1') + ' ·') })).toBeDisabled()
     page.once('dialog', async dialog => { expect(dialog.message()).toBe(c.sme.unsaved); await dialog.dismiss() })
-    await page.getByRole('link', { name: c.backToDrafts, exact: true }).click()
+    await page.getByRole('link', { name: loopFor(lang).work.backToActions, exact: true }).click()
     await expect(page).toHaveURL(`https://review.fixture/${lang}`)
     await expect(choice).toHaveValue('approved')
     await page.getByRole('button', { name: c.sme.discardReview, exact: true }).click()
@@ -673,10 +643,10 @@ for (const lang of ['en','zh-HK']) {
       await page.getByLabel(c.decision, { exact: true }).selectOption('approved')
       await page.getByLabel(c.reason, { exact: true }).fill('Intentional independent review')
       await page.getByRole('button', { name: c.recordDecision, exact: true }).click()
-      await expect(page.getByText('Intentional independent review', { exact: true })).toBeVisible()
+      await expect(page.getByTestId('review-decision-panel').getByText('Intentional independent review', { exact: true })).toBeVisible()
     } finally { release() }
     await expect(page.getByRole('main')).toHaveAttribute('aria-busy', 'false')
-    await expect(page.getByRole('status')).toHaveText(c.decisionRecorded)
+    await expect(mainStatus(page)).toHaveText(c.decisionRecorded)
     await expect(page.getByRole('button', { name: c.recordDecision, exact: true })).toHaveCount(0)
     expect(writes).toBe(1)
   })
@@ -709,14 +679,16 @@ for (const lang of ['en','zh-HK']) {
         await page.route('**/versions/' + latest.id, route => route.fulfill({ json: { version: terminal } }))
         await page.getByRole('button', { name: new RegExp((lang === 'en' ? 'Version 2' : '版本 2') + ' ·') }).click()
       }
-      await expect(page.getByRole('heading', { name: decision === 'approved' ? c.sme.approved : c.sme.revise, exact: true })).toBeVisible()
-      await expect(page.getByText('Fresh terminal detail', { exact: true })).toBeVisible()
+      const review = page.getByTestId('review-decision-panel')
+      const settled = decision === 'approved' ? loopFor(lang).review.decisionApproved : loopFor(lang).review.decisionChanges
+      await expect(review).toContainText(settled)
+      await expect(review.getByText('Fresh terminal detail', { exact: true })).toBeVisible()
       await page.getByRole('button', { name: c.reloadHistory, exact: true }).click()
       await expect(page.getByRole('alert')).toHaveText(c.unavailable)
-      await expect(page.getByText('Fresh terminal detail', { exact: true })).toBeVisible()
-      await expect(page.getByRole('heading', { name: decision === 'approved' ? c.sme.approved : c.sme.revise, exact: true })).toBeVisible()
+      await expect(review.getByText('Fresh terminal detail', { exact: true })).toBeVisible()
+      await expect(review).toContainText(settled)
       await expect(page.getByRole('button', { name: c.recordDecision, exact: true })).toHaveCount(0)
-      if (decision === 'changes_requested') await expect(page.getByRole('link', { name: c.sme.backToThisDraft, exact: true })).toHaveAttribute('href', `/${lang}/dashboard/${clientId}/opportunities?draft=${draft.id}`)
+      if (decision === 'changes_requested') await expect(page.locator(`a[href="/${lang}/dashboard/${clientId}/opportunities?draft=${draft.id}"]`)).toContainText(c.sme.backToThisDraft)
       expect(writes).toBe(0)
     })
   }
@@ -732,15 +704,15 @@ for (const lang of ['en','zh-HK']) {
       return route.fulfill({ status: 201, json: { version: submitted } })
     })
     const freeze = page.getByRole('button', { name: c.submitVersion, exact: true })
-    await expect(page.getByRole('heading', { name: c.sme.prepare, exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: loopFor(lang).work.submitTitle, exact: true })).toBeVisible()
     await expect(page.getByText(c.sme.newerDraft, { exact: true })).toBeVisible()
     await expect(freeze).toHaveClass(/bg-primary/)
     expect(posts).toBe(0)
     await freeze.click(); await expect.poll(() => posts).toBe(1)
-    try { await expect(freeze).toBeDisabled(); await expect(page.getByRole('status')).not.toHaveText(c.versionSubmitted) } finally { release() }
-    await expect(page.getByRole('status')).toHaveText(c.versionSubmitted)
-    await expect(page.getByRole('heading', { name: c.sme.wait, exact: true })).toBeVisible()
-    await expect(page.getByRole('heading', { name: submitted.title, exact: true })).toBeVisible()
+    try { await expect(freeze).toBeDisabled(); await expect(mainStatus(page)).not.toHaveText(c.versionSubmitted) } finally { release() }
+    await expect(mainStatus(page)).toHaveText(c.versionSubmitted)
+    await expect(page.getByTestId('review-decision-panel')).toContainText(loopFor(lang).review.reason.no_grant)
+    await expect(page.getByRole('heading', { level: 1, name: submitted.title, exact: true })).toBeVisible()
     await expect(freeze).toHaveCount(0); expect(posts).toBe(1); expect(reads).toBe(1)
     await expect(page.getByRole('button', { name: c.recordDecision, exact: true })).toHaveCount(0)
   })
@@ -754,7 +726,7 @@ for (const lang of ['en','zh-HK']) {
     await expect(page.getByRole('button', { name: c.submitVersion, exact: true })).toHaveCount(0)
     await expect(page.getByText(c.noVersions, { exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: c.reloadHistory, exact: true }).click()
-    await expect(page.getByRole('heading', { name: c.sme.prepare, exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: loopFor(lang).work.submitTitle, exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: c.submitVersion, exact: true })).toBeEnabled()
     await expect(page.getByText(c.noVersions, { exact: true })).toBeVisible()
     expect(posts).toBe(0)
@@ -765,14 +737,14 @@ for (const lang of ['en','zh-HK']) {
     let details = 0, writes = 0
     await page.route('**/work-items/*/versions', route => { if (route.request().method() !== 'GET') writes++; return route.fulfill({ json: list }) })
     await page.route('**/versions/' + latest.id, route => { details++; return route.fulfill({ json: { version: { ...version, ...latest } } }) })
-    await expect(page.getByRole('heading', { name: c.sme.historical, exact: true })).toBeVisible()
+    await expect(page.getByText(loopFor(lang).review.reason.not_latest, { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: c.recordDecision, exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: c.reloadHistory, exact: true }).click()
     await expect(page.getByRole('main')).toHaveAttribute('aria-busy', 'false')
-    await expect(page.getByRole('heading', { name: c.sme.historical, exact: true })).toBeVisible()
+    await expect(page.getByText(loopFor(lang).review.reason.not_latest, { exact: true })).toBeVisible()
     expect(details).toBe(0)
     await page.getByRole('button', { name: c.sme.review + ' · ' + c.versionNumber.replace('{number}', '2'), exact: true }).click()
-    await expect(page.getByRole('heading', { name: c.sme.review, exact: true })).toBeVisible()
+    await expect(page.getByText(loopFor(lang).review.reason.not_latest, { exact: true })).toHaveCount(0)
     await expect(page.getByLabel(c.decision, { exact: true })).toHaveValue('')
     expect(details).toBe(1); expect(writes).toBe(0)
   })
@@ -796,7 +768,7 @@ for (const lang of ['en','zh-HK']) {
     const next = { ...props, clientId: nextBrand, initialDraft: { ...props.initialDraft!, clientId: nextBrand } }
     await page.evaluate(value => window.dispatchEvent(new CustomEvent('fixture-review-scope', { detail: value })), next)
     try {
-      await expect(page.getByRole('link', { name: c.backToDrafts, exact: true })).toHaveAttribute('href', `/${lang}/dashboard/${nextBrand}/opportunities`)
+      await expect(page.getByRole('link', { name: loopFor(lang).work.backToActions, exact: true })).toHaveAttribute('href', `/${lang}/dashboard/${nextBrand}/actions`)
       await expect(page.getByLabel(c.decision, { exact: true })).toHaveValue('')
       await page.getByLabel(c.decision, { exact: true }).selectOption('changes_requested')
       await page.getByLabel(c.reason, { exact: true }).fill('New scope edits')
@@ -805,7 +777,7 @@ for (const lang of ['en','zh-HK']) {
     await expect(page.getByRole('main')).toHaveAttribute('aria-busy', 'false')
     await expect(page.getByLabel(c.decision, { exact: true })).toHaveValue('changes_requested')
     await expect(page.getByLabel(c.reason, { exact: true })).toHaveValue('New scope edits')
-    await expect(page.getByRole('status')).not.toHaveText(c.decisionRecorded)
+    await expect(mainStatus(page)).not.toHaveText(c.decisionRecorded)
     await expect(page.getByText('Old brand decision', { exact: true })).toHaveCount(0)
     expect(requests).toBe(1)
   })
@@ -820,7 +792,8 @@ for (const lang of ['en','zh-HK']) {
       await expect(sources).toHaveCount(3)
       await expect(sources.nth(0)).toContainText('Saved scan <script>source</script>')
       await expect(sources.nth(1)).toContainText('Original title'); await expect(sources.nth(2)).toContainText('Original title')
-      await expect(page.getByText(o.pulseUnknowns, { exact: true })).toHaveCount(2)
+      const frozenSources = page.getByRole('region', { name: c.sme.frozenSources })
+      await expect(frozenSources.getByText(o.pulseUnknowns, { exact: true })).toHaveCount(2)
       for (let index = 0; index < 3; index++) {
         const summary = sources.nth(index).locator('summary').filter({ hasText: c.sme.frozenTechnical })
         await summary.focus(); await page.keyboard.press('Enter')
@@ -830,7 +803,7 @@ for (const lang of ['en','zh-HK']) {
       }
       await expect(page.getByLabel(c.decision, { exact: true })).toHaveValue('')
       await expect(page.getByRole('button', { name: c.recordDecision, exact: true })).toBeDisabled()
-      expect(await page.locator('button.bg-primary').count()).toBe(1)
+      expect(await page.locator('button.bg-primary:not([aria-current="page"]):visible').count()).toBe(1)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
       if ((lang === 'en' && width === 1440 && theme === 'light') || (lang === 'zh-HK' && width === 390 && theme === 'dark')) await page.screenshot({ path: `artifacts/ux/sme-review-${lang}-${width}-${theme}-${testInfo.project.name}.png`, fullPage: true })
@@ -947,7 +920,7 @@ for (const lang of ['en', 'zh-HK']) {
         await page.evaluate(value => window.dispatchEvent(new CustomEvent('fixture-review-scope', { detail: value })), next)
         await expect(summary.locator('..')).toHaveJSProperty('open', false)
         await expect(page.getByText(c.reviewHelp.loading, { exact: true })).toHaveCount(0)
-        if (scope === 'brand') await expect(page.getByRole('link', { name: c.backToDrafts, exact: true })).toHaveAttribute('href', `/${lang}/dashboard/${nextBrand}/opportunities`)
+        if (scope === 'brand') await expect(page.getByRole('link', { name: loopFor(lang).work.backToActions, exact: true })).toHaveAttribute('href', `/${lang}/dashboard/${nextBrand}/actions`)
         await summary.click(); await expect(page.getByText(c.reviewHelp.none, { exact: true })).toBeVisible()
       } finally { release() }
       await oldResponse; await settleMemberResponse(page)
@@ -973,7 +946,7 @@ for (const lang of ['en', 'zh-HK']) {
     const oldResponse = page.waitForResponse(response => response.headers()['x-member-read'] === 'old')
     try {
       await page.getByRole('button', { name: c.versionNumber.replace('{number}', '1') + ' · ' + c.pending, exact: true }).click()
-      await expect(page.getByRole('heading', { name: c.sme.historical, exact: true })).toBeVisible()
+      await expect(page.getByText(loopFor(lang).review.reason.not_latest, { exact: true })).toBeVisible()
       await expect(summary).toHaveCount(0)
       await page.getByRole('button', { name: c.sme.review + ' · ' + c.versionNumber.replace('{number}', String(latest.versionNumber)), exact: true }).click()
       await expect(summary.locator('..')).toHaveJSProperty('open', false)
@@ -1013,14 +986,14 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(page.getByRole('alert')).toHaveText(c.unavailable)
     expect(bodies).toHaveLength(2); expect(bodies[1]).toEqual(bodies[0])
   })
-  for (const variant of ['smeRevoked', 'guidanceCapable', 'smeTerminal', 'smeHistorical', 'legacy']) {
+  for (const variant of ['smeRevoked', 'guidanceCapable', 'smeTerminal', 'smeHistorical']) {
     test(`Review help does not read members outside the pending blocked SME scope: ${variant} ${lang}`, async ({ page }) => {
       let reads = 0
       page.on('request', request => { if (new URL(request.url()).pathname === '/api/account/members') reads++ })
-      const { changeSets: c } = await fixture(page, lang, 'C9D', variant === 'legacy' ? 'guidance' : variant)
-      if (['smeTerminal', 'smeHistorical', 'legacy'].includes(variant)) {
+      const { changeSets: c } = await fixture(page, lang, 'C9D', variant)
+      if (['smeTerminal', 'smeHistorical'].includes(variant)) {
         const props = await reviewProps(page)
-        await page.evaluate(value => window.dispatchEvent(new CustomEvent('fixture-review-scope', { detail: value })), { ...props, viewerProfileId: helpViewer, ...(variant === 'legacy' ? { smeCopilot: false } : {}) })
+        await page.evaluate(value => window.dispatchEvent(new CustomEvent('fixture-review-scope', { detail: value })), { ...props, viewerProfileId: helpViewer })
       }
       await expect(page.locator('summary').filter({ hasText: c.reviewHelp.title })).toHaveCount(0)
       expect(reads).toBe(0)
@@ -1033,7 +1006,7 @@ for (const lang of ['en', 'zh-HK']) {
       await page.evaluate(value => document.documentElement.classList.toggle('dark', value === 'dark'), theme)
       await page.route('**/api/account/members', route => route.fulfill({ json: memberRead() }))
       const summary = page.locator('summary').filter({ hasText: c.reviewHelp.title })
-      await expect(page.getByRole('heading', { name: c.sme.prepare, exact: true })).toBeVisible()
+      await expect(page.getByRole('heading', { name: loopFor(lang).work.submitTitle, exact: true })).toBeVisible()
       await summary.focus(); await page.keyboard.press('Enter')
       await expect(page.getByText(c.reviewHelp.none, { exact: true })).toBeVisible()
       const link = page.getByRole('link', { name: c.reviewHelp.members, exact: true })

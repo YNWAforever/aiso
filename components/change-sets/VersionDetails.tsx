@@ -5,11 +5,9 @@ import type { VersionDetail } from '@/lib/change-sets/types'
 export function VersionDetails({
   version,
   latestVersionId,
-  smeCopilot = false,
 }: {
   version: VersionDetail
   latestVersionId: string | null
-  smeCopilot?: boolean
 }) {
   const t = useTranslations('changeSets'), opportunities = useTranslations('opportunities')
   const snapshots = version.schemaVersion === 1 ? [version.evidenceSnapshot] : version.evidenceSnapshots
@@ -69,28 +67,24 @@ export function VersionDetails({
           </pre>
         </section>
       )}
-      {smeCopilot ? <details><summary className="min-h-11 cursor-pointer py-3">{t('sme.packageRecord')}</summary><div className="space-y-3">{recording}</div></details> : recording}
-      {!smeCopilot && version.schemaVersion === 1 ? (
-        <EvidenceDetails evidence={version.evidenceSnapshot.evidence} limitations={version.evidenceSnapshot.limitations} />
-      ) : (
-        <section className="min-w-0 space-y-4" aria-label={t('sme.frozenSources')}>
-          <h3 className="font-semibold">{t('sme.frozenSources')}</h3>
-          <p className="text-sm text-muted-foreground">{opportunities('snapshotNotice')}</p>
-          {snapshots.map((snapshot, index) => (
-            <section key={index} className="min-w-0 space-y-3 rounded-lg border border-border p-3" aria-label={t('sme.sourceNumber', { number: index + 1 })}>
-              <h4 className="font-semibold">{t('sme.sourceNumber', { number: index + 1 })}</h4>
-              <p className="whitespace-pre-wrap break-words">{snapshot.initialTitle}</p>
-              <p className="whitespace-pre-wrap break-words">{snapshot.initialAction}</p>
-              <p className="text-sm">{opportunities('draftLanguage')}: {snapshot.locale === 'en' ? t('sme.english') : t('sme.chinese')}</p>
-              <EvidenceDetails evidence={snapshot.evidence} limitations={snapshot.limitations} />
-              <details>
-                <summary className="min-h-11 cursor-pointer py-3">{t('sme.frozenTechnical')}</summary>
-                <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-3 text-xs" tabIndex={0} aria-label={t('sme.sourceNumber', { number: index + 1 })}>{JSON.stringify(snapshot, null, 2)}</pre>
-              </details>
-            </section>
-          ))}
-        </section>
-      )}
+      <details><summary className="min-h-11 cursor-pointer py-3">{t('sme.packageRecord')}</summary><div className="space-y-3">{recording}</div></details>
+      <section className="min-w-0 space-y-4" aria-label={t('sme.frozenSources')}>
+        <h3 className="font-semibold">{t('sme.frozenSources')}</h3>
+        <p className="text-sm text-muted-foreground">{opportunities('snapshotNotice')}</p>
+        {snapshots.map((snapshot, index) => (
+          <section key={index} className="min-w-0 space-y-3 rounded-lg border border-border p-3" aria-label={t('sme.sourceNumber', { number: index + 1 })}>
+            <h4 className="font-semibold">{t('sme.sourceNumber', { number: index + 1 })}</h4>
+            <p className="whitespace-pre-wrap break-words">{snapshot.initialTitle}</p>
+            <p className="whitespace-pre-wrap break-words">{snapshot.initialAction}</p>
+            <p className="text-sm">{opportunities('draftLanguage')}: {snapshot.locale === 'en' ? t('sme.english') : t('sme.chinese')}</p>
+            <EvidenceDetails evidence={snapshot.evidence} limitations={snapshot.limitations} />
+            <details>
+              <summary className="min-h-11 cursor-pointer py-3">{t('sme.frozenTechnical')}</summary>
+              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-3 text-xs" tabIndex={0} aria-label={t('sme.sourceNumber', { number: index + 1 })}>{JSON.stringify(snapshot, null, 2)}</pre>
+            </details>
+          </section>
+        ))}
+      </section>
       {version.decision && (
         <div className="space-y-2">
           <p>

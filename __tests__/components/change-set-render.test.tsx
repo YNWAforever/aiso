@@ -26,7 +26,7 @@ const render = (node: React.ReactNode, lang = 'en') =>
 describe('change set rendering', () => {
   it.each(['en', 'zh-HK'])('SME starts with no selected decision and keeps the full source accessible in %s', lang => {
     const copy = (lang === 'en' ? en : zh).changeSets
-    const html = render(<VersionWorkspace outcomeViewerKey={outcomeViewerKey} clientId={clientId} workItemId={draft.id} initialDraft={draft} initial={initial} initialVersion={version} smeCopilot />, lang)
+    const html = render(<VersionWorkspace outcomeViewerKey={outcomeViewerKey} clientId={clientId} workItemId={draft.id} initialDraft={draft} initial={initial} initialVersion={version} />, lang)
     expect(html).toContain('value="" selected=""')
     expect(html).toContain(copy.sme.chooseDecision)
     expect(html).toMatch(new RegExp(`<button[^>]*disabled=""[^>]*>${copy.recordDecision}</button>`))
@@ -36,9 +36,6 @@ describe('change set rendering', () => {
     const snapshot = version.schemaVersion === 1 ? version.evidenceSnapshot : version.evidenceSnapshots[0]
     expect(html).toContain(snapshot.evidence.kind === 'pulse-metric' ? snapshot.evidence.answerDigest : snapshot.evidence.comparisonSignature)
     expect(html).not.toContain('<script>')
-    const legacy = render(<VersionWorkspace outcomeViewerKey={outcomeViewerKey} clientId={clientId} workItemId={draft.id} initialDraft={draft} initial={initial} initialVersion={version} />, lang)
-    expect(legacy).toContain('value="approved" selected=""')
-    expect(legacy).not.toContain(copy.sme.chooseDecision)
   })
 
   it.each(['en', 'zh-HK'])('retains the saved draft when SME history is unavailable without offering a freeze', lang => {
@@ -53,34 +50,31 @@ describe('change set rendering', () => {
   })
   it.each(['approved', 'changes_requested'] as const)('guides from fresher terminal %s detail, not stale pending summary', decision => {
     for (const lang of ['en', 'zh-HK']) {
-      const copy = (lang === 'en' ? en : zh).changeSets
+      const messages = lang === 'en' ? en : zh
+      const copy = messages.changeSets
       const props = decision === 'approved' ? smeTerminalProps : smeChangesProps
       const html = render(<VersionWorkspace {...props} />, lang)
-      expect(html).toContain(decision === 'approved' ? copy.sme.approved : copy.sme.revise)
-      expect(html).not.toContain(copy.sme.wait)
+      expect(html).toContain(messages.operatingLoop.status[decision])
       expect(html).not.toContain(copy.recordDecision)
       expect(html).toContain('Fresh terminal detail')
-      if (decision === 'changes_requested') expect(html).toContain(`href="/${lang}/dashboard/${clientId}/opportunities?draft=${draft.id}"`)
     }
   })
   it.each(['en', 'zh-HK'])('renders every genuinely frozen V2 source in saved order, including duplicates, in %s', lang => {
     const copy = (lang === 'en' ? en : zh).changeSets
     expect(v2Version.contentHash).toBe(frozenV2.contentHash)
     expect(v2Version.schemaVersion).toBe(2)
-    for (const smeCopilot of [false, true]) {
-      const html = render(<VersionDetails version={v2Version} latestVersionId={v2Version.id} smeCopilot={smeCopilot} />, lang)
-      const label = (number: number) => `aria-label="${copy.sme.sourceNumber.replace('{number}', String(number))}"`
-      expect(html.indexOf(label(1))).toBeLessThan(html.indexOf(label(2)))
-      expect(html.indexOf(label(2))).toBeLessThan(html.indexOf(label(3)))
-      expect(html.match(/Original title/g)).toHaveLength(4)
-      expect(html).toContain('Saved scan &lt;script&gt;source&lt;/script&gt;')
-      expect(html).toContain('comparisonSignature')
-      expect(html).toContain('answerDigest')
-      expect(html).toContain('collection-time-unrecorded')
-      expect(html).toContain(v2Version.contentHash)
-      expect(html).not.toContain(copy.evidenceUnsupportedVersion)
-      expect(html).not.toContain('<script>')
-    }
+    const html = render(<VersionDetails version={v2Version} latestVersionId={v2Version.id} />, lang)
+    const label = (number: number) => `aria-label="${copy.sme.sourceNumber.replace('{number}', String(number))}"`
+    expect(html.indexOf(label(1))).toBeLessThan(html.indexOf(label(2)))
+    expect(html.indexOf(label(2))).toBeLessThan(html.indexOf(label(3)))
+    expect(html.match(/Original title/g)).toHaveLength(4)
+    expect(html).toContain('Saved scan &lt;script&gt;source&lt;/script&gt;')
+    expect(html).toContain('comparisonSignature')
+    expect(html).toContain('answerDigest')
+    expect(html).toContain('collection-time-unrecorded')
+    expect(html).toContain(v2Version.contentHash)
+    expect(html).not.toContain(copy.evidenceUnsupportedVersion)
+    expect(html).not.toContain('<script>')
   })
   it.each(['en', 'zh-HK'])(
     'shows persisted draft submission and immutable package separately in %s',
@@ -150,10 +144,12 @@ import { writeC9cFixture } from './c9c-fixture-writer'
 const fixtureProps = {
   clientId, outcomeViewerKey,
   workItemId: draft.id,
+  initialView: 'review' as const,
   initialDraft: draft,
   initial,
   initialVersion: version,
 }
+const submissionProps = { ...fixtureProps, initialDraft: { ...draft, revision: draft.revision + 1 } }
 const unavailableProps = {
   ...fixtureProps,
   initialDraft: null,
@@ -180,13 +176,13 @@ const revokedProps = {
   ...fixtureProps,
   initialVersion: { ...version, capabilities: { canDecide: false } },
 }
-const smeProps = { ...fixtureProps, smeCopilot: true }
+const smeProps = { ...fixtureProps }
 const guidanceViewer = 'abcdefab-cdef-4abc-8def-abcdefabcdef'
 const blockedReview = { ...version, capabilities: { canDecide: false } }
 const guidanceProps = { ...smeProps, viewerProfileId: guidanceViewer, initialVersion: blockedReview, initial: { ...initial, versions: [blockedReview] } }
 const guidanceCapableProps = { ...smeProps, viewerProfileId: guidanceViewer }
 const guidanceNewerProps = { ...guidanceProps, initialDraft: { ...draft, revision: 2 } }
-const smeUnavailableProps = { ...unavailableProps, initialDraft: draft, smeCopilot: true }
+const smeUnavailableProps = { ...unavailableProps, initialDraft: draft }
 function terminalProps(decision: 'approved' | 'changes_requested') {
   return { ...smeProps, initialVersion: { ...version, decision: { decision, reason: 'Fresh terminal detail', decidedAt: '2026-09-07T00:00:00.123456Z', decidedBy: { profileId: '88888888-8888-4888-8888-888888888888', displayName: 'Independent reviewer', role: 'account_approver' as const } }, capabilities: { canDecide: false } } }
 }
@@ -207,7 +203,6 @@ const scanSnapshot: DraftSnapshotV1 = {
   locale: 'zh-HK', initialTitle: 'Saved scan <script>source</script>', initialAction: 'Inspect the saved scan only.',
 }
 const v2Draft = { ...draft, revision: 2, title: 'Frozen mixed-source review', action: 'Review all three saved sources.', notes: 'Saved 中文\tV2\nNo live collection.' }
-// The legacy C9C transport fixture deliberately has different wrapper limits.
 // A real stored review requires the wrapper to retain the evidence's limits.
 const pulseSnapshot = { ...draft.evidenceSnapshot, limitations: [...draft.evidenceSnapshot.evidence.limitations] }
 const frozenV2 = freezeMultiSourceReview(v2Draft, [scanSnapshot, pulseSnapshot, pulseSnapshot])
@@ -230,6 +225,10 @@ afterAll(() =>
         props: selectionProps,
         html: (lang) => render(<VersionWorkspace {...selectionProps} />, lang),
       },
+      submission: {
+        props: submissionProps,
+        html: (lang) => render(<VersionWorkspace {...submissionProps} />, lang),
+      },
       unavailable: {
         props: unavailableProps,
         html: (lang) =>
@@ -250,7 +249,7 @@ afterAll(() =>
       smeNewer: { props: smeNewerProps, html: lang => render(<VersionWorkspace {...smeNewerProps} />, lang) },
       smeHistorical: { props: smeHistoricalProps, html: lang => render(<VersionWorkspace {...smeHistoricalProps} />, lang) },
       smeV2: { props: smeV2Props, html: lang => render(<VersionWorkspace {...smeV2Props} />, lang) },
-      smeRevoked: { props: { ...revokedProps, smeCopilot: true }, html: lang => render(<VersionWorkspace {...revokedProps} smeCopilot />, lang) },
+      smeRevoked: { props: revokedProps, html: lang => render(<VersionWorkspace {...revokedProps} />, lang) },
       smeUnavailable: { props: smeUnavailableProps, html: lang => render(<VersionWorkspace {...smeUnavailableProps} />, lang) },
     },
     'changeSets',

@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  conversationStudioNavEnabled, conversationStudioRolloutClients, guidedRolloutAccounts, guidedRolloutClients,
+  conversationStudioRolloutClients, guidedRolloutAccounts, guidedRolloutClients,
   guidedRolloutConfigured, hasGuidedRolloutAllowlist, isConversationStudioEnabled, isFeatureEnabled,
-  isGuidedOperatingLoopEnabled, isGuidedOperatingLoopGloballyEnabled, isGuidedRolloutRestricted, isSmeCopilotUiEnabled,
+  isGuidedOperatingLoopEnabled, isGuidedOperatingLoopGloballyEnabled, isGuidedRolloutRestricted,
 } from '@/lib/flags'
 
 describe('conversation_studio flag', () => {
@@ -22,7 +22,6 @@ describe('guided operating loop scoped rollout (Phase 4.0)', () => {
   afterEach(() => vi.unstubAllEnvs())
 
   function setRollout(input: { flag?: string; accounts?: string; clients?: string } = {}) {
-    vi.stubEnv('FEATURE_SME_COPILOT_UI', '0')
     vi.stubEnv('FEATURE_GUIDED_OPERATING_LOOP', input.flag ?? '1')
     vi.stubEnv('GUIDED_ROLLOUT_ACCOUNT_IDS', input.accounts)
     vi.stubEnv('GUIDED_ROLLOUT_CLIENT_IDS', input.clients)
@@ -35,7 +34,6 @@ describe('guided operating loop scoped rollout (Phase 4.0)', () => {
     expect(isGuidedOperatingLoopEnabled({ clientId: BRAND, accountId: ACCOUNT })).toBe(false)
     expect(isGuidedOperatingLoopGloballyEnabled()).toBe(false)
     expect(isGuidedRolloutRestricted()).toBe(false)
-    expect(isSmeCopilotUiEnabled({ clientId: BRAND, accountId: ACCOUNT })).toBe(false)
   })
 
   it('lets the flag alone decide when both allow-lists are unset or blank (previous behaviour)', () => {
@@ -46,7 +44,6 @@ describe('guided operating loop scoped rollout (Phase 4.0)', () => {
     expect(isGuidedRolloutRestricted()).toBe(false)
     expect(isGuidedOperatingLoopEnabled()).toBe(true)
     expect(isGuidedOperatingLoopEnabled({ clientId: BRAND_B, accountId: ACCOUNT_OTHER })).toBe(true)
-    expect(isSmeCopilotUiEnabled()).toBe(true)
 
     setRollout({ flag: '1', accounts: ' , ', clients: '' })
     expect(guidedRolloutConfigured()).toBe(false)
@@ -75,7 +72,6 @@ describe('guided operating loop scoped rollout (Phase 4.0)', () => {
     expect(isGuidedOperatingLoopEnabled()).toBe(false)
     expect(isGuidedOperatingLoopGloballyEnabled()).toBe(false)
     expect(isGuidedRolloutRestricted()).toBe(true)
-    expect(isSmeCopilotUiEnabled({ accountId: ACCOUNT })).toBe(true)
   })
 
   it('guides a listed brand only, and never lets a listed sibling brand enable an unlisted brand', () => {
@@ -121,43 +117,6 @@ describe('guided operating loop scoped rollout (Phase 4.0)', () => {
     expect(isGuidedOperatingLoopEnabled({ clientId: BRAND_B })).toBe(false)
   })
 
-  it('keeps the legacy SME copilot flag global while the guided scope narrows', () => {
-    setRollout({ flag: '1', accounts: ACCOUNT })
-    vi.stubEnv('FEATURE_SME_COPILOT_UI', '0')
-    expect(isSmeCopilotUiEnabled({ clientId: BRAND_B, accountId: ACCOUNT_OTHER })).toBe(false)
-    expect(isSmeCopilotUiEnabled({ clientId: BRAND_B, accountId: ACCOUNT })).toBe(true)
-    vi.stubEnv('FEATURE_SME_COPILOT_UI', '1')
-    expect(isSmeCopilotUiEnabled({ clientId: BRAND_B, accountId: ACCOUNT_OTHER })).toBe(true)
-  })
-})
-
-describe('isFeatureEnabled', () => {
-  const envKey = 'FEATURE_DONOR_UI_SHELL'
-  let original: string | undefined
-
-  beforeEach(() => {
-    original = process.env[envKey]
-  })
-
-  afterEach(() => {
-    if (original === undefined) delete process.env[envKey]
-    else process.env[envKey] = original
-  })
-
-  it('defaults to off when the env var is unset', () => {
-    delete process.env[envKey]
-    expect(isFeatureEnabled('donor_ui_shell')).toBe(false)
-  })
-
-  it('defaults to off for any value other than exactly "1"', () => {
-    process.env[envKey] = 'true'
-    expect(isFeatureEnabled('donor_ui_shell')).toBe(false)
-  })
-
-  it('turns on only when the env var is exactly "1"', () => {
-    process.env[envKey] = '1'
-    expect(isFeatureEnabled('donor_ui_shell')).toBe(true)
-  })
 })
 
 describe('search_console flag', () => {
@@ -186,7 +145,6 @@ describe('conversation studio per-brand rollout allowlist', () => {
     expect(isConversationStudioEnabled(brand)).toBe(true)
     expect(isConversationStudioEnabled(other)).toBe(true)
     expect(isConversationStudioEnabled(null)).toBe(true)
-    expect(conversationStudioNavEnabled()).toBe(true)
   })
 
   it('narrows the pilot to listed brands and hides the global nav entry', () => {
@@ -196,42 +154,12 @@ describe('conversation studio per-brand rollout allowlist', () => {
     expect(isConversationStudioEnabled(brand)).toBe(true)
     expect(isConversationStudioEnabled(other)).toBe(false)
     expect(isConversationStudioEnabled(undefined)).toBe(false)
-    expect(conversationStudioNavEnabled()).toBe(false)
   })
 
   it('stays off for every brand when the feature flag is off, whatever the allowlist says', () => {
     vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '0')
     vi.stubEnv('STUDIO_ROLLOUT_CLIENT_IDS', brand)
     expect(isConversationStudioEnabled(brand)).toBe(false)
-    expect(conversationStudioNavEnabled()).toBe(false)
-  })
-})
-
-describe('sme_copilot_ui flag', () => {
-  it('defaults off and turns on only for exactly "1"', () => {
-    expect(isSmeCopilotUiEnabled()).toBe(false)
-    for (const value of ['0', 'true', '1 ', '']) {
-      vi.stubEnv('FEATURE_SME_COPILOT_UI', value)
-      expect(isSmeCopilotUiEnabled(), value).toBe(false)
-    }
-    vi.stubEnv('FEATURE_SME_COPILOT_UI', '1')
-    expect(isSmeCopilotUiEnabled()).toBe(true)
-  })
-})
-
-describe('guided operating loop successor', () => {
-  afterEach(() => vi.unstubAllEnvs())
-  it.each([
-    ['0', '0', false, false],
-    ['1', '0', true, false],
-    ['0', '1', true, true],
-    ['1', '1', true, true],
-    ['0', 'true', false, false],
-  ])('chooses shared compact presentation for SME %s and guided %s', (sme, guided, compact, successor) => {
-    vi.stubEnv('FEATURE_SME_COPILOT_UI', sme)
-    vi.stubEnv('FEATURE_GUIDED_OPERATING_LOOP', guided)
-    expect(isSmeCopilotUiEnabled()).toBe(compact)
-    expect(isFeatureEnabled('guided_operating_loop')).toBe(successor)
   })
 })
 

@@ -7,7 +7,6 @@ import { MonthlyReportEditor } from '@/components/monthly-report/MonthlyReportEd
 import { MonthlyReportPublish } from '@/components/monthly-report/MonthlyReportPublish'
 import { MonthlyReviewStatus } from '@/components/monthly-report/MonthlyReviewStatus'
 import { requireAuth } from '@/lib/auth'
-import { isGuidedOperatingLoopEnabled } from '@/lib/flags'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { db } from '@/lib/db'
 import { dueSnapshots, hongKongMonthKey, isViewableMonth, periodOf } from '@/lib/brand-month/period'
@@ -118,7 +117,6 @@ export async function MonthlyReportScreen({ params, searchParams }: {
           locale={reportLang}
           mode="preview"
           reportType="monthly"
-          telemetry={isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })}
           title={`${t('title')} · ${monthLabel(locale, period)}`}
           brand={{ name: brandName, domain: brandDomain }}
           preparedBy={{ name: report.snapshot.branding.agencyName, logoUrl: report.snapshot.branding.logoUrl }}

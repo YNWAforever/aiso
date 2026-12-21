@@ -3,6 +3,12 @@
 import { useTranslations } from 'next-intl'
 import { useOptionalStudioSession } from '@/components/dashboard/StudioSession'
 
+function focusWhenReady(selector: string, remaining = 30): void {
+  const target = document.querySelector<HTMLElement>(selector)
+  if (target) { target.focus(); return }
+  if (remaining > 0) requestAnimationFrame(() => focusWhenReady(selector, remaining - 1))
+}
+
 /**
  * Undo for recent archives, newest first. Archived discussions leave every list, so this is
  * the only quick way back; each entry stays until dismissed. A restore is confirmed in place
@@ -13,7 +19,7 @@ export function StudioArchiveUndo() {
   const session = useOptionalStudioSession()
   const entries = session?.archivedUndos ?? []
   async function undo(threadId: string) {
-    if (await session!.undoArchive(threadId)) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-archive-open="${threadId}"]`)?.focus())
+    if (await session!.undoArchive(threadId)) requestAnimationFrame(() => focusWhenReady(`[data-archive-open="${threadId}"]`))
   }
   return <div role="status" aria-live="polite" className="space-y-2 empty:hidden">
     {entries.map(entry => <div key={entry.threadId} className="as-note flex flex-wrap items-center gap-3">

@@ -140,7 +140,7 @@ export class JourneyMemory {
   versionProps(actor: JourneyActor): VersionWorkspaceProps {
     return { clientId: this.scenario.ids.clientId, workItemId: this.draft.id, initialDraft: clone(this.draft),
       initial: { versions: this.versions.map(version => this.project(version, actor)), latestVersionId: this.versions[0]?.id ?? null, nextCursor: null },
-      initialVersion: this.versions[0] ? this.project(this.versions[0], actor) : null, smeCopilot: true, viewerProfileId: this.actor(actor).profileId, outcomeViewerKey: this.scenario.viewerKeys[actor] }
+      initialVersion: this.versions[0] ? this.project(this.versions[0], actor) : null, viewerProfileId: this.actor(actor).profileId, outcomeViewerKey: this.scenario.viewerKeys[actor] }
   }
   private delivery(version: VersionDetail): DeliveryPage {
     const active = this.activeFor(version.id), approved = version.decision?.decision === 'approved', latest = version.id === this.versions[0]?.id

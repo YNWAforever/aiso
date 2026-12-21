@@ -76,7 +76,6 @@ const propsFor = (lang: string, initial: ObservationResponse) => ({
   initial,
   copy: copyFor(lang),
   lang,
-  smeCopilot: true,
 })
 
 describe('SME observation page', () => {
@@ -128,11 +127,9 @@ describe('SME observation page', () => {
     expect(html).not.toContain('step=monitor&amp;week=2026-10-05')
   })
 
-  it('does not offer a new monitoring action for an empty filtered or legacy list', () => {
+  it('does not offer a new monitoring action for an empty filtered list', () => {
     const filtered = renderToString(<ObservationWorkspace {...propsFor('en', noAnswers)} initialFilters={{ result: 'success' }} />)
     expect(filtered).not.toContain(copyFor('en').smeMonitoringStatus)
-    const legacy = renderToString(<ObservationWorkspace {...propsFor('en', noAnswers)} smeCopilot={false} />)
-    expect(legacy).not.toContain(copyFor('en').smeMonitoringStatus)
   })
 
   it('does not count unknown question activity as active, and marks truncated counts', () => {
@@ -165,14 +162,13 @@ describe('SME observation page', () => {
     expect(html).not.toContain(copyFor('en').smeLatest)
   })
 
-  it('keeps the flags-off evidence page as the only flat table', () => {
+  it('renders the shared answers page through the guided layout', () => {
     const page = readFileSync('app/[lang]/dashboard/[clientId]/monitor/answers/page.tsx', 'utf8')
-    expect(page).toContain('smeCopilot={smeCopilot}')
-    expect(page).toContain('embedded={smeCopilot}')
-    const legacy = renderToString(<ObservationWorkspace clientId={clientId} initial={withAnswers} copy={copyFor('zh-HK')} lang="zh-HK" />)
-    expect(legacy).toContain(copyFor('zh-HK').title)
-    expect(legacy).toContain(copyFor('zh-HK').historicalQuestion)
-    expect(legacy).toContain(copyFor('zh-HK').retainedWeeks)
+    expect(page).toContain('embedded')
+    expect(page).not.toContain('smeCopilot')
+    const html = renderToString(<ObservationWorkspace clientId={clientId} initial={withAnswers} copy={copyFor('zh-HK')} lang="zh-HK" />)
+    expect(html).toContain(copyFor('zh-HK').smeTitle)
+    expect(html).toContain(copyFor('zh-HK').smeAnswersTitle)
   })
 })
 
@@ -194,7 +190,7 @@ describe('SME answer detail', () => {
     const withContext = { ...row, snapshot: { ...row.snapshot, aioContext: context }, search_evidence: { requested: 'native', execution: 'unknown', basis: 'request-only', aioContext: context } }
     expect(projectObservationDetail(withContext).promptSnapshot).not.toHaveProperty('aioContext')
     expect(projectObservationDetail(withContext).searchEvidence).not.toHaveProperty('aioContext')
-    const html = renderToString(<ObservationDetailContent observation={saved} copy={copy} lang={lang} smeCopilot />)
+    const html = renderToString(<ObservationDetailContent observation={saved} copy={copy} lang={lang} />)
     expect(html).toContain(copy.noOverviewNote)
     expect(html).toContain('2344')
     expect(html).toContain('zh-TW')
@@ -232,7 +228,7 @@ describe('SME answer detail', () => {
       matched_text: [],
       classification_status: 'classified',
     })
-    const html = renderToString(<ObservationDetailContent observation={observation} copy={copy} smeCopilot />)
+    const html = renderToString(<ObservationDetailContent observation={observation} copy={copy} />)
     const answer = html.indexOf(copy.smeKeyPoints)
     const full = html.indexOf(copy.rawAnswer)
     const technical = html.indexOf(copy.smeTechnical)

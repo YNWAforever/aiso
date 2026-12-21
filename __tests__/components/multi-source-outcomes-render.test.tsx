@@ -63,8 +63,8 @@ const cards = (html: string) => [...html.matchAll(/<section\b[^>]*>[\s\S]*?<\/se
 for (const lang of ['en', 'zh-HK']) {
   const copy = lang === 'en' ? en.outcomes : zh.outcomes
   describe(`V2 ordered source presentation (${lang})`, () => {
-    it.each([false, true])('keeps three frozen entries, duplicate subjects and unique source/window labels; SME=%s', smeCopilot => {
-      const data = packet(), html = render(<MultiSourceOutcomeWindows {...data} smeCopilot={smeCopilot} />, lang)
+    it('keeps three frozen entries, duplicate subjects and unique source/window labels', () => {
+      const data = packet(), html = render(<MultiSourceOutcomeWindows {...data} />, lang)
       const shown = visible(html), sourceCards = cards(html)
       expect(sourceCards).toHaveLength(3)
       expect(windows(html)).toHaveLength(9)
@@ -109,7 +109,7 @@ for (const lang of ['en', 'zh-HK']) {
     it('leads with an invalid baseline even when the actual policy retains a raw improvement', () => {
       const data = packet([scan('2026-09-08T00:00:00.123456Z')])
       expect(data.value.sources[0].windows[0]).toMatchObject({ evidenceState: 'invalid-baseline', comparison: { outcome: 'improved' } })
-      const first = windows(render(<MultiSourceOutcomeWindows {...data} smeCopilot />, lang))[0], shown = visible(first)
+      const first = windows(render(<MultiSourceOutcomeWindows {...data} />, lang))[0], shown = visible(first)
       expect(shown).toContain(copy.evidenceStates['invalid-baseline'])
       expect(shown).toContain(copy.reasons['baseline-after-delivery'])
       expect(shown).not.toContain(copy.comparisonOutcomes.improved)
@@ -166,7 +166,7 @@ for (const lang of ['en', 'zh-HK']) {
       expect(shown).toContain(copy.comparisonStatuses.partially_comparable)
     })
 
-    it.each([false, true])('does not promise a common comparison method for a V2 package; SME=%s', smeCopilot => {
+    it('does not promise a common comparison method for a V2 package', () => {
       const examples = [
         ...(['active', 'no-delivery', 'withdrawn'] as const).map(state => packet([approvedVersion().evidenceSnapshot], value => {
           value.anchorState = state
@@ -176,7 +176,7 @@ for (const lang of ['en', 'zh-HK']) {
         packet([scan()], value => { value.sources[0].candidates[0].reasons.push('different-methods-or-scope') }),
       ]
       for (const data of examples) {
-        const shown = visible(render(<MultiSourceOutcomeWindows {...data} smeCopilot={smeCopilot} />, lang))
+        const shown = visible(render(<MultiSourceOutcomeWindows {...data} />, lang))
         expect(shown).toContain(copy.sme.comparisonLimitation)
         expect(shown).not.toContain(copy.comparisonLimitation)
       }
@@ -222,16 +222,15 @@ for (const lang of ['en', 'zh-HK']) {
       expect(html).toContain('break-words')
     })
 
-    it('keeps existing V1 flag presentations and exact old reason vocabulary while updating only V2 read-failure copy', () => {
+    it('keeps V1 presentations and exact reason vocabulary while updating only V2 read-failure copy', () => {
       for (const value of Object.values(outcomes)) {
-        expect(render(<OutcomeWindows value={value} />, lang)).toBe(render(<OutcomeWindows value={value} smeCopilot={false} />, lang))
-        const sme = render(<OutcomeWindows value={value} smeCopilot />, lang)
+        const sme = render(<OutcomeWindows value={value} />, lang)
         expect(sme).not.toContain(copy.v2.readDetails)
       }
       expect(Object.keys(copy.reasons).sort()).toEqual([...OUTCOME_REASON_CODES].sort())
-      expect(render(<OutcomeReadError error="unavailable" versionSchema={2} smeCopilot />, lang)).toContain(copy.sme.multiSourceUnavailable)
+      expect(render(<OutcomeReadError error="unavailable" versionSchema={2} />, lang)).toContain(copy.sme.multiSourceUnavailable)
       expect(copy.sme.multiSourceUnavailable).not.toMatch(/not currently supported|未支援/)
-      for (const error of ['unauthenticated', 'denied'] as const) expect(render(<OutcomeReadError error={error} versionSchema={2} smeCopilot />, lang)).toContain(copy[error])
+      for (const error of ['unauthenticated', 'denied'] as const) expect(render(<OutcomeReadError error={error} versionSchema={2} />, lang)).toContain(copy[error])
       expect(Object.keys(en.outcomes.v2).sort()).toEqual(Object.keys(zh.outcomes.v2).sort())
       expect(Object.keys(en.outcomes.v2.reasons)).toEqual(['diagnostic-limit-exceeded'])
       expect(Object.keys(zh.outcomes.v2.reasons)).toEqual(['diagnostic-limit-exceeded'])

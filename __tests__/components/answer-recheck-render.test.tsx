@@ -27,8 +27,8 @@ describe.each(['en', 'zh-HK'] as const)('answer recheck workspace wiring (%s)', 
   const messages = lang === 'en' ? en : zh
   const copy = messages.answerRecheck
 
-  it('keeps omitted and false flags identical to legacy UI and mounts no panel', () => {
-    for (const props of [hydratedVariants.smeWebsite, hydratedVariants.legacyWebsite]) {
+  it('keeps omitted and false flags identical and mounts no panel', () => {
+    for (const props of [hydratedVariants.smeWebsite]) {
       const legacy = render(<VersionWorkspace {...props} />, lang)
       expect(legacy).toBe(render(<VersionWorkspace {...props} answerRecheckEnabled={false} />, lang))
       expect(headingCount(legacy, copy.title)).toBe(0)
@@ -36,7 +36,7 @@ describe.each(['en', 'zh-HK'] as const)('answer recheck workspace wiring (%s)', 
   })
 
   it('mounts exactly one panel for an approved edit-spec version when enabled', () => {
-    for (const props of [hydratedVariants.smeWebsite, hydratedVariants.legacyWebsite]) {
+    for (const props of [hydratedVariants.smeWebsite]) {
       const html = render(<VersionWorkspace {...props} answerRecheckEnabled />, lang)
       expect(headingCount(html, copy.title)).toBe(1)
       expect(html).toContain(copy.limitations)
@@ -47,22 +47,19 @@ describe.each(['en', 'zh-HK'] as const)('answer recheck workspace wiring (%s)', 
     }
   })
 
-  it('keeps answer recheck, delivery verification and SME combinations independent', () => {
-    for (const smeCopilot of [false, true]) {
-      for (const deliveryVerificationEnabled of [false, true]) {
-        for (const answerRecheckEnabled of [false, true]) {
-          const html = render(
-            <VersionWorkspace
-              {...smeWebsiteProps}
-              smeCopilot={smeCopilot}
-              deliveryVerificationEnabled={deliveryVerificationEnabled}
-              answerRecheckEnabled={answerRecheckEnabled}
-            />,
-            lang,
-          )
-          expect(headingCount(html, copy.title)).toBe(answerRecheckEnabled ? 1 : 0)
-          expect(headingCount(html, messages.deliveryVerification.title)).toBe(deliveryVerificationEnabled ? 1 : 0)
-        }
+  it('keeps answer recheck and delivery verification independent', () => {
+    for (const deliveryVerificationEnabled of [false, true]) {
+      for (const answerRecheckEnabled of [false, true]) {
+        const html = render(
+          <VersionWorkspace
+            {...smeWebsiteProps}
+            deliveryVerificationEnabled={deliveryVerificationEnabled}
+            answerRecheckEnabled={answerRecheckEnabled}
+          />,
+          lang,
+        )
+        expect(headingCount(html, copy.title)).toBe(answerRecheckEnabled ? 1 : 0)
+        expect(headingCount(html, messages.deliveryVerification.title)).toBe(deliveryVerificationEnabled ? 1 : 0)
       }
     }
   })

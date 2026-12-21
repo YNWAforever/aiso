@@ -6,7 +6,7 @@ import en from '../../messages/en.json'
 import zh from '../../messages/zh-HK.json'
 
 const directory = process.env.AISO_SHELL_HTML_DIR
-const cssPath = process.env.AISO_SHELL_CSS_PATH ?? process.env.C8A_CSS_PATH
+const cssPath = process.env.AISO_SHELL_CSS_PATH
 const fixtureReady = Boolean(directory && cssPath)
 const origin = 'https://guided-phase3.fixture'
 const brand = '00000000-0000-4000-8000-000000000001'
@@ -39,7 +39,7 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
       const loop = copy.operatingLoop
       const reports = loop.reports
       await page.setViewportSize({ width, height: 960 })
-      await phase3Journey(page, `/${lang}/dashboard/reports?brand=${brand}&guided=1`, width === 390 ? 'dark' : 'light')
+      await phase3Journey(page, `/${lang}/dashboard/reports?brand=${brand}`, width === 390 ? 'dark' : 'light')
       await expect(page.getByRole('heading', { level: 1, name: reports.title })).toBeVisible()
       await expect(page.getByTestId('reports-library')).toBeVisible()
       await expect(page.getByRole('link', { name: reports.create, exact: true })).toHaveAttribute('href', `/${lang}/dashboard/reports/new?brand=${brand}`)
@@ -82,7 +82,7 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
   test(`guided combined report document and public sample · ${lang}`, async ({ page }) => {
     const loop = copy.operatingLoop
     await page.setViewportSize({ width: 1280, height: 900 })
-    await phase3Journey(page, `/${lang}/dashboard/reports/combined/${brand}?guided=1`)
+    await phase3Journey(page, `/${lang}/dashboard/reports/combined/${brand}`)
     const document = page.getByTestId('report-document')
     await expect(document).toHaveAttribute('data-report-document', 'print')
     await expect(document).toContainText(brandName)
@@ -93,7 +93,7 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
     await expectNoHorizontalOverflow(page)
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
 
-    await phase3Journey(page, `/${lang}/sample-report?guided=1`)
+    await phase3Journey(page, `/${lang}/sample-report`)
     const sample = page.getByTestId('report-document')
     await expect(sample).toHaveAttribute('data-report-document', 'public')
     await expect(sample).toContainText(loop.reports.sampleWatermark)
@@ -106,7 +106,7 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
   test(`guided Assistant dock opens contextually and hands off to full screen · ${lang}`, async ({ page }) => {
     const loop = copy.operatingLoop
     await page.setViewportSize({ width: 390, height: 820 })
-    await phase3Journey(page, `/${lang}/dashboard/${brand}?guided=1`, 'dark')
+    await phase3Journey(page, `/${lang}/dashboard/${brand}`, 'dark')
     const trigger = page.getByRole('button', { name: loop.assistantDock.open.replace('{brand}', brandName), exact: true })
     await expect(trigger).toBeVisible()
     await trigger.click()
