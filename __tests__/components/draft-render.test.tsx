@@ -1,12 +1,11 @@
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { renderToString } from 'react-dom/server'
 import { NextIntlClientProvider } from 'next-intl'
 import { DraftEditor } from '@/components/work-items/DraftEditor'
 import { draft, clientId } from './c9c-fixtures'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
-import { writeC9cFixture } from './c9c-fixture-writer'
-const htmlFor = (lang: string, smeCopilot = false) =>
+const htmlFor = (lang: string) =>
   renderToString(
     <NextIntlClientProvider
       timeZone="UTC"
@@ -15,7 +14,7 @@ const htmlFor = (lang: string, smeCopilot = false) =>
     >
       <main>
         <h1>Draft fixture</h1>
-        <DraftEditor clientId={clientId} item={draft} smeCopilot={smeCopilot} onSaved={() => {}} />
+        <DraftEditor clientId={clientId} item={draft} onSaved={() => {}} />
       </main>
     </NextIntlClientProvider>,
   )
@@ -43,7 +42,7 @@ describe('draft rendering', () => {
     },
   )
   it.each(['en', 'zh-HK'])('SME exposes saved review navigation and keeps evidence/metadata in native disclosures in %s', lang => {
-    const copy = (lang === 'en' ? en : zh).opportunities, html = htmlFor(lang, true)
+    const copy = (lang === 'en' ? en : zh).opportunities, html = htmlFor(lang)
     expect(html).toContain(copy.sme.editDraft)
     expect(html).toContain(copy.sme.prepareReview)
     expect(html).toContain(`href="/${lang}/dashboard/${clientId}/actions/${draft.id}?view=review"`)
@@ -56,7 +55,6 @@ describe('draft rendering', () => {
     expect(html).toContain('Original title')
     expect(html).toContain(copy.snapshotNotice)
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*type="submit"/)
-    expect(htmlFor(lang)).not.toContain(copy.sme.prepareReview)
   })
 
   it('keeps bilingual catalog keys equal', () =>
@@ -64,13 +62,3 @@ describe('draft rendering', () => {
       Object.keys(zh.opportunities).sort(),
     ))
 })
-afterAll(() =>
-  writeC9cFixture(
-    'C9C_DRAFT',
-    'DraftEditor',
-    '@/components/work-items/DraftEditor',
-    { clientId, item: draft },
-    htmlFor,
-    { sme: { props: { clientId, item: draft, smeCopilot: true }, html: lang => htmlFor(lang, true) } },
-  ),
-)

@@ -1,9 +1,7 @@
-import { startTransition, Suspense, use, useState, type ComponentProps } from 'react'
+import { startTransition, Suspense, use, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AppRouterContext, type AppRouterInstance } from 'next/dist/shared/lib/app-router-context.shared-runtime'
 import { NextIntlClientProvider } from 'next-intl'
-import { ReportsList } from '@/components/reports/ReportsList'
-import { MonthlyReportsList } from '@/components/reports/MonthlyReportsList'
 import { MonthlyReportEditor } from '@/components/monthly-report/MonthlyReportEditor'
 import { MonthlyReportPublish } from '@/components/monthly-report/MonthlyReportPublish'
 import { MonthlyReviewForm, type ExistingReview } from '@/components/monthly-report/MonthlyReviewForm'
@@ -11,8 +9,6 @@ import { RecordSnapshotsButton } from '@/components/brand-month/RecordSnapshotsB
 import en from '@/messages/en.json'
 
 export type ListData =
-  | { kind: 'scan'; rows: ComponentProps<typeof ReportsList>['reports'] }
-  | { kind: 'monthly'; rows: ComponentProps<typeof MonthlyReportsList>['rows'] }
   | { kind: 'month-record'; month: string; pending: boolean }
   | { kind: 'review'; versionId: string; token?: string; existing: ExistingReview | null }
   | { kind: 'monthly-detail'; versionId: string | null; narrative: string | null; locale: 'en' | 'zh-HK'; shareUrl: string | null; shareVersion?: number; publishedVersionId?: string | null }
@@ -48,9 +44,7 @@ function List({ data }: { data: ListData }) {
         recordedChanges: rc.recorded_changes, recordedByChanges: rc.recorded_by_changes, failed: rc.failed, linkUnavailable: rc.link_unavailable, already: rc.already }} />
   }
   if (data.kind === 'monthly-detail') return <Detail data={data} />
-  return data.kind === 'monthly'
-    ? <MonthlyReportsList lang="en" clientId="client" rows={data.rows} />
-    : <ReportsList lang="en" clientId="client" clientName="Example" domain="example.com" reports={data.rows} />
+  return null
 }
 function Fixture() {
   const [refresh, setRefresh] = useState<Promise<ListData> | null>(null)

@@ -85,7 +85,7 @@ describe('guided core loop rendering', () => {
     expect(html).toContain(`/${lang}/dashboard/${clientId}/actions/scans/scan-a`)
     expect(html).toContain(`/${lang}/dashboard/${clientId}/monitor`)
     expect(html).toContain(`/${lang}/dashboard/${clientId}/actions/${draft.id}?view=review`)
-    expect(html).not.toContain(messages.today.askPlaceholder)
+    expect(html).not.toContain('data-testid="today-ask"')
     expect(html.match(/data-testid="next-move-card"/g)).toHaveLength(1)
     expect(html.match(/data-testid="metric-strip"/g)).toHaveLength(1)
   })
@@ -115,8 +115,6 @@ describe('guided core loop rendering', () => {
       initialDraft={draft}
       initial={initial}
       initialVersion={version}
-      smeCopilot
-      guided
       viewerProfileId="reviewer"
     />, lang)
     const c = copy(lang)
@@ -142,8 +140,6 @@ describe('guided core loop rendering', () => {
       initialDraft={draft}
       initial={{ ...initial, versions: [{ ...version, capabilities: { canDecide: false } }] }}
       initialVersion={{ ...version, capabilities: { canDecide: false } }}
-      smeCopilot
-      guided
       viewerProfileId={version.submittedBy.profileId}
     />)
     expect(html).toContain(en.operatingLoop.review.reason.submitter)
@@ -163,8 +159,6 @@ describe('guided core loop rendering', () => {
       initialDraft={draft}
       initial={{ versions: [decided], latestVersionId: decided.id, nextCursor: null }}
       initialVersion={decided}
-      smeCopilot
-      guided
       viewerProfileId="owner"
     />)
     expect(html).toContain(en.operatingLoop.timeline.changesRequested.replace('{number}', '1'))
@@ -173,7 +167,7 @@ describe('guided core loop rendering', () => {
   })
 
   it.each(['en', 'zh-HK'] as const)('renders the guided Monitor evidence view with canonical links in %s', lang => {
-    const html = render(<VisibilityView view={monitorView('2026-12-07')} lang={lang} now={new Date('2026-12-08T00:00:00Z')} guided />, lang)
+    const html = render(<VisibilityView view={monitorView('2026-12-07')} lang={lang} now={new Date('2026-12-08T00:00:00Z')} />, lang)
     const messages = lang === 'en' ? en : zh
     expect(html).toContain(messages.pulseView.visibility.mentionRate)
     expect(html).toContain(`data-evidence-state="partial"`)
@@ -211,18 +205,4 @@ describe('guided core loop rendering', () => {
     expect(render(<WorkTimeline currentStage="act" events={[]} state="empty" />)).toContain(en.operatingLoop.timeline.empty)
   })
 
-  it('keeps the legacy workspace unchanged when guided is off', () => {
-    const html = render(<VersionWorkspace
-      outcomeViewerKey="reviewer"
-      clientId={clientId}
-      workItemId={draft.id}
-      initialDraft={draft}
-      initial={initial}
-      initialVersion={version}
-      smeCopilot
-    />)
-    expect(html).toContain(en.changeSets.backToDrafts)
-    expect(html).not.toContain(en.operatingLoop.work.views.overview)
-    expect(html).not.toContain(en.operatingLoop.work.timelineTitle)
-  })
 })

@@ -17,7 +17,6 @@ const verificationRoute = (handoff: HandoffReadView | null) =>
 type HandoffPanelProps = {
   clientId: string
   version: VersionDetail
-  smeCopilot?: boolean
   emphasize?: boolean
   suppressLiveCheck?: boolean
   /**
@@ -37,7 +36,7 @@ type HandoffPanelProps = {
 }
 
 /** Server capabilities authorize actions; receipts remain developer claims. */
-export function HandoffPanel({ clientId, version, smeCopilot = false, emphasize = true, suppressLiveCheck = false, onRecordedChange, onViewManualOptions }: HandoffPanelProps) {
+export function HandoffPanel({ clientId, version, emphasize = true, suppressLiveCheck = false, onRecordedChange, onViewManualOptions }: HandoffPanelProps) {
   const endpoint = `/api/clients/${encodeURIComponent(clientId)}/work-items/${encodeURIComponent(version.workItemId)}/versions/${encodeURIComponent(version.id)}/handoff`
   const decisionKey = JSON.stringify(version.decision)
   const scope = useMemo(() => ({ endpoint, contentHash: version.contentHash, decisionKey }), [endpoint, version.contentHash, decisionKey])
@@ -138,13 +137,12 @@ export function HandoffPanel({ clientId, version, smeCopilot = false, emphasize 
     if (reconcile && current(session)) await load()
   }
 
-  return <HandoffPanelView version={version} state={state} smeCopilot={smeCopilot} emphasize={emphasize} suppressLiveCheck={suppressLiveCheck} onSend={() => { void post('send') }} onCheck={() => { void post('check') }} onRefresh={() => { void load(true) }} onViewManualOptions={onViewManualOptions} />
+  return <HandoffPanelView version={version} state={state} emphasize={emphasize} suppressLiveCheck={suppressLiveCheck} onSend={() => { void post('send') }} onCheck={() => { void post('check') }} onRefresh={() => { void load(true) }} onViewManualOptions={onViewManualOptions} />
 }
 
 type HandoffPanelViewProps = {
   version: VersionDetail
   state: HandoffReadState
-  smeCopilot?: boolean
   emphasize?: boolean
   suppressLiveCheck?: boolean
   onSend: () => void
@@ -153,9 +151,9 @@ type HandoffPanelViewProps = {
   onViewManualOptions?: () => void
 }
 /** Presentation export also permits SSR contract tests without mocking hooks. */
-export function HandoffPanelView({ version, state, smeCopilot = false, emphasize = true, suppressLiveCheck = false, onSend, onCheck, onRefresh, onViewManualOptions }: HandoffPanelViewProps) {
+export function HandoffPanelView({ version, state, emphasize = true, suppressLiveCheck = false, onSend, onCheck, onRefresh, onViewManualOptions }: HandoffPanelViewProps) {
   const t = useTranslations('siteEditHandoff'), lang = useLocale()
-  const recovery = smeCopilot ? handoffRecovery(state) : null
+  const recovery = handoffRecovery(state)
   const handoff = state.handoff
   const liveCheck = suppressLiveCheck ? null : handoff?.liveCheck
   const busy = state.busy !== null
@@ -167,43 +165,6 @@ export function HandoffPanelView({ version, state, smeCopilot = false, emphasize
   const actionClass = (action: 'send' | 'check' | 'refresh') => smeButton + (emphasize && primary === action ? ' bg-primary text-primary-foreground' : '')
   const canSend = handoffCanSend(state), canCheck = handoffCanCheck(state)
   const matched = liveCheck?.outcome === (removal ? 'missing' : 'found')
-  if (!smeCopilot) return (
-    <section className="space-y-3 rounded-xl border border-border p-4" aria-labelledby="site-edit-handoff-heading" aria-busy={busy || state.loading}>
-      <h2 id="site-edit-handoff-heading" className="text-xl font-semibold">{t('title')}</h2>
-      {handoff?.receipt && (
-        <p role="status" aria-live="polite">
-          {t(`receipt.${handoff.receipt.status}`, { date: handoff.receipt.completedAt.slice(0, 10) })}
-        </p>
-      )}
-      {handoff && !handoff.receipt && !state.reconcileRequired && (
-        <p role="status" aria-live="polite">
-          {t(`state.${handoff.state}`)}
-          {handoff.executorRef && <> · <span className="break-all">{t('reference', { ref: handoff.executorRef })}</span></>}
-        </p>
-      )}
-      {liveCheck && (
-        <p role="status" aria-live="polite">
-          {t(`${removal ? 'live.removeResult' : 'live.result'}.${liveCheck.attested ? 'verified' : liveCheck.outcome}`, { date: liveCheck.checkedAt.slice(0, 10) })}
-        </p>
-      )}
-      {liveCheck?.structuredData && <p>{t(`live.structuredData.${liveCheck.structuredData}`)}</p>}
-      {handoff?.block && handoff.block !== 'already_sent' && handoff.block !== 'in_flight' && <p className="text-muted-foreground">{t(`block.${handoff.block}`)}</p>}
-      {state.error && <p role="alert">{t(`errors.${state.error}`)}</p>}
-      {handoff && !state.reconcileRequired && handoff.state !== 'sent' && handoff.state !== 'unknown' && !handoff.receipt && (
-        <button type="button" onClick={onSend} disabled={!canSend}
-          className={button}>
-          {state.busy === 'send' ? t('sending') : handoff.state === 'failed' ? t('resend') : t('send')}
-        </button>
-      )}
-      {!suppressLiveCheck && handoff && handoff.checkBlock !== 'not_open' && (
-        <button type="button" onClick={onCheck} disabled={!canCheck}
-          className={button}>
-          {state.busy === 'check' ? t('live.checking') : t('live.check')}
-        </button>
-      )}
-      {(state.reconcileRequired || handoff?.state === 'unknown') && <button type="button" onClick={onRefresh} disabled={busy || state.loading} className={button}>{t('sme.refresh')}</button>}
-    </section>
-  )
   return (
     <section className="min-w-0 space-y-3 break-words rounded-xl border border-border bg-background p-4 text-foreground" aria-labelledby="site-edit-handoff-heading" aria-busy={busy || state.loading}>
       <h2 id="site-edit-handoff-heading" className="text-xl font-semibold">{t(suppressLiveCheck ? 'title' : 'sme.title')}</h2>

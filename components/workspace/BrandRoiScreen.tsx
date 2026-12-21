@@ -1,16 +1,13 @@
-import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { LoadError } from '@/components/dashboard/states/LoadError'
 import { LocalTrustStep } from '@/components/dashboard/local-trust/LocalTrustStep'
 import { requireAuth } from '@/lib/auth'
 import { db } from '@/lib/db'
-import { isSmeCopilotUiEnabled } from '@/lib/flags'
 import { getLocalTrustProfile, getOrCreateLocalTrustSnapshot } from '@/lib/localTrust/store'
 import { readMissedAnswers } from '@/lib/pulse/missed-answers'
 import { redactSecrets } from '@/lib/security/redact-secrets'
 import { resolveCommercialEntitlement } from '@/lib/tier'
-import { guidedReportsHref } from '@/lib/operating-loop/links'
 import type {
   Scan, AgentCompetitor, PulseWeeklySummary, PulseMetric, Client, LocalTrustProfile,
 } from '@/lib/types'
@@ -32,7 +29,6 @@ export async function BrandRoiScreen({ params, searchParams }: {
   const t = await getTranslations('dashboard')
   const entitlement = resolveCommercialEntitlement(profile.accounts)
   const { features } = entitlement
-  const smeCopilot = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })
 
   type Workspace = {
     typedClient: Client
@@ -86,7 +82,7 @@ export async function BrandRoiScreen({ params, searchParams }: {
       const localTrustScanRows = (localTrustRows as unknown as Scan[]).map(withNumericScore)
       const localTrustScan = localTrustScanRows[0] ?? null
 
-      // ROI has its own competitor permission; it never unlocks ImproveStep.
+      // ROI has its own competitor permission; it never unlocks draft editing.
       const allowRoiCompetitors = features.local_trust_roi
       const [, , agentCompRows] = scan
         ? await Promise.all([
@@ -142,12 +138,10 @@ export async function BrandRoiScreen({ params, searchParams }: {
     )
   }
 
-  const { scan, localTrustCompetitors, localTrustProfile, localTrustData } = workspace
+  const { localTrustCompetitors, localTrustProfile, localTrustData } = workspace
   const hasAggregatePulseBaseline = workspace.summary.some(row => !row.platform)
   const hasLocalTrustBaseline = Boolean(workspace.localTrustScan || hasAggregatePulseBaseline)
   const roiBody = features.local_trust_roi ? t('step_roi_body') : t('step_roi_locked')
-  const reportT = await getTranslations('reports')
-  const reportHref = guidedReportsHref(lang, { brand: clientId, ...(scan ? { scanId: scan.id } : {}) })
 
   return (
     <main className="mx-auto w-full max-w-3xl px-4 pb-10 sm:px-6">
@@ -155,20 +149,6 @@ export async function BrandRoiScreen({ params, searchParams }: {
         <h1 className="text-2xl font-bold tracking-tight text-foreground">{t('step_roi_title')}</h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{roiBody}</p>
       </header>
-      {!smeCopilot && <div className="mb-5">
-        <Link
-          href={reportHref}
-          className="flex min-h-11 items-center justify-between gap-4 rounded-xl border border-border bg-card px-4 py-3 text-sm shadow-e1 transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-        >
-          <span>
-            <span className="block font-semibold text-foreground">{reportT('list_title')}</span>
-            <span className="block text-xs text-muted-foreground">{reportT('dashboard_entry_body')}</span>
-          </span>
-          <span className="shrink-0 font-semibold text-primary-accessible">
-            {features.client_reports_online ? reportT('open_reports') : reportT('upgrade_badge')}
-          </span>
-        </Link>
-      </div>}
       <LocalTrustStep
         lang={lang}
         clientId={clientId}

@@ -59,6 +59,11 @@ async function openChatHistory(page: Page, copy: typeof en.conversationStudio) {
   if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
   return history
 }
+async function chooseSkill(page: Page, key: 'opportunity' | 'improve' | 'brief' | 'competitors' | 'pulse' | 'report') {
+  const visible = page.locator(`#studio-home button[name="skill"][value="${key}"]:visible`)
+  if (await visible.count() === 0) await page.locator('#studio-home details.as-disclosure details.as-disclosure > summary').click()
+  await visible.click()
+}
 async function openDashboardSidebar(page: Page, lang: string) {
   const dashboard = (lang === 'zh-HK' ? zh : en).dashboard
   const toggle = page.getByRole('button', { name: dashboard.toggle_navigation, exact: true })
@@ -930,7 +935,7 @@ for (const lang of ['en', 'zh-HK']) {
 
   test(`redesign R1: skill chip, evidence trace, and thread search with skill tags in ${lang}`, async ({ page }) => {
     const { copy, requests } = await fixture(page, lang)
-    await page.getByRole('button', { name: copy.templates.competitors.label }).click()
+    await chooseSkill(page, 'competitors')
     const chip = copy.skillChip.label.replace('{skill}', copy.templates.competitors.label)
     await expect(page.locator('.as-composer').getByText(chip, { exact: true })).toBeVisible()
     await page.getByRole('button', { name: copy.send, exact: true }).click()

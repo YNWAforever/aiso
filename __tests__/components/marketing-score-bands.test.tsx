@@ -5,6 +5,7 @@ import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 vi.mock('next-intl/server',()=>({getTranslations:async({locale,namespace}:{locale:string;namespace:string})=>createTranslator({locale,messages:locale==='zh-HK'?zh:en,namespace:namespace as never})}))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('@/components/marketing/GuidedLoopExplainer', () => ({ GuidedLoopExplainer: () => <section id="guided-loop" /> }))
 import HomePage from '@/app/[lang]/(marketing)/page'
 // The landing page renders client visuals, so the server output is wrapped in
 // the client provider exactly as app/[lang]/layout.tsx does.

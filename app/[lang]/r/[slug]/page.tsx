@@ -9,7 +9,6 @@ import { incrementClientReportView } from '@/lib/reports/store'
 import { resolvePublishedMonthlyReport, resolveReviewMonthlyReport } from '@/lib/monthly-report/public'
 import { reportPrintLayout } from '@/lib/view-models/report-page'
 import type { ClientReportSnapshotV1 } from '@/lib/reports/types'
-import { isGuidedOperatingLoopGloballyEnabled } from '@/lib/flags'
 import en from '@/messages/en.json'
 import zhHK from '@/messages/zh-HK.json'
 
@@ -56,9 +55,6 @@ export default async function PublicReportPage({
   searchParams,
 }: PublicReportPageProps) {
   const [{ lang, slug }, query] = await Promise.all([params, searchParams])
-  // Telemetry fires only when the guided rollout is globally on; the converged
-  // public document markup is the sole renderer in every mode.
-  const guided = isGuidedOperatingLoopGloballyEnabled()
   const reviewParam = Array.isArray(query.review) ? query.review[0] : query.review
   if (typeof reviewParam === 'string' && reviewParam.length > 0) {
     // Phase 3: a review link resolves the LATEST version (draft or published) by
@@ -90,7 +86,6 @@ export default async function PublicReportPage({
             logoProxyUrl={review.logoProxyUrl}
             contactProxyUrl={review.contactProxyUrl}
             state={review.status === 'published' ? 'published' : 'draft'}
-            telemetry={guided}
           />
         </main>
       )
@@ -123,7 +118,6 @@ export default async function PublicReportPage({
           logoProxyUrl={monthly.logoProxyUrl}
           contactProxyUrl={monthly.contactProxyUrl}
           state="published"
-          telemetry={guided}
         />
       </main>
     )
@@ -151,7 +145,6 @@ export default async function PublicReportPage({
         locale={lang}
         mode="public"
         reportType="scan"
-        telemetry={guided}
         printable
         printZoom={print.zoom}
         title={(lang === 'zh-HK' ? zhHK : en).reportPage.meta_title}

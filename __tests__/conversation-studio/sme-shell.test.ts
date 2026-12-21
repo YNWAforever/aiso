@@ -34,8 +34,7 @@ describe('single customer shell wiring', () => {
     expect(existsSync(join(process.cwd(), 'components/dashboard/StudioShell.tsx'))).toBe(false)
     expect(existsSync(join(process.cwd(), 'components/dashboard/shell/SmeSectionTabs.tsx'))).toBe(false)
     expect(existsSync(join(process.cwd(), 'lib/sme-tabs.ts'))).toBe(false)
-    expect(existsSync(join(process.cwd(), 'lib/dashboard-nav.ts'))).toBe(true)
-    expect(read('lib/dashboard-nav.ts')).not.toContain('buildDashboardNav')
+    expect(existsSync(join(process.cwd(), 'lib/dashboard-nav.ts'))).toBe(false)
   })
 
   it('retires the legacy Studio overview into a thin redirect adapter', () => {

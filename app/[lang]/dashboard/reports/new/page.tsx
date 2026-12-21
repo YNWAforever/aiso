@@ -12,7 +12,7 @@ import { listOwnedBrands } from '@/lib/workspace/list-owned-brands'
 import { loadOwnedScanChoices } from '@/lib/workspace/scan-choices'
 import { isMonthKey, isOpaqueId } from '@/lib/operating-loop/links'
 import { readReportType } from '@/lib/operating-loop/reports'
-import { isFeatureEnabled, isGuidedOperatingLoopEnabled } from '@/lib/flags'
+import { isFeatureEnabled } from '@/lib/flags'
 import type { ReportType } from '@/lib/operating-loop/reports'
 
 export const dynamic = 'force-dynamic'
@@ -47,7 +47,6 @@ export default async function GuidedNewReportPage({
   } catch {
     owned = null
   }
-  const guided = isGuidedOperatingLoopEnabled({ accountId: profile.account_id, ownedClientIds: owned?.map(item => item.id) })
   if (owned !== null && owned.length === 0) {
     return (
       <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-8 sm:px-6">
@@ -123,7 +122,6 @@ export default async function GuidedNewReportPage({
         initialPeriod={periodParam && isMonthKey(periodParam) ? periodParam : undefined}
         initialType={initialType}
         availableTypes={availableTypes}
-        telemetry={guided}
       />
     </main>
   )

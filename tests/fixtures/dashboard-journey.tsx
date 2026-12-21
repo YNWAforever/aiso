@@ -65,9 +65,6 @@ const params = new URLSearchParams(location.search)
 const account = location.pathname.endsWith('/settings')
 const accountView = params.get('view')
 
-if (params.get('guided') === '1') sessionStorage.setItem('aiso-guided-fixture', '1')
-const guided = sessionStorage.getItem('aiso-guided-fixture') === '1'
-
 const WORK_ID = '44444444-4444-4444-8444-444444444444'
 const DRAFT_ID = '66666666-6666-4666-8666-666666666666'
 const REVIEW_ID = '55555555-5555-4555-8555-555555555555'
@@ -190,7 +187,7 @@ function guidedMonitor(client: Portfolio['clients'][number]) {
   view.client = { ...view.client, id: client.id, brand_name: client.brand_name }
   return <main className="mx-auto w-full min-w-0 max-w-6xl break-words px-4 py-8 sm:px-6">
     <h1 className="mb-6 text-2xl font-black tracking-tight text-foreground">{messages.dashboard.step_monitor_sme_title}</h1>
-    <VisibilityView view={view} lang={lang} now={new Date('2026-12-08T00:00:00Z')} guided />
+    <VisibilityView view={view} lang={lang} now={new Date('2026-12-08T00:00:00Z')} />
   </main>
 }
 
@@ -205,8 +202,6 @@ function guidedWork(client: Portfolio['clients'][number], workId: string) {
     initialDraft={draft}
     initial={{ versions: [summary], latestVersionId: version.id, nextCursor: null }}
     initialVersion={version}
-    smeCopilot
-    guided
     initialView={readGuidedWorkView(params.get('view'))}
     viewerProfileId="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
     outcomeViewerKey="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -388,7 +383,7 @@ function guidedReportsContent() {
 }
 
 const accountReportsRoute = location.pathname.split('/')[3] === 'reports'
-if (guided && location.pathname.endsWith('/sample-report')) {
+if (location.pathname.endsWith('/sample-report')) {
   createRoot(document.getElementById('root')!).render(
     <NextIntlClientProvider locale={lang} messages={messages} timeZone="UTC">
       <main><SampleReport lang={lang} /></main>
@@ -404,16 +399,13 @@ createRoot(document.getElementById('root')!).render(
         assistantBrands={brands.map(item => item.id)}
         profile={{ displayName: 'Fixture Owner', email: null, plan: 'pro', isAdmin: false }} />}
     >
-      {guided && account ? accountView === 'team' || accountView === 'integrations'
+      {account ? accountView === 'team' || accountView === 'integrations'
         ? <main className="mx-auto max-w-5xl p-6"><h1 className="text-2xl font-bold">{messages.dashboard.operating[accountView]}</h1></main>
         : <SettingsView lang={lang} plan="pro" status="active" hasStripe={false} heading={messages.dashboard.operating.account} />
-      : guided && accountReportsRoute ? guidedReportsContent()
-      : guided && brand ? guidedContent(brand)
-      : brand ? <main className="mx-auto w-full max-w-3xl space-y-5 px-4 py-8 sm:px-6">
-        <h1 className="text-2xl font-bold">{location.pathname.endsWith('/entities') ? messages.dashboard.nav_brand_profile : brand.brand_name}</h1>
-        {params.get('step') === 'scan' && <ScanStep lang={lang} clientId={brand.id} client={brand} scan={null} scanHistory={base.history.data ?? []} />}
-      </main> : <PortfolioView portfolio={portfolio} lang={lang} creationControl={null} activation={{ state: 'unavailable' }} firstRunScanId={null}
-        destination={guided && params.get('view') === 'brands' ? readOperatingPickerDestination(params.get('destination')) : undefined} />}
+      : accountReportsRoute ? guidedReportsContent()
+      : brand ? guidedContent(brand)
+      : <PortfolioView portfolio={portfolio} lang={lang} creationControl={null} activation={{ state: 'unavailable' }} firstRunScanId={null}
+        destination={params.get('view') === 'brands' ? readOperatingPickerDestination(params.get('destination')) : undefined} />}
     </DashboardChrome>
   </NextIntlClientProvider>,
 )

@@ -75,7 +75,7 @@ describe('observation workspace rendering', () => {
     const html=renderToString(<ObservationDetailContent observation={detail} copy={copyFor(lang)}/>)
     expect(html).toContain('&lt;script&gt;');expect(html).not.toContain('<script>')
     expect(html).not.toContain('href="javascript:')
-    expect(html).toContain(copyFor(lang).textLink);expect(html).toContain(copyFor(lang).apiSample)
+    expect(html).toContain(copyFor(lang).textLink);expect(html).toContain(copyFor(lang).smeEvidenceNote)
     expect(html).toContain('synthetic/served');expect(html).toContain('openrouter_api')
   })
   it.each([
@@ -121,15 +121,16 @@ describe('observation workspace rendering', () => {
         )
       for (const text of [
         copy.noAnswer,
-        copy.classificationUnknown,
+        copy.smeMentionUnknown,
         copy.unknownRecordedAt,
         copy.unknownCollectionTime,
         copy.unknownMarket,
-        copy.activityUnknown,
+        copy.smeActivityUnknown,
       ])
         expect(html).toContain(text)
       expect(html).not.toContain(copy.currentPrompt + ':')
-      expect(html).not.toContain(copy.brandNotMentioned)
+      const row = html.slice(html.indexOf('<article'), html.indexOf('</article>'))
+      expect(row).not.toContain(copy.smeNotMentioned)
     },
   )
   it.each([true, false])(
@@ -146,29 +147,32 @@ describe('observation workspace rendering', () => {
       )
       expect(html).toContain(
         brandMentioned
-          ? en.observations.brandMentioned
-          : en.observations.brandNotMentioned,
+          ? en.observations.smeMentioned
+          : en.observations.smeNotMentioned,
       )
     },
   )
 
   it.each(['en', 'zh-HK'])(
-    'renders provenance, counts and historical/current labels in %s',
+    'renders guided provenance, model fallback and truncation labels in %s',
     (lang) => {
       const html = renderToString(<ObservationWorkspace {...propsFor(lang)} />)
+      expect(html).toContain(copyFor(lang).smeTitle)
+      expect(html).toContain(copyFor(lang).smeAnswersTitle)
       expect(html).toContain(copyFor(lang).unknownModel)
-      expect(html).toContain(copyFor(lang).historicalQuestion)
-      expect(html).toContain(copyFor(lang).currentPrompt)
       expect(html).toContain(copyFor(lang).questionsTruncated)
       expect(html).not.toContain('<script>alert')
     },
   )
   it('shows recorded date, nullable classification, retained-week boundary and incomplete denominator', () => {
+    const copy = copyFor('en')
     const html = renderToString(<ObservationWorkspace {...propsFor('en')} />)
-    expect(html).toContain('2026-09-02T10:00:00Z')
-    expect(html).toContain('Classification unknown')
-    expect(html).toContain('2 incomplete rows')
-    expect(html).toContain('Latest 40 retained weeks')
+    expect(html).toContain('2026-09-01')
+    expect(html).toContain(copy.smeMentionUnknown)
+    expect(html).toContain(copy.smeIncomplete)
+    expect(html).toContain(copy.smeRecorded)
+    expect(html).toContain(copy.smeDetails)
+    expect(html).toContain(copy.unknownCollectionTime)
   })
   it('distinguishes no data from no matches', () => {
     const html = renderToString(
@@ -177,7 +181,7 @@ describe('observation workspace rendering', () => {
         initial={{ ...initial, selectedWeek: null, weeks: [], items: [] }}
       />,
     )
-    expect(html).toContain('No observations have been recorded')
+    expect(html).toContain(copyFor('en').smeNoRecordsTitle)
   })
   it('renders empty and nullable evidence without inventing failure', () => {
     const html = renderToString(
@@ -191,7 +195,7 @@ describe('observation workspace rendering', () => {
         }}
       />,
     )
-    expect(html).toContain(copyFor('en').empty)
+    expect(html).toContain(copyFor('en').smeNoRecordsTitle)
   })
   it.each(['en', 'zh-HK'])(
     'accepts a bounded custom platform outside the first page in %s',
@@ -217,7 +221,7 @@ afterAll(async () => {
     )
   }
   for (const lang of ['en', 'zh-HK']) {
-    const props = { ...propsFor(lang), smeCopilot: true, initialFilters: { run: '77777777-7777-4777-8777-777777777777', limit: '1', platform: 'ChatGPT', result: 'incomplete' as const } }
+    const props = { ...propsFor(lang), initialFilters: { run: '77777777-7777-4777-8777-777777777777', limit: '1', platform: 'ChatGPT', result: 'incomplete' as const } }
     writeFileSync(
       join(dir, `${lang}-sme.html`),
       `<div id="root">${renderToString(<ObservationWorkspace {...props} />)}</div><script id="fixture-props" type="application/json">${JSON.stringify(props).replace(/</g, '\\u003c')}</script>`,

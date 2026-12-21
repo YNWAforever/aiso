@@ -10,10 +10,11 @@ import zh from '../../messages/zh-HK.json'
 for (const lang of ['en', 'zh-HK'] as const) for (const width of [375, 1440]) for (const theme of ['light', 'dark'] as const) {
   test(`app shell ${lang} ${width} ${theme}`, async ({ page }) => {
     const dir = process.env.AISO_SHELL_HTML_DIR
-    const cssPath = process.env.AISO_SHELL_CSS_PATH ?? process.env.C8A_CSS_PATH
+    const cssPath = process.env.AISO_SHELL_CSS_PATH
     test.skip(!dir || !cssPath, 'Set AISO_SHELL_HTML_DIR using sanitized component artifacts')
     const css = readFileSync(cssPath!, 'utf8')
     const copy = (lang === 'en' ? en : zh).dashboard
+    const operating = (lang === 'en' ? en : zh).operatingLoop
     await page.route('**/*', route => route.abort())
     await page.setViewportSize({ width, height: 900 })
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
@@ -47,10 +48,12 @@ for (const lang of ['en', 'zh-HK'] as const) for (const width of [375, 1440]) fo
       const crumbs = page.getByRole('navigation', { name: (lang === 'en' ? en : zh).ui.breadcrumbs })
       await expect(crumbs.locator('[aria-current="page"]')).toHaveText(copy.operating.actions)
     }
-    const list = page.getByTestId('task-list')
-    await expect(list.getByRole('link')).toHaveCount(5)
-    for (const status of ['draft', 'in_review', 'changes_requested', 'approved', 'delivered'] as const) await expect(list).toContainText(copy.tasks.status[status])
-    await expect(page.getByRole('group', { name: copy.tasks.filters }).getByRole('button', { pressed: true })).toHaveCount(1)
+    const cards = page.getByTestId('work-card')
+    await expect(cards).toHaveCount(5)
+    for (const status of ['drafting', 'awaiting_review', 'changes_requested', 'approved', 'delivered'] as const) {
+      await expect(cards.filter({ hasText: operating.status[status] })).toHaveCount(1)
+    }
+    await expect(page.getByRole('group', { name: operating.actions.filters }).getByRole('button', { pressed: true })).toHaveCount(1)
     if (width === 1440 && theme === 'light') await page.screenshot({ path: `${dir}/${lang}-tasks-desktop.png`, fullPage: true })
     if (width === 375 && theme === 'light') await page.screenshot({ path: `${dir}/${lang}-tasks-mobile.png`, fullPage: true })
   })

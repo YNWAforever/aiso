@@ -24,7 +24,7 @@ export function C9EVersionWorkspaceFixture(initial: C9EVersionWorkspaceFixturePr
   if (props.outcomeOnly) {
     if (!props.initialVersion) throw Error('Controlled outcome fixture requires a selected version')
     return <OutcomeWorkspace clientId={props.clientId} itemId={props.workItemId} version={props.initialVersion}
-      viewerKey={props.outcomeViewerKey} refreshKey={props.outcomeRefreshKey ?? 0} smeCopilot={props.smeCopilot} />
+      viewerKey={props.outcomeViewerKey} refreshKey={props.outcomeRefreshKey ?? 0} />
   }
   return <VersionWorkspace {...props} />
 }

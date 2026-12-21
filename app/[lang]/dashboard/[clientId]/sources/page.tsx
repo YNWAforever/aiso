@@ -6,7 +6,6 @@ import { listSourcePage,type SourcePage } from '@/lib/sources/pagination'
 import { loadOwnedDraftClient } from '@/lib/work-items/store'
 import { buildSourcePack, type SourcePack } from '@/lib/view-models/source-pack'
 import { readSource } from '@/lib/sources/store'
-import { isSmeCopilotUiEnabled } from '@/lib/flags'
 import type { SourceDto } from '@/lib/sources/schema'
 
 /**
@@ -37,7 +36,6 @@ export default async function SourcesPage({
   const lang = requestedLang === 'zh-HK' ? 'zh-HK' : 'en'
   const t = await getTranslations({ locale: lang, namespace: 'sources' })
   const profile = await requireAuth(lang)
-  const smeCopilot = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })
   const query=await searchParams??{}
   const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
   const sourceId=typeof query.source==='string'&&uuid.test(query.source)?query.source:null
@@ -70,11 +68,11 @@ export default async function SourcesPage({
     }
   }
 
-  const intro = smeCopilot ? <div className="mx-auto w-full max-w-5xl px-4 pt-6 md:px-8">
+  const intro = <div className="mx-auto w-full max-w-5xl px-4 pt-6 md:px-8">
     <div className="rounded-xl border border-border bg-muted/40 p-4">
       <p className="font-semibold">{t('smeIntroTitle')}</p>
       <p className="mt-1 text-sm leading-6 text-muted-foreground">{t('smeIntroBody')}</p>
     </div>
-  </div> : null
+  </div>
   return <>{intro}<SourcePackWorkspace key={`${clientId}:${sourceId??''}:${versionId??''}`} clientId={clientId} pack={pack} page={page} loadFailed={loadFailed} initialReview={initialReview} initialReviewStale={initialReviewStale} /></>
 }

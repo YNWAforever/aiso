@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { NextIntlClientProvider } from 'next-intl'
+import zh from '@/messages/zh-HK.json'
 const h = vi.hoisted(() => ({
   auth: vi.fn(),
   load: vi.fn(),
@@ -57,17 +59,16 @@ describe('observation page boundary', () => {
   })
   it('awaits query filters and preserves them in rendered controls', async () => {
     load.mockResolvedValue(initial)
-    const html = renderToStaticMarkup(
-      await Page({
-        params,
-        searchParams: Promise.resolve({
-          promptId: 'p',
-          platform: 'ChatGPT',
-          week: '2025-01-01',
-          result: 'success',
-        }),
+    const page = await Page({
+      params,
+      searchParams: Promise.resolve({
+        promptId: 'p',
+        platform: 'ChatGPT',
+        week: '2025-01-01',
+        result: 'success',
       }),
-    )
+    })
+    const html = renderToStaticMarkup(<NextIntlClientProvider locale="zh-HK" timeZone="UTC" messages={zh}>{page}</NextIntlClientProvider>)
     expect(load.mock.calls[0][1].toString()).toBe(
       'promptId=p&platform=ChatGPT&week=2025-01-01&result=success&v=2',
     )
@@ -75,7 +76,7 @@ describe('observation page boundary', () => {
     expect(html).toContain('value="p" selected=""')
     expect(html).toContain('name="platform" value="ChatGPT"')
     expect(html).toContain('<option value="ChatGPT"></option>')
-    expect(html).toContain('0 recorded rows')
+    expect(html).toContain('<option value="success" selected="">smeComplete</option>')
   })
   it('redirects unauthenticated users', async () => {
     load.mockRejectedValue(new ObservationServiceError('UNAUTHENTICATED'))

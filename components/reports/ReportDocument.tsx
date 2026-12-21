@@ -103,7 +103,7 @@ export function ReportDocument({
   mode: 'preview' | 'edit' | 'public' | 'print'
   /** When provided, emits the redacted guided report-document view beacon. */
   reportType?: 'scan' | 'monthly' | 'combined' | 'executive'
-  /** False when the document renders for a non-guided (flag-off) visitor. */
+  /** False for previews or fixtures that must not emit a journey beacon. */
   telemetry?: boolean
   title: string
   brand: { name: string; domain?: string | null }

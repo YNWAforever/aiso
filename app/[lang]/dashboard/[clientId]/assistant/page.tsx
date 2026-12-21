@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 import {
   AssistantChatScreen, AssistantThreadsScreen, AssistantWeeklyScreen, AssistantDocumentsScreen, AssistantToolsScreen,
 } from '@/components/conversation-studio/AssistantScreens'
-import { isConversationStudioEnabled, isGuidedOperatingLoopEnabled } from '@/lib/flags'
+import { isConversationStudioEnabled } from '@/lib/flags'
 import { requireAuth } from '@/lib/auth'
 import { GuidedAssistantPanelOpened } from '@/components/operating/GuidedBeacons'
 import { readAssistantViewPanel } from '@/lib/operating-loop/assistant'
@@ -19,8 +19,7 @@ export default async function AssistantPage({
   const raw = (await searchParams) ?? {}
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
   if (!isConversationStudioEnabled(clientId)) redirect(`/${locale}/dashboard/${encodeURIComponent(clientId)}`)
-  const profile = await requireAuth(locale)
-  const guided = isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })
+  await requireAuth(locale)
   const panel = readAssistantViewPanel(raw.panel)
   const first = (key: string) => typeof raw[key] === 'string' ? raw[key] as string : undefined
   if (panel === 'chat') {
@@ -45,7 +44,7 @@ export default async function AssistantPage({
   }
   return (
     <>
-      {guided && <GuidedAssistantPanelOpened locale={locale} panel={panel} />}
+      <GuidedAssistantPanelOpened locale={locale} panel={panel} />
       {content}
     </>
   )

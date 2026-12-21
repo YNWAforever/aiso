@@ -6,7 +6,6 @@ import { MonitorSignals } from '@/components/pulse/MonitorSignals'
 import { PulseCoverage } from '@/components/pulse/PulseCoverage'
 import { RunProgress } from '@/components/pulse/RunProgress'
 import { MonitorRunProgress } from '@/components/pulse/MonitorRunProgress'
-import { observationsHref } from '@/lib/observations/links'
 import { guidedMonitorAnswersHref, guidedMonitorSubHref } from '@/lib/operating-loop/links'
 import type { EvidenceSource, EvidenceSummary } from '@/lib/operating-loop/contracts'
 import { formatDisplayDate } from '@/lib/format/date'
@@ -26,7 +25,7 @@ import zhHK from '@/messages/zh-HK.json'
  * from. All numbers come from saved, classified answers; empty and error states
  * are deliberately distinct from a measured zero.
  */
-export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress = false, canEditPrompts, guided = false }: { view: PulseView; lang: string; now: Date; requestedRun?: string; syncRunProgress?: boolean; canEditPrompts?: boolean; guided?: boolean }) {
+export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress = false, canEditPrompts }: { view: PulseView; lang: string; now: Date; requestedRun?: string; syncRunProgress?: boolean; canEditPrompts?: boolean }) {
   const messages = lang === 'zh-HK' ? zhHK : en
   const copy = messages.pulseView.visibility
   const baseCopy = messages.pulseView
@@ -35,14 +34,11 @@ export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress 
   const week = overview.latestWeek ?? undefined
   const evidenceScope = { week, run: overview.runId }
   const answersHref = (selection: Record<string, string | undefined> = {}) => {
-    if (!guided) return observationsHref(lang, view.client.id, selection)
     const query = new URLSearchParams()
     for (const [key, value] of Object.entries(selection)) if (value) query.set(key, value)
     return guidedMonitorAnswersHref(lang, view.client.id, query)
   }
-  const questionsHref = guided
-    ? guidedMonitorSubHref(lang, view.client.id, 'questions')
-    : `${base}/prompts`
+  const questionsHref = guidedMonitorSubHref(lang, view.client.id, 'questions')
   const evidenceHref = answersHref(evidenceScope)
   const hasNumbers = overview.sov !== null
   const status = monitorStatus(hasNumbers ? overview.latestWeek : null, now)
@@ -55,7 +51,7 @@ export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress 
   const sample = overview.coverage ?? (view.observations.latestKpi ? {
     mentioned: view.observations.latestKpi.brandMentions, classified: view.observations.latestKpi.totalQueries,
   } : null)
-  const runProps = { clientId: view.client.id, lang, smeCopilot: true, brandName: view.client.brand_name, requestedRun, canEditPrompts }
+  const runProps = { clientId: view.client.id, lang, brandName: view.client.brand_name, requestedRun, canEditPrompts }
   const delta = overview.delta
   const deltaText = delta === null || !overview.previousWeek ? copy.noComparison
     : (delta > 0 ? copy.deltaUp : delta < 0 ? copy.deltaDown : copy.deltaFlat)
@@ -88,11 +84,9 @@ export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress 
     <div className="min-w-0 space-y-6">
       {syncRunProgress ? <MonitorRunProgress {...runProps} canonical={view.observations.canonical} /> : <RunProgress {...runProps} />}
       <section className="rounded-2xl border border-border bg-card p-5 shadow-e2 sm:p-6" aria-labelledby="visibility-headline">
-        {guided && (
-          <div className="mb-4 flex flex-wrap items-center gap-2">
-            <EvidenceDrawerButton evidence={evidence} title={copy.mentionRate} sources={evidenceSources} primaryAction={{ label: copy.viewAnswers, href: evidenceHref }} />
-          </div>
-        )}
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <EvidenceDrawerButton evidence={evidence} title={copy.mentionRate} sources={evidenceSources} primaryAction={{ label: copy.viewAnswers, href: evidenceHref }} />
+        </div>
         <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
             <h2 id="visibility-headline" className="text-sm font-semibold text-muted-foreground">{copy.mentionRate}</h2>
@@ -124,8 +118,7 @@ export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress 
         {overview.state === 'error' ? (
           <div className="mt-5 rounded-xl border border-tone-danger/40 bg-tone-danger-soft p-3 text-sm text-tone-danger-fg">
             <p role="alert">{baseCopy.error}</p>
-            <form method="get" action={guided ? `${base}/monitor` : base}>
-              {!guided && <input name="step" type="hidden" value="monitor" />}
+            <form method="get" action={`${base}/monitor`}>
               {requestedRun && <input name="run" type="hidden" value={requestedRun} />}
               <button className="min-h-11 underline" type="submit">{copy.availabilityRetry}</button>
             </form>
@@ -176,7 +169,7 @@ export function VisibilityView({ view, lang, now, requestedRun, syncRunProgress 
         />
       </section>
 
-      <MonitorSignals view={view} lang={lang} now={now} showStatus={false} guided={guided} />
+      <MonitorSignals view={view} lang={lang} now={now} showStatus={false} />
 
       {view.missed.state === 'error' ? (
         <p role="alert" className="rounded-xl border border-tone-danger/40 bg-tone-danger-soft p-3 text-sm text-tone-danger-fg">

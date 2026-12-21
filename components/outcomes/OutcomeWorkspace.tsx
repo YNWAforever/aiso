@@ -6,8 +6,8 @@ import { parseSelectedOutcome, selectedOutcomeExpectation, selectedOutcomeReadKe
 import { OutcomeReadError, OutcomeWindows } from './OutcomeWindows'
 import { MultiSourceOutcomeWindows } from '@/components/outcomes/MultiSourceOutcomeWindows'
 type ReadState = { key: string; value: SelectedOutcomeResponse | null; error: string; loading: boolean }
-export function OutcomeWorkspace({ clientId, itemId, version, viewerKey, refreshKey, smeCopilot = false }: {
-  clientId: string; itemId: string; version: VersionDetail; viewerKey: string; refreshKey: number; smeCopilot?: boolean
+export function OutcomeWorkspace({ clientId, itemId, version, viewerKey, refreshKey }: {
+  clientId: string; itemId: string; version: VersionDetail; viewerKey: string; refreshKey: number
 }) {
   const t = useTranslations('outcomes')
   const [retry, setRetry] = useState(0)
@@ -51,11 +51,11 @@ export function OutcomeWorkspace({ clientId, itemId, version, viewerKey, refresh
   return <section className="min-w-0 space-y-4 rounded-xl border border-border p-4 break-words" aria-label={t('title')} aria-busy={loading}>
     <h2 className="text-xl font-semibold">{t('title')}</h2>
     <p>{t('limitation')}</p>
-    <button type="button" className={smeCopilot ? 'min-h-11 max-w-full whitespace-normal rounded border border-border px-4 py-2 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring' : 'min-h-11 rounded border border-border px-4 py-2 font-semibold'} onClick={() => setRetry(value => value + 1)}>{current?.error ? t('retry') : t('refresh')}</button>
+    <button type="button" className="min-h-11 max-w-full whitespace-normal rounded border border-border px-4 py-2 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" onClick={() => setRetry(value => value + 1)}>{current?.error ? t('retry') : t('refresh')}</button>
     <p aria-live="polite" aria-atomic="true">{loading ? t('loading') : current?.error ? '' : t('loaded')}</p>
-    {current?.error && <OutcomeReadError error={current.error} smeCopilot={smeCopilot} versionSchema={version.schemaVersion} />}
+    {current?.error && <OutcomeReadError error={current.error} versionSchema={version.schemaVersion} />}
     {current?.value && (current.value.schemaVersion === 2
-      ? <MultiSourceOutcomeWindows value={current.value} snapshots={version.schemaVersion === 2 ? version.evidenceSnapshots : [version.evidenceSnapshot]} smeCopilot={smeCopilot} />
-      : <OutcomeWindows value={current.value} smeCopilot={smeCopilot} />)}
+      ? <MultiSourceOutcomeWindows value={current.value} snapshots={version.schemaVersion === 2 ? version.evidenceSnapshots : [version.evidenceSnapshot]} />
+      : <OutcomeWindows value={current.value} />)}
   </section>
 }

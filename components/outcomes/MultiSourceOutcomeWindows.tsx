@@ -102,16 +102,15 @@ function SourceCard({ value, snapshot, id }: { value: MultiSourceOutcomeSourceRe
 }
 
 /** Read-only V2 presentation. The request owner validates the complete DTO and selected context first. */
-export function MultiSourceOutcomeWindows({ value, snapshots, smeCopilot = false }: {
+export function MultiSourceOutcomeWindows({ value, snapshots }: {
   value: MultiSourceOutcomeResponse
   snapshots: readonly DraftSnapshotV1[]
-  smeCopilot?: boolean
 }) {
   const t = useTranslations('outcomes')
   const id = useId()
   return <div className="min-w-0 space-y-5 break-words">
     <div className="min-w-0 space-y-3 rounded-lg border border-border p-4 text-sm">
-      <p className="font-semibold">{t(smeCopilot ? 'sme.anchorState' : 'anchorState')}: {t(`${smeCopilot ? 'sme.' : ''}anchorStates.${value.anchorState}`)}</p>
+      <p className="font-semibold">{t('sme.anchorState')}: {t(`sme.anchorStates.${value.anchorState}`)}</p>
       <p>{t(value.anchorState === 'active' ? 'sme.anchorLimitation' : value.anchorState === 'withdrawn' ? 'sme.anchorWithdrawn' : 'sme.noDelivery')}</p>
       <p className="text-muted-foreground">{t('sme.comparisonLimitation')}</p>
       <details className="min-w-0 border-t border-border">

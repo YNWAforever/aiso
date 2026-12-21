@@ -22,16 +22,15 @@ export function GuidedAssistantPanelOpened({ locale, panel }: {
 }
 
 /** Emits one redacted reports-library view beacon per filter render. Renders nothing. */
-export function GuidedReportLibraryViewed({ locale, filterType, enabled = true }: {
+export function GuidedReportLibraryViewed({ locale, filterType }: {
   locale: string
   filterType: 'all' | 'scan' | 'monthly' | 'combined' | 'executive'
-  enabled?: boolean
 }) {
   const sent = useRef(false)
   useEffect(() => {
-    if (!enabled || sent.current) return
+    if (sent.current) return
     sent.current = true
     trackGuidedEvent({ name: 'guided_report_library_viewed', locale: funnelLocale(locale), filterType })
-  }, [enabled, locale, filterType])
+  }, [locale, filterType])
   return null
 }

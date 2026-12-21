@@ -7,7 +7,7 @@ import zh from '../../messages/zh-HK.json'
 import { outcome } from '../../__tests__/components/c9f-fixtures'
 
 const directory = process.env.AISO_SHELL_HTML_DIR
-const cssPath = process.env.AISO_SHELL_CSS_PATH ?? process.env.C8A_CSS_PATH
+const cssPath = process.env.AISO_SHELL_CSS_PATH
 const fixtureReady = Boolean(directory && cssPath)
 const origin = 'https://guided-core.fixture'
 const brand = '00000000-0000-4000-8000-000000000001'
@@ -56,7 +56,7 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
       const loop = copy.operatingLoop
       const dashboard = copy.dashboard
       await page.setViewportSize({ width, height: 960 })
-      await guidedJourney(page, `/${lang}/dashboard/${brand}?guided=1`, width === 390 ? 'dark' : 'light')
+      await guidedJourney(page, `/${lang}/dashboard/${brand}`, width === 390 ? 'dark' : 'light')
 
       // Home: one next move, compact loop, honest evidence, no Ask composer.
       await expect(page.getByRole('heading', { level: 1, name: brandName })).toBeVisible()
@@ -64,7 +64,7 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
       await expect(page.getByTestId('metric-strip')).toBeVisible()
       await expect(page.getByText(loop.home.recentTitle, { exact: true })).toBeVisible()
       await expect(page.locator('[data-evidence-state]').first()).toBeVisible()
-      await expect(page.getByPlaceholder(copy.today.askPlaceholder)).toHaveCount(0)
+      await expect(page.locator('textarea')).toHaveCount(0)
       await expectNoHorizontalOverflow(page)
       expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
 
@@ -142,7 +142,7 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
   test(`guided Actions opportunities save into one Work record · ${lang}`, async ({ page }) => {
     const loop = copy.operatingLoop
     await page.setViewportSize({ width: 1440, height: 960 })
-    await guidedJourney(page, `/${lang}/dashboard/${brand}/actions?view=opportunities&guided=1`)
+    await guidedJourney(page, `/${lang}/dashboard/${brand}/actions?view=opportunities`)
     await expect(page.getByRole('heading', { level: 1, name: loop.actions.title })).toBeVisible()
     const cards = page.getByTestId('work-card')
     await expect(cards).toHaveCount(2)
@@ -158,7 +158,7 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
     const loop = copy.operatingLoop
     const dashboard = copy.dashboard
     await page.setViewportSize({ width: 320, height: 740 })
-    await guidedJourney(page, `/${lang}/dashboard/${brand}?guided=1`, 'dark')
+    await guidedJourney(page, `/${lang}/dashboard/${brand}`, 'dark')
     const badge = page.locator('[data-testid="next-move-card"] [data-evidence-state]').first()
     await expect(badge).toHaveAttribute('data-evidence-state', 'measured')
     await badge.click()
@@ -171,7 +171,7 @@ for (const [lang, copy] of [['en', en], ['zh-HK', zh]] as const) {
     await expectNoHorizontalOverflow(page)
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
 
-    await guidedJourney(page, `/${lang}/dashboard/${brand}/actions/scan?guided=1`)
+    await guidedJourney(page, `/${lang}/dashboard/${brand}/actions/scan`)
     await expect(page.getByRole('heading', { level: 1, name: dashboard.step_scan_title, exact: true })).toBeVisible()
     await expect(page.getByLabel(dashboard.scan_url)).toBeVisible()
     expect(await page.getByLabel(dashboard.scan_url).evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)

@@ -14,7 +14,7 @@ import type { ReportDocumentState } from '@/lib/operating-loop/reports'
  */
 export function MonthlyReportDocument({
   report, publishedAt, title, publishedLabel, copy, logoProxyUrl, contactProxyUrl, state,
-  mode = 'public', telemetry = false, returnHref, actions,
+  mode = 'public', telemetry = true, returnHref, actions,
 }: {
   report: Report
   publishedAt: string | null

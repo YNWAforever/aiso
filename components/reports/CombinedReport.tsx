@@ -40,7 +40,7 @@ function formatGenerated(value: string, locale: string): string | null {
 }
 
 /** Combined report document: `ReportDocument` owns the chrome, the body renders sections. */
-export function CombinedReportDocument({ report, clientId, locale, mode = 'print', returnHref, telemetry = false, actions }: {
+export function CombinedReportDocument({ report, clientId, locale, mode = 'print', returnHref, telemetry = true, actions }: {
   report: CombinedReportData
   clientId: string
   locale: string

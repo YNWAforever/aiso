@@ -1,7 +1,6 @@
 'use client'
 
 import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
-import { OpportunityWorkspace } from '@/components/opportunities/OpportunityWorkspace'
 import { DraftEditor } from '@/components/work-items/DraftEditor'
 import { VersionWorkspace, type VersionWorkspaceProps } from '@/components/change-sets/VersionWorkspace'
 import { JourneyMemory } from './transport'
@@ -71,7 +70,7 @@ export function JourneyFixture(props: JourneyFixtureProps) {
       <p>{props.actor === 'reviewer' ? copy.reviewer : copy.owner}</p>
     </aside>
     {props.view === 'today' ? <div dangerouslySetInnerHTML={{ __html: props.todayHtml ?? '' }} />
-      : props.view === 'draft' ? <OpportunityWorkspace clientId={props.scenario.ids.clientId} initial={props.scenario.opportunities} smeCopilot />
+      : props.view === 'draft' ? <main className="mx-auto max-w-5xl p-4"><DraftEditor clientId={props.scenario.ids.clientId} item={props.scenario.draft} onSaved={() => {}} /></main>
         : props.versionProps ? <VersionWorkspace {...props.versionProps} /> : null}
   </>
 }
@@ -83,6 +82,7 @@ export function journeyDestination(href: string, scenario: JourneyScenario): 'to
   if (url.hash) return null
   const base = `/${scenario.lang}/dashboard/${scenario.ids.clientId}`
   if (url.pathname === base && url.search === '') return 'today'
+  if (url.pathname === `${base}/actions/${scenario.ids.itemId}` && url.search === '?view=draft') return 'draft'
   if (url.pathname === `${base}/opportunities` && (url.search === '' || url.search === `?draft=${scenario.ids.itemId}`)) return 'draft'
   if (url.pathname === `${base}/tasks` && url.search === '') return 'draft'
   if (url.pathname === `${base}/actions/${scenario.ids.itemId}` && url.search === '?view=review') return 'review'
@@ -112,6 +112,7 @@ function StandaloneJourney({ scenario, todayStates, view: initialView }: Journey
     window.fetch = async (input, init) => {
       const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (!raw.startsWith('/api/') || raw.startsWith('//')) throw new TypeError('Outside controlled sample')
+      if (raw === '/api/funnel-events') return new Response(null, { status: 204 })
       const signal = init?.signal
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
       const token = generation.current
@@ -197,7 +198,7 @@ function StandaloneJourney({ scenario, todayStates, view: initialView }: Journey
     </aside>
     <div onClick={navigate}>
       {view === 'today' ? <div dangerouslySetInnerHTML={{ __html: todayStates?.[memory.stage] ?? '' }} />
-        : view === 'draft' ? <main className="mx-auto max-w-5xl p-4"><DraftEditor key={`draft:${epoch}:${actor}`} clientId={scenario.ids.clientId} item={memory.draft} smeCopilot onSaved={() => refresh(value => value + 1)} /></main>
+        : view === 'draft' ? <main className="mx-auto max-w-5xl p-4"><DraftEditor key={`draft:${epoch}:${actor}`} clientId={scenario.ids.clientId} item={memory.draft} onSaved={() => refresh(value => value + 1)} /></main>
           : <VersionWorkspace key={`review:${epoch}:${actor}`} {...memory.versionProps(actor)} />}
     </div>
   </>

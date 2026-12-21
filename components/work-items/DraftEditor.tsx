@@ -11,12 +11,10 @@ export function DraftEditor({
   clientId,
   item,
   onSaved,
-  smeCopilot = false,
 }: {
   clientId: string
   item: WorkItem
   onSaved: (item: WorkItem) => void
-  smeCopilot?: boolean
 }) {
   const lang = useLocale()
   const fieldId = useId()
@@ -122,9 +120,9 @@ export function DraftEditor({
   const reviewNavigation = dirty || busy ? (
     <p>{t('saveBeforeVersions')}</p>
   ) : (
-    <a className={smeCopilot ? `${button} inline-flex items-center bg-primary text-primary-foreground` : 'inline-flex min-h-11 items-center underline'}
+    <a className={`${button} inline-flex items-center bg-primary text-primary-foreground`}
       href={`/${lang}/dashboard/${encodeURIComponent(clientId)}/actions/${encodeURIComponent(saved.id)}?view=review`}>
-      {t(smeCopilot ? 'sme.prepareReview' : 'versionHistory')}
+      {t('sme.prepareReview')}
     </a>
   )
   const savedEvidence = <>
@@ -142,13 +140,12 @@ export function DraftEditor({
       aria-label={t('savedDraft')}
       className="min-w-0 space-y-5 rounded-xl border border-border bg-card p-4 sm:p-6"
     >
-      <h2 className="text-xl font-semibold">{t(smeCopilot ? 'sme.editDraft' : 'savedDraft')}</h2>
+      <h2 className="text-xl font-semibold">{t('sme.editDraft')}</h2>
       <p>{t('draftOnly')}</p>
-      {smeCopilot && <div className="space-y-2 text-sm text-muted-foreground">
+      <div className="space-y-2 text-sm text-muted-foreground">
         <p>{t(saved.evidenceSnapshot.evidence.kind === 'pulse-metric' ? 'pulseUnknowns' : 'redacted')}</p>
         {saved.evidenceSnapshot.evidence.kind === 'scan-check' && saved.evidenceSnapshot.evidence.limited && <p>{t('limitedScan')}</p>}
-      </div>}
-      {!smeCopilot && <>{reviewNavigation}{recordingDetails}</>}
+      </div>
       <form onSubmit={save} className="space-y-4" aria-busy={busy}>
         <div className="space-y-2">
           <label className="block" htmlFor={fieldId + '-title'}>
@@ -255,8 +252,8 @@ export function DraftEditor({
         {error && <p role="alert">{t(error)}</p>}
         <div className="flex flex-wrap gap-3">
           <button
-            className={`${button} ${!smeCopilot || dirty ? 'bg-primary text-primary-foreground' : ''}`}
-            disabled={busy || (smeCopilot && !dirty)}
+            className={`${button} ${dirty ? 'bg-primary text-primary-foreground' : ''}`}
+            disabled={busy || !dirty}
             type="submit"
           >
             {busy ? t('saving') : t('saveChanges')}
@@ -276,21 +273,16 @@ export function DraftEditor({
           {status}
         </p>
       </form>
-      {smeCopilot && <div>{reviewNavigation}</div>}
+      <div>{reviewNavigation}</div>
       <WorkOperationsPanel clientId={clientId} itemId={item.id} revision={saved.revision} onRevision={revision=>{const next={...saved,revision};setSaved(next);onSaved(next)}}/>
-      {smeCopilot ? <>
-        <details className="space-y-3 border-t border-border pt-4">
-          <summary className="min-h-11 cursor-pointer font-semibold">{t('savedEvidence')}</summary>
-          {savedEvidence}
-        </details>
-        <details className="space-y-3 border-t border-border pt-4">
-          <summary className="min-h-11 cursor-pointer font-semibold">{t('sme.recordingDetails')}</summary>
-          {recordingDetails}
-        </details>
-      </> : <section className="space-y-3 border-t border-border pt-4">
-        <h3 className="font-semibold">{t('savedEvidence')}</h3>
+      <details className="space-y-3 border-t border-border pt-4">
+        <summary className="min-h-11 cursor-pointer font-semibold">{t('savedEvidence')}</summary>
         {savedEvidence}
-      </section>}
+      </details>
+      <details className="space-y-3 border-t border-border pt-4">
+        <summary className="min-h-11 cursor-pointer font-semibold">{t('sme.recordingDetails')}</summary>
+        {recordingDetails}
+      </details>
     </section>
   )
 }

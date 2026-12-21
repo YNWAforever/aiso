@@ -5,7 +5,6 @@ const m = vi.hoisted(() => ({
   draft: vi.fn(),
   versions: vi.fn(),
   version: vi.fn(),
-  sme: false,
   access: vi.fn(),
 }))
 vi.mock('@/lib/auth', () => ({ requireAuth: m.auth, requireAdmin: m.admin }))
@@ -19,7 +18,7 @@ vi.mock('@/lib/work-items/service', () => ({
 }))
 vi.mock('@/lib/flags', async importOriginal => {
   const actual = await importOriginal<typeof import('@/lib/flags')>()
-  return { ...actual, isSmeCopilotUiEnabled: () => m.sme }
+  return actual
 })
 vi.mock('@/lib/change-sets/service', () => ({
   listAuthenticatedVersions: m.versions,
@@ -45,7 +44,6 @@ import ApproversPage from '@/app/admin/accounts/[accountId]/approvers/page'
 import { draft, clientId, initial, access, version } from './c9d-fixtures'
 beforeEach(() => {
   vi.resetAllMocks()
-  m.sme = false
   m.version.mockResolvedValue(Response.json({ version }))
   m.auth.mockResolvedValue({ id: 'abcdefab-cdef-4abc-8def-abcdefabcdef', account_id: clientId })
   m.admin.mockResolvedValue({})
@@ -56,52 +54,38 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs())
 const page = (lang = 'en', itemId = draft.id) => VersionsPage({ params: Promise.resolve({ lang, clientId, workItemId: itemId }) })
 describe('review page guards', () => {
-  it.each([
-    ['1', true, false],
-    ['0', false, false],
-    ['1', true, true],
-    ['0', false, true],
-  ] as const)('flag=%s passes deliveryVerificationEnabled=%s independently of SME=%s', async (value, verification, sme) => {
-    m.sme = sme
+  it.each([['1', true], ['0', false]] as const)('flag=%s passes deliveryVerificationEnabled=%s', async (value, verification) => {
     vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', value)
     const result = await page()
     expect(result.props.deliveryVerificationEnabled).toBe(verification)
-    expect(result.props.smeCopilot).toBe(sme)
   })
-  it('passes answerRecheckEnabled from the server flag independently of delivery verification and SME', async () => {
+  it('passes answerRecheckEnabled from the server flag independently of delivery verification', async () => {
     vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '1')
     m.version.mockImplementation(async () => Response.json({ version }))
     m.versions.mockImplementation(async () => Response.json(initial))
     for (const answerValue of ['0', '1'] as const) {
       for (const deliveryValue of ['0', '1'] as const) {
-        for (const sme of [false, true]) {
-          vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', answerValue)
-          vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', deliveryValue)
-          m.sme = sme
-          const result = await page()
-          expect(result.props.answerRecheckEnabled).toBe(answerValue === '1')
-          expect(result.props.deliveryVerificationEnabled).toBe(deliveryValue === '1')
-          expect(result.props.smeCopilot).toBe(sme)
-        }
+        vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', answerValue)
+        vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', deliveryValue)
+        const result = await page()
+        expect(result.props.answerRecheckEnabled).toBe(answerValue === '1')
+        expect(result.props.deliveryVerificationEnabled).toBe(deliveryValue === '1')
       }
     }
   })
-  it.each([false, true])('passes only the existing authenticated viewer ID to review help, flag=%s', async sme => {
-    m.sme = sme
+  it('passes only the existing authenticated viewer ID to review help', async () => {
     const result = await page()
     expect(m.auth).toHaveBeenCalledExactlyOnceWith('en')
     expect(result.props.viewerProfileId).toBe('abcdefab-cdef-4abc-8def-abcdefabcdef')
     expect(result.props).not.toHaveProperty('profile')
   })
-  it.each(['en', 'zh-HK'])('SME selects the independently identified latest, not first row, in %s', async lang => {
-    m.sme = true
+  it.each(['en', 'zh-HK'])('selects the independently identified latest, not first row, in %s', async lang => {
     const latest = { ...version, id: '77777777-7777-4777-8777-777777777777', versionNumber: 7 }
     const list = { ...initial, versions: [version, latest], latestVersionId: latest.id }
     m.versions.mockResolvedValue(Response.json(list))
     m.version.mockResolvedValue(Response.json({ version: latest }))
     const result = await page(lang)
     expect(result.key).toBe(`${clientId}:${draft.id}`)
-    expect(result.props.smeCopilot).toBe(true)
     expect(result.props.initial).toEqual(list)
     expect(result.props.initialVersion).toEqual(latest)
     expect(result.props.initialError).toBe('')
@@ -110,8 +94,7 @@ describe('review page guards', () => {
     expect(m.draft.mock.invocationCallOrder[0]).toBeLessThan(m.versions.mock.invocationCallOrder[0])
     expect(m.versions.mock.invocationCallOrder[0]).toBeLessThan(m.version.mock.invocationCallOrder[0])
   })
-  it.each([false, true])('canonicalizes valid uppercase UUID route scopes, SME=%s', async sme => {
-    m.sme = sme
+  it('canonicalizes valid uppercase UUID route scopes', async () => {
     const brandId = 'abcdefab-cdef-4abc-8def-abcdefabcdef', itemId = 'fedcbafe-dcba-4fed-8cba-fedcbafedcba'
     const saved = { ...version, workItemId: itemId }
     m.draft.mockResolvedValue({ item: { ...draft, clientId: brandId, id: itemId } })
@@ -123,11 +106,9 @@ describe('review page guards', () => {
     expect(result.key).toBe(`${brandId}:${itemId}`)
     expect(m.draft).toHaveBeenCalledExactlyOnceWith(brandId, itemId)
     expect(m.versions).toHaveBeenCalledWith(brandId, itemId, expect.any(URLSearchParams))
-    if (sme) expect(result.props.initialVersion).toEqual(saved)
-    else expect(m.version).not.toHaveBeenCalled()
+    expect(result.props.initialVersion).toEqual(saved)
   })
   it.each(['approved','changes_requested'])('retains exact newer %s detail when list was read before the decision', async decision => {
-    m.sme = true
     const terminal = { ...version, decision: { decision, reason: 'Newer independent decision', decidedAt: '2026-09-07T00:00:00.123456Z', decidedBy: { profileId: '88888888-8888-4888-8888-888888888888', displayName: 'Independent reviewer', role: 'account_approver' } }, capabilities: { canDecide: false } }
     m.version.mockResolvedValue(Response.json({ version: terminal }))
     const result = await page()
@@ -135,14 +116,7 @@ describe('review page guards', () => {
     expect(result.props.initialVersion).toEqual(terminal)
     expect(result.props.initialError).toBe('')
   })
-  it('legacy leaves initial selection empty without adding a detail read', async () => {
-    const result = await page()
-    expect(result.props.smeCopilot).toBe(false)
-    expect(result.props.initialVersion).toBeNull()
-    expect(m.version).not.toHaveBeenCalled()
-  })
   it('confirmed empty SME history does not request a fabricated latest', async () => {
-    m.sme = true
     m.versions.mockResolvedValue(Response.json({ versions: [], nextCursor: null, latestVersionId: null }))
     const result = await page()
     expect(result.props.initialVersion).toBeNull()
@@ -150,12 +124,10 @@ describe('review page guards', () => {
     expect(m.version).not.toHaveBeenCalled()
   })
   it.each([401,403,404])('keeps exact latest detail %s access failure closed', async status => {
-    m.sme = true
     m.version.mockResolvedValue(Response.json({}, { status }))
     await expect(page()).rejects.toThrow(status === 401 ? 'redirect' : 'not-found')
   })
   it.each(['network','json','503','foreign-item','foreign-id','changed-hash','changed-revision','changed-number'])('retains list and draft but not unavailable SME detail: %s', async kind => {
-    m.sme = true
     if (kind === 'network') m.version.mockRejectedValue(Error('offline'))
     else if (kind === 'json') m.version.mockResolvedValue(new Response('{', { headers: { 'content-type': 'application/json' } }))
     else if (kind === '503') m.version.mockResolvedValue(Response.json({}, { status: 503 }))
@@ -167,7 +139,6 @@ describe('review page guards', () => {
     expect(result.props.initialError).toBe('unavailable')
   })
   it.each(['network','json','503','null'])('does not disguise unavailable SME history as no versions: %s', async kind => {
-    m.sme = true
     if (kind === 'network') m.versions.mockRejectedValue(Error('offline'))
     else if (kind === 'json') m.versions.mockResolvedValue(new Response('{'))
     else m.versions.mockResolvedValue(Response.json(kind === 'null' ? null : {}, { status: kind === '503' ? 503 : 200 }))

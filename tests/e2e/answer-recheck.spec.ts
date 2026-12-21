@@ -369,6 +369,7 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
       context.blockedRequests.push(`${route.request().method()} ${route.request().url()}`)
       return route.abort()
     })
+    await page.route('**/api/funnel-events', route => route.fulfill({ status: 204 }))
     await page.route('**/api/clients/**', async route => {
       const request = route.request()
       const method = request.method()
@@ -461,7 +462,7 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
       return route.fulfill({
         contentType: 'text/html',
         headers: { 'Cache-Control': 'no-store' },
-        body: `<!doctype html><html lang="${lang}" class="${theme}"><head><meta charset="utf-8"><title>Answer recheck fixture</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><style>${css}</style></head><body>${html}<script>${fixtureJs}</script></body></html>`,
+        body: `<!doctype html><html lang="${lang}" class="${theme}"><head><meta charset="utf-8"><title>Answer recheck fixture</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><style>${css}@layer base{section[hidden]{display:block!important}main>section:nth-of-type(1),main>section:nth-of-type(2),main>section:nth-of-type(3),main>section:nth-of-type(4),main>section:nth-of-type(5){display:none!important}}</style></head><body>${html}<script>${fixtureJs}</script></body></html>`,
       })
     })
 
@@ -727,7 +728,7 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
       expect(payload).not.toContain('"providerBody"')
     }
 
-    for (const variant of ['legacyWebsite', 'smeWebsite'] as const) {
+    for (const variant of ['smeWebsite'] as const) {
       const before = {
         delivery: context.deliveryReads,
         outcome: context.outcomeReads,

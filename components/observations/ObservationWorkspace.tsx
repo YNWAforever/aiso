@@ -7,7 +7,6 @@ import { RunTroubleshooting } from './RunTroubleshooting'
 import { formatDisplayDate } from '@/lib/format/date'
 import type { ObservationList } from '@/lib/observations/types'
 import {ObservationDetail} from './ObservationDetail'
-import { MaintenanceNextSteps } from '@/components/workspace/MaintenanceNextSteps'
 import { PULSE_ACTIVE_QUESTIONS_PER_BRAND } from '@/lib/pulse/limits'
 import { groupObservations } from '@/lib/observations/group'
 import { platformLabel } from '@/lib/view-models/monitor-signals'
@@ -23,14 +22,10 @@ type Props = {
   lang: string
   initialFilters?: ObservationFilters
   runData?: RunDto | null
-  /** Approved SME copilot layout: plain-language page instead of the evidence table. */
-  smeCopilot?: boolean
   /** The page already renders the shared What AI says shell and header. */
   embedded?: boolean
 }
 const queryKey = (selection: ObservationSelection) => observationSearch(selection).toString()
-const format = (value: string, count: number) =>
-  value.replace('{count}', String(count))
 const fill = (value: string, values: Record<string, string | number>) =>
   Object.entries(values).reduce((text, [key, replacement]) => text.replaceAll(`{${key}}`, String(replacement)), value)
 
@@ -45,7 +40,6 @@ function Workspace({
   lang,
   initialFilters = {},
   runData,
-  smeCopilot = false,
   embedded = false,
 }: Props) {
   const [data, setData] = useState(initial)
@@ -74,6 +68,40 @@ function Workspace({
       ].filter((value): value is string => Boolean(value)),
     ),
   ])
+  async function load(selection: ObservationSelection) {
+    pending.current?.abort()
+    const id = ++sequence.current
+    const controller = new AbortController()
+    const deadline = setTimeout(() => controller.abort(), 15_000)
+    pending.current = controller
+    setBusy(true)
+    setError(null)
+    try {
+      const query = observationSearch(selection)
+      query.set('v', '2')
+      const response = await fetch(`/api/clients/${encodeURIComponent(clientId)}/observations?${query}`, {
+        cache: 'no-store', signal: controller.signal,
+      })
+      if (response.status === 401) {
+        if (id === sequence.current) setError('sign-in')
+        return
+      }
+      if (!response.ok) throw new Error('unavailable')
+      const next = (await response.json()) as ObservationList
+      if (id !== sequence.current) return
+      const confirmed = { ...selectionRef.current, week: next.selectedRun?.week ?? (selection.week || next.selectedWeek || undefined) }
+      if (confirmed.week !== selectionRef.current.week) updateSelection(confirmed, 'replace')
+      loaded.current = queryKey(confirmed)
+      setLoadedKey(loaded.current)
+      setData(next)
+      setPlatforms(current => [...new Set([...current, ...next.items.map(item => item.platform)])])
+    } catch {
+      if (id === sequence.current) setError('unavailable')
+    } finally {
+      clearTimeout(deadline)
+      if (id === sequence.current) setBusy(false)
+    }
+  }
   useEffect(() => {
     function cancelPending() {
       ++sequence.current
@@ -111,41 +139,6 @@ function Workspace({
     // This view is remounted for server navigations to a different evidence URL.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  async function load(selection: ObservationSelection) {
-    pending.current?.abort()
-    const id = ++sequence.current
-    const controller = new AbortController()
-    const deadline = setTimeout(() => controller.abort(), 15_000)
-    pending.current = controller
-    setBusy(true)
-    setError(null)
-    try {
-      const query = observationSearch(selection)
-      query.set('v', '2')
-      const response = await fetch(`/api/clients/${encodeURIComponent(clientId)}/observations?${query}`, {
-        cache: 'no-store', signal: controller.signal,
-      })
-      if (response.status === 401) {
-        if (id === sequence.current) setError('sign-in')
-        return
-      }
-      if (!response.ok) throw new Error('unavailable')
-      const next = (await response.json()) as ObservationList
-      if (id !== sequence.current) return
-      const confirmed = { ...selectionRef.current, week: next.selectedRun?.week ?? (selection.week || next.selectedWeek || undefined) }
-      if (confirmed.week !== selectionRef.current.week) updateSelection(confirmed, 'replace')
-      loaded.current = queryKey(confirmed)
-      setLoadedKey(loaded.current)
-      setData(next)
-      setPlatforms(current => [...new Set([...current, ...next.items.map(item => item.platform)])])
-    } catch {
-      if (id === sequence.current) setError('unavailable')
-    } finally {
-      clearTimeout(deadline)
-      if (id === sequence.current) setBusy(false)
-    }
-  }
 
   function updateSelection(next: ObservationSelection, history: 'push' | 'replace' = 'push') {
     const address = observationsHref(lang, clientId, next)
@@ -215,7 +208,7 @@ function Workspace({
     <a className="inline-flex min-h-11 items-center underline" href={observationsHref(lang, clientId)}>{copy.browseWeeks}</a>
   </div>
   const detail = detailId && <ObservationDetail key={detailId} clientId={clientId} observationId={detailId}
-    copy={copy} lang={lang} selection={filters} restoreFocusTo={answerTrigger} smeCopilot={smeCopilot} onClose={closeAnswer} />
+    copy={copy} lang={lang} selection={filters} restoreFocusTo={answerTrigger} onClose={closeAnswer} />
   const weekLabel = (week: string) => formatDisplayDate(week, lang)
   const timeLabel = (date: string | null, fallback: string) => formatDisplayDate(date, lang, { withTime: true, zoneLabel: true }) || fallback
   const questionOptions = data.filterOptions?.questions
@@ -271,8 +264,7 @@ function Workspace({
   </label>
 
 
-  if (smeCopilot) {
-    const badge = 'inline-flex items-center rounded-full border border-border bg-secondary px-2.5 py-1 text-xs font-medium'
+  const badge = 'inline-flex items-center rounded-full border border-border bg-secondary px-2.5 py-1 text-xs font-medium'
     const filterCount = [filters.promptId || filters.question, filters.platform, filters.result, filters.mention].filter(Boolean).length
     const activeQuestions = data.questions.filter(question => question.isActive === true).length
     const pausedQuestions = data.questions.filter(question => question.isActive === false).length
@@ -430,187 +422,19 @@ function Workspace({
       </>
     )
     if (embedded) return <div className="min-w-0 space-y-6">{content}</div>
-    return (
-      <main className="mx-auto w-full min-w-0 max-w-5xl space-y-6 p-4 md:p-8">
-        <header className="space-y-2">
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{copy.smeEyebrow}</p>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 space-y-1">
-              <h1 className="text-2xl font-bold">{copy.smeTitle}</h1>
-              <p className="text-sm text-muted-foreground">{copy.smeDescription}</p>
-            </div>
-            <a className="inline-flex min-h-11 shrink-0 items-center rounded-lg border border-border px-4 text-sm font-medium" href={'/' + lang + '/dashboard/' + encodeURIComponent(clientId) + '/prompts'}>{copy.smeManageQuestions}</a>
-          </div>
-        </header>
-        {content}
-      </main>
-    )
-  }
-
   return (
     <main className="mx-auto w-full min-w-0 max-w-5xl space-y-6 p-4 md:p-8">
-      <header>
-        <h1 id="observation-heading" tabIndex={-1} className="text-2xl font-bold">{copy.title}</h1>
-        <p>{copy.description}</p>
-        <a
-          className="inline-flex min-h-11 items-center text-primary underline"
-          href={`/${lang}/dashboard/${encodeURIComponent(clientId)}/prompts`}
-        >
-          {copy.managePrompts}
-        </a>
+      <header className="space-y-2">
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{copy.smeEyebrow}</p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <h1 className="text-2xl font-bold">{copy.smeTitle}</h1>
+            <p className="text-sm text-muted-foreground">{copy.smeDescription}</p>
+          </div>
+          <a className="inline-flex min-h-11 shrink-0 items-center rounded-lg border border-border px-4 text-sm font-medium" href={'/' + lang + '/dashboard/' + encodeURIComponent(clientId) + '/prompts'}>{copy.smeManageQuestions}</a>
+        </div>
       </header>
-      {scope}
-      {runStatus}
-      <section aria-label={copy.monitoredQuestions} className="space-y-2">
-        <h2 className="font-semibold">{copy.monitoredQuestions}</h2>
-        {!data.questions.length && <p>{copy.noQuestions}</p>}
-        <ul className="space-y-2">
-          {data.questions.map((question) => (
-            <li key={question.id} className="break-words">
-              <p>{question.question}</p>
-              <p>
-                {question.isActive === null
-                  ? copy.activityUnknown
-                  : question.isActive
-                    ? copy.active
-                    : copy.inactive}{' '}
-                · {copy.category}: {question.category ?? copy.unknown} ·{' '}
-                {copy.language}: {question.language ?? copy.unknown}
-              </p>
-            </li>
-          ))}
-        </ul>
-        {data.questionsTruncated && <p>{copy.questionsTruncated}</p>}
-      </section>
-      <section
-        className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
-        aria-label={copy.title}
-      >
-        {questionControl}
-        {platformControl}
-        {mentionControl}
-        {!run && <label className="min-w-0">
-          {copy.week}
-          <select
-            className={field}
-            value={filters.week ?? ''}
-            onChange={(event) => select('week', event.target.value)}
-          >
-            {!weeks.length && <option value="">{copy.unknown}</option>}
-            {weeks.map((value) => (
-              <option key={value} value={value}>{weekLabel(value!)}</option>
-            ))}
-          </select>
-        </label>}
-        <label className="min-w-0">
-          {copy.result}
-          <select
-            className={field}
-            value={filters.result ?? ''}
-            onChange={(event) => select('result', event.target.value)}
-          >
-            <option value="">{copy.allResults}</option>
-            <option value="success">{copy.success}</option>
-            <option value="incomplete">{copy.incomplete}</option>
-            <option value="no_overview">{copy.noOverview}</option>
-          </select>
-        </label>
-      </section>
-      <p>{copy.retainedWeeks}</p>
-      <div className="flex flex-wrap gap-4" hidden={!current}>
-        {data.schemaVersion === 2 && <strong>{format(copy.noOverviewCount, data.counts.noOverviewRows)}</strong>}
-        <strong>{format(copy.recordedRows, data.counts.recordedRows)}</strong>
-        <strong>
-          {format(
-            data.counts.successfulRows === 1
-              ? copy.successfulRows
-              : copy.successfulRowsPlural,
-            data.counts.successfulRows,
-          )}
-        </strong>
-        <strong>
-          {format(copy.incompleteRows, data.counts.incompleteRows)}
-        </strong>
-      </div>
-      <p role="status" aria-live="polite">
-        {busy ? copy.loading : ''}
-      </p>
-      {error && (
-        <p role="alert">
-          {copy.loadError}{' '}
-          {retry}
-        </p>
-      )}
-      <section className="grid gap-4" aria-busy={busy}>
-        {current && !data.items.length && !busy && !error && (
-          <p>
-            {!data.weeks.length && !data.selectedWeek
-              ? copy.noData
-              : copy.empty}
-          </p>
-        )}
-        {current && data.items.map((item) => (
-          <article
-            key={item.id}
-            className="min-w-0 break-words rounded-xl border border-border bg-card p-4"
-          >
-            <h2 className="font-semibold">
-              {copy.historicalQuestion}: {item.question}
-            </h2>
-            {item.currentPrompt && (
-              <p>
-                {copy.currentPrompt}: {item.currentPrompt.question} ·{' '}
-                {copy.category}: {item.currentPrompt.category ?? copy.unknown} ·{' '}
-                {copy.language}: {item.currentPrompt.language ?? copy.unknown}
-              </p>
-            )}
-            <p>
-              {copy.platform}: {item.platform}
-            </p>
-            <p>
-              {copy.week}: {weekLabel(item.scanWeek)}
-            </p>
-            <p>
-              {copy.recordedAt}:{' '}
-              {item.recordedAt ? (
-                <time dateTime={item.recordedAt}>{timeLabel(item.recordedAt, copy.unknownRecordedAt)}</time>
-              ) : (
-                copy.unknownRecordedAt
-              )}
-            </p>
-            <p>
-              {copy.result}:{' '}
-              {item.result === 'no_overview' ? copy.noOverview : item.result === 'success' ? copy.success : copy.incomplete}
-            </p>
-            {item.result !== 'no_overview' && <p>{item.hasAnswer ? copy.hasAnswer : copy.noAnswer}</p>}
-            <p>
-              {item.result === 'no_overview' ? copy.noOverviewNote : item.brandMentioned === null
-                ? copy.classificationUnknown
-                : item.brandMentioned
-                  ? copy.brandMentioned
-                  : copy.brandNotMentioned}
-            </p>
-            <p>{item.model?`${copy.model}: ${item.model}`:copy.unknownModel}</p>
-            {'aioContext' in item ? <dl>
-              <dt>{copy.aioLocation}</dt><dd>{item.aioContext?.locationCode ?? copy.unknown}</dd>
-              <dt>{copy.aioLanguage}</dt><dd>{item.aioContext?.languageCode ?? copy.unknown}</dd>
-            </dl> : <p>{item.market?`${copy.market}: ${item.market}`:copy.unknownMarket}</p>}
-            <p>{item.collectedAt?`${copy.collectedAt}: ${timeLabel(item.collectedAt, copy.unknownCollectionTime)}`:copy.unknownCollectionTime}</p>
-            <button type="button" className="min-h-11 rounded-lg border px-3" onClick={event => showAnswer(item.id, event.currentTarget)}>{copy.viewDetails}</button>
-          </article>
-        ))}
-      </section>
-      {current && data.nextCursor && (
-        <button
-          className="min-h-11 rounded-lg border px-4"
-          disabled={busy || error !== null}
-          onClick={() => changeFilters({}, data.nextCursor!)}
-        >
-          {copy.next}
-        </button>
-      )}
-      {detail}
-      <MaintenanceNextSteps clientId={clientId} lang={lang} current="observations" copy={copy}/>
+      {content}
     </main>
   )
 }

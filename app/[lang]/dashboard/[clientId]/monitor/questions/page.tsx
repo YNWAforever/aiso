@@ -10,7 +10,7 @@ import { QuestionBankSection } from '@/components/pulse/QuestionBankSection'
 import { StarterQuestionForm } from '@/components/onboarding/StarterQuestionForm'
 import { finishStarterQuestions } from '../../prompts/actions'
 import { requireAuth } from '@/lib/auth'
-import { isFeatureEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isFeatureEnabled } from '@/lib/flags'
 import { db } from '@/lib/db'
 import { MAX_PROMPTS } from '@/lib/pulse/limits'
 import { resolveCommercialEntitlement } from '@/lib/tier'
@@ -92,14 +92,14 @@ export default async function MonitorQuestionsPage({
     limit ${MAX_PROMPTS}
   `
   const prompts = promptRows as unknown as PromptBankItem[]
-  const guided = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id }) ? await getTranslations('runProgress.sme') : null
+  const guided = await getTranslations('runProgress.sme')
 
   return (
     <WhatAiSaysPage
       title={t('qb_title')}
-      actions={guided ? (
+      actions={(
         <Link className="inline-flex min-h-11 items-center rounded-lg border border-border px-4 text-sm font-medium" href={`/${locale}/dashboard/${encodeURIComponent(clientId)}/monitor`}>{guided('backToMonitoring')}</Link>
-      ) : undefined}
+      )}
     >
       {starterSetup}
       <QuestionBankSection clientId={clientId} initialPrompts={prompts} isFirstTime={false} contextDefaults={defaults}

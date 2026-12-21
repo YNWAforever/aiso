@@ -15,6 +15,7 @@ import type { VersionDetail } from '../../lib/change-sets/types'
 test.setTimeout(60_000)
 test.use({ serviceWorkers: 'block', contextOptions: { reducedMotion: 'reduce', timezoneId: 'UTC' } })
 const origin = 'https://journey.fixture'
+const flattenWorkViews = 'main.space-y-5>section[hidden]{display:block!important}main.space-y-5>section:nth-of-type(1),main.space-y-5>section:nth-of-type(2){display:none!important}'
 type NodeJourneyFactory = Pick<typeof import('../../__tests__/sme-journey/scenario.node'), 'createJourneyCallbacks' | 'projectJourneyOutcomes'>
 function files(lang: 'en' | 'zh-HK', kind: JourneyKind = 'v1-scan') {
   const dir = process.env.C9J_HTML_DIR, css = process.env.C9J_CSS_PATH
@@ -38,8 +39,8 @@ async function openSummary(page: Page, text: string) {
   }
 }
 async function outcomeRegion(page: Page, messages: typeof en | typeof zh) {
-  await openSummary(page, messages.changeSets.sme.downstream)
   const region = page.getByRole('region', { name: messages.outcomes.title, exact: true })
+  await expect(region).toBeVisible()
   await expect(region).toHaveAttribute('aria-busy', 'false')
   return region
 }
@@ -184,6 +185,7 @@ async function fixture(page: Page, browser: Browser, info: TestInfo, lang: 'en' 
     await context.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url())
       if (url.origin !== origin) { unexpected.push(request.url()); await route.abort(); return }
+      if (url.pathname === '/api/funnel-events') { await route.fulfill({ status: 204 }); return }
       if (url.pathname.startsWith('/api/')) {
         try {
           const input: JourneyRequest = { actor, method: request.method(), path: url.pathname + url.search, ...(request.postData() ? { body: request.postDataJSON() as unknown } : {}) }
@@ -209,11 +211,17 @@ async function fixture(page: Page, browser: Browser, info: TestInfo, lang: 'en' 
       }
       let name: string | null = null
       if (request.method() === 'GET' && url.pathname === base && !url.search) name = 'today'
-      if (request.method() === 'GET' && url.pathname === base + '/opportunities' && url.searchParams.get('draft') === assets.scenario.ids.itemId && [...url.searchParams.keys()].length === 1) name = 'draft'
-      if (request.method() === 'GET' && url.pathname === reviewPath && url.searchParams.get('view') === 'review' && [...url.searchParams.keys()].length === 1) name = !memory.versions.length ? 'owner-prepare' : actor === 'reviewer' && memory.stage === 'pending' ? 'reviewer-pending' : 'owner-' + memory.stage
+      if (request.method() === 'GET' && url.pathname === reviewPath && [...url.searchParams.keys()].length === 1) {
+        const view = url.searchParams.get('view')
+        if (view && ['draft', 'review', 'delivery', 'outcome'].includes(view)) {
+          name = view === 'draft' && !memory.versions.length ? 'draft'
+            : !memory.versions.length ? 'owner-prepare'
+              : actor === 'reviewer' && memory.stage === 'pending' ? 'reviewer-pending' : 'owner-' + memory.stage
+        }
+      }
       if (!name) { unexpected.push(request.url()); await route.abort(); return }
       const html = readFileSync(join(assets.dir, `${assets.prefix}-${name}.html`), 'utf8')
-      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html lang="${lang}" class="${dark ? 'dark' : ''}" style="--font-inter:Arial"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Controlled journey</title><style>${assets.css}</style></head><body>${html}<script>${assets.bundle}</script></body></html>` })
+      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html lang="${lang}" class="${dark ? 'dark' : ''}" style="--font-inter:Arial"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Controlled journey</title><style>${assets.css}@layer base{${flattenWorkViews}}</style></head><body>${html}<script>${assets.bundle}</script></body></html>` })
     })
   }
   // Existing owner page predates the context listener.
@@ -229,7 +237,7 @@ async function fixture(page: Page, browser: Browser, info: TestInfo, lang: 'en' 
   }
   async function prepare() {
     await page.goto(origin + base); await ready(page); await capture('today')
-    const link = page.locator(`a[href="${base}/opportunities?draft=${assets.scenario.ids.itemId}"]`)
+    const link = page.locator(`a[href="${reviewPath}?view=draft"]`).first()
     await expect(link).toBeVisible(); await link.focus(); await expect(link).toBeFocused(); await page.keyboard.press('Enter')
     await ready(page); await expect(page.getByLabel(messages.opportunities.notes, { exact: true })).toHaveValue(assets.scenario.draft.notes)
     await page.getByLabel(messages.opportunities.notes, { exact: true }).fill(assets.scenario.canonicalDrafts[1].notes)
@@ -238,19 +246,20 @@ async function fixture(page: Page, browser: Browser, info: TestInfo, lang: 'en' 
     const next = page.getByRole('link', { name: messages.opportunities.sme.prepareReview, exact: true })
     await next.focus(); await expect(next).toBeFocused(); await page.keyboard.press('Enter'); await ready(page)
     await page.getByRole('button', { name: messages.changeSets.submitVersion, exact: true }).click()
-    await expect(page.getByRole('heading', { name: messages.changeSets.sme.wait, exact: true })).toBeVisible()
+    await expect(page.getByText(messages.operatingLoop.review.reason.submitter, { exact: true })).toBeVisible()
     expect(frozenDrafts).toHaveLength(1); expect(frozenDrafts[0]).toEqual(memory.draft)
     expect(memory.versions[0].contentHash).toBe(assets.scenario.canonicalVersions[1].contentHash)
   }
   async function approve() {
     const reviewer = await reviewerContext.newPage()
     await reviewer.goto(origin + review); await ready(reviewer)
+    const reason = lang === 'en' ? 'Reviewed the saved sample evidence.' : '已查看儲存嘅示例證據。'
     await reviewer.getByLabel(messages.changeSets.decision, { exact: true }).selectOption('approved')
-    await reviewer.getByLabel(messages.changeSets.reason, { exact: true }).fill(lang === 'en' ? 'Reviewed the saved sample evidence.' : '已查看儲存嘅示例證據。')
+    await reviewer.getByLabel(messages.changeSets.reason, { exact: true }).fill(reason)
     await reviewer.getByRole('button', { name: messages.changeSets.recordDecision, exact: true }).click()
-    await expect(reviewer.getByRole('heading', { name: messages.changeSets.sme.approved, exact: true })).toBeVisible()
+    await expect(reviewer.getByTestId('review-decision-panel').getByText(reason, { exact: true })).toBeVisible()
     await page.getByRole('button', { name: messages.changeSets.reloadHistory, exact: true }).click()
-    await expect(page.getByRole('heading', { name: messages.changeSets.sme.approved, exact: true })).toBeVisible()
+    await expect(page.getByTestId('review-decision-panel').getByText(reason, { exact: true })).toBeVisible()
     expect(memory.versions[0].submittedBy.profileId).not.toBe(memory.versions[0].decision?.decidedBy.profileId)
     return reviewer
   }
@@ -322,7 +331,8 @@ for (const lang of ['en', 'zh-HK'] as const) {
       await savedOutcomes(page, f.scenario, f.memory.versions[0], f.memory.active!.eventId)
       expect(outcomeReads()).toBeGreaterThan(beforeReloadReads)
       expect(f.memory.versions).toHaveLength(1); expect(f.memory.events).toHaveLength(1)
-      await expect(page.getByRole('heading', { name: f.messages.changeSets.sme.approved, exact: true })).toBeVisible()
+      const reason = lang === 'en' ? 'Reviewed the saved sample evidence.' : '已查看儲存嘅示例證據。'
+      await expect(page.getByTestId('review-decision-panel').getByText(reason, { exact: true })).toBeVisible()
     } finally { await f.finish() }
   })
   test(`SME continuous member read failure stays unknown and recovers ${lang}`, async ({ page, browser }, info) => {
@@ -359,16 +369,17 @@ for (const lang of ['en', 'zh-HK'] as const) {
     const copy = lang === 'en' ? { reset: 'Reset sample', actor: 'Demo actor view', title: 'Controlled SME sample' } : { reset: '重設示例', actor: '示例角色畫面', title: '受控中小企示例' }
     await expect(page.getByRole('heading', { name: copy.title, exact: true })).toBeVisible()
     const m = lang === 'en' ? en : zh, base = `/${lang}/dashboard/${assets.scenario.ids.clientId}`
-    await page.locator(`a[href="${base}/opportunities?draft=${assets.scenario.ids.itemId}"]`).click()
+    await page.addStyleTag({ content: `@layer base{${flattenWorkViews}}` })
+    await page.locator(`a[href="${base}/actions/${assets.scenario.ids.itemId}?view=draft"]`).first().click()
     await expect(page.getByLabel(m.opportunities.notes, { exact: true })).toHaveValue(assets.scenario.draft.notes)
     await page.getByRole('link', { name: m.opportunities.sme.prepareReview, exact: true }).click()
     await page.getByRole('button', { name: m.changeSets.submitVersion, exact: true }).click()
-    await expect(page.getByRole('heading', { name: m.changeSets.sme.wait, exact: true })).toBeVisible()
+    await expect(page.getByText(m.operatingLoop.review.reason.submitter, { exact: true })).toBeVisible()
     await page.getByRole('combobox', { name: copy.actor, exact: true }).selectOption('reviewer')
     await page.getByLabel(m.changeSets.decision, { exact: true }).selectOption('approved')
     await page.getByLabel(m.changeSets.reason, { exact: true }).fill('Checked the supplied sample evidence.')
     await page.getByRole('button', { name: m.changeSets.recordDecision, exact: true }).click()
-    await expect(page.getByRole('heading', { name: m.changeSets.sme.approved, exact: true })).toBeVisible()
+    await expect(page.getByTestId('review-decision-panel').getByText('Checked the supplied sample evidence.', { exact: true })).toBeVisible()
     await page.getByRole('combobox', { name: copy.actor, exact: true }).selectOption('owner')
     await page.locator('summary').filter({ hasText: m.changeSets.sme.manualPath }).click()
     await page.getByLabel(m.delivery.destination, { exact: true }).fill('Sample product page')
@@ -488,7 +499,7 @@ for (const lang of ['en', 'zh-HK'] as const) {
       await expect(reviewer.getByLabel(f.messages.changeSets.reason, { exact: true })).toHaveValue(reason)
       const beforeRetryReads = outcomeReads(f, 'reviewer')
       await reviewer.getByRole('button', { name: f.messages.changeSets.recordDecision, exact: true }).click()
-      await expect(reviewer.getByRole('heading', { name: f.messages.changeSets.sme.approved, exact: true })).toBeVisible()
+      await expect(reviewer.getByTestId('review-decision-panel').getByText(reason, { exact: true })).toBeVisible()
       expect(posts(f, '/decision')).toHaveLength(2)
       expect(posts(f, '/decision')[1].body).toEqual(first.body)
       expect(approvalSnapshot(f, version).decisionRowId).toBe(committed)
@@ -497,7 +508,7 @@ for (const lang of ['en', 'zh-HK'] as const) {
       expect(f.memory.events).toEqual([])
       const beforeOwnerReads = outcomeReads(f, 'owner')
       await page.getByRole('button', { name: f.messages.changeSets.reloadHistory, exact: true }).click()
-      await expect(page.getByRole('heading', { name: f.messages.changeSets.sme.approved, exact: true })).toBeVisible()
+      await expect(page.getByTestId('review-decision-panel').getByText(reason, { exact: true })).toBeVisible()
       await settle(page); expect(outcomeReads(f, 'owner')).toBe(beforeOwnerReads)
     } finally { await f.finish() }
   })
@@ -591,12 +602,11 @@ for (const lang of ['en', 'zh-HK'] as const) {
       expect((oldReviewer.reply.body as MultiSourceOutcomeResponse).contentHash).toBe(first.contentHash)
       // A separate actual editor page leaves both inspectors and their pending reads alive.
       const editor = await page.context().newPage()
-      await editor.goto(origin + f.base + `/opportunities?draft=${f.scenario.ids.itemId}`); await ready(editor)
+      await editor.goto(origin + f.review.replace('?view=review', '?view=draft')); await ready(editor)
       const changedNotes = f.memory.draft.notes + '\nGenuine second saved submission, not a canonical alternative.'
       await editor.getByLabel(f.messages.opportunities.notes, { exact: true }).fill(changedNotes)
       await editor.getByRole('button', { name: f.messages.opportunities.saveChanges, exact: true }).click()
       await expect(editor.getByText(f.messages.opportunities.changesSaved, { exact: true })).toBeVisible()
-      await openSummary(page, f.messages.changeSets.sme.savedDraft)
       await page.getByRole('button', { name: f.messages.changeSets.reloadDraft, exact: true }).click()
       await page.getByRole('button', { name: f.messages.changeSets.submitVersion, exact: true }).click()
       await expect.poll(() => f.memory.versions.length).toBe(2)
@@ -610,11 +620,11 @@ for (const lang of ['en', 'zh-HK'] as const) {
       await reviewer.getByLabel(f.messages.changeSets.decision, { exact: true }).selectOption('approved')
       await reviewer.getByLabel(f.messages.changeSets.reason, { exact: true }).fill('Independently reviewed genuine version two.')
       await reviewer.getByRole('button', { name: f.messages.changeSets.recordDecision, exact: true }).click()
-      await expect(reviewer.getByRole('heading', { name: f.messages.changeSets.sme.approved, exact: true })).toBeVisible()
+      await expect(reviewer.getByTestId('review-decision-panel').getByText('Independently reviewed genuine version two.', { exact: true })).toBeVisible()
       const secondDecision = approvalSnapshot(f, second).decisionRowId
       expect(secondDecision).not.toBe(firstDecision)
       await page.getByRole('button', { name: f.messages.changeSets.reloadHistory, exact: true }).click()
-      await expect(page.getByRole('heading', { name: f.messages.changeSets.sme.approved, exact: true })).toBeVisible()
+      await expect(page.getByTestId('review-decision-panel').getByText('Independently reviewed genuine version two.', { exact: true })).toBeVisible()
       await declareDelivery(page, f, f.memory.clock)
       const secondAnchor = f.memory.active!.eventId
       expect(secondAnchor).not.toBe(firstAnchor)
@@ -709,13 +719,14 @@ for (const lang of ['en', 'zh-HK'] as const) for (const kind of ['v2-mixed', 'v2
       }
     })
     const base = `/${lang}/dashboard/${assets.scenario.ids.clientId}`
-    await page.locator(`a[href="${base}/opportunities?draft=${assets.scenario.ids.itemId}"]`).click()
+    await page.addStyleTag({ content: `@layer base{${flattenWorkViews}}` })
+    await page.locator(`a[href="${base}/actions/${assets.scenario.ids.itemId}?view=draft"]`).first().click()
     await page.getByLabel(m.opportunities.notes, { exact: true }).fill(assets.scenario.canonicalDrafts[1].notes)
     await page.getByRole('button', { name: m.opportunities.saveChanges, exact: true }).click()
     await expect(page.getByText(m.opportunities.changesSaved, { exact: true })).toBeVisible()
     await page.getByRole('link', { name: m.opportunities.sme.prepareReview, exact: true }).click()
     await page.getByRole('button', { name: m.changeSets.submitVersion, exact: true }).click()
-    await expect(page.getByRole('heading', { name: m.changeSets.sme.wait, exact: true })).toBeVisible()
+    await expect(page.getByText(m.operatingLoop.review.reason.submitter, { exact: true })).toBeVisible()
     await page.getByRole('combobox', { name: copy.actor, exact: true }).selectOption('reviewer')
     await page.getByLabel(m.changeSets.decision, { exact: true }).selectOption('approved')
     const reason = 'Keep this typed decision while changing saved-record controls.'
@@ -734,7 +745,7 @@ for (const lang of ['en', 'zh-HK'] as const) for (const kind of ['v2-mixed', 'v2
     expect(await countOfflineOutcomeReads(page)).toBe(beforeProfile + 1)
     await expect(reasonField).toHaveValue(reason)
     await page.getByRole('button', { name: m.changeSets.recordDecision, exact: true }).click()
-    await expect(page.getByRole('heading', { name: m.changeSets.sme.approved, exact: true })).toBeVisible()
+    await expect(page.getByTestId('review-decision-panel').getByText(reason, { exact: true })).toBeVisible()
     await page.getByRole('combobox', { name: copy.actor, exact: true }).selectOption('owner')
     await openSummary(page, m.changeSets.sme.manualPath)
     await expect(page.getByRole('button', { name: m.delivery.record, exact: true })).toBeEnabled()
@@ -771,7 +782,7 @@ for (const lang of ['en', 'zh-HK'] as const) for (const kind of ['v2-mixed', 'v2
     await expect(page.getByRole('combobox', { name: copy.actor, exact: true })).toHaveValue('owner')
     await expect(page.getByRole('combobox', { name: copy.observationProfile, exact: true })).toHaveValue('stored')
     await expect(page.getByRole('button', { name: copy.advanceTime, exact: true })).toBeEnabled()
-    await expect(page.locator(`time[datetime="${assets.scenario.clock}"]`)).toBeVisible()
+    await expect(page.locator(`time[datetime="${assets.scenario.clock}"]`).first()).toBeVisible()
     await expect(page.getByRole('region', { name: m.outcomes.title, exact: true })).toHaveCount(0)
     await quality(page)
     expect(network).toEqual([]); expect(sockets).toEqual([]); expect(errors).toEqual([])

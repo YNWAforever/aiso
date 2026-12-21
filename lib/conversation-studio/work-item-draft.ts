@@ -7,7 +7,7 @@ export interface WorkItemDraftBody {
   locale: 'en' | 'zh-HK'
 }
 
-/** Mirrors the OpportunityWorkspace create contract exactly. */
+/** Matches the canonical work-item draft create contract exactly. */
 export function buildWorkItemDraftBody(
   suggestion: StudioOpportunitySuggestion,
   locale: string,

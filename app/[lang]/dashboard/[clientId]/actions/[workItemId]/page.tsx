@@ -1,7 +1,7 @@
 import { getTranslations } from 'next-intl/server'
 import { notFound, redirect } from 'next/navigation'
 import { requireAuth } from '@/lib/auth'
-import { isFeatureEnabled, isGuidedOperatingLoopEnabled, isSmeCopilotUiEnabled } from '@/lib/flags'
+import { isFeatureEnabled } from '@/lib/flags'
 import { readAuthenticatedDraft, WorkItemServiceError } from '@/lib/work-items/service'
 import { listAuthenticatedVersions, readAuthenticatedVersion } from '@/lib/change-sets/service'
 import { parseVersionDetail, parseVersionPage } from '@/lib/change-sets/read-view'
@@ -25,8 +25,6 @@ export default async function ActionWorkPage({
   const t = await getTranslations({ locale: lang, namespace: 'changeSets' })
   const initialView = readGuidedWorkView(typeof raw.view === 'string' ? raw.view : undefined)
   const requestedVersion = typeof raw.version === 'string' && isUuid(raw.version) ? raw.version.toLowerCase() : undefined
-  const guided = isGuidedOperatingLoopEnabled({ clientId, accountId: profile.account_id })
-  const smeCopilot = isSmeCopilotUiEnabled({ clientId, accountId: profile.account_id })
 
   let draft
   try {
@@ -51,14 +49,14 @@ export default async function ActionWorkPage({
   if (response?.ok) {
     try {
       const body = await response.json()
-      initial = smeCopilot || guided ? parseVersionPage(body, workItemId) : body
+      initial = parseVersionPage(body, workItemId)
       initialError = ''
     } catch { /* Retain the successfully loaded draft for explicit retry. */ }
   }
   const selectedVersionId = requestedVersion && initial?.versions.some(version => version.id === requestedVersion)
     ? requestedVersion
     : initial?.latestVersionId
-  if ((smeCopilot || guided) && selectedVersionId) {
+  if (selectedVersionId) {
     let detail: Response | null = null
     try {
       detail = await readAuthenticatedVersion(clientId, workItemId, selectedVersionId)
@@ -86,12 +84,10 @@ export default async function ActionWorkPage({
     initial={initial}
     initialVersion={initialVersion}
     initialError={initialError}
-    smeCopilot={smeCopilot}
     outcomeViewerKey={profile.id}
     deliveryVerificationEnabled={isFeatureEnabled('delivery_verification')}
     answerRecheckEnabled={isFeatureEnabled('pulse_answer_recheck')}
     viewerProfileId={profile.id}
-    guided={guided}
     initialView={initialView}
   />
 }

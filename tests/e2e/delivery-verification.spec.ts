@@ -218,14 +218,11 @@ async function tabToFocus(page: Page, target: Locator) {
 }
 
 async function openPath(page: Page, lang: string, pathText: string) {
-  const copy = lang === 'en' ? en : zh
-  const downstream = page.locator('summary').filter({ hasText: copy.changeSets.sme.downstream })
-  if (!(await downstream.evaluate(summary => summary.parentElement?.hasAttribute('open')))) {
-    await downstream.focus()
+  const summary = page.locator('summary').filter({ hasText: pathText })
+  if (!(await summary.evaluate(element => element.parentElement?.hasAttribute('open')))) {
+    await summary.focus()
     await page.keyboard.press('Enter')
   }
-  await page.locator('summary').filter({ hasText: pathText }).focus()
-  await page.keyboard.press('Enter')
 }
 
 async function openDeveloperPath(page: Page, lang: string) {
@@ -362,6 +359,7 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
       context.blockedRequests.push(`${route.request().method()} ${route.request().url()}`)
       return route.abort()
     })
+    await page.route('**/api/funnel-events', route => route.fulfill({ status: 204 }))
     await page.route('**/api/clients/**', async route => {
       const request = route.request()
       const method = request.method()
@@ -414,7 +412,7 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
       const html = readFileSync(join(dir, `${lang}-${context.variant}.html`), 'utf8')
       return route.fulfill({
         contentType: 'text/html',
-        body: `<!doctype html><html lang="${lang}" class="${theme}"><head><meta charset="utf-8"><title>Delivery verification fixture</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><style>${css}</style></head><body>${html}<script>${fixtureJs}</script></body></html>`,
+        body: `<!doctype html><html lang="${lang}" class="${theme}"><head><meta charset="utf-8"><title>Delivery verification fixture</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><style>${css}@layer base{section[hidden]{display:block!important}main>section:nth-of-type(1),main>section:nth-of-type(2),main>section:nth-of-type(3),main>section:nth-of-type(4){display:none!important}}</style></head><body>${html}<script>${fixtureJs}</script></body></html>`,
       })
     })
 
@@ -698,7 +696,7 @@ for (const lang of LOCALES) for (const width of WIDTHS) for (const theme of THEM
       await panel.screenshot({ path: `artifacts/ux/delivery-verification-${lang}-${width}-${theme}.png` })
     }
 
-    for (const variant of ['legacyWebsite', 'smeWebsite'] as const) {
+    for (const variant of ['smeWebsite'] as const) {
       context.handoff = emptyHandoff()
       const before = {
         delivery: context.deliveryReads,

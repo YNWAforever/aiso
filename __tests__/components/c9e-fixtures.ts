@@ -22,7 +22,7 @@ export const pendingProps = { ...fixtureProps,
 function smeDeliveryProps(saved: VersionDetail, brandId = clientId): VersionWorkspaceProps {
   return { clientId: brandId, outcomeViewerKey, workItemId: saved.workItemId,
     initialDraft: { ...draft, clientId: brandId, id: saved.workItemId, title: saved.title, action: saved.action, notes: saved.notes, locale: saved.locale, revision: saved.draftRevision, editSpec: saved.editSpec },
-    initial: { versions: [saved], latestVersionId: saved.id, nextCursor: null }, initialVersion: saved, smeCopilot: true }
+    initial: { versions: [saved], latestVersionId: saved.id, nextCursor: null }, initialVersion: saved }
 }
 export const smeProps = smeDeliveryProps(version)
 export const multiVersion = approvedMultiSourceVersion()
@@ -69,4 +69,4 @@ export const hydratedVariants = { smeWebsite: smeWebsiteProps, smeVerification: 
   smeAnswerRecheck: { ...smeWebsiteProps, answerRecheckEnabled: true },
   smeRemoval: smeRemovalProps, smeV2Removal: smeV2RemovalProps, smeSingleV2: smeSingleV2Props,
   smeOtherScope: smeOtherScopeProps, smeWebsitePending: smeWebsitePendingProps, smeWebsitePrepare: smeWebsitePrepareProps,
-  smeWebsiteHistorical: smeWebsiteHistoricalProps, legacyWebsite: { ...smeWebsiteProps, smeCopilot: false } }
+  smeWebsiteHistorical: smeWebsiteHistoricalProps }

@@ -12,10 +12,8 @@ export function DecisionForm({
   onCompleted,
   onDirty,
   onInteract,
-  smeCopilot = false,
   emphasize = true,
 }: {
-  smeCopilot?: boolean
   emphasize?: boolean
   endpoint: string
   version: VersionDetail
@@ -29,7 +27,7 @@ export function DecisionForm({
     reasonRef = useRef<HTMLTextAreaElement>(null)
   const [reason, setReason] = useState(''),
     [decision, setDecision] =
-      useState<ReviewDecisionInput['decision'] | ''>(smeCopilot ? '' : 'approved'),
+      useState<ReviewDecisionInput['decision'] | ''>(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const request = useRef<{ payload: string; requestId: string } | null>(null),
@@ -117,13 +115,13 @@ export function DecisionForm({
         aria-invalid={error === 'sme.chooseDecision' || undefined}
         className="min-h-11 w-full border border-border bg-background p-2"
         value={decision}
-        disabled={busy || (smeCopilot && (!version.capabilities.canDecide || Boolean(version.decision)))}
+        disabled={busy || !version.capabilities.canDecide || Boolean(version.decision)}
         onChange={(e) => {
           setDecision(e.target.value as ReviewDecisionInput['decision'])
           onDirty(true)
         }}
       >
-        {smeCopilot && <option value="">{t('sme.chooseDecision')}</option>}
+        <option value="">{t('sme.chooseDecision')}</option>
         <option value="approved">{t('approved')}</option>
         <option value="changes_requested">{t('changes_requested')}</option>
       </select>
@@ -137,19 +135,19 @@ export function DecisionForm({
         rows={4}
         required
         value={reason}
-        readOnly={busy || (smeCopilot && (!version.capabilities.canDecide || Boolean(version.decision)))}
+        readOnly={busy || !version.capabilities.canDecide || Boolean(version.decision)}
         onChange={(e) => {
           setReason(e.target.value)
           onDirty(true)
         }}
       />
       <p>{t('reasonLimit')}</p>
-      {smeCopilot && <p className="text-sm text-muted-foreground">{t('sme.independentReview')}</p>}
+      <p className="text-sm text-muted-foreground">{t('sme.independentReview')}</p>
       {error && <p role="alert">{t(error)}</p>}
       <button
         type="submit"
-        className={`min-h-11 rounded border px-4 py-2 font-semibold disabled:opacity-50 ${smeCopilot && emphasize ? 'border-primary bg-primary text-primary-foreground' : 'border-border'}`}
-        disabled={busy || !version.capabilities.canDecide || Boolean(version.decision) || (smeCopilot && !decision)}
+        className={`min-h-11 rounded border px-4 py-2 font-semibold disabled:opacity-50 ${emphasize ? 'border-primary bg-primary text-primary-foreground' : 'border-border'}`}
+        disabled={busy || !version.capabilities.canDecide || Boolean(version.decision) || !decision}
       >
         {t('recordDecision')}
       </button>
@@ -159,12 +157,12 @@ export function DecisionForm({
         disabled={busy}
         onClick={() => {
           setReason('')
-          setDecision(smeCopilot ? '' : 'approved')
+          setDecision('')
           setError('')
           onDirty(false)
         }}
       >
-        {t(smeCopilot ? 'sme.discardReview' : 'discardReason')}
+        {t('sme.discardReview')}
       </button>
     </form>
   )

@@ -32,6 +32,12 @@ function focusActions(id: string) {
   target?.focus()
 }
 
+function focusWhenReady(selector: string, remaining = 30): void {
+  const target = document.querySelector<HTMLElement>(selector)
+  if (target) { target.focus(); return }
+  if (remaining > 0) requestAnimationFrame(() => focusWhenReady(selector, remaining - 1))
+}
+
 export function StudioThreads({ clientId, showTabs = false }: { clientId: string; showTabs?: boolean }) {
   const t = useTranslations('conversationStudio')
   const lang = useLocale()
@@ -160,7 +166,7 @@ function HistoryResults({ base, query, restore, onAction, onOpen }: { onAction: 
   async function archive(id: string, title: string) {
     setActionFailed(false)
     // Archive is reversible, so it happens at once; the Undo above the list is where focus goes.
-    if (await session.archiveThread(id, title)) requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-archive-undo]')?.focus())
+    if (await session.archiveThread(id, title)) requestAnimationFrame(() => focusWhenReady('[data-archive-undo]'))
     else setActionFailed(true)
   }
   return <>

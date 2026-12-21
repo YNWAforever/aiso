@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { requireAuth } from '@/lib/auth'
-import { isFeatureEnabled, isGuidedOperatingLoopEnabled } from '@/lib/flags'
+import { isFeatureEnabled } from '@/lib/flags'
 import { GuidedReportLibraryViewed } from '@/components/operating/GuidedBeacons'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { listOwnedBrands } from '@/lib/workspace/list-owned-brands'
@@ -43,6 +43,7 @@ export default async function GuidedReportsPage({
   const raw = await searchParams
   const profile = await requireAuth(lang)
   const t = await getTranslations({ locale: lang, namespace: 'operatingLoop' })
+  const dashT = await getTranslations({ locale: lang, namespace: 'dashboard' })
   const reportsT = await getTranslations({ locale: lang, namespace: 'reports' })
   const entitlement = resolveCommercialEntitlement(profile.accounts)
   let brands: Awaited<ReturnType<typeof listOwnedBrands>> | null = null
@@ -51,7 +52,6 @@ export default async function GuidedReportsPage({
   } catch {
     brands = null
   }
-  const guided = isGuidedOperatingLoopEnabled({ accountId: profile.account_id, ownedClientIds: brands?.map(brand => brand.id) })
   if (single(raw.view) === 'this-month') {
     return <MonthQueueScreen params={Promise.resolve({ lang })} />
   }
@@ -166,7 +166,7 @@ export default async function GuidedReportsPage({
 
   return (
     <main className="mx-auto w-full min-w-0 max-w-5xl space-y-6 break-words px-4 py-8 sm:px-6">
-      <GuidedReportLibraryViewed locale={lang} filterType={type} enabled={guided} />
+      <GuidedReportLibraryViewed locale={lang} filterType={type} />
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-2xl font-black tracking-tight text-foreground sm:text-3xl">{t('reports.title')}</h1>
@@ -217,7 +217,7 @@ export default async function GuidedReportsPage({
         <Link href={guidedReportsHref(lang, selected ? { brand: selected.id, view: 'this-month' } : { view: 'this-month' })}
           className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-sm font-semibold text-foreground hover:bg-secondary">
           <CalendarDays aria-hidden="true" className="size-4 text-muted-foreground" />
-          {t('operating.thisMonth')}
+          {dashT('operating.thisMonth')}
         </Link>
         {selected && (
           <Link href={guidedCombinedReportHref(lang, selected.id)}

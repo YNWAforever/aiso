@@ -48,7 +48,7 @@ describe.each(['en', 'zh-HK'] as const)('weekly evidence in %s', lang => {
     expect(html).toContain(lang === 'en' ? '12 of 15 checks had an answer (80%).' : '15 次檢查中，有 12 次取得回答（佔 80%）。')
     expect(html).toContain(lang === 'en' ? '3 Google searches showed no AI Overview.' : '有 3 次 Google 搜尋沒有顯示 AI 摘要。')
     expect(html).toContain(rising)
-    expect(html).toContain(`href="/${lang}/dashboard/client-a/observations?week=2026-11-16"`)
+    expect(html).toContain(`href="/${lang}/dashboard/client-a/monitor/answers?week=2026-11-16"`)
     expect(html).toContain(copy.review)
     expect(html).toContain('60%')
   })
@@ -59,7 +59,7 @@ describe.each(['en', 'zh-HK'] as const)('weekly evidence in %s', lang => {
     expect(html).not.toContain(rising)
     expect(html).not.toContain(falling)
     expect(html).not.toContain(flat)
-    if (reason === 'no_week') expect(html).not.toContain('/observations?week=')
+    if (reason === 'no_week') expect(html).not.toContain('/monitor/answers?week=')
     if (reason === 'ledger_mismatch') expect(html).not.toContain('80%')
   })
 

@@ -240,22 +240,14 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: fixture-service-key
           NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
           REPORT_SHARE_SECRET: fixture-report-share-secret-for-ci-only-00000001
-          C8A_HTML_DIR: .next/component-fixtures/C8A
-          C8A_CSS_PATH: .next/component-fixtures/build.css
           C8B_HTML_DIR: .next/component-fixtures/C8B
           C8B_CSS_PATH: .next/component-fixtures/build.css
-          C8C_HTML_DIR: .next/component-fixtures/C8C
-          C8C_CSS_PATH: .next/component-fixtures/build.css
           C8G_HTML_DIR: .next/component-fixtures/C8G
           C8G_CSS_PATH: .next/component-fixtures/build.css
           C9A_HTML_DIR: .next/component-fixtures/C9A
           C9A_CSS_PATH: .next/component-fixtures/build.css
           C9B_HTML_DIR: .next/component-fixtures/C9B
           C9B_CSS_PATH: .next/component-fixtures/build.css
-          C9C_HTML_DIR: .next/component-fixtures/C9C
-          C9C_CSS_PATH: .next/component-fixtures/build.css
-          C9C_DRAFT_HTML_DIR: .next/component-fixtures/C9C_DRAFT
-          C9C_DRAFT_CSS_PATH: .next/component-fixtures/build.css
           C9D_HTML_DIR: .next/component-fixtures/C9D
           C9D_CSS_PATH: .next/component-fixtures/build.css
           C9D_APPROVERS_HTML_DIR: .next/component-fixtures/C9D_APPROVERS

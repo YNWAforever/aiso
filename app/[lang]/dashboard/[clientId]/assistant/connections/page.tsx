@@ -3,7 +3,7 @@ import { getTranslations } from 'next-intl/server'
 import { StudioConnections, type StudioDriveNotice } from '@/components/dashboard/StudioSecondaryViews'
 import { requireStudioBrand, loadStudioConnection } from '@/lib/conversation-studio/secondary'
 import { resolveCommercialEntitlement } from '@/lib/tier'
-import { isFeatureEnabled, isGuidedOperatingLoopEnabled } from '@/lib/flags'
+import { isFeatureEnabled } from '@/lib/flags'
 import { guidedAssistantHref } from '@/lib/operating-loop/links'
 import { GuidedAssistantPanelOpened } from '@/components/operating/GuidedBeacons'
 
@@ -24,14 +24,13 @@ export default async function AssistantConnectionsPage({
   const { lang: requestedLang, clientId } = await params
   const lang = requestedLang === 'zh-HK' ? 'zh-HK' : 'en'
   const search = (await searchParams) ?? {}
-  const { accountId, profile } = await requireStudioBrand(lang, clientId)
-  const guided = isGuidedOperatingLoopEnabled({ clientId, accountId })
+  const { profile } = await requireStudioBrand(lang, clientId)
   const gscAccess = !isFeatureEnabled('search_console') ? 'disabled'
     : resolveCommercialEntitlement(profile.accounts).features.search_console ? 'available' : 'plan'
   const t = await getTranslations({ locale: lang, namespace: 'operatingLoop' })
   return (
     <main className="as-page space-y-6">
-      {guided && <GuidedAssistantPanelOpened locale={lang} panel="connections" />}
+      <GuidedAssistantPanelOpened locale={lang} panel="connections" />
       <Link href={guidedAssistantHref(lang, clientId)} className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline underline-offset-4">
         {t('assistantDock.backToAssistant')}
       </Link>

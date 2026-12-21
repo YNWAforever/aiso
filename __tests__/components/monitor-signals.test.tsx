@@ -32,7 +32,7 @@ describe('MonitorSignals', () => {
     expect(html).toContain(copy.pulseView.signals.competitors.share.replace('{n}', '66.7'))
     expect(html).toContain(copy.shareOfVoice.other)
     expect(html).toContain(copy.shareOfVoice.ambiguous)
-    const href = `href="/${lang}/dashboard/client-a/competitors"`
+    const href = `href="/${lang}/dashboard/client-a/monitor/competitors"`
     expect(html).toContain(href)
     const reviewLink = (html.match(/<a [^>]*>[^<]*<\/a>/g) ?? []).find(link => link.includes(href))
     expect(reviewLink).toContain(copy.shareOfVoice.manage)
@@ -64,7 +64,7 @@ describe('MonitorSignals', () => {
     expect(html).toContain(copy.alerts.last.replace('{date}', '2026-09-29'))
     expect(html).toContain(copy.evidence.title)
     expect(html.indexOf(copy.evidence.title)).toBeLessThan(html.indexOf('id="alert-status-heading"'))
-    expect(html).toContain(`href="/${lang}/dashboard/client-a/observations?week=2026-09-28"`)
+    expect(html).toContain(`href="/${lang}/dashboard/client-a/monitor/answers?week=2026-09-28"`)
     expect(html).toContain(copy.evidence.review)
   })
   it.each(['en', 'zh-HK'] as const)('labels an unclassified answer, a missing observation and a confirmed absence in %s', lang => {

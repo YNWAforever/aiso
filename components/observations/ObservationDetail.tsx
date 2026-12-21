@@ -6,7 +6,7 @@ import { observationsHref, type ObservationSelection } from '@/lib/observations/
 import { formatDisplayDate } from '@/lib/format/date'
 import { platformLabel } from '@/lib/view-models/monitor-signals'
 
-export function ObservationDetailContent({observation:d,copy:c,smeCopilot=false,lang='en'}:{observation:ObservationDetailRecord;copy:ObservationCopy;smeCopilot?:boolean;lang?:string}){
+export function ObservationDetailContent({observation:d,copy:c,lang='en'}:{observation:ObservationDetailRecord;copy:ObservationCopy;lang?:string}){
   const status={classified:c.classified,fallback:c.fallback,failed:c.failed,legacy_unknown:c.legacyUnknown}[d.classification.status]
   const sentiment={positive:c.positive,neutral:c.neutral,negative:c.negative,unknown:c.unknown}[d.classification.sentiment]
   const mentionNote = d.limitations.includes('mention-identity-unverified') && <p className="text-sm">{c.mentionIdentityUnverified}</p>
@@ -29,7 +29,6 @@ export function ObservationDetailContent({observation:d,copy:c,smeCopilot=false,
   const technical=<>
     <dl className="grid gap-2 sm:grid-cols-2">{fields.map(([label,value])=><div key={label}><dt className="text-sm text-muted-foreground">{label}</dt><dd className="break-words">{value??c.unknown}</dd></div>)}</dl>
     <p>{d.classification.brandMentioned===null?c.classificationUnknown:d.classification.brandMentioned?c.brandMentioned:c.brandNotMentioned}</p>
-    {!smeCopilot && mentionNote}
     {!!d.classification.matchedText.length&&<section><h3 className="font-semibold">{c.matchedText}</h3><ul>{d.classification.matchedText.map((text,i)=><li key={i}>{text}</li>)}</ul></section>}
     <section><h3 className="font-semibold">{c.links}</h3>
       <p>{d.limitations.includes('provider-citations-unrecorded')?c.noProviderCitations
@@ -44,7 +43,7 @@ export function ObservationDetailContent({observation:d,copy:c,smeCopilot=false,
       {d.classification.status!=='classified'&&<li>{c.classificationUnknown}</li>}
     </ul></section>}
   </>
-  if(smeCopilot) return <div className="space-y-5">
+  return <div className="space-y-5">
     <section className="space-y-1">
       <h3 className="text-sm font-semibold text-muted-foreground">{c.question}</h3>
       <p className="break-words text-base">{d.promptSnapshot?.question??d.question}</p>
@@ -68,16 +67,8 @@ export function ObservationDetailContent({observation:d,copy:c,smeCopilot=false,
       <div className="mt-3 space-y-4">{technical}</div>
     </details>
   </div>
-  return <div className="space-y-4">
-    <p>{c.apiSample}</p>
-    <section><h3 className="font-semibold">{c.promptSnapshot}</h3><p>{d.promptSnapshot?.question??d.question}</p>
-      <p>{c.snapshotLanguage}: {d.promptSnapshot?.language??c.unknown}</p>
-      <p>{c.brandSnapshot}: {d.brandSnapshot?.name??c.unknown}</p></section>
-    <section><h3 className="font-semibold">{c.rawAnswer}</h3>{d.rawAnswer?<pre className="whitespace-pre-wrap break-words font-sans">{d.rawAnswer}</pre>:<p>{c.noAnswer}</p>}</section>
-    {technical}
-  </div>
 }
-export function ObservationDetail({clientId,observationId,copy,onClose,smeCopilot=false,lang='en',selection,restoreFocusTo}:{clientId:string;observationId:string;copy:ObservationCopy;onClose:()=>void;smeCopilot?:boolean;lang?:string;selection?:ObservationSelection;restoreFocusTo?:HTMLElement|null}){
+export function ObservationDetail({clientId,observationId,copy,onClose,lang='en',selection,restoreFocusTo}:{clientId:string;observationId:string;copy:ObservationCopy;onClose:()=>void;lang?:string;selection?:ObservationSelection;restoreFocusTo?:HTMLElement|null}){
   const run = selection?.run
   const login = `/${lang}/auth/login?${new URLSearchParams({next:observationsHref(lang, clientId, {...selection, observation:observationId})})}`
   const dialog=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null)
@@ -121,6 +112,6 @@ export function ObservationDetail({clientId,observationId,copy,onClose,smeCopilo
     {error?<p role="alert">{copy.detailError}{' '}{error === 'sign-in'
       ? <a className="inline-flex min-h-11 items-center underline" href={login}>{copy.signInToContinue}</a>
       : <button className="min-h-11 underline" type="button" onClick={()=>setRetry(n=>n+1)}>{copy.retry}</button>}</p>
-      :observation?<ObservationDetailContent observation={observation} copy={copy} smeCopilot={smeCopilot} lang={lang}/>:<p role="status">{copy.detailLoading}</p>}
+      :observation?<ObservationDetailContent observation={observation} copy={copy} lang={lang}/>:<p role="status">{copy.detailLoading}</p>}
   </dialog>
 }

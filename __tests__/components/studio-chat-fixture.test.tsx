@@ -12,7 +12,7 @@ import zh from '@/messages/zh-HK.json'
 
 it.each(['en', 'zh-HK'])('keeps the actual chat composer editable before an explicit Send in %s', lang => {
   const copy = (lang === 'en' ? en : zh).conversationStudio
-  const html = renderWithIntl(<ConversationStudio brandName="Chat fixture brand" clientId="11111111-1111-4111-8111-111111111111" evidence={savedStudioEvidence} smeCopilot initialDraft="A question carried from Today" live={{ platforms: ['gemini-flash'], cap: 10 }} />, lang)
+  const html = renderWithIntl(<ConversationStudio brandName="Chat fixture brand" clientId="11111111-1111-4111-8111-111111111111" evidence={savedStudioEvidence} initialDraft="A question carried from Today" live={{ platforms: ['gemini-flash'], cap: 10 }} />, lang)
   expect(html).toContain('A question carried from Today')
   expect(html).toContain(copy.oneTapHint)
   expect(html).toContain(copy.composerHelp.replace(/'/g, '&#x27;'))

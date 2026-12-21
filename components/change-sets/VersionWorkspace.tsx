@@ -6,7 +6,6 @@ import type { VersionDetail, VersionSummary } from '@/lib/change-sets/types'
 import { parseVersionDetail, parseVersionPage } from '@/lib/change-sets/read-view'
 import { installReportNavigationBlocker } from '@/lib/reports/navigation-blocker'
 import { VersionDetails } from './VersionDetails'
-import { DecisionForm } from './DecisionForm'
 import { ReviewHelp } from '@/components/change-sets/ReviewHelp'
 import { DeliveryVerification } from '@/components/delivery/DeliveryVerification'
 import { DeliveryWorkspace } from '@/components/delivery/DeliveryWorkspace'
@@ -44,13 +43,11 @@ export type VersionWorkspaceProps = {
   initial: VersionPageDTO | null
   initialVersion?: VersionDetail | null
   initialError?: string
-  smeCopilot?: boolean
   deliveryVerificationEnabled?: boolean
   answerRecheckEnabled?: boolean
   viewerProfileId?: string
   /** Local outcome read identity; independent of SME review-help presentation and never sent as authority. */
   outcomeViewerKey: string
-  guided?: boolean
   initialView?: GuidedWorkView
 }
 
@@ -100,8 +97,8 @@ export function VersionWorkspace(props: VersionWorkspaceProps) {
 }
 function ScopedVersionWorkspace({
   clientId, workItemId, initialDraft, initial, initialVersion = null,
-  initialError = '', smeCopilot = false, deliveryVerificationEnabled = false, answerRecheckEnabled = false,
-  viewerProfileId, outcomeViewerKey, guided = false, initialView = 'overview',
+  initialError = '', deliveryVerificationEnabled = false, answerRecheckEnabled = false,
+  viewerProfileId, outcomeViewerKey, initialView = 'overview',
 }: VersionWorkspaceProps) {
   const t = useTranslations('changeSets'), lang = useLocale()
   const tLoop = useTranslations('operatingLoop')
@@ -137,12 +134,12 @@ function ScopedVersionWorkspace({
   const seenWorkViews = useRef(new Set<string>())
   const reviewStartedRef = useRef(false)
   useEffect(() => {
-    if (!guided || seenWorkViews.current.has(view)) return
+    if (seenWorkViews.current.has(view)) return
     seenWorkViews.current.add(view)
     trackGuidedEvent({ name: 'guided_work_viewed', locale: funnelLocale, view })
     if (view === 'delivery') trackGuidedEvent({ name: 'guided_delivery_viewed', locale: funnelLocale })
     if (view === 'outcome') trackGuidedEvent({ name: 'guided_outcome_viewed', locale: funnelLocale })
-  }, [guided, view, funnelLocale])
+  }, [view, funnelLocale])
   const alive = useRef(true), lock = useRef(false), versionReadGeneration = useRef(0)
   const pageRef = useRef(page), selectedRef = useRef(selected), draftRef = useRef(draft)
   // Per-scope positive knowledge: validated terminal reads must survive moving
@@ -244,7 +241,6 @@ function ScopedVersionWorkspace({
   const canFreeze = Boolean(draft && (emptyHistory || (latestIsCurrent && latest && latest.draftRevision < draft.revision)))
   const historical = Boolean(selected && ((latestIsCurrent && selected.id !== page?.latestVersionId) || selected.versionNumber < knownFloor))
   const historyAvailable = Boolean(page && (emptyHistory || latestIsCurrent))
-  const currentDecision = selected && latestIsCurrent && selected.id === page?.latestVersionId && !selected.decision && selected.capabilities.canDecide
   // Latest scope is independent of a page's first row or a replayed submission.
   const decisionVersion = selected && (!latestIsCurrent || selected.id !== page?.latestVersionId)
     ? { ...selected, capabilities: { canDecide: false } } : selected
@@ -329,7 +325,7 @@ function ScopedVersionWorkspace({
   async function submit(e: FormEvent) {
     e.preventDefault()
     const saved = draftRef.current
-    if (!saved || dirtyRef.current || (smeCopilot && !canFreeze)) return
+    if (!saved || dirtyRef.current || !canFreeze) return
     await run(async () => {
       setStatus('')
       const res = await fetch(endpoint, {
@@ -381,26 +377,6 @@ function ScopedVersionWorkspace({
       choose(next)
     })
   }
-  const draftContents = <>
-    {draft ? <>
-      <p>{t('savedRevision', { revision: draft.revision })}</p>
-      <h3 className="whitespace-pre-wrap break-words">{draft.title}</h3>
-      <p className="whitespace-pre-wrap break-words">{draft.action}</p>
-      <p className="whitespace-pre-wrap break-words">{draft.notes}</p>
-      {!smeCopilot && <form onSubmit={submit}><button className={button} disabled={busy || anyDirty} type="submit">{t('submitVersion')}</button></form>}
-    </> : <p>{t('draftUnavailable')}</p>}
-    <button className={button} disabled={busy} onClick={reload}>{t('reloadDraft')}</button>
-  </>
-  const historyContents = <>
-    {(!smeCopilot || historyAvailable) && <button className={button} disabled={busy} onClick={() => history()}>{t('reloadHistory')}</button>}
-    {emptyHistory && <p>{t('noVersions')}</p>}
-    <ul className="flex flex-wrap gap-3">{page?.versions.map(v => <li key={v.id}>
-      <button className={button} disabled={busy || anyDirty} aria-pressed={selected?.id === v.id} onClick={() => select(v.id)}>
-        {t('versionNumber', { number: v.versionNumber })} · {t(v.decision?.decision ?? 'pending')}
-      </button>
-    </li>)}</ul>
-    {page?.nextCursor && <button className={button} disabled={busy || anyDirty} onClick={() => history(true)}>{t('moreVersions')}</button>}
-  </>
   const handleDecisionDirty = (next: boolean) => {
     if (!alive.current) return
     decisionDirtyRef.current = next; dirtyRef.current = next || deliveryDirtyRef.current; setDirty(next)
@@ -409,37 +385,29 @@ function ScopedVersionWorkspace({
     if (!alive.current || !selectedRef.current || !decisionVersion || !sameVersion(selectedRef.current, value)) return
     const confirmedValue = parseVersionDetail(value, workItemId, { id: decisionVersion.id, contentHash: decisionVersion.contentHash, draftRevision: decisionVersion.draftRevision })
     upsert(confirmedValue); setStatus('decisionRecorded')
-    if (guided) {
-      const recorded = confirmedValue.decision?.decision
-      if (recorded === 'approved' || recorded === 'changes_requested') {
-        trackGuidedEvent({ name: 'guided_decision_recorded', locale: funnelLocale, decision: recorded })
-      }
+    const recorded = confirmedValue.decision?.decision
+    if (recorded === 'approved' || recorded === 'changes_requested') {
+      trackGuidedEvent({ name: 'guided_decision_recorded', locale: funnelLocale, decision: recorded })
     }
     requestAnimationFrame(() => { if (alive.current) statusRef.current?.focus() })
   }
   const handleReviewStarted = () => {
-    if (!guided || reviewStartedRef.current) return
+    if (reviewStartedRef.current) return
     reviewStartedRef.current = true
     trackGuidedEvent({ name: 'guided_review_started', locale: funnelLocale })
   }
-  const decisionForm = decisionVersion && (dirty || (!decisionVersion.decision && decisionVersion.capabilities.canDecide)) && <DecisionForm
-    key={`${endpoint}:${decisionVersion.id}:${decisionVersion.contentHash}`} version={decisionVersion} smeCopilot={smeCopilot}
-    emphasize={!canFreeze && !historical} endpoint={endpoint + '/' + encodeURIComponent(decisionVersion.id) + '/decision'}
-    onDirty={handleDecisionDirty}
-    onCompleted={handleDecisionCompleted}
-  />
   const deliveryEmphasize = latestIsCurrent && !canFreeze && !historical && selected?.decision?.decision === 'approved'
-  const handoff = selected?.editSpec && <HandoffPanel key={'handoff' + selected.id + selected.contentHash + (selected.decision?.decision ?? 'pending')} clientId={clientId} version={selected} smeCopilot={smeCopilot} emphasize={deliveryEmphasize} onRecordedChange={handoffRecordedChange}
+  const handoff = selected?.editSpec && <HandoffPanel key={'handoff' + selected.id + selected.contentHash + (selected.decision?.decision ?? 'pending')} clientId={clientId} version={selected} emphasize={deliveryEmphasize} onRecordedChange={handoffRecordedChange}
     suppressLiveCheck={deliveryVerificationEnabled}
-    onViewManualOptions={smeCopilot ? () => {
+    onViewManualOptions={() => {
       const details = manualDetailsRef.current
       if (details) { details.open = true; details.querySelector('summary')?.focus() }
-    } : undefined} />
+    }} />
   const manualDelivery = selected && <DeliveryWorkspace key={selected.id + selected.contentHash} clientId={clientId} version={selected} onDirtyChange={deliveryDirtyChange} onDeliveryChange={deliveryChanged}
-    onExportRecorded={deliveryVerificationEnabled ? exportRecorded : undefined} smeCopilot={smeCopilot} emphasize={deliveryEmphasize} refreshKey={deliveryRefresh} />
+    onExportRecorded={deliveryVerificationEnabled ? exportRecorded : undefined} emphasize={deliveryEmphasize} refreshKey={deliveryRefresh} />
   const deliveryChoice = `${clientId}:${workItemId}:${selected?.id ?? ''}:delivery`
   const deliveryPanels = selected && <>
-    {smeCopilot ? <div className="space-y-3">
+    <div className="space-y-3">
       <details ref={manualDetailsRef} name={deliveryChoice} className="min-w-0 space-y-3">
         <summary className="min-h-11 cursor-pointer rounded-lg border border-border px-3 py-2 font-semibold">{t('sme.manualPath')}</summary>
         {manualDelivery}
@@ -451,21 +419,16 @@ function ScopedVersionWorkspace({
           <a className="inline-flex min-h-11 items-center underline" href={`/${lang}/dashboard/${encodeURIComponent(clientId)}/opportunities?draft=${encodeURIComponent(workItemId)}`}>{t('sme.backToThisDraft')}</a>
         </div>}
       </details>
-    </div> : <>{handoff}{manualDelivery}</>}
+    </div>
     {deliveryVerificationEnabled && selected.editSpec && selected.decision?.decision === 'approved' &&
       <DeliveryVerification clientId={clientId} version={selected} refreshKey={verificationRefresh} onRecordedChange={refreshDeliveryAndOutcome} />}
   </>
   const outcomePanels = selected && <>
     {answerRecheckEnabled && selected.decision?.decision === 'approved' && selected.editSpec &&
       <AnswerRecheck clientId={clientId} version={selected} viewerKey={outcomeViewerKey} refreshKey={outcomeRefresh} />}
-    <OutcomeWorkspace clientId={clientId} itemId={workItemId} version={selected} viewerKey={outcomeViewerKey} refreshKey={outcomeRefresh} smeCopilot={smeCopilot} />
+    <OutcomeWorkspace clientId={clientId} itemId={workItemId} version={selected} viewerKey={outcomeViewerKey} refreshKey={outcomeRefresh} />
   </>
-  const downstream = selected && <>{deliveryPanels}{outcomePanels}</>
-  const stage = !historyAvailable ? 'unavailable' : canFreeze ? 'sme.prepare' : historical ? 'sme.historical'
-    : latest?.decision?.decision === 'approved' ? 'sme.approved' : latest?.decision?.decision === 'changes_requested' ? 'sme.revise'
-      : currentDecision || (!selected && latestIsCurrent) ? 'sme.review' : 'sme.wait'
-  if (guided) {
-    const translate: GuidedTranslate = (key, values) => tLoop(key, values)
+  const translate: GuidedTranslate = (key, values) => tLoop(key, values)
     const workTitle = draft?.title ?? selected?.title ?? t('sme.title')
     const workState = workStateFromVersion({
       hasDraft: Boolean(draft),
@@ -563,7 +526,7 @@ function ScopedVersionWorkspace({
 
       <section hidden={view !== 'evidence'} className="min-w-0 space-y-4">
         {selected
-          ? <VersionDetails version={selected} latestVersionId={latestIsCurrent ? page?.latestVersionId ?? null : null} smeCopilot={smeCopilot} />
+          ? <VersionDetails version={selected} latestVersionId={latestIsCurrent ? page?.latestVersionId ?? null : null} />
           : draft
             ? <div className="min-w-0 space-y-3 rounded-2xl border border-border bg-card p-4 sm:p-6">
                 <EvidenceBadge evidence={evidenceForSnapshot(draft.evidenceSnapshot)} />
@@ -579,7 +542,6 @@ function ScopedVersionWorkspace({
             key={`${clientId}:${workItemId}`}
             clientId={clientId}
             item={draft}
-            smeCopilot={smeCopilot}
             onSaved={item => {
               if (!alive.current) return
               draftRef.current = item
@@ -603,7 +565,7 @@ function ScopedVersionWorkspace({
       <section hidden={view !== 'review'} className="min-w-0 space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-lg font-bold text-foreground">{t('sme.history')}</h2>
-          {(!smeCopilot || historyAvailable) && <button type="button" className={button + ' min-h-11'} disabled={busy} onClick={() => void history()}>{t('reloadHistory')}</button>}
+          {historyAvailable && <button type="button" className={button + ' min-h-11'} disabled={busy} onClick={() => void history()}>{t('reloadHistory')}</button>}
         </div>
         {emptyHistory && <p className="text-sm text-muted-foreground">{t('noVersions')}</p>}
         {page?.versions.length ? <ul className="flex flex-wrap gap-2">{page.versions.map(v => <li key={v.id}>
@@ -619,6 +581,7 @@ function ScopedVersionWorkspace({
             version={decisionVersion ?? selected}
             latest={selected.id === page?.latestVersionId}
             canDecide={Boolean(decisionVersion?.capabilities.canDecide)}
+            dirty={dirty}
             busy={busy}
             onCompleted={handleDecisionCompleted}
             onDirty={handleDecisionDirty}
@@ -646,41 +609,4 @@ function ScopedVersionWorkspace({
         {selected ? outcomePanels : noVersion}
       </section>
     </main>
-  }
-  return <main className="mx-auto max-w-5xl space-y-6 p-4 text-foreground sm:p-8" aria-busy={busy}>
-    <a className="inline-flex min-h-11 items-center underline" href={`/${lang}/dashboard/${encodeURIComponent(clientId)}/opportunities`}>{t('backToDrafts')}</a>
-    <h1 className="text-2xl font-semibold">{t(smeCopilot ? 'sme.title' : 'title')}</h1>
-    <p>{t('notDelivery')}</p>
-    {!smeCopilot && <p>{t('immutableNotice')}</p>}
-    {error && <p role="alert">{t(error)}</p>}
-    <p role="status" tabIndex={-1} ref={statusRef}>{busy ? t('loading') : status ? t(status) : ''}</p>
-    {smeCopilot ? <>
-      <section className="space-y-3 rounded-xl border border-primary bg-background p-4">
-        <h2 className="text-xl font-semibold">{t(stage)}</h2>
-        {canFreeze && latest && <p>{t('sme.newerDraft')}</p>}
-        {canFreeze && <form onSubmit={submit}><button className={primary} disabled={busy || anyDirty} type="submit">{t('submitVersion')}</button></form>}
-        {!historyAvailable && <button className={primary} disabled={busy} onClick={() => history()}>{t('reloadHistory')}</button>}
-        {!canFreeze && (!selected || historical) && latestIsCurrent && latest && <button className={primary} disabled={busy || anyDirty} onClick={() => select(latest.id)}>{t('sme.review')} · {t('versionNumber', { number: latest.versionNumber })}</button>}
-        {latestIsCurrent && latest?.decision?.decision === 'changes_requested' && !canFreeze && <a className={(historical ? button : primary) + ' inline-flex items-center'} href={`/${lang}/dashboard/${encodeURIComponent(clientId)}/opportunities?draft=${encodeURIComponent(workItemId)}`}>{t('sme.backToThisDraft')}</a>}
-        {stage === 'sme.wait' && <p>{t('sme.independentReview')}</p>}
-        {viewerProfileId && latestIsCurrent && selected && selected.id === page?.latestVersionId && !selected.decision && !selected.capabilities.canDecide && <ReviewHelp
-          clientId={clientId} workItemId={workItemId} versionId={selected.id} contentHash={selected.contentHash}
-          viewerProfileId={viewerProfileId} submittedBy={selected.submittedBy.profileId} />}
-      </section>
-      <details className="space-y-3 rounded-xl border border-border p-4"><summary className="min-h-11 cursor-pointer py-2 font-semibold">{t('sme.savedDraft')}</summary>{draftContents}</details>
-      <details open className="space-y-3 rounded-xl border border-border p-4"><summary className="min-h-11 cursor-pointer py-2 font-semibold">{t('sme.history')}</summary>{historyContents}</details>
-    </> : <>
-      <section className="space-y-3 rounded-xl border border-border p-4"><h2 className="text-xl font-semibold">{t('currentDraft')}</h2>{draftContents}</section>
-      <section className="space-y-3"><h2 className="text-xl font-semibold">{t('history')}</h2>{historyContents}</section>
-    </>}
-    {dirty && <p>{t(smeCopilot ? 'sme.finishReview' : 'finishDecision')}</p>}
-    {selected && <>
-      {!latestIsCurrent && selected.versionNumber < knownFloor && <p>{t('superseded')}</p>}
-      <VersionDetails version={selected} latestVersionId={latestIsCurrent ? page?.latestVersionId ?? null : null} smeCopilot={smeCopilot} />
-      {smeCopilot ? <>
-        {decisionForm}
-        <details open={selected.decision?.decision === 'approved'} className="space-y-4 rounded-xl border border-border p-4"><summary className="min-h-11 cursor-pointer py-2 font-semibold">{t('sme.downstream')}</summary>{downstream}</details>
-      </> : <>{downstream}{decisionForm}</>}
-    </>}
-  </main>
 }
