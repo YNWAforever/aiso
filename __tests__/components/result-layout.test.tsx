@@ -75,7 +75,7 @@ describe('result page layout', () => {
   })
 
   it('sends a linked owner to the brand overview with the selected scan', () => {
-    const href = '/en/dashboard/11111111-1111-4111-8111-111111111111?step=overview&scanId=layout'
+    const href = '/en/dashboard/11111111-1111-4111-8111-111111111111?scanId=layout'
     const html = render(true, 'en', 'owner', href)
     expect(html).toContain(`href="${href.replace('&', '&amp;')}"`)
     expect(html).toContain('Open your Fix Pack')

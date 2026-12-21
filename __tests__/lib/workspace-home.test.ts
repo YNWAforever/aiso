@@ -134,6 +134,13 @@ describe('owned workspace loader', () => {
     expect(state.calls.some(call => call.values.includes('foreign-scan') && call.values.includes('client-a') && call.values.includes('account-a'))).toBe(true)
     expect(state.calls.some(call => call.text.includes('agent_recommendations'))).toBe(false)
   })
+  it('keeps a malformed explicit scan ID scoped and empty rather than falling back', async () => {
+    state.selectedMissing = true
+    const home = buildWorkspaceHome((await load(paid, 'not a scan'))!)
+    expect(home.siteHealth.state).toBe('empty')
+    expect(state.calls.some(call => call.values.includes('not a scan') && call.values.includes('client-a') && call.values.includes('account-a'))).toBe(true)
+    expect(state.calls.some(call => call.text.includes('agent_recommendations'))).toBe(false)
+  })
   it('throws for ownership lookup outage, but keeps optional failures distinct', async () => {
     state.failed = 'from clients'
     await expect(load()).rejects.toThrow()

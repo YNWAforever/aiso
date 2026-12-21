@@ -6,6 +6,8 @@ import { ObservedPulseView } from '@/components/pulse/ObservedPulseView'
 import { VisibilityView } from '@/components/pulse/VisibilityView'
 import { AlertsTab } from '@/components/pulse/AlertsTab'
 import { LockedFeature } from '@/components/dashboard/LockedFeature'
+import { CollectionPausedNotice } from '@/components/operating/CollectionPausedNotice'
+import { guidedActionsHref } from '@/lib/operating-loop/links'
 import { PLAN_CATALOG } from '@/lib/plans/catalog'
 import type { PlanFeatures } from '@/lib/types'
 import type { PulseView } from '@/lib/view-models/pulse'
@@ -20,9 +22,10 @@ type Props = {
   now: Date
   requestedRun?: string
   brandIdentity: { name: string; aliases: string[] }
+  collectionPaused?: boolean
 }
 
-export function MonitorStep({ features, lang, clientId, view, now, brandIdentity, requestedRun }: Props) {
+export function MonitorStep({ features, lang, clientId, view, now, brandIdentity, requestedRun, collectionPaused = false }: Props) {
   const t = useTranslations('dashboard')
   const tp = useTranslations('pulse')
   const copy = (lang === 'zh-HK' ? zhHK : en).pulseView
@@ -43,6 +46,7 @@ export function MonitorStep({ features, lang, clientId, view, now, brandIdentity
     ? <section className="rounded-xl border border-border bg-card p-5"><AlertsTab clientId={clientId} /></section>
     : <LockedFeature feature={t('feature_alerts')} requiredPlan="Pro" price={`$${PLAN_CATALOG.pro.monthlyPriceUsd}/month`} />
   return <div className="min-w-0 space-y-6">
+    {collectionPaused && <CollectionPausedNotice lang={lang} href={guidedActionsHref(lang, clientId)} />}
     <VisibilityView view={view} lang={lang} now={now} requestedRun={requestedRun} syncRunProgress canEditPrompts={features.edit_prompts} />
     {alerts}
     <details className="rounded-2xl border border-border bg-card p-5 sm:p-6">

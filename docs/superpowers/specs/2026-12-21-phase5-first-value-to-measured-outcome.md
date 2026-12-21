@@ -112,8 +112,10 @@ Several capabilities already implement the hard parts and must be reused:
   bare `?step=overview` redirect to the same canonical Home; a valid opaque scan
   ID is preserved. Unknown or malformed values fall back to the safe parent.
 - The workspace read scopes the scan by `id`, `client_id` and `account_id`. An
-  unowned or missing explicit ID behaves like the latest owned scan rather than
-  revealing another tenant's record or claiming there is no evidence.
+  unowned or missing explicit ID stays an empty scan state with its recovery
+  action; it never falls back to another scan or reveals whether an ID exists in
+  another tenant. New handoff links carry a server-verified owned ID; the
+  redirect adapter drops invalid context before the workspace read.
 - `safeReturnTo` keeps the validated canonical scan context through authentication
   and drops ambiguous or cross-route context.
 

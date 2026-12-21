@@ -8,6 +8,7 @@ import { ActionCard } from '@/components/operating/ActionCard'
 import { LoopSummary } from '@/components/operating/LoopSummary'
 import { MetricStrip, type MetricItem } from '@/components/operating/MetricStrip'
 import { WorkStatusPill } from '@/components/operating/WorkStatusPill'
+import { CollectionPausedNotice } from '@/components/operating/CollectionPausedNotice'
 import { getCheckExplanations } from '@/lib/checkExplanations'
 import {
   guidedActionsHref, guidedMonitorHref, guidedScanHref, guidedWorkHref, toGuidedHref, workViewForTaskStatus,
@@ -56,11 +57,12 @@ function reportEvidence(workspace: WorkspaceHome, online: boolean): EvidenceSumm
   return workspace.monthlyReport ? { state: 'measured' } : { state: 'not_measured' }
 }
 
-export function GuidedBrandHome({ workspace, lang, clientReportsOnline, canEditPrompts = false }: {
+export function GuidedBrandHome({ workspace, lang, clientReportsOnline, canEditPrompts = false, collectionPaused = false }: {
   workspace: WorkspaceHome
   lang: string
   clientReportsOnline: boolean
   canEditPrompts?: boolean
+  collectionPaused?: boolean
 }) {
   const locale = useLocale() === 'zh-HK' ? 'zh-HK' : 'en'
   const tLoop = useTranslations('operatingLoop')
@@ -294,6 +296,8 @@ export function GuidedBrandHome({ workspace, lang, clientReportsOnline, canEditP
           {asOfDate ? tLoop('home.asOf', { date: asOfDate }) : tLoop('home.noAsOf')}
         </p>
       </header>
+
+      {collectionPaused && <CollectionPausedNotice lang={lang} href={guidedActionsHref(lang, clientId)} />}
 
       <LoopSummary activeStage={activeStage} stages={stages} />
 

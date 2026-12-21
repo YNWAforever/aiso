@@ -6700,6 +6700,11 @@
     "upgrade_cta": "View plans"
   },
   "operatingLoop": {
+    "collectionPaused": {
+      "title": "Scheduled collection is paused",
+      "body": "Existing evidence and work remain available. No new weekly run is scheduled while collection is paused.",
+      "action": "Review existing work"
+    },
     "status": {
       "suggested": "Suggested",
       "drafting": "In progress",

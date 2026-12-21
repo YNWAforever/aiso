@@ -8,6 +8,7 @@ import { loadOwnedWorkspace } from '@/lib/workspace/load-owned-workspace'
 import { buildWorkspaceHome } from '@/lib/view-models/workspace-home'
 import { readCurrentMonthReportEntry } from '@/lib/monthly-report/store'
 import { resolveCommercialEntitlement } from '@/lib/tier'
+import { isPulseCollectionPaused } from '@/lib/pulse/collection-status'
 
 /** Canonical Brand Home (`/[lang]/dashboard/[clientId]`). */
 export async function BrandHomeScreen({ params, searchParams }: {
@@ -36,5 +37,5 @@ export async function BrandHomeScreen({ params, searchParams }: {
   // never turn the workspace home into an error page.
   const monthlyReport = features.client_reports_online ? await readCurrentMonthReportEntry(profile.account_id, clientId) : null
   const workspace = buildWorkspaceHome(owned, monthlyReport)
-  return <GuidedBrandHome workspace={workspace} lang={lang} clientReportsOnline={features.client_reports_online} canEditPrompts={features.edit_prompts} />
+  return <GuidedBrandHome workspace={workspace} lang={lang} clientReportsOnline={features.client_reports_online} canEditPrompts={features.edit_prompts} collectionPaused={isPulseCollectionPaused()} />
 }

@@ -123,7 +123,7 @@ for (const lang of ['en', 'zh-HK']) {
     await page.getByRole('button', { name: /later|稍後/ }).click()
     await expect.poll(() => bodies.length).toBe(1)
     expect(bodies[0]).toMatchObject({ deferQuestions: true, brandAliases: ['合成品牌'], market: 'TW', description: 'Persistent synthetic draft' })
-    await expect(page.locator('html')).toHaveAttribute('data-navigation', `/${lang}/dashboard/11111111-1111-4111-8111-111111111111?step=overview`)
+    await expect(page.locator('html')).toHaveAttribute('data-navigation', `/${lang}/dashboard/11111111-1111-4111-8111-111111111111`)
   })
   test(`recovery checks the earlier save before generating for the edited brand in ${lang}`, async ({ page }) => {
     await openFixture(page, lang)
@@ -162,7 +162,7 @@ for (const lang of ['en', 'zh-HK']) {
     await expect(workspace).toBeVisible()
     await page.screenshot({ path: `${process.env.AISO_ONBOARDING_HTML_DIR}/${lang}-partial.png`, fullPage: true })
     await workspace.click()
-    await expect(page.locator('html')).toHaveAttribute('data-navigation', `/${lang}/dashboard/${clientId}?step=overview`)
+    await expect(page.locator('html')).toHaveAttribute('data-navigation', `/${lang}/dashboard/${clientId}`)
     await page.reload()
     await expect(page.locator('#onboarding-description')).toHaveValue('Persistent synthetic draft')
     await page.getByRole('button', { name: lang === 'en' ? 'Retry question setup' : '重試問題設定', exact: true }).click()

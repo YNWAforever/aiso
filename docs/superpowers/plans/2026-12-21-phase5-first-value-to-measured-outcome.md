@@ -82,7 +82,7 @@ call is not reachable from the test sandbox.
 **Files:**
 - Modify: `lib/onboarding/continuation.ts`
 - Modify: `lib/operating-loop/redirects.ts`
-- Modify: `lib/workspace/load-owned-workspace.ts` (ownership fallback for an explicit `scanId`)
+- Verify: `lib/workspace/load-owned-workspace.ts` keeps explicit `scanId` reads scoped and fail-closed
 - Create: `lib/pulse/collection-status.ts`
 - Modify: `components/workspace/BrandHomeScreen.tsx`, `components/operating/GuidedBrandHome.tsx`, `components/dashboard/MonitorStep.tsx`
 - Create: `components/operating/CollectionPausedNotice.tsx`
@@ -97,7 +97,7 @@ call is not reachable from the test sandbox.
 
 - [ ] **Step 1: Write failing continuation tests.** In `__tests__/lib/onboarding-continuation.test.ts`, expect canonical targets `/en/dashboard/${clientId}?scanId=${scanId}` and `/zh-HK/dashboard/${clientId}?scanId=${scanId}`. Keep cases for null/invalid scan (no query) and invalid client ID (`/en/dashboard`). Assert `safeReturnTo` keeps the canonical scan context and strips extra query values.
 - [ ] **Step 2: Update handoff implementation.** Change `workspaceAfterSetup` to omit `step`; use the existing UUID check for `scanId`. Update `legacyStepRedirect`/`guidedStepRedirect` so `overview` preserves one valid opaque `scanId` to the canonical brand URL; malformed or duplicate values fall back safely. Update the existing redirect expectations and add a test for old `?step=overview&scanId=…`.
-- [ ] **Step 3: Make explicit scan reads ownership-safe.** In `load-owned-workspace.ts`, if the explicit `scanId` read returns no row for the owned brand, fall back to the latest owned scan; never query without `account_id` and `client_id`. Add a unit/SQL contract test for an unowned ID and a latest-scan fallback.
+- [ ] **Step 3: Preserve the explicit-scan fail-closed contract.** Confirm `load-owned-workspace.ts` keeps every explicit `scanId` read scoped by `id`, `client_id` and `account_id`, and that an unowned/missing explicit ID stays empty with its recovery move rather than falling back to another scan. Keep the existing `workspace-home.test.ts` regression and add a malformed-ID case if absent.
 - [ ] **Step 4: Add the explicit collection state.** Add `lib/pulse/collection-status.ts` with exact-value parsing and tests for `undefined`, `0`, `true`, `1 ` and `1`. Render `CollectionPausedNotice` in `GuidedBrandHome` and `MonitorStep` when true; it says collection is paused and links to existing evidence/work without promising a future run. Keep the default off so existing screens are unchanged until the environment is explicitly configured; record that configuration action in the rollout note.
 - [ ] **Step 5: Audit the first-move states.** For each Home/Monitor state (no scan, scan in progress, partial evidence, unavailable read, no Work, awaiting review, paused collection) verify `ActionCard` receives exactly one primary action and a concrete result of clicking it. Fix only missing next actions using existing `ActionQueue`/`WorkSummary` and localized copy; do not add a new surface. Add fixture assertions for both locales.
 - [ ] **Step 6: Verify.** Run the focused unit tests, `npm run audit:text`, `npm run typecheck`, the fixture build/preparation and the affected Playwright specs in both Chromium and mobile. Record hosted scan → result → claim/sign-in → onboarding → Home as passed only under the §7 prerequisites; otherwise mark its baseline cell unobserved with the blocker.

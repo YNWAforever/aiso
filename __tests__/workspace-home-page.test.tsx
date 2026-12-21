@@ -53,6 +53,14 @@ it('defaults to the independently authenticated read-only home and preserves sel
   expect(mocks.sql).not.toHaveBeenCalled()
   expect(mocks.roi).not.toHaveBeenCalled()
 })
+it('passes the explicit paused collection state to Home', async () => {
+  vi.stubEnv('PULSE_COLLECTION_PAUSED', '1')
+  const page = await render()
+  expect(page.props.collectionPaused).toBe(true)
+  vi.stubEnv('PULSE_COLLECTION_PAUSED', '0')
+  const home = await render()
+  expect(home.props.collectionPaused).toBe(false)
+})
 it('keeps brand Home reachable when Assistant is enabled', async () => {
   vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '1')
   expect((await render()).type).toBe(GuidedBrandHome)

@@ -7,21 +7,21 @@ const scanId = '22222222-2222-4222-8222-222222222222'
 
 describe('onboarding continuation targets', () => {
   it.each([
-    ['en', clientId, scanId, `/en/dashboard/${clientId}?step=overview&scanId=${scanId}`],
-    ['zh-HK', clientId, scanId, `/zh-HK/dashboard/${clientId}?step=overview&scanId=${scanId}`],
-  ])('builds an explicit overview with the associated scan in %s', (lang, client, scan, expected) => {
+    ['en', clientId, scanId, `/en/dashboard/${clientId}?scanId=${scanId}`],
+    ['zh-HK', clientId, scanId, `/zh-HK/dashboard/${clientId}?scanId=${scanId}`],
+  ])('builds the canonical brand Home with the associated scan in %s', (lang, client, scan, expected) => {
     expect(workspaceAfterSetup(lang, client, scan)).toBe(expected)
   })
 
   it('omits an absent or malformed scan and refuses malformed brand IDs', () => {
-    expect(workspaceAfterSetup('en', clientId, null)).toBe(`/en/dashboard/${clientId}?step=overview`)
-    expect(workspaceAfterSetup('zh-HK', clientId, 'not-a-scan')).toBe(`/zh-HK/dashboard/${clientId}?step=overview`)
+    expect(workspaceAfterSetup('en', clientId, null)).toBe(`/en/dashboard/${clientId}`)
+    expect(workspaceAfterSetup('zh-HK', clientId, 'not-a-scan')).toBe(`/zh-HK/dashboard/${clientId}`)
     expect(workspaceAfterSetup('en', 'not-a-brand', scanId)).toBe('/en/dashboard')
   })
 
   it.each([
-    ['en', `/en/dashboard/${clientId}?step=overview&scanId=${scanId}`],
-    ['zh-HK', `/zh-HK/dashboard/${clientId}?step=overview&scanId=${scanId}`],
+    ['en', `/en/dashboard/${clientId}?scanId=${scanId}`],
+    ['zh-HK', `/zh-HK/dashboard/${clientId}?scanId=${scanId}`],
   ] as const)('returns to the selected brand and scan after authentication in %s', (lang, target) => {
     expect(workspaceAfterSetup(lang, clientId, scanId)).toBe(target)
     expect(safeReturnTo(target, lang)).toBe(target)
@@ -29,8 +29,10 @@ describe('onboarding continuation targets', () => {
   })
 
   it('drops ambiguous or cross-route workspace context at authentication', () => {
-    expect(safeReturnTo(`/en/dashboard/${clientId}?step=overview&scanId=${scanId}&scanId=${clientId}`, 'en'))
-      .toBe(`/en/dashboard/${clientId}?step=overview`)
+    expect(safeReturnTo(`/en/dashboard/${clientId}?scanId=${scanId}&scanId=${clientId}`, 'en'))
+      .toBe(`/en/dashboard/${clientId}`)
+    expect(safeReturnTo(`/en/dashboard/${clientId}?step=overview&scanId=${scanId}&access_token=secret`, 'en'))
+      .toBe(`/en/dashboard/${clientId}?step=overview&scanId=${scanId}`)
   })
 })
 

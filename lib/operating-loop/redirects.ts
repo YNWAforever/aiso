@@ -67,7 +67,7 @@ export function guidedStepRedirect(lang: string, clientId: string, raw: RawSearc
   switch (step) {
     case 'home':
     case 'overview':
-      return base
+      return scanId && isOpaqueId(scanId) ? `${base}?${new URLSearchParams({ scanId })}` : base
     case 'roi':
       return `${base}?view=roi`
     case 'monitor':
