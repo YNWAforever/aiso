@@ -1,319 +1,96 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  conversationStudioRolloutClients, guidedRolloutAccounts, guidedRolloutClients,
-  guidedRolloutConfigured, hasGuidedRolloutAllowlist, isConversationStudioEnabled, isFeatureEnabled,
-  isGuidedOperatingLoopEnabled, isGuidedOperatingLoopGloballyEnabled, isGuidedRolloutRestricted,
+  conversationStudioRolloutClients, isConversationStudioEnabled, isFeatureEnabled,
 } from '@/lib/flags'
 
-describe('conversation_studio flag', () => {
-  afterEach(() => vi.unstubAllEnvs())
-  it.each([undefined, '', '0', 'true', '1 ', '1'])('enables only the exact value 1 (%s)', value => {
-    vi.stubEnv('FEATURE_CONVERSATION_STUDIO', value)
-    expect(isFeatureEnabled('conversation_studio')).toBe(value === '1')
-  })
-})
+afterEach(() => vi.unstubAllEnvs())
 
-describe('guided operating loop scoped rollout (Phase 4.0)', () => {
-  const ACCOUNT = '11111111-1111-4111-8111-111111111111'
-  const ACCOUNT_OTHER = '22222222-2222-4222-8222-222222222222'
-  const BRAND = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
-  const BRAND_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
-  afterEach(() => vi.unstubAllEnvs())
-
-  function setRollout(input: { flag?: string; accounts?: string; clients?: string } = {}) {
-    vi.stubEnv('FEATURE_GUIDED_OPERATING_LOOP', input.flag ?? '1')
-    vi.stubEnv('GUIDED_ROLLOUT_ACCOUNT_IDS', input.accounts)
-    vi.stubEnv('GUIDED_ROLLOUT_CLIENT_IDS', input.clients)
-  }
-
-  it('stays off for every scope while the flag is off, whatever the allow-lists say', () => {
-    setRollout({ flag: '0', accounts: ACCOUNT, clients: BRAND })
-    expect(isFeatureEnabled('guided_operating_loop')).toBe(false)
-    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT })).toBe(false)
-    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND, accountId: ACCOUNT })).toBe(false)
-    expect(isGuidedOperatingLoopGloballyEnabled()).toBe(false)
-    expect(isGuidedRolloutRestricted()).toBe(false)
-  })
-
-  it('lets the flag alone decide when both allow-lists are unset or blank (previous behaviour)', () => {
-    setRollout({ flag: '1' })
-    expect(guidedRolloutConfigured()).toBe(false)
-    expect(hasGuidedRolloutAllowlist()).toBe(false)
-    expect(isGuidedOperatingLoopGloballyEnabled()).toBe(true)
-    expect(isGuidedRolloutRestricted()).toBe(false)
-    expect(isGuidedOperatingLoopEnabled()).toBe(true)
-    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND_B, accountId: ACCOUNT_OTHER })).toBe(true)
-
-    setRollout({ flag: '1', accounts: ' , ', clients: '' })
-    expect(guidedRolloutConfigured()).toBe(false)
-    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND_B })).toBe(true)
-  })
-
-  it('parses allow-lists with trimming, case folding, dedupe, invalid filtering and a 100-entry cap', () => {
-    const many = Array.from({ length: 105 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`)
-    setRollout({
-      accounts: ` ${ACCOUNT.toUpperCase()} , not-a-uuid, ${ACCOUNT} `,
-      clients: ` ${BRAND}, ${many.join(',')} `,
-    })
-    expect(guidedRolloutAccounts()).toEqual([ACCOUNT])
-    expect(guidedRolloutClients()).toHaveLength(100)
-    expect(guidedRolloutClients()[0]).toBe(BRAND)
-    expect(guidedRolloutConfigured()).toBe(true)
-    expect(hasGuidedRolloutAllowlist()).toBe(true)
-  })
-
-  it('guides only the listed account in account-allow-list mode', () => {
-    setRollout({ accounts: ACCOUNT })
-    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT })).toBe(true)
-    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT.toUpperCase(), clientId: BRAND_B })).toBe(true)
-    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT_OTHER, clientId: BRAND })).toBe(false)
-    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND, ownedClientIds: [BRAND] })).toBe(false)
-    expect(isGuidedOperatingLoopEnabled()).toBe(false)
-    expect(isGuidedOperatingLoopGloballyEnabled()).toBe(false)
-    expect(isGuidedRolloutRestricted()).toBe(true)
-  })
-
-  it('guides a listed brand only, and never lets a listed sibling brand enable an unlisted brand', () => {
-    setRollout({ clients: BRAND })
-    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND })).toBe(true)
-    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND.toUpperCase(), accountId: ACCOUNT_OTHER })).toBe(true)
-    // Mixed-brand account: brand B is unlisted even though listed brand A is owned.
-    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND_B, accountId: ACCOUNT_OTHER })).toBe(false)
-    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND_B, ownedClientIds: [BRAND] })).toBe(false)
-    // A malformed brand scope fails closed rather than falling through to the account-level branch.
-    expect(isGuidedOperatingLoopEnabled({ clientId: 'not-a-uuid', ownedClientIds: [BRAND] })).toBe(false)
-    // Account-level scopes are guided when at least one owned brand is listed.
-    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT_OTHER, ownedClientIds: [BRAND] })).toBe(true)
-    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT_OTHER, ownedClientIds: [BRAND_B, null, BRAND] })).toBe(true)
-    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT_OTHER, ownedClientIds: [BRAND_B] })).toBe(false)
-    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT_OTHER, ownedClientIds: [] })).toBe(false)
-    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT_OTHER })).toBe(false)
-    expect(isGuidedOperatingLoopGloballyEnabled()).toBe(false)
-  })
-
-  it('combines both allow-lists: a listed account can use any of its brands; a listed brand works for any account', () => {
-    setRollout({ accounts: ACCOUNT_OTHER, clients: BRAND })
-    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT_OTHER, clientId: BRAND_B })).toBe(true)
-    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND })).toBe(true)
-    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT, clientId: BRAND_B })).toBe(false)
-    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT, ownedClientIds: [BRAND] })).toBe(true)
-    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT, ownedClientIds: [BRAND_B] })).toBe(false)
-  })
-
-  it('fails closed when an allow-list is configured with invalid-only entries', () => {
-    setRollout({ accounts: 'not-a-uuid', clients: 'also-not-a-uuid' })
-    expect(guidedRolloutConfigured()).toBe(true)
-    expect(hasGuidedRolloutAllowlist()).toBe(false)
-    expect(isGuidedOperatingLoopEnabled()).toBe(false)
-    expect(isGuidedOperatingLoopEnabled({ accountId: ACCOUNT, clientId: BRAND, ownedClientIds: [BRAND] })).toBe(false)
-    expect(isGuidedOperatingLoopGloballyEnabled()).toBe(false)
-    expect(isGuidedRolloutRestricted()).toBe(true)
-  })
-
-  it('keeps valid entries from a mixed valid/invalid allow-list', () => {
-    setRollout({ clients: `not-a-uuid, ${BRAND}` })
-    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND })).toBe(true)
-    expect(isGuidedOperatingLoopEnabled({ clientId: BRAND_B })).toBe(false)
-  })
-
-})
-
-describe('search_console flag', () => {
-  afterEach(() => { delete process.env.FEATURE_SEARCH_CONSOLE })
-
-  it('is off by default', () => {
-    expect(isFeatureEnabled('search_console')).toBe(false)
-  })
-
-  it('turns on only for the exact value 1', () => {
-    process.env.FEATURE_SEARCH_CONSOLE = 'true'
-    expect(isFeatureEnabled('search_console')).toBe(false)
-    process.env.FEATURE_SEARCH_CONSOLE = '1'
-    expect(isFeatureEnabled('search_console')).toBe(true)
+describe.each([
+  'conversation_studio', 'search_console', 'activation_continuity', 'pulse_first_answer',
+  'pulse_competitor_trust', 'delivery_verification', 'admin_activation_health',
+  'admin_activation_cohorts', 'pulse_answer_recheck', 'studio_streaming',
+] as const)('%s flag', flag => {
+  it.each([undefined, '', '0', 'true', ' 1', '1 ', '1'])('requires exactly 1 (%s)', value => {
+    vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '1')
+    vi.stubEnv('FEATURE_CONVERSATION_STUDIO_LIVE', '1')
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '1')
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_HEALTH', '1')
+    vi.stubEnv(`FEATURE_${flag.toUpperCase()}`, value)
+    expect(isFeatureEnabled(flag)).toBe(value === '1')
   })
 })
 
 describe('conversation studio per-brand rollout allowlist', () => {
   const brand = 'ad73afa0-15ad-4790-8a7b-000f7efbec25'
   const other = '00000000-0000-4000-8000-000000000101'
-  afterEach(() => vi.unstubAllEnvs())
 
-  it('is brand-agnostic while no allowlist is configured (previous behaviour)', () => {
+  it.each([undefined, ' , ', 'invalid'])('keeps the global capability without valid ids (%s)', value => {
     vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '1')
+    vi.stubEnv('STUDIO_ROLLOUT_CLIENT_IDS', value)
     expect(conversationStudioRolloutClients()).toEqual([])
     expect(isConversationStudioEnabled(brand)).toBe(true)
     expect(isConversationStudioEnabled(other)).toBe(true)
     expect(isConversationStudioEnabled(null)).toBe(true)
   })
 
+  it('normalizes and deduplicates valid ids before applying the 50-brand cap', () => {
+    const brands = Array.from({ length: 51 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`)
+    vi.stubEnv('STUDIO_ROLLOUT_CLIENT_IDS', `invalid, ${brand.toUpperCase()}, ${brand},${brands.join(',')}`)
+    expect(conversationStudioRolloutClients()).toEqual([brand, ...brands.slice(0, 49)])
+  })
+
   it('narrows the pilot to listed brands and hides the global nav entry', () => {
     vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '1')
     vi.stubEnv('STUDIO_ROLLOUT_CLIENT_IDS', ` ${brand} , not-a-uuid, ${brand} `)
     expect(conversationStudioRolloutClients()).toEqual([brand])
-    expect(isConversationStudioEnabled(brand)).toBe(true)
+    expect(isConversationStudioEnabled(brand.toUpperCase())).toBe(true)
     expect(isConversationStudioEnabled(other)).toBe(false)
     expect(isConversationStudioEnabled(undefined)).toBe(false)
   })
 
-  it('stays off for every brand when the feature flag is off, whatever the allowlist says', () => {
+  it('stays off for every brand when the feature flag is off', () => {
     vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '0')
     vi.stubEnv('STUDIO_ROLLOUT_CLIENT_IDS', brand)
     expect(isConversationStudioEnabled(brand)).toBe(false)
   })
 })
 
-describe('activation_continuity flag', () => {
-  afterEach(() => vi.unstubAllEnvs())
-
-  it('defaults off and turns on only for exactly "1"', () => {
-    expect(isFeatureEnabled('activation_continuity')).toBe(false)
-    for (const value of ['0', 'true', '1 ', '']) {
-      vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', value)
-      expect(isFeatureEnabled('activation_continuity'), value).toBe(false)
-    }
-    vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', '1')
-    expect(isFeatureEnabled('activation_continuity')).toBe(true)
-  })
-})
-
-describe('pulse_first_answer flag', () => {
-  afterEach(() => vi.unstubAllEnvs())
-  it('defaults off and enables only for exactly "1"', () => {
-    expect(isFeatureEnabled('pulse_first_answer')).toBe(false)
-    for (const value of ['0', 'true', '1 ', '']) {
-      vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', value)
-      expect(isFeatureEnabled('pulse_first_answer'), value).toBe(false)
-    }
-    vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', '1')
-    expect(isFeatureEnabled('pulse_first_answer')).toBe(true)
-  })
-})
-
-describe('pulse_competitor_trust flag', () => {
-  afterEach(() => vi.unstubAllEnvs())
-  it('defaults off and enables only for exactly "1"', () => {
-    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', undefined)
-    expect(isFeatureEnabled('pulse_competitor_trust')).toBe(false)
-    for (const value of ['0', 'true', '1 ', '']) {
-      vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', value)
-      expect(isFeatureEnabled('pulse_competitor_trust')).toBe(false)
-    }
-    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', '1')
-    expect(isFeatureEnabled('pulse_competitor_trust')).toBe(true)
-  })
-})
-
-describe('pulse_answer_recheck flag', () => {
-  afterEach(() => vi.unstubAllEnvs())
-
-  it.each([undefined, '', '0', 'true', ' 1', '1 ', '1'])('requires its own exact value 1 (%s)', value => {
-    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '1')
-    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', value)
-    expect(isFeatureEnabled('pulse_answer_recheck')).toBe(value === '1')
-  })
-
-  it.each([undefined, '', '0', 'true', ' 1', '1 '])('stays off when pulse_attempts is off (%s)', value => {
+describe('capability dependencies', () => {
+  it.each([undefined, '', '0', 'true', ' 1', '1 '])('requires Pulse attempts for answer rechecks (%s)', value => {
     vi.stubEnv('FEATURE_PULSE_ATTEMPTS', value)
     vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
     expect(isFeatureEnabled('pulse_answer_recheck')).toBe(false)
   })
-})
 
-describe('delivery_verification flag', () => {
-  afterEach(() => vi.unstubAllEnvs())
-
-  it.each([undefined, '', '0', 'true', '1 ', '1'])('enables only the exact value 1 (%s)', value => {
-    vi.stubEnv('FEATURE_DELIVERY_VERIFICATION', value)
-    expect(isFeatureEnabled('delivery_verification')).toBe(value === '1')
-  })
-})
-
-describe('studio_streaming flag', () => {
-  afterEach(() => vi.unstubAllEnvs())
-
-  // Streaming changes only how a LIVE answer is delivered, so it can never be
-  // on without a LIVE answer being possible in the first place.
-  it('requires the LIVE flag, which itself requires the Studio flag', () => {
-    vi.stubEnv('FEATURE_STUDIO_STREAMING', '1')
-    expect(isFeatureEnabled('studio_streaming')).toBe(false)
-    vi.stubEnv('FEATURE_CONVERSATION_STUDIO_LIVE', '1')
-    expect(isFeatureEnabled('studio_streaming')).toBe(false)
-    vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '1')
-    expect(isFeatureEnabled('studio_streaming')).toBe(true)
-  })
-
-  it('stays off unless its own value is exactly 1', () => {
-    vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '1')
-    vi.stubEnv('FEATURE_CONVERSATION_STUDIO_LIVE', '1')
-    for (const value of ['0', 'true', '', '1 ']) {
-      vi.stubEnv('FEATURE_STUDIO_STREAMING', value)
-      expect(isFeatureEnabled('studio_streaming'), value).toBe(false)
-    }
-  })
-})
-
-describe('admin_activation_health flag', () => {
-  afterEach(() => vi.unstubAllEnvs())
-
-  it('requires exact server opt-in and one selected account', () => {
-    vi.stubEnv('FEATURE_SME_COPILOT_UI', '0')
-    vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '0')
-    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '0')
-    vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', '0')
-    vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', '0')
-    const enabled = [undefined, '', '0', 'true', ' 1', '1 ', '1'].map(value => {
-      vi.stubEnv('FEATURE_ADMIN_ACTIVATION_HEALTH', value)
-      return isFeatureEnabled('admin_activation_health')
-    })
-    expect(enabled).toEqual([false, false, false, false, false, false, true])
-    expect(readFileSync('.env.example', 'utf8')).toMatch(/^FEATURE_ADMIN_ACTIVATION_HEALTH=0$/m)
-  })
-})
-
-describe('admin_activation_cohorts flag', () => {
-  afterEach(() => vi.unstubAllEnvs())
-
-  it('requires exact cohort opt-in and Activation Health dependency', () => {
-    vi.stubEnv('FEATURE_SME_COPILOT_UI', '0')
-    vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '0')
-    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '0')
-    vi.stubEnv('FEATURE_PULSE_FIRST_ANSWER', '0')
-    vi.stubEnv('FEATURE_ACTIVATION_CONTINUITY', '0')
-    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_HEALTH', '1')
-    const enabled = [undefined, '', '0', 'true', ' 1', '1 ', '1'].map(value => {
-      vi.stubEnv('FEATURE_ADMIN_ACTIVATION_COHORTS', value)
-      return isFeatureEnabled('admin_activation_cohorts')
-    })
-    expect(enabled).toEqual([false, false, false, false, false, false, true])
-
-    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_COHORTS', '1')
-    for (const value of [undefined, '', '0', 'true', ' 1', '1 ']) {
-      vi.stubEnv('FEATURE_ADMIN_ACTIVATION_HEALTH', value)
-      expect(isFeatureEnabled('admin_activation_cohorts'), String(value)).toBe(false)
-    }
-
-    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_HEALTH', '1')
-    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_COHORTS', '0')
-    expect(isFeatureEnabled('admin_activation_health')).toBe(true)
-    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_COHORTS', '1')
-    expect(isFeatureEnabled('admin_activation_health')).toBe(true)
-
-    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '1')
-    vi.stubEnv('FEATURE_PULSE_ANSWER_RECHECK', '1')
-    expect(isFeatureEnabled('pulse_answer_recheck')).toBe(true)
-    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '0')
-    expect(isFeatureEnabled('pulse_answer_recheck')).toBe(false)
-
+  it('requires both Studio and live answers to stream', () => {
     vi.stubEnv('FEATURE_STUDIO_STREAMING', '1')
     vi.stubEnv('FEATURE_CONVERSATION_STUDIO_LIVE', '1')
+    vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '0')
+    expect(isFeatureEnabled('studio_streaming')).toBe(false)
     vi.stubEnv('FEATURE_CONVERSATION_STUDIO', '1')
     expect(isFeatureEnabled('studio_streaming')).toBe(true)
     vi.stubEnv('FEATURE_CONVERSATION_STUDIO_LIVE', '0')
     expect(isFeatureEnabled('studio_streaming')).toBe(false)
+  })
 
-    const envExample = readFileSync('.env.example', 'utf8')
-    expect(envExample).toMatch(/^FEATURE_ADMIN_ACTIVATION_COHORTS=0$/m)
-    expect(envExample).toMatch(/^FEATURE_ADMIN_ACTIVATION_HEALTH=0$/m)
+  it.each([undefined, '', '0', 'true', ' 1', '1 '])('requires activation health for cohorts (%s)', value => {
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_HEALTH', value)
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_COHORTS', '1')
+    expect(isFeatureEnabled('admin_activation_cohorts')).toBe(false)
+  })
+
+  it('keeps operator views off by default and independent of customer capabilities', () => {
+    const example = readFileSync('.env.example', 'utf8')
+    expect(example).toMatch(/^FEATURE_ADMIN_ACTIVATION_HEALTH=0$/m)
+    expect(example).toMatch(/^FEATURE_ADMIN_ACTIVATION_COHORTS=0$/m)
+    for (const flag of ['CONVERSATION_STUDIO', 'PULSE_ATTEMPTS', 'PULSE_FIRST_ANSWER', 'ACTIVATION_CONTINUITY']) {
+      vi.stubEnv(`FEATURE_${flag}`, '0')
+    }
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_HEALTH', '1')
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_COHORTS', '0')
+    expect(isFeatureEnabled('admin_activation_health')).toBe(true)
+    vi.stubEnv('FEATURE_ADMIN_ACTIVATION_COHORTS', '1')
+    expect(isFeatureEnabled('admin_activation_cohorts')).toBe(true)
   })
 })

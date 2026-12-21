@@ -101,7 +101,6 @@ describe('guided Account views', () => {
   const view = (name: string) => Page({ params: Promise.resolve({ lang: 'en' }), searchParams: Promise.resolve({ view: name }) })
 
   it('reuses the membership and staff panels on Team, scoped to the session account', async () => {
-    vi.stubEnv('FEATURE_GUIDED_OPERATING_LOOP', '1')
     const page = await view('team')
     const rendered = elements(page.props.children)
     expect(rendered.find(element => element.type === PageHeader)?.props.title).toBe('team')
@@ -113,7 +112,6 @@ describe('guided Account views', () => {
   })
 
   it('shows connection settings and skips membership reads on Integrations', async () => {
-    vi.stubEnv('FEATURE_GUIDED_OPERATING_LOOP', '1')
     vi.stubEnv('FEATURE_SEARCH_CONSOLE', '1')
     mocks.auth.mockResolvedValue({ id: 'profile-a', account_id: 'account-a', accounts: { plan: 'pro', status: 'active', stripe_subscription_id: 'sub' } })
     mocks.connections.mockResolvedValue([])

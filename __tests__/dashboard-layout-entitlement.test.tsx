@@ -35,11 +35,9 @@ import { OperatingSectionTabs } from '@/components/dashboard/shell/OperatingSect
 
 afterEach(() => vi.unstubAllEnvs())
 
-it.each([['0', '0'], ['1', '0'], ['0', '1'], ['1', '1']])(
-  'renders one unified shell regardless of SME %s and guided %s flags',
-  async (sme, guided) => {
-    vi.stubEnv('FEATURE_SME_COPILOT_UI', sme)
-    vi.stubEnv('FEATURE_GUIDED_OPERATING_LOOP', guided)
+it(
+  'renders one unified shell without presentation props',
+  async () => {
     headersMock.mockResolvedValue(new Headers())
     const layout = await renderLayout(account())
     const chrome = findElementOfType<Record<string, unknown>>(layout, DashboardChrome)

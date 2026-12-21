@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/auth', () => ({ requireAuth: h.auth }))
 vi.mock('@/lib/tier', () => ({ resolveCommercialEntitlement: () => ({ features: { closed_loop_visibility: false, outcome_integrations: false } }) }))
-vi.mock('@/lib/flags', () => ({ isFeatureEnabled: () => false, isGuidedOperatingLoopEnabled: () => false }))
+vi.mock('@/lib/flags', () => ({ isFeatureEnabled: () => false }))
 vi.mock('@/lib/work-items/store', () => ({ loadOwnedDraftClient: h.owned }))
 vi.mock('@/lib/tasks/list', () => ({ listTasks: h.list }))
 vi.mock('@/lib/opportunities/service', () => ({ loadAuthenticatedOpportunities: h.opportunities, OpportunityServiceError: h.ServiceError }))

@@ -1,17 +1,4 @@
-import {
-  guidedOperatingLoopAccess,
-  guidedScopeAllowed,
-  parseRolloutList,
-  type GuidedOperatingLoopScope,
-} from './guided-rollout'
-
-/**
- * Server-side feature flags. Every flag defaults off; a flag turns on only
- * when its FEATURE_<NAME> environment variable is exactly '1'. Never read
- * from client components ??flags gate server-rendered behavior only, per
- * ADR-011's dark-launch requirement.
- */
-export type FeatureFlag = 'search_console' | 'pulse_attempts' | 'pulse_answer_recheck' | 'pulse_grounding' | 'outcome_integrations' | 'closed_loop_visibility' | 'enterprise_os' | 'conversation_studio' | 'conversation_studio_live' | 'conversation_studio_mcp' | 'studio_streaming' | 'guided_operating_loop' | 'citation_outreach' | 'activation_continuity' | 'pulse_first_answer' | 'pulse_competitor_trust' | 'delivery_verification' | 'admin_activation_health' | 'admin_activation_cohorts'
+export type FeatureFlag = 'search_console' | 'pulse_attempts' | 'pulse_answer_recheck' | 'pulse_grounding' | 'outcome_integrations' | 'closed_loop_visibility' | 'enterprise_os' | 'conversation_studio' | 'conversation_studio_live' | 'conversation_studio_mcp' | 'studio_streaming' | 'citation_outreach' | 'activation_continuity' | 'pulse_first_answer' | 'pulse_competitor_trust' | 'delivery_verification' | 'admin_activation_health' | 'admin_activation_cohorts'
 
 export function isFeatureEnabled(flag: FeatureFlag): boolean {
   if (flag === 'pulse_answer_recheck' && !isFeatureEnabled('pulse_attempts')) return false
@@ -23,86 +10,13 @@ export function isFeatureEnabled(flag: FeatureFlag): boolean {
   return process.env[`FEATURE_${flag.toUpperCase()}`] === '1'
 }
 
-export type { GuidedOperatingLoopScope } from './guided-rollout'
+const STUDIO_CLIENT_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 
-function guidedAccess() {
-  return guidedOperatingLoopAccess({
-    flag: process.env.FEATURE_GUIDED_OPERATING_LOOP,
-    accounts: process.env.GUIDED_ROLLOUT_ACCOUNT_IDS,
-    clients: process.env.GUIDED_ROLLOUT_CLIENT_IDS,
-  })
-}
-
-/**
- * Optional guided-rollout allow-lists (`GUIDED_ROLLOUT_ACCOUNT_IDS` /
- * `GUIDED_ROLLOUT_CLIENT_IDS`, comma-separated UUIDs). Unset means the feature
- * flag alone decides (preview/global behaviour). Once either variable is
- * configured, only listed accounts or listed brands see the guided shell;
- * unlisted brands keep the legacy shell and legacy URLs never redirect.
- * Invalid-only configuration fails closed.
- */
-export function guidedRolloutAccounts(): string[] {
-  return [...parseRolloutList(process.env.GUIDED_ROLLOUT_ACCOUNT_IDS).ids]
-}
-
-export function guidedRolloutClients(): string[] {
-  return [...parseRolloutList(process.env.GUIDED_ROLLOUT_CLIENT_IDS).ids]
-}
-
-/** True when an allow-list variable carries at least one entry (valid or not). */
-export function guidedRolloutConfigured(): boolean {
-  return parseRolloutList(process.env.GUIDED_ROLLOUT_ACCOUNT_IDS).configured
-    || parseRolloutList(process.env.GUIDED_ROLLOUT_CLIENT_IDS).configured
-}
-
-/** True when a valid allow-list entry is configured. */
-export function hasGuidedRolloutAllowlist(): boolean {
-  return guidedRolloutAccounts().length > 0 || guidedRolloutClients().length > 0
-}
-
-/**
- * Scoped guided-shell entitlement for one request or page.
- *
- * - flag off: false;
- * - no allow-list configured: the flag alone decides (preview/global);
- * - allow-list configured: an allow-listed account, or the brand's own listed
- *   client id enables a brand scope. Account-level scopes (no `clientId`) are
- *   guided when the account is listed or any owned brand is listed. A listed
- *   sibling brand never enables an unlisted brand.
- */
-export function isGuidedOperatingLoopEnabled(scope: GuidedOperatingLoopScope = {}): boolean {
-  return guidedScopeAllowed(guidedAccess(), scope)
-}
-
-/**
- * Flag on with no allow-list configured. The only mode anonymous public pages
- * (marketing, public report shares) can use, because they have no account scope.
- */
-export function isGuidedOperatingLoopGloballyEnabled(): boolean {
-  return guidedAccess().mode === 'global'
-}
-
-/**
- * True only when the flag is on AND at least one allow-list variable is
- * configured. Only then do canonical guided URLs fall back to legacy
- * equivalents for unlisted scopes; flag-off (and flag-only global) output is
- * unchanged from before the allow-lists existed.
- */
-export function isGuidedRolloutRestricted(): boolean {
-  return guidedAccess().mode === 'restricted'
-}
-
-/**
- * Optional per-brand allowlist for the Conversation Studio preview
- * (`STUDIO_ROLLOUT_CLIENT_IDS`, comma separated client UUIDs). Empty means the
- * feature flag alone decides, which is the previous behaviour. When set, only
- * the listed brands get Studio as their default home and may call the Studio
- * pages/APIs; other brands stay outside that rollout. The
- * allowlist exists because the Phase A design required a pilot brand rather than
- * a global default-home switch.
- */
 export function conversationStudioRolloutClients(): string[] {
-  return [...parseRolloutList(process.env.STUDIO_ROLLOUT_CLIENT_IDS, 50).ids]
+  const clients = (process.env.STUDIO_ROLLOUT_CLIENT_IDS ?? '').split(',')
+    .map(value => value.trim().toLowerCase())
+    .filter(value => STUDIO_CLIENT_ID.test(value))
+  return [...new Set(clients)].slice(0, 50)
 }
 
 /** Feature flag AND, when an allowlist is configured, this brand being on it. */
