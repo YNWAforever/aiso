@@ -7,6 +7,7 @@ import { ANALYSIS_VERSION } from '../analysis-fallback'
 import { mergeCompetitorRefs } from '@/lib/competitors/schema'
 import { computeWeeklySummary } from '../summary'
 import type { PulseScope } from './schema'
+import { pulseExecutionGate } from '@/lib/pulse/pilot/gate'
 
 /** One owner-confirmed observation per call. A lost response can replay the projection. */
 export async function reassessIdentity(
@@ -16,6 +17,9 @@ export async function reassessIdentity(
   revision: number,
   classify = analyseAnswer,
 ) {
+  const gate = pulseExecutionGate()
+  if (gate.state === 'blocked') throw new Error(gate.code)
+  if (gate.state === 'pilot') throw new Error('PULSE_PILOT_SCOPE_DENIED')
   const sql = db(),
     review = await readReviewRun(scope, runId, observationId),
     { identity } = review

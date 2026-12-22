@@ -5,6 +5,16 @@ import {isFeatureEnabled} from '@/lib/flags'
 import {analyseAnswer,type AnswerAnalysisV2} from '@/lib/pulse/analysis'
 import {ANALYSIS_VERSION,naiveAnalysis} from '@/lib/pulse/analysis-fallback'
 import {pulseManifestFor} from '@/lib/pulse/manifest'
+import {
+  PILOT_CLASSIFICATION_CEILING_MICROS,
+  PILOT_COLLECTION_CEILING_MICROS,
+  PILOT_MODEL,
+  PILOT_PLATFORM,
+  PILOT_QUESTION_MAX_CHARS,
+  PILOT_QUESTIONS_PER_BRAND,
+  PILOT_TOTAL_BUDGET_MICROS,
+} from '@/lib/pulse/pilot/contract'
+import {pilotAllowsClient,pulseExecutionGate,type PulsePilotGate} from '@/lib/pulse/pilot/gate'
 import {mergeCompetitorRefs,type CompetitorRef} from '@/lib/competitors/schema'
 import {readPulseTarget} from './queue'
 import type {ModelVariant,PulseScope} from './schema'
@@ -191,8 +201,99 @@ async function releaseClassificationLeases(items:readonly ClaimedClassificationL
     ) select id from released`
   }
 }
+
+/**
+ * Pilot classification claims reserve the $0.05 call ceiling before any
+ * classifier dispatch. The advisory lock serializes this admission with the
+ * collection claim path, so both brands and both call kinds share one $25
+ * committed total. Only canonical Gemini items of the exact cohort are
+ * eligible; a non-compliant historical run is left untouched.
+ */
+async function claimPilotClassificationRows(
+  sql:ReturnType<typeof db>,scope:PulseScope,runId:string,leaseUntil:string,token:string,gate:PulsePilotGate,
+):Promise<ClaimRow[]>{
+  if(!pilotAllowsClient(gate,scope.clientId))return []
+  const [run]=await sql`select purpose from pulse_runs where id=${runId}::uuid and account_id=${scope.accountId} and client_id=${scope.clientId}::uuid`
+  if(!run||run.purpose!=='canonical')return []
+  const ids=gate.clientIds.map(id=>id.toLowerCase())
+  const [, , rows]=await sql.transaction([
+    sql`select pg_advisory_xact_lock(hashtext('aiso:pulse-pilot-budget'))`,
+    sql`select id from pulse_runs where id=${runId}::uuid and account_id=${scope.accountId}
+      and client_id=${scope.clientId}::uuid and purpose='canonical' for no key update`,
+    sql`with budget as (
+        select greatest(0, floor((
+          ${PILOT_TOTAL_BUDGET_MICROS}::numeric - (
+            coalesce((select sum(case when a.cost_usd is not null and a.cost_usd > 0
+                then ceil(a.cost_usd * 1000000)::bigint else ${PILOT_COLLECTION_CEILING_MICROS}::bigint end)
+              from pulse_item_attempts a
+              where a.client_id = any(${ids}::uuid[]) and a.started_at >= ${gate.startAt}::timestamptz
+                and a.account_id = (select c.account_id from clients c where c.id = a.client_id)), 0)
+            + coalesce((select sum(case
+                when jsonb_typeof(ca.usage->'costUsd') = 'number'
+                  then case when (ca.usage->>'costUsd')::numeric > 0
+                    then ceil((ca.usage->>'costUsd')::numeric * 1000000)::bigint
+                    else ${PILOT_CLASSIFICATION_CEILING_MICROS}::bigint end
+                else ${PILOT_CLASSIFICATION_CEILING_MICROS}::bigint end)
+              from pulse_classification_attempts ca
+              where ca.client_id = any(${ids}::uuid[]) and ca.started_at >= ${gate.startAt}::timestamptz
+                and ca.account_id = (select c.account_id from clients c where c.id = ca.client_id)), 0)
+          )
+        ) / ${PILOT_CLASSIFICATION_CEILING_MICROS}::numeric)::bigint) as slots
+      ), eligible_items as (
+        select i.id from pulse_run_items i
+        join pulse_runs r on r.id=i.run_id and r.account_id=i.account_id and r.client_id=i.client_id
+        where i.run_id=${runId}::uuid and i.account_id=${scope.accountId} and i.client_id=${scope.clientId}::uuid
+          and r.purpose='canonical' and r.client_id=any(${ids}::uuid[])
+          and i.platform=${PILOT_PLATFORM} and i.model_id=${PILOT_MODEL}
+          and jsonb_typeof(r.manifest->'items')='array'
+          and jsonb_array_length(r.manifest->'items') between 1 and ${PILOT_QUESTIONS_PER_BRAND}
+          and not exists (
+            select 1 from jsonb_array_elements(r.manifest->'items') m
+            where m->>'platform' <> ${PILOT_PLATFORM} or m->>'model' <> ${PILOT_MODEL}
+              or coalesce(char_length(btrim(m->>'question')),0)=0
+              or char_length(m->>'question') > ${PILOT_QUESTION_MAX_CHARS}
+          )
+      ), expired as (
+        update pulse_classification_attempts a set status='interrupted',finished_at=now()
+        from pulse_run_items i where i.run_id=${runId}::uuid and i.account_id=${scope.accountId} and i.client_id=${scope.clientId}::uuid
+          and i.id in(select id from eligible_items)
+          and a.item_id=i.id and a.status='started' and i.classification_lease_until<now() returning a.id
+      ), terminal as (
+        update pulse_run_items set classification_status='failed',classification_lease_token=null,classification_lease_until=null,updated_at=now()
+        where run_id=${runId}::uuid and account_id=${scope.accountId} and client_id=${scope.clientId}::uuid
+          and id in(select id from eligible_items)
+          and classification_attempt_count>=3 and classification_lease_until<now() returning id
+      ), candidates as (
+        select i.id from pulse_run_items i where i.run_id=${runId}::uuid and i.account_id=${scope.accountId} and i.client_id=${scope.clientId}::uuid
+          and i.id in(select id from eligible_items)
+          and i.status='succeeded' and i.classification_status<>'classified' and i.classification_attempt_count<3
+          and i.classification_next_at<=now() and (i.classification_lease_until is null or i.classification_lease_until<now())
+          and (select slots from budget) > 0
+        order by i.id limit least(5, (select slots from budget)::int) for update skip locked
+      ), leased as (
+        update pulse_run_items i set classification_attempt_count=classification_attempt_count+1,classification_fence=classification_fence+1,
+          classification_lease_token=${token}::uuid,classification_lease_until=${leaseUntil}::timestamptz,updated_at=now()
+        where i.id in(select id from candidates) returning i.*
+      ), started as (
+        insert into pulse_classification_attempts(item_id,provider_attempt_id,account_id,client_id,attempt_number,lease_token,fence)
+        select id,accepted_attempt_id,account_id,client_id,classification_attempt_count,classification_lease_token,classification_fence from leased
+        returning id,item_id
+      ) select i.id,i.accepted_attempt_id,i.classification_fence,s.id as classification_attempt_id,a.raw_answer,
+        i.platform as item_platform,i.model_id as item_model,
+        coalesce(e.display_name,r.manifest->'brand'->>'name') as brand_name,
+        coalesce(e.aliases,'[]'::jsonb) as brand_aliases,coalesce(e.revision,0) as identity_revision,
+        r.manifest->'brand' as brand
+      from leased i join started s on s.item_id=i.id
+      join pulse_item_attempts a on a.id=i.accepted_attempt_id join pulse_runs r on r.id=i.run_id
+      left join client_entities e on e.account_id=i.account_id and e.client_id=i.client_id`,
+  ])
+  return (rows??[]) as ClaimRow[]
+}
+
 async function claimClassificationRows(scope:PulseScope,runId:string,deadlineAt:number,recheckEnabled:boolean):Promise<{items:ClaimedClassificationLease[];recheck:boolean}>{
   if(!Number.isFinite(deadlineAt)||deadlineAt<=Date.now()||deadlineAt>Date.now()+120_000)throw new Error('Invalid classification deadline')
+  const gate=pulseExecutionGate()
+  if(gate.state==='blocked')return {items:[],recheck:false}
   const sql=db(),token=randomUUID(),leaseUntil=new Date(deadlineAt).toISOString()
   const claimRows=async(recheckMode:boolean,allowedPairs:readonly ModelVariant[]=[]):Promise<ClaimRow[]>=>{
     const lock=buildLockQuery({runId,accountId:scope.accountId,clientId:scope.clientId,blockRecheck:!recheckMode})
@@ -207,7 +308,9 @@ async function claimClassificationRows(scope:PulseScope,runId:string,deadlineAt:
   }
   let rows:ClaimRow[]
   let recheck=false
-  if(!recheckEnabled){
+  if(gate.state==='pilot'){
+    rows=await claimPilotClassificationRows(sql,scope,runId,leaseUntil,token,gate)
+  }else if(!recheckEnabled){
     rows=await claimRows(false)
   }else{
     const [run]=await sql`select purpose from pulse_runs where id=${runId}::uuid and account_id=${scope.accountId} and client_id=${scope.clientId}::uuid`
@@ -276,7 +379,10 @@ export async function commitClassification(item:ClassificationLease,result:Answe
 }
 
 export async function classifySavedAnswers(scope:PulseScope,runId:string,deadlineAt:number,classifier:typeof analyseAnswer=analyseAnswer){
-  if(Date.now()+16_000>=deadlineAt||(!process.env.OPENROUTER_API_KEY&&classifier===analyseAnswer))return 0
+  const gate=pulseExecutionGate()
+  if(gate.state==='blocked'||gate.state==='pilot'&&!gate.clientIds.includes(scope.clientId.toLowerCase()))return 0
+  const hasProviderKey=!!process.env.OPENROUTER_API_KEY||gate.state==='pilot'
+  if(Date.now()+16_000>=deadlineAt||(!hasProviderKey&&classifier===analyseAnswer))return 0
   const {items,recheck}=await claimClassificationRows(scope,runId,deadlineAt,isFeatureEnabled('pulse_answer_recheck'))
   if(recheck&&!isFeatureEnabled('pulse_answer_recheck')){await releaseClassificationLeases(items);return 0}
   let classifiable:ClaimedClassificationLease[]=items

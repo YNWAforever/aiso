@@ -115,8 +115,11 @@ until the prerequisites are met and the evidence is recorded.
   the paused state as an operating condition, not a product failure.
 - The Home/Monitor pause notice reads the non-secret server setting
   `PULSE_COLLECTION_PAUSED=1`. Set it only when the deployed Worker schedule
-  actually excludes Pulse; leave it unset or `0` otherwise. The setting changes
-  display text only and never edits a schedule or starts collection.
+  actually excludes Pulse; leave it unset or `0` otherwise. From Phase 8.0
+  (23 December 2026) `1` is also the hard runtime stop for every Pulse
+  collection/classification path, not only display text; it still never edits
+  a schedule or starts collection. See
+  [bounded monitoring pilot](pulse-monitoring-pilot.md).
 
 ### Hosted rows
 
@@ -262,3 +265,28 @@ begin until all five prerequisites are `met` and
 - No new destination, module, flag, event vocabulary or migration; migration
   127 stays the latest applied migration. No hosted row is upgraded by fixture,
   disposable-branch or read-only evidence.
+
+## Phase 8 — 23 December 2026
+
+The user approved Direction 1: **two internal test brands, 8 questions, Gemini
+Flash only and a $25 total budget over four weeks**. **8.0 is the guard and
+readiness PR only**; Pulse stays paused, no collection starts, no Worker
+schedule or configuration changes and no migration is added.
+
+- Spec and plan: [Phase 8 specification](../superpowers/specs/2026-12-23-phase8-monitoring-pilot.md)
+  and [phased plan](../superpowers/plans/2026-12-23-phase8-monitoring-pilot.md).
+- Operation: [bounded monitoring pilot runbook](pulse-monitoring-pilot.md).
+- `pulseExecutionGate` in `lib/pulse/pilot/gate.ts` defaults to the existing
+  behavior only when no pilot variable and no pause is configured. Partial or
+  invalid pilot configuration, missing ledger flag, missing/shared dedicated
+  key, `PULSE_PILOT_START_AT` outside its fixed 28-day window, or
+  `PULSE_COLLECTION_PAUSED=1` all fail closed.
+- The existing attempt tables are the durable budget ledger: admission takes a
+  transaction-scoped advisory lock, computes the shared $25 commitment across
+  both brands and both call kinds, and inserts attempt rows before egress with
+  positive reported cost or the $0.30 collection / $0.05 classification
+  ceiling per row. No migration 128 exists.
+- `npm run pulse:pilot:preflight` is read-only; production 8.0 has no pilot
+  configuration, so it reports `NOT READY` (`pilot_not_configured`) with exit
+  2. 8.1 requires explicit brand UUIDs, start timestamp and dedicated provider
+  key before activation.

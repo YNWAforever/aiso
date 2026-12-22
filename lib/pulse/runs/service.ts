@@ -16,6 +16,8 @@ import { aioContextFor, isSupportedAioContext, currentPulseModel, LEGACY_AIO_MOD
 import { AIO_MODEL, AIO_PLATFORM, aiOverviewCollectorConfig, collectAiOverview } from '@/lib/pulse/aio'
 import { claimOutreachSearchSlot, isOutreachEntitled, SearchAllowanceExhausted } from '@/lib/outreach/allowance'
 import { isFeatureEnabled } from '@/lib/flags'
+import { pilotAllowsClient, pulseExecutionGate } from '@/lib/pulse/pilot/gate'
+import { PILOT_MODEL, PILOT_PLATFORM } from '@/lib/pulse/pilot/contract'
 
 export type CollectAnswer = (item: LeasedItem, signal: AbortSignal) => Promise<ProviderEvidence>
 // The real collectors, so a missing API key blocks rather than fails them. A
@@ -116,6 +118,13 @@ async function processAiOverviewItem(item: LeasedItem, deadlineAt: number) {
 }
 
 export async function processLeasedItem(item: LeasedItem, deadlineAt: number, collector: CollectAnswer = collect) {
+  const gate = pulseExecutionGate()
+  if (gate.state === 'blocked') return commitAttempt(item, { kind: 'blocked', errorCode: gate.code })
+  const pilot = gate.state === 'pilot'
+  if (pilot && (!pilotAllowsClient(gate, item.clientId) || item.runPurpose !== 'canonical'
+    || item.platform !== PILOT_PLATFORM || currentPulseModel(item.model) !== PILOT_MODEL)) {
+    return commitAttempt(item, { kind: 'blocked', errorCode: 'PULSE_PILOT_SCOPE_DENIED' })
+  }
   const outreach = item.runPurpose === 'outreach'
   const recheck = item.runPurpose === 'recheck'
   // The flag gates every outreach spend; blocked this way, the item is re-queued if it returns.
@@ -142,10 +151,12 @@ export async function processLeasedItem(item: LeasedItem, deadlineAt: number, co
   // An outreach item always uses the searched-only collector, whatever the caller passed.
   if (outreach) collector = collectOutreach
   else if (recheck && defaultCollectors.has(collector)) collector = collectWith(recheckGrounding === 'web')
+  // A pilot answer is never searched, even when the grounding flag is on.
+  if (pilot && defaultCollectors.has(collector)) collector = collect
   const requestedWebSearch = (outreach && groundingFor(item.platform, true) === 'web') || (recheck && recheckGrounding === 'web')
   if(!isPromptLanguage(item.snapshot.language)||!isPromptMarket(item.snapshot.market))return commitAttempt(item,{kind:'blocked',errorCode:'PULSE_CONTEXT_UNCONFIRMED'})
   let evidence: ProviderEvidence
-  if (!process.env.OPENROUTER_API_KEY && defaultCollectors.has(collector)) {
+  if (!pilot && !process.env.OPENROUTER_API_KEY && defaultCollectors.has(collector)) {
     return await commitAttempt(item,{kind:'blocked',errorCode:'PROVIDER_NOT_CONFIGURED'})
   }
   const remaining = deadlineAt - Date.now() - 5_000
@@ -171,25 +182,38 @@ export async function processLeasedItem(item: LeasedItem, deadlineAt: number, co
 }
 
 export async function runPulseChunk(scope: PulseScope, options: { scanWeek:string; platforms:string[]; limit:number; deadlineAt:number;runId?:string }, collector?: CollectAnswer) {
+  const gate = pulseExecutionGate()
+  if (gate.state === 'blocked') throw new Error(gate.code)
+  const pilot = gate.state === 'pilot'
+  if (pilot && !pilotAllowsClient(gate, scope.clientId)) throw new Error('PULSE_PILOT_SCOPE_DENIED')
   const target = await readPulseTarget(scope.clientId)
   if (!target || target.accountId !== scope.accountId) throw new Error('Run scope unavailable')
-  const platforms = options.platforms.filter(platform => target.allowedPlatforms.includes(platform))
+  let platforms = options.platforms.filter(platform => target.allowedPlatforms.includes(platform))
+  if (pilot) platforms = platforms.filter(platform => platform === PILOT_PLATFORM)
   const manifest = pulseManifestFor(platforms)
   if (!manifest.length) throw new Error('Run scope unavailable')
   const allowedModels = new Set(manifest.map(variant => variant.model))
   const run = await createOrResumeRun(scope,{scanWeek:options.scanWeek,manifest,...(options.runId?{intent:{kind:'repair' as const,sourceRunId:options.runId,intentKey:'repair:'+options.runId}}:{})})
   if (!run) throw new Error('Run scope unavailable')
   const purpose = run.purpose ?? 'canonical'
+  if (pilot && purpose !== 'canonical') throw new Error('PULSE_PILOT_SCOPE_DENIED')
   if (purpose === 'recheck' && !isFeatureEnabled('pulse_answer_recheck')) throw new Error('Run scope unavailable')
   if (purpose === 'recheck' && !(await hasReservedRecheckRun(scope, run.id))) throw new Error('Run scope unavailable')
   // Decided once per chunk against this week's grounded-answer cap; an injected
   // collector (tests) is used as given. Recheck web requests use their own
   // reserved work, never the generic monitoring web-search allowance.
-  const chunkCollector = collector ?? (purpose === 'recheck' ? collect : collectWith((await webSearchAllowance(db(),scope.accountId,run.scanWeek)).allowed))
+  const chunkCollector = collector ?? (pilot || purpose === 'recheck'
+    ? collect
+    : collectWith((await webSearchAllowance(db(),scope.accountId,run.scanWeek)).allowed))
   const items = await claimDueItems(scope,run.id,{owner:`http:${crypto.randomUUID()}`,leaseUntil:new Date(options.deadlineAt),limit:Math.min(5,Math.max(1,options.limit))})
   // Resumed manifests are immutable and can still include a previous plan's models.
   const results = await Promise.allSettled(items.map(async item => {
     const live=await readPulseTarget(scope.clientId)
+    if(pilot){
+      const allowed=live?.accountId===scope.accountId&&live.allowedPlatforms.includes(PILOT_PLATFORM)
+        &&item.platform===PILOT_PLATFORM&&currentPulseModel(item.model)===PILOT_MODEL
+      return allowed?processLeasedItem(item,options.deadlineAt,chunkCollector):commitAttempt(item,{kind:'blocked',errorCode:'PULSE_PILOT_SCOPE_DENIED'})
+    }
     if(item.runPurpose==='recheck'){
       // Exact baseline platform/model pair: no legacy Google remap or substitute.
       const allowed=live?.accountId===scope.accountId&&isFeatureEnabled('pulse_answer_recheck')&&live.allowedPlatforms.includes(item.platform)

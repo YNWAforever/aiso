@@ -16,6 +16,8 @@ import { hasDueItems,listPendingRunPage,readPulseTarget,unblockConfiguredItems,t
 import { hasReservedRecheckRun } from './recheck-guard'
 import type { LeasedItem,RunCoverage } from './schema'
 import type { WeeklyEnqueue } from './dispatch'
+import { pilotAllowsClient, pulseExecutionGate } from '@/lib/pulse/pilot/gate'
+import { PILOT_MODEL, PILOT_PLATFORM, PILOT_QUESTIONS_PER_BRAND } from '@/lib/pulse/pilot/contract'
 
 export type PulseWorkerPorts={
   refresh?:(run:DueRun)=>Promise<string[]>
@@ -50,8 +52,11 @@ export function isOutreachRunTerminal(coverage:RunCoverage):boolean{
   return coverage.pending===0&&coverage.classified+(coverage.classificationExhausted??0)===coverage.succeeded&&coverage.succeeded>0
 }
 async function initializeWeekly(deadlineAt:number,enqueue?:WeeklyEnqueue){
-  const scanWeek=enqueue?.scanWeek??currentScanWeek()
-  let after:CandidateCursor|null=enqueue?.after??null,exhausted=false,failures=0
+  const gate=pulseExecutionGate()
+  if(gate.state==='blocked')return {runs:[],exhausted:false,failures:0}
+  const pilot=gate.state==='pilot'
+  const scanWeek=pilot?currentScanWeek():(enqueue?.scanWeek??currentScanWeek())
+  let after:CandidateCursor|null=pilot?null:(enqueue?.after??null),exhausted=false,failures=0
   const failedClientIds:string[]=[]
   const runs:DueRun[]=[]
   // A retried client did not say which run it needed, so it gets both; each is
@@ -60,6 +65,12 @@ async function initializeWeekly(deadlineAt:number,enqueue?:WeeklyEnqueue){
     try{
       const target=await readPulseTarget(clientId)
       if(!target?.allowedPlatforms.length)return
+      if(pilot){
+        if(!pilotAllowsClient(gate,clientId)||!want.monitor||!target.allowedPlatforms.includes(PILOT_PLATFORM))return
+        const run=await createOrResumeRun(target,{scanWeek,manifest:pulseManifestFor([PILOT_PLATFORM])})
+        if(run)runs.push({...target,allowedPlatforms:[PILOT_PLATFORM],id:run.id,scanWeek:run.scanWeek,purpose:'canonical'})
+        return
+      }
       if(want.monitor){
         const run=await createOrResumeRun(target,{scanWeek,manifest:pulseManifestFor(target.allowedPlatforms)})
         if(run)runs.push({...target,id:run.id,scanWeek:run.scanWeek,purpose:'canonical'})
@@ -71,12 +82,13 @@ async function initializeWeekly(deadlineAt:number,enqueue?:WeeklyEnqueue){
       }
     }catch{failures++;failedClientIds.push(clientId)}
   }
-  for(const clientId of enqueue?.failedClientIds??[]){
+  for(const clientId of (pilot?[]:enqueue?.failedClientIds??[])){
     if(Date.now()+15_000<deadlineAt)await prepare(clientId)
     else failedClientIds.push(clientId)
   }
   while(Date.now()+15_000<deadlineAt){
-    const page=await selectPendingClientPage(db(),{limit:5,after,scanWeek,deadlineMs:deadlineAt-15_000})
+    const page=await selectPendingClientPage(db(),{limit:pilot?2:5,after,scanWeek,deadlineMs:deadlineAt-15_000,
+      ...(pilot?{clientIds:gate.clientIds,maxQuestions:PILOT_QUESTIONS_PER_BRAND}:{})})
     let pageConsumed=true
     for(const candidate of page.items){
       if(Date.now()+15_000>=deadlineAt){pageConsumed=false;break}
@@ -88,12 +100,25 @@ async function initializeWeekly(deadlineAt:number,enqueue?:WeeklyEnqueue){
   }
   return {runs,exhausted,failures,enqueue:{scanWeek,after,failedClientIds:[...new Set(failedClientIds)],complete:exhausted&&!failedClientIds.length}}
 }
-const defaultPorts:PulseWorkerPorts={refresh:async run=>{if(run.purpose==='recheck'&&!isFeatureEnabled('pulse_answer_recheck'))return [];const target=await readPulseTarget(run.clientId);return target?.accountId===run.accountId&&(run.purpose!=='outreach'||isOutreachEntitled(target))?target.allowedPlatforms:[]},now:()=>Date.now(),initialize:initializeWeekly,page:listPendingRunPage,unblock:unblockConfiguredItems,
+const defaultPorts:PulseWorkerPorts={
+  refresh:async run=>{
+    const gate=pulseExecutionGate()
+    if(gate.state==='blocked')return []
+    if(gate.state==='pilot'){
+      if(run.purpose!=='canonical'||!pilotAllowsClient(gate,run.clientId))return []
+      const target=await readPulseTarget(run.clientId)
+      return target?.accountId===run.accountId&&target.allowedPlatforms.includes(PILOT_PLATFORM)?[PILOT_PLATFORM]:[]
+    }
+    if(run.purpose==='recheck'&&!isFeatureEnabled('pulse_answer_recheck'))return []
+    const target=await readPulseTarget(run.clientId)
+    return target?.accountId===run.accountId&&(run.purpose!=='outreach'||isOutreachEntitled(target))?target.allowedPlatforms:[]
+  },
+  now:()=>Date.now(),initialize:initializeWeekly,page:listPendingRunPage,unblock:unblockConfiguredItems,
   claim:(run,owner,deadlineAt)=>claimDueItems(run,run.id,{owner,leaseUntil:new Date(deadlineAt),limit:5}),
   process:processLeasedItem,classify:(run,deadlineAt)=>classifySavedAnswers(run,run.id,deadlineAt),block:item=>commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'}),
   coverage:run=>readRunCoverage(run,run.id),summarize:run=>computeWeeklySummary(db(),{accountId:run.accountId,clientId:run.clientId,scanWeek:run.scanWeek}),due:hasDueItems,authorized:run=>hasReservedRecheckRun(run,run.id),
   checkOutreachPages:async (run,workerDeadlineAt)=>{
-    if(run.purpose!=='outreach')return
+    if(pulseExecutionGate().state!=='unrestricted'||run.purpose!=='outreach')return
     const scope={accountId:run.accountId,clientId:run.clientId},runId=run.id
     // After the response: page reads and model calls never hold up the worker. The check
     // stops reading on the worker's budget plus the after() grace, so it ends cleanly
@@ -108,6 +133,9 @@ export function pulseWorkerPorts():PulseWorkerPorts{return {...defaultPorts}}
 
 export async function consumeDuePulseWork(options:{deadlineAt:number;owner:string;mode:'weekly'|'repair';afterRunId?:string|null;enqueue?:WeeklyEnqueue},ports:PulseWorkerPorts=defaultPorts){
   if(!options.owner || options.deadlineAt<=ports.now())throw new Error('Invalid worker budget')
+  const gate=pulseExecutionGate()
+  if(gate.state==='blocked')return {outcome:'blocked' as const,processed:0,remaining:0,unclassified:0,failed:0,blocked:0,errors:0,
+    runIds:[],coverage:{},hasDue:false,mode:options.mode,empty:true,traversalComplete:true,nextRunCursor:null,enqueue:options.enqueue}
   let processed=0,remaining=0,unclassified=0,failed=0,blocked=0,errors=0,hasDue=false,traversalComplete=true
   const seen=new Set<string>(),coverages:Record<string,RunCoverage>={}
   let seededRuns:DueRun[]=[],enqueue=options.enqueue
@@ -118,6 +146,7 @@ export async function consumeDuePulseWork(options:{deadlineAt:number;owner:strin
   let after:string|null=options.afterRunId??null,runTraversalComplete=false
   const processRun=async(run:DueRun)=>{
     const purpose=run.purpose??'canonical'
+    if(gate.state==='pilot'&&(purpose!=='canonical'||!pilotAllowsClient(gate,run.clientId)))return
     // Rollback stops future recheck claims/continuation without touching evidence.
     if(purpose==='recheck'&&!isFeatureEnabled('pulse_answer_recheck'))return
     if(purpose==='recheck'&&ports.authorized&&!(await ports.authorized(run)))return
@@ -133,13 +162,15 @@ export async function consumeDuePulseWork(options:{deadlineAt:number;owner:strin
         const items=await ports.claim(run,options.owner,options.deadlineAt)
         if(!items.length)break
         run.allowedPlatforms=await ports.refresh?.(run)??run.allowedPlatforms
-        const manifest=(purpose==='outreach'?outreachManifestFor:pulseManifestFor)(run.allowedPlatforms)
+        const manifest=gate.state==='pilot'?pulseManifestFor([PILOT_PLATFORM]):(purpose==='outreach'?outreachManifestFor:pulseManifestFor)(run.allowedPlatforms)
         const allowed=new Set(manifest.map(v=>v.model))
         // Rechecks replay the exact baseline platform/model request: never remap
         // a legacy Google model or substitute a different one.
-        const canProcess=(item:LeasedItem)=>purpose==='recheck'
-          ? isFeatureEnabled('pulse_answer_recheck')&&manifest.some(v=>v.platform===item.platform&&v.model===item.model)
-          : allowed.has(currentPulseModel(item.model))
+        const canProcess=(item:LeasedItem)=>gate.state==='pilot'
+          ? run.allowedPlatforms.includes(PILOT_PLATFORM)&&item.platform===PILOT_PLATFORM&&currentPulseModel(item.model)===PILOT_MODEL
+          : purpose==='recheck'
+            ? isFeatureEnabled('pulse_answer_recheck')&&manifest.some(v=>v.platform===item.platform&&v.model===item.model)
+            : allowed.has(currentPulseModel(item.model))
         const outcomes=await Promise.allSettled(items.map(item=>canProcess(item)?ports.process(item,options.deadlineAt):ports.block(item)))
         processed+=outcomes.filter(r=>r.status==='fulfilled' && r.value==='committed').length
         if(outcomes.some(r=>r.status==='rejected')){errors++;break}

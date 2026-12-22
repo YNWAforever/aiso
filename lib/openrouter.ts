@@ -2,6 +2,7 @@ import { clampOutputTokens, type TaskBudget } from '@/lib/agents/budget'
 import { appOrigin } from '@/lib/app-origin'
 import { citationsFromAnnotations, type ProviderCitation } from '@/lib/pulse/provider-citations'
 import { groundingFor, searchEvidenceFor, type Grounding } from '@/lib/pulse/grounding'
+import { pulseProviderDecision } from '@/lib/pulse/pilot/gate'
 const BASE = 'https://openrouter.ai/api/v1/chat/completions'
 
 interface Message {
@@ -124,7 +125,15 @@ export async function callOpenRouterWithEvidence({ label, model, messages, maxTo
   // Checked here rather than left to a 401: an empty key is a deployment fault,
   // and naming it is the difference between one log search and three weeks of
   // silent fallbacks.
-  const apiKey = process.env.OPENROUTER_API_KEY
+  // Pulse collection and classification carry the Phase 8 gate at the last
+  // provider boundary: paused/invalid states never reach fetch, and an active
+  // pilot uses only Gemini Flash without web search and the dedicated key.
+  const policy = pulseProviderDecision(label, model, webSearch === true)
+  if (policy.action === 'deny') {
+    fail({ reason: 'pulse_guard', code: policy.code })
+    throw new Error(policy.code)
+  }
+  const apiKey = policy.apiKey ?? process.env.OPENROUTER_API_KEY
   if (!apiKey) {
     fail({ reason: 'missing_api_key' })
     throw new Error('OPENROUTER_API_KEY is not set')
@@ -215,7 +224,12 @@ export async function callOpenRouterWithEvidenceStream(
   const fail = (fields: Record<string, unknown>) => console.error({ event: 'openrouter_failed', label, model, ...fields })
   if (responseFormat) throw new Error('streaming does not support response_format')
 
-  const apiKey = process.env.OPENROUTER_API_KEY
+  const policy = pulseProviderDecision(label, model, webSearch === true)
+  if (policy.action === 'deny') {
+    fail({ reason: 'pulse_guard', code: policy.code })
+    throw new Error(policy.code)
+  }
+  const apiKey = policy.apiKey ?? process.env.OPENROUTER_API_KEY
   if (!apiKey) {
     fail({ reason: 'missing_api_key' })
     throw new Error('OPENROUTER_API_KEY is not set')

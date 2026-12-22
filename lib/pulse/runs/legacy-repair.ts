@@ -5,9 +5,13 @@ import {analyseAnswer} from '@/lib/pulse/analysis'
 import {ANALYSIS_VERSION,naiveAnalysis,type AnswerAnalysisV2} from '@/lib/pulse/analysis-fallback'
 import type {PulseScope} from './schema'
 import {repairSavedRunClassifications} from './saved-repair'
+import {pulseExecutionGate} from '@/lib/pulse/pilot/gate'
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 /** Classification-only repair. The journal records current repair context, never invented historical collection metadata. */
 export async function repairLegacyClassifications(scope:PulseScope,input:{observationIds:string[];intentKey:string;deadlineAt:number;runId?:string},classifier:typeof analyseAnswer=analyseAnswer):Promise<{classified:number;unchanged:number;failed:number}>{
+ const gate=pulseExecutionGate()
+ if(gate.state==='blocked')throw new Error(gate.code)
+ if(gate.state==='pilot')throw new Error('PULSE_PILOT_SCOPE_DENIED')
  if(input.runId!==undefined)return repairSavedRunClassifications(scope,{...input,runId:input.runId},classifier)
  if(!input.observationIds.length||input.observationIds.length>50||new Set(input.observationIds).size!==input.observationIds.length||input.observationIds.some(id=>!uuid.test(id))||!/^[a-zA-Z0-9:_-]{8,128}$/.test(input.intentKey)||input.deadlineAt<=Date.now()||input.deadlineAt>Date.now()+120000)throw new Error('INVALID_LEGACY_REPAIR')
  const sql=db()
