@@ -36,6 +36,12 @@ register creation: `3244d9ff` (Phase 5.4 closeout; production receipt verified,
 
 **Observed: 0 of 6 rows.**
 
+`node scripts/acceptance/hosted-kit.mjs status` also reports per-row locale ×
+viewport coverage (`en`/`zh-HK` × `desktop`/`mobile` = 4 cells, judged by the
+latest attempt in each cell; `fullyCovered` in `--json`). Observed status and
+full coverage are distinct: one passing attempt yields `observed-pass` with
+`1/4 cells passing`, never full coverage.
+
 ## Attempt log
 
 No hosted attempt has been recorded yet. When an attempt is run, append it to

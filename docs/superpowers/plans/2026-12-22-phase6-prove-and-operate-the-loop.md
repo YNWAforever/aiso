@@ -64,29 +64,30 @@ Spec: [Phase 6 specification](../specs/2026-12-22-phase6-prove-and-operate-the-l
   `email_delivery`, `payment_test_mode`.
 - `node scripts/acceptance/hosted-kit.mjs validate [--file <path>]` exits 0 only
   for a valid register; `status [--file <path>] [--json]` prints per-row status
-  and blockers and a `observed/total` summary.
+  and blockers, an `observed/total` summary and per-row locale × viewport
+  coverage (latest attempt per cell; complete = 4/4 passing cells).
 
-- [ ] **Step 1: Write failing kit tests.** Cover: valid register passes; a
+- [x] **Step 1: Write failing kit tests.** Cover: valid register passes; a
   missing row, unknown row id, wrong status vocabulary, an observed row with no
   attempt, an unobserved/blocked row without blocker, an attempt missing
   `buildSha`/`utc`/`locale`/`viewport`/`actor`/`result`, an unknown field, and a
   secret-looking field (`token`, `password`, `cookie`, `magicLink`,
   `email`) all fail validation. `status` on the real register reports 6 rows,
   0 observed and names the missing prerequisites.
-- [ ] **Step 2: Implement the kit CLI** with no dependencies: read JSON, validate
+- [x] **Step 2: Implement the kit CLI** with no dependencies: read JSON, validate
   shape and vocabulary strictly, print status. `--file` optional; default is
   the committed register. Non-zero exit on validation failure with a clear
   message (no data echoed beyond the offending path).
-- [ ] **Step 3: Write the register** at the 22 December 2026 cutoff on build
+- [x] **Step 3: Write the register** at the 22 December 2026 cutoff on build
   `3244d9ff`: all six rows `blocked`, each with its exact blocker
   (isolated test owner; second approver identity; designated test mailbox;
   confirmed Stripe test mode; controlled scan target), zero attempts. The
   prerequisites list records what is missing and what is unconfirmed.
-- [ ] **Step 4: Write the runbook** `docs/runbooks/hosted-acceptance.md`: the
+- [x] **Step 4: Write the runbook** `docs/runbooks/hosted-acceptance.md`: the
   prerequisites, the release-receipt build check, per-row steps for the six
   journeys in both locales and desktop/mobile, the privacy rules and how to
   record an attempt and rerun the kit.
-- [ ] **Step 5: Verify.** Run the kit tests, `validate` and `status` on the
+- [x] **Step 5: Verify.** Run the kit tests, `validate` and `status` on the
   register; `npm run audit:text`; full CI.
 
 **Exit:** the kit validates the register and reports `0/6` observed with named
@@ -104,6 +105,7 @@ blockers; the runbook makes the six rows repeatable without storing secrets.
 - Modify: `docs/runbooks/guided-operating-loop-rollout.md` (Phase 6 section)
 - Add: `__tests__/lib/funnel-aggregate.test.ts`
 - Add: `__tests__/lib/funnel-store.test.ts` (PGlite)
+- Add: `__tests__/scripts/friction-report.test.ts`
 - Modify: `__tests__/api/funnel-events.test.ts`
 
 **Interfaces:**
@@ -117,7 +119,8 @@ blockers; the runbook makes the six rows repeatable without storing secrets.
 - Table `public.funnel_daily_aggregates`:
   `day date not null, name text not null, locale text not null, variant text not null default '', hits integer not null default 1, primary key (day, name, locale, variant)`.
   Checks: `name ~ '^[a-z][a-z0-9_]{0,63}$'`, `locale in ('en','zh-HK')`,
-  `char_length(variant) <= 240`, `hits > 0`. RLS enabled, no policies; `public`,
+  canonical `key=value&…` variant with `char_length(variant) <= 240`, `hits > 0`.
+  RLS enabled, no policies; `public`,
   `anon`, `authenticated`, `service_role` revoked; `aeo_app` select/insert/update.
 - `recordFunnelAggregate(redacted, now?)` upserts with
   `insert … on conflict (day, name, locale, variant) do update set hits = funnel_daily_aggregates.hits + 1`.
@@ -125,7 +128,10 @@ blockers; the runbook makes the six rows repeatable without storing secrets.
   `day, name, locale, variant` with numeric `hits`.
 - Route: after validation + rate limit + `logRedactedFunnelEvent`, awaits the
   aggregate write inside try/catch; failure logs `[funnel] aggregate-failed`
-  only and still returns `200 { ok: true }`.
+  only and still returns `200 { ok: true }`. If the limiter itself throws, the
+  log line still fails open but the aggregate write is skipped. Aggregate
+  coverage is accepted `/api/funnel-events` beacons; server-emitted
+  `guided_legacy_redirect` log lines are not aggregated in 6.1.
 
 - [ ] **Step 1: Write failing tests first.** Pure mapping tests (guided variant
   ordering/duration, core provider/errorCode, excluded `attemptId`/`scanHash`,

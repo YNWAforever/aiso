@@ -20,8 +20,11 @@ type Register = {
   prerequisites: Prerequisite[]; rows: Row[]
 }
 type Status = {
-  baselineBuild: string; cutoff: string; total: number; observed: number
-  rows: { id: string; title: string; status: string; blocker: string | null; attempts: number }[]
+  baselineBuild: string; cutoff: string; total: number; observed: number; fullyCovered: number
+  rows: {
+    id: string; title: string; status: string; blocker: string | null; attempts: number
+    coverage: { expected: number; passed: number; failed: number; complete: boolean }
+  }[]
   prerequisites: Prerequisite[]
 }
 const load = () => JSON.parse(readFileSync(REGISTER, 'utf8')) as Register
@@ -49,6 +52,7 @@ describe('Phase 6 hosted acceptance kit', () => {
     const status = registerStatus(register) as Status
     expect(status.total).toBe(6)
     expect(status.observed).toBe(0)
+    expect(status.fullyCovered).toBe(0)
     expect(status.rows.map(row => row.id)).toEqual([
       'scan_creation', 'onboarding_to_home', 'independent_approval',
       'delivery_and_outcome', 'email_delivery', 'payment_test_mode',
@@ -56,6 +60,7 @@ describe('Phase 6 hosted acceptance kit', () => {
     for (const row of status.rows) {
       expect(row.status).toBe('blocked')
       expect(row.blocker).toBeTruthy()
+      expect(row.coverage).toEqual({ expected: 4, passed: 0, failed: 0, complete: false })
     }
     expect(status.prerequisites.map(item => `${item.id}=${item.state}`)).toEqual([
       'isolated_test_owner=missing', 'distinct_approver=missing', 'designated_mailbox=missing',
@@ -67,11 +72,56 @@ describe('Phase 6 hosted acceptance kit', () => {
   it('accepts an observed row with a dated attempt and updates the summary', () => {
     const register = observe()
     expect(validateRegister(register)).toEqual({ ok: true, errors: [] })
-    expect((registerStatus(register) as Status).observed).toBe(1)
+    const status = registerStatus(register) as Status
+    expect(status.observed).toBe(1)
+    expect(status.fullyCovered).toBe(0)
+    expect(status.rows[0]!.coverage).toEqual({ expected: 4, passed: 1, failed: 0, complete: false })
+    expect(formatStatus(status)).toContain('1/4 cells passing')
+    expect(formatStatus(status)).toContain('fully passing locale × viewport coverage 0/6')
     // An observed-fail followed by a later pass is an observed-pass.
     const fixed = observe()
     fixed.rows[0].attempts.unshift(attempt({ utc: '2026-12-23T01:00:00.000Z', result: 'fail' }))
     expect(validateRegister(fixed)).toEqual({ ok: true, errors: [] })
+  })
+
+  it('separates attempt count from full locale × viewport coverage per row', () => {
+    const register = clone()
+    const row = register.rows[0]!
+    row.status = 'observed-pass'
+    row.blocker = null
+    row.attempts = [
+      attempt({ utc: '2026-12-23T02:00:00.000Z' }),
+      attempt({ utc: '2026-12-23T02:01:00.000Z' }),
+      attempt({ utc: '2026-12-23T02:02:00.000Z' }),
+      attempt({ utc: '2026-12-23T02:03:00.000Z' }),
+    ]
+    expect(validateRegister(register)).toEqual({ ok: true, errors: [] })
+    let status = registerStatus(register) as Status
+    expect(status.rows[0]!.attempts).toBe(4)
+    expect(status.rows[0]!.coverage).toEqual({ expected: 4, passed: 1, failed: 0, complete: false })
+    expect(status.fullyCovered).toBe(0)
+
+    row.attempts = [
+      attempt({ utc: '2026-12-23T02:00:00.000Z', locale: 'en', viewport: 'desktop' }),
+      attempt({ utc: '2026-12-23T02:01:00.000Z', locale: 'en', viewport: 'mobile' }),
+      attempt({ utc: '2026-12-23T02:02:00.000Z', locale: 'zh-HK', viewport: 'desktop' }),
+      attempt({ utc: '2026-12-23T02:03:00.000Z', locale: 'zh-HK', viewport: 'mobile' }),
+    ]
+    expect(validateRegister(register)).toEqual({ ok: true, errors: [] })
+    status = registerStatus(register) as Status
+    expect(status.rows[0]!.coverage).toEqual({ expected: 4, passed: 4, failed: 0, complete: true })
+    expect(status.fullyCovered).toBe(1)
+    expect(formatStatus(status)).toContain('4/4 cells passing')
+
+    row.attempts.push(attempt({
+      utc: '2026-12-23T03:00:00.000Z', locale: 'zh-HK', viewport: 'mobile', result: 'fail',
+    }))
+    row.status = 'observed-fail'
+    expect(validateRegister(register)).toEqual({ ok: true, errors: [] })
+    status = registerStatus(register) as Status
+    expect(status.rows[0]!.coverage).toEqual({ expected: 4, passed: 3, failed: 1, complete: false })
+    expect(status.fullyCovered).toBe(0)
+    expect(formatStatus(status)).toContain('3/4 cells passing, 1 failing (5 attempt(s))')
   })
 
   it('refuses malformed rows, unknown vocabulary and missing attempts or blockers', () => {

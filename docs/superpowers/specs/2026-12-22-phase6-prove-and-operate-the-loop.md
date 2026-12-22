@@ -3,9 +3,9 @@
 **Design for implementation · 22 December 2026**
 
 Related: [Phase 5 spec](2026-12-21-phase5-first-value-to-measured-outcome.md) ·
-[Phase 5 baseline and post-change window](../ux/phase5-baseline.md) ·
-[guided operating loop rollout runbook](../runbooks/guided-operating-loop-rollout.md) ·
-[hosted acceptance runbook](../runbooks/hosted-acceptance.md)
+[Phase 5 baseline and post-change window](../../ux/phase5-baseline.md) ·
+[guided operating loop rollout runbook](../../runbooks/guided-operating-loop-rollout.md) ·
+[hosted acceptance runbook](../../runbooks/hosted-acceptance.md)
 
 Baseline: `main` at `3244d9ff` (PR #382, Phase 5.4 closeout). Production runs
 `3244d9ff` on `aiso-kappa.vercel.app` with 124 recorded migrations, Worker
@@ -100,7 +100,9 @@ the one already-evidenced data-trust fix (competitor identity across scripts).
   an observed row carries at least one attempt entry; `blocked` is a named
   missing prerequisite, not a failure. A row may be `observed-pass` for one
   locale/viewport and still have open attempts elsewhere; the register records
-  attempt coverage per row.
+  attempt coverage per row. Status reports passing locale × viewport cells
+  separately from the attempt count, so one passing attempt never reads as
+  full coverage.
 - **Source of truth** is a machine-readable register
   (`docs/ux/phase6-hosted-acceptance.json`) validated by the kit script, with a
   human-readable counterpart (`docs/ux/phase6-hosted-acceptance.md`). The kit
@@ -130,11 +132,18 @@ the one already-evidenced data-trust fix (competitor identity across scripts).
 - **Write path:** after the existing body validation and rate limit, the
   `/api/funnel-events` route keeps its log line and upserts one aggregate row.
   - Rejected (400), malformed and rate-limited (429) requests write nothing.
+  - If the rate limiter itself cannot decide, the existing fail-open path keeps
+    the runtime log line but skips the aggregate write, so a limiter outage
+    cannot open an unmetered database write path.
   - The aggregate write is best-effort: a database failure never changes the
     beacon response (still 200 `{ ok: true }`), never logs the payload, and
     only records a safe marker (`[funnel] aggregate-failed`).
   - Increment is an atomic `insert … on conflict do update set hits = hits + 1`.
     No read-modify-write from the app.
+  - Aggregate coverage in 6.1 is accepted `/api/funnel-events` beacons (core
+    and guided client events). Server-emitted `guided_legacy_redirect` lines
+    from `lib/operating-loop/redirect-telemetry.ts` remain runtime-log only
+    and are not counted in `funnel_daily_aggregates`.
 - **Read path:** a server-only read helper filters by date range and returns
   aggregate rows ordered by day, event, locale, variant; a small operator CLI
   prints the same table (text or JSON). Counts are directional only: beacons

@@ -18,7 +18,10 @@ node scripts/acceptance/hosted-kit.mjs status --json
 The kit is offline: it never signs in, sends email, calls a provider or reads a
 mailbox. It refuses a register with a missing row, unknown vocabulary, an
 observed row without a dated attempt, an unobserved row without a blocker, or
-any secret-looking field.
+any secret-looking field. `status` reports observed rows separately from full
+locale × viewport coverage per row (four cells; the latest attempt in each cell
+decides whether that cell passes), so a single passing attempt is never shown
+as complete coverage.
 
 ## 1. Prerequisites (all required before the first attempt)
 

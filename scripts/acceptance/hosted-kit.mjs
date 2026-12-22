@@ -31,6 +31,7 @@ const LOCALES = ['en', 'zh-HK']
 const VIEWPORTS = ['desktop', 'mobile']
 const ACTORS = ['owner', 'approver', 'client']
 const RESULTS = ['pass', 'fail']
+const COVERAGE_CELLS = LOCALES.flatMap(locale => VIEWPORTS.map(viewport => `${locale}/${viewport}`))
 
 const ROOT_KEYS = ['schemaVersion', 'phase', 'baselineBuild', 'cutoff', 'prerequisites', 'rows']
 const PREREQUISITE_KEYS = ['id', 'state', 'note']
@@ -140,16 +141,36 @@ export function validateRegister(value) {
   return { ok: errors.length === 0, errors }
 }
 
+/**
+ * Locale × viewport coverage from the latest attempt in each cell. A row with
+ * several attempts in one cell still covers one cell; a later failure in a
+ * previously passing cell removes that cell from passing coverage.
+ */
+function rowCoverage(attempts) {
+  const latest = new Map()
+  for (const attempt of attempts ?? []) {
+    const cell = `${attempt.locale}/${attempt.viewport}`
+    const at = Date.parse(attempt.utc)
+    const previous = latest.get(cell)
+    if (!previous || at >= previous.at) latest.set(cell, { at, result: attempt.result })
+  }
+  const passed = COVERAGE_CELLS.filter(cell => latest.get(cell)?.result === 'pass').length
+  const failed = COVERAGE_CELLS.filter(cell => latest.get(cell)?.result === 'fail').length
+  return { expected: COVERAGE_CELLS.length, passed, failed, complete: passed === COVERAGE_CELLS.length }
+}
+
 /** Summarise a validated register for the operator and for tests. */
 export function registerStatus(register) {
   const rows = register.rows.map(row => ({
-    id: row.id, title: row.title, status: row.status, blocker: row.blocker, attempts: row.attempts.length,
+    id: row.id, title: row.title, status: row.status, blocker: row.blocker,
+    attempts: row.attempts?.length ?? 0, coverage: rowCoverage(row.attempts),
   }))
   return {
     baselineBuild: register.baselineBuild,
     cutoff: register.cutoff,
     total: rows.length,
-    observed: rows.filter(row => row.status.startsWith('observed-')).length,
+    observed: rows.filter(row => typeof row.status === 'string' && row.status.startsWith('observed-')).length,
+    fullyCovered: rows.filter(row => row.coverage.complete).length,
     rows,
     prerequisites: register.prerequisites,
   }
@@ -158,10 +179,13 @@ export function registerStatus(register) {
 export function formatStatus(status) {
   const lines = [
     `Phase 6 hosted acceptance — baseline ${status.baselineBuild.slice(0, 8)} · cutoff ${status.cutoff}`,
-    `Observed ${status.observed}/${status.total} rows`,
+    `Observed ${status.observed}/${status.total} rows · fully passing locale × viewport coverage ${status.fullyCovered}/${status.total}`,
   ]
   for (const row of status.rows) {
-    lines.push(`  ${row.status.padEnd(13)} ${row.id} — ${row.blocker ?? `${row.attempts} attempt(s)`}`)
+    const failing = row.coverage.failed > 0 ? `, ${row.coverage.failed} failing` : ''
+    const detail = row.blocker
+      ?? `${row.coverage.passed}/${row.coverage.expected} cells passing${failing} (${row.attempts} attempt(s))`
+    lines.push(`  ${row.status.padEnd(13)} ${row.id} — ${detail}`)
   }
   lines.push(`Prerequisites: ${status.prerequisites.map(item => `${item.id}=${item.state}`).join(', ')}`)
   return lines.join('\n')
