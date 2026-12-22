@@ -7,7 +7,7 @@ import { join } from 'node:path'
 const REGISTER = join(process.cwd(), 'docs', 'ux', 'phase6-hosted-acceptance.json')
 const SCRIPT = join(process.cwd(), 'scripts', 'acceptance', 'hosted-kit.mjs')
 
-import { formatStatus, registerStatus, validateRegister } from '../../scripts/acceptance/hosted-kit.mjs'
+import { formatPreflight, formatStatus, preflightRegister, registerStatus, validateRegister } from '../../scripts/acceptance/hosted-kit.mjs'
 
 type Attempt = {
   row: string; utc: string; buildSha: string; locale: string; viewport: string
@@ -199,5 +199,96 @@ describe('Phase 6 hosted acceptance kit', () => {
     })()
     expect(failed?.status).toBe(1)
     expect(String(failed?.stderr)).toContain('phase: expected 6')
+  })
+
+  it('reports the committed register as NOT READY with the five named blockers', () => {
+    const result = preflightRegister(load())
+    expect(result.valid).toBe(true)
+    expect(result.ok).toBe(true)
+    expect(result.ready).toBe(false)
+    expect(result.errors).toEqual([])
+    expect(result.prematureRows).toEqual([])
+    expect(result.blockers.map((blocker: { id: string; state: string }) => `${blocker.id}=${blocker.state}`)).toEqual([
+      'isolated_test_owner=missing', 'distinct_approver=missing', 'designated_mailbox=missing',
+      'stripe_test_mode=unconfirmed', 'controlled_scan_target=missing',
+    ])
+    expect(formatPreflight(result)).toContain('hosted acceptance preflight: NOT READY')
+  })
+
+  it('is READY only when all five prerequisites are met', () => {
+    const register = clone()
+    for (const prerequisite of register.prerequisites) {
+      prerequisite.state = 'met'
+      prerequisite.note = 'Confirmed privately for the isolated test workspace.'
+    }
+    expect(preflightRegister(register)).toEqual({
+      valid: true, ok: true, ready: true, errors: [], blockers: [], prematureRows: [],
+    })
+    const observed = observe()
+    for (const prerequisite of observed.prerequisites) {
+      prerequisite.state = 'met'
+      prerequisite.note = 'Confirmed privately for the isolated test workspace.'
+    }
+    const withAttempt = preflightRegister(observed)
+    expect(withAttempt).toMatchObject({ valid: true, ok: true, ready: true, prematureRows: [] })
+    expect(formatPreflight(withAttempt)).toBe('hosted acceptance preflight: READY')
+  })
+
+  it('refuses an observed claim while any prerequisite is unmet', () => {
+    const result = preflightRegister(observe())
+    expect(result).toMatchObject({
+      valid: true, ok: false, ready: false, errors: [], prematureRows: ['scan_creation'],
+    })
+    expect(result.blockers).toHaveLength(5)
+    expect(formatPreflight(result)).toContain('hosted acceptance preflight: REFUSED')
+    const malformed = preflightRegister({ ...clone(), phase: 5 })
+    expect(malformed).toMatchObject({ valid: false, ok: false, ready: false })
+    expect(formatPreflight(malformed)).toContain('hosted acceptance preflight: INVALID')
+  })
+
+  it('exposes preflight through the CLI with exit 2 for blocked/refused and 0 for ready', () => {
+    const run = (args: string[]) => {
+      try {
+        return { status: 0, stdout: execFileSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', stdio: 'pipe' }), stderr: '' }
+      } catch (error) {
+        const failure = error as { status?: number; stdout?: string; stderr?: string }
+        return { status: failure.status ?? -1, stdout: String(failure.stdout ?? ''), stderr: String(failure.stderr ?? '') }
+      }
+    }
+    const blocked = run(['preflight'])
+    expect(blocked.status).toBe(2)
+    expect(blocked.stdout).toContain('NOT READY')
+    expect(blocked.stdout).toContain('isolated_test_owner')
+    const json = run(['preflight', '--json'])
+    expect(json.status).toBe(2)
+    const parsed = JSON.parse(json.stdout) as { ready: boolean; blockers: unknown[] }
+    expect(parsed.ready).toBe(false)
+    expect(parsed.blockers).toHaveLength(5)
+
+    const dir = mkdtempSync(join(tmpdir(), 'hosted-preflight-'))
+    const ready = clone()
+    for (const prerequisite of ready.prerequisites) {
+      prerequisite.state = 'met'
+      prerequisite.note = 'Confirmed privately for the isolated test workspace.'
+    }
+    const readyFile = join(dir, 'ready.json')
+    writeFileSync(readyFile, JSON.stringify(ready))
+    const readyRun = run(['preflight', '--file', readyFile])
+    expect(readyRun.status).toBe(0)
+    expect(readyRun.stdout).toContain('hosted acceptance preflight: READY')
+
+    const prematureFile = join(dir, 'premature.json')
+    writeFileSync(prematureFile, JSON.stringify(observe()))
+    const refused = run(['preflight', '--file', prematureFile, '--json'])
+    expect(refused.status).toBe(2)
+    const refusedResult = JSON.parse(refused.stdout) as { ok: boolean; prematureRows: string[] }
+    expect(refusedResult.ok).toBe(false)
+    expect(refusedResult.prematureRows).toEqual(['scan_creation'])
+
+    const brokenFile = join(dir, 'broken.json')
+    writeFileSync(brokenFile, JSON.stringify({ ...clone(), phase: 5 }))
+    const invalid = run(['preflight', '--file', brokenFile])
+    expect(invalid.status).toBe(1)
+    expect(invalid.stdout).toContain('INVALID')
   })
 })

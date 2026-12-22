@@ -13,6 +13,8 @@ Validate or summarise the register with:
 node scripts/acceptance/hosted-kit.mjs validate
 node scripts/acceptance/hosted-kit.mjs status
 node scripts/acceptance/hosted-kit.mjs status --json
+node scripts/acceptance/hosted-kit.mjs preflight
+node scripts/acceptance/hosted-kit.mjs preflight --json
 ```
 
 The kit is offline: it never signs in, sends email, calls a provider or reads a
@@ -22,6 +24,13 @@ any secret-looking field. `status` reports observed rows separately from full
 locale × viewport coverage per row (four cells; the latest attempt in each cell
 decides whether that cell passes), so a single passing attempt is never shown
 as complete coverage.
+
+`preflight` is the Phase 7.0 readiness gate. It exits `0` only when all five
+prerequisites are `met` (`READY`); exits `2` with `NOT READY` and the named
+blockers while any prerequisite is missing/unconfirmed; exits `2` with
+`REFUSED` if an observed row exists while prerequisites are unmet; and exits `1`
+for an invalid register. It is read-only and never clears a blocker or upgrades
+a row.
 
 ## 1. Prerequisites (all required before the first attempt)
 
@@ -41,8 +50,62 @@ Pulse scheduled collection remains **paused** during this exercise. That is an
 operating condition, not a failure; do not start a run or change the Worker
 schedule.
 
+### 1.1 Provisioning the isolated test workspace (Phase 7.0)
+
+Complete these steps in order before any 7.1 attempt. Keep all evidence in
+private storage; the register carries only the `state`, a short `note` without
+personal data and later the safe `evidenceRef`.
+
+1. **`isolated_test_owner`** — create or use a dedicated test owner account and
+   mailbox for this pass only. Sign in through the supported Google or magic-link
+   flow in a fresh browser profile. Never use the shared production account
+   that holds real customer brands and never copy a session cookie/token into
+   the repository. Private evidence: test-owner label/profile id and confirmed
+   fresh session.
+2. **`distinct_approver`** — use a second address that has **never signed in to
+   AISO** (an existing account cannot accept an invitation). As the test owner,
+   invite it from **Settings → Members → Email address → Send invitation**;
+   have the approver sign in through the supported flow from the designated
+   mailbox. A platform administrator then grants `account_approver` only on the
+   isolated test account through
+   `POST /api/admin/accounts/{accountId}/approvers` (see
+   [add a second account member](add-a-second-account-member.md)). Never grant
+   platform administrator as a shortcut and never grant anything on a real
+   customer account. Verify **Settings → Members** reads “Can approve work”.
+3. **`designated_mailbox`** — reserve one mailbox for the test owner/approver
+   sign-in and delivery receipt. Only read messages for this pass; never open
+   unrelated mail. Verify the sender and link origin match the released
+   origin. Never paste a magic link, token, full address or mailbox content
+   into the register, repository, PR or logs.
+4. **`stripe_test_mode`** — before any checkout, the operator confirms the
+   Stripe dashboard/keys are in **test mode** and records only that private
+   confirmation (never a key value). Use test cards and test prices only; no
+   live charge. If mode cannot be confirmed, leave the prerequisite
+   `unconfirmed` and the payment row `blocked`.
+5. **`controlled_scan_target`** — provide an approved controlled test
+   domain/fixture target owned for this exercise only. Never scan a real
+   customer property or a hostile target. Record only a private target label;
+   no URL belongs in the register.
+
+When a prerequisite is genuinely satisfied, edit **only** that prerequisite's
+`state` to `met` and its `note` in
+`docs/ux/phase6-hosted-acceptance.json` (and the readable twin
+`docs/ux/phase6-hosted-acceptance.md`), then run:
+
+```bash
+node scripts/acceptance/hosted-kit.mjs preflight
+```
+
+Rows stay `blocked`/`unobserved` until a dated `hosted-test` attempt is
+recorded. Do not mark a prerequisite `met` from a fixture pass or an assumption;
+if `preflight` is not `READY`, stop before 7.1 and name the remaining blocker.
+
 ## 2. Preflight
 
+0. Run `node scripts/acceptance/hosted-kit.mjs preflight`; it must report
+   `READY` before any attempt. `NOT READY` means a prerequisite is still
+   missing; `REFUSED` means the register contains an observed claim that
+   contradicts unmet prerequisites — reconcile the register before proceeding.
 1. Confirm which commit production serves using the read-only release receipt
    (never trust a mutable alias alone):
 

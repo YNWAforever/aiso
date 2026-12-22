@@ -235,3 +235,30 @@ scheduled collection remains paused throughout.
   comparison, prioritized findings and recommendation. Pulse remains paused;
   6.2 is not authorised. No destination, module, flag, event or migration was
   added by 6.3/6.4; migration 127 stays the latest applied migration.
+
+## Phase 7 — 22 December 2026
+
+The user approved Direction 1: write the Phase 7 spec and phased plan, then
+proceed with **7.0 — hosted readiness and measurement proof**. **Pulse stays
+paused**; 6.2 monitoring remains not authorised. 7.1 hosted journeys do not
+begin until all five prerequisites are `met` and
+`node scripts/acceptance/hosted-kit.mjs preflight` reports `READY`.
+
+- Spec and plan: [Phase 7 specification](../superpowers/specs/2026-12-22-phase7-hosted-readiness.md)
+  and [phased plan](../superpowers/plans/2026-12-22-phase7-hosted-readiness.md).
+- Measurement proof: `__tests__/integration/funnel-aggregates.test.ts` runs in
+  the CI integration job against a disposable Neon branch with every migration
+  (including 127) as `aeo_app`, proving the real route → rate limit → redaction
+  → aggregate table → read helper/CLI path and that rejected events write
+  nothing.
+- Readiness gate: `node scripts/acceptance/hosted-kit.mjs preflight` returns
+  `NOT READY` (exit 2) while any prerequisite is missing, refuses observed rows
+  recorded against unmet prerequisites, and is `READY` only when all five are
+  `met`; the committed register remains **0/6 observed, all blocked**.
+- Provisioning checklist: [hosted acceptance runbook](hosted-acceptance.md) now
+  covers isolated test owner, distinct never-signed-in approver, designated
+  mailbox, confirmed Stripe test mode and controlled scan target, with the
+  private-evidence rule for updating prerequisite state.
+- No new destination, module, flag, event vocabulary or migration; migration
+  127 stays the latest applied migration. No hosted row is upgraded by fixture,
+  disposable-branch or read-only evidence.
