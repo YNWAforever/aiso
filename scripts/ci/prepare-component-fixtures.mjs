@@ -25,7 +25,7 @@ export async function prepareComponentFixtures(root, environment = process.env, 
   }
   const files = ['portfolio','settings','entity','observation','draft','change-set','approver-access','delivery','outcomes'].map(name=>`__tests__/components/${name}-render.test.tsx`)
   files.push('__tests__/components/report-document-convergence.test.tsx')
-  files.push(...['domain-verification-first-use','onboarding-wizard-bilingual','prompt-bank-editor','top-issue-card','auth-return-fixture','source-maintenance-fixture','first-pulse-fixture','audit-loop-fixture','app-shell-fixture','report-print-fixture','post-login-fixture'].map(name=>`__tests__/components/${name}.test.tsx`))
+  files.push(...['domain-verification-first-use','onboarding-wizard-bilingual','prompt-bank-editor','top-issue-card','auth-return-fixture','source-maintenance-fixture','first-pulse-fixture','audit-loop-fixture','competitor-merge-fixture','app-shell-fixture','report-print-fixture','post-login-fixture'].map(name=>`__tests__/components/${name}.test.tsx`))
   files.push('__tests__/components/admin-directory.test.tsx')
   files.push('__tests__/components/outreach-targets.test.tsx')
   files.push('__tests__/components/suggest-questions-panel.test.tsx')

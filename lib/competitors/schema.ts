@@ -10,14 +10,17 @@ export { MAX_ALIASES, MAX_COMPETITORS, MAX_DOMAINS, MAX_NAME_LENGTH }
 export type CompetitorRef = { name: string; aliases: string[] }
 
 export type CompetitorInput = { name: string; aliases: string[]; domains: string[] }
+export type CompetitorMergeInput = { into: string }
 
 export type CompetitorInputError =
   | 'invalid_body' | 'nothing_to_update' | 'name_required' | 'name_too_long'
   | 'invalid_aliases' | 'too_many_aliases' | 'invalid_domain' | 'too_many_domains'
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: CompetitorInputError }
+type ParsedMerge<T> = { ok: true; value: T } | { ok: false; error: 'invalid_merge' }
 
 const key = (value: string) => value.normalize('NFKC').toLowerCase()
+const COMPETITOR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function parseName(value: unknown): Parsed<string> {
   const name = typeof value === 'string' ? value.trim() : ''
@@ -85,6 +88,21 @@ export function parseCompetitorInput(body: unknown, options?: { partial: true })
   }
   if (partial && Object.keys(value).length === 0) return { ok: false, error: 'nothing_to_update' }
   return { ok: true, value }
+}
+
+/**
+ * Validates the reviewed merge request: exactly one target id (`into`) and it
+ * must be a different competitor from the source in the path.
+ */
+export function parseCompetitorMerge(body: unknown, sourceId: string): ParsedMerge<CompetitorMergeInput> {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, error: 'invalid_merge' }
+  const input = body as Record<string, unknown>
+  if (Object.keys(input).length !== 1 || typeof input.into !== 'string') return { ok: false, error: 'invalid_merge' }
+  const into = input.into.trim().toLowerCase()
+  if (!COMPETITOR_ID.test(sourceId) || !COMPETITOR_ID.test(into) || into === sourceId.toLowerCase()) {
+    return { ok: false, error: 'invalid_merge' }
+  }
+  return { ok: true, value: { into } }
 }
 
 /**

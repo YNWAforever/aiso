@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { neon } from '@neondatabase/serverless'
-import { archiveCompetitor, createCompetitor, listCompetitors, updateCompetitor } from '@/lib/competitors/store'
+import { archiveCompetitor, createCompetitor, listCompetitors, mergeCompetitor, updateCompetitor } from '@/lib/competitors/store'
 
 /**
  * Competitors (061) against real Postgres. The route tests prove the gate and
@@ -103,6 +103,32 @@ describe('competitors store', () => {
     expect(await updateCompetitor(sql as never, OTHER, CLIENT, id, { name: 'Hijack' })).toEqual({ status: 'not_found' })
     expect(await archiveCompetitor(sql as never, OTHER, CLIENT, id)).toBe(false)
     expect((await listCompetitors(sql as never, ACCOUNT, CLIENT))!.map(c => c.name)).toEqual(['Acme'])
+  })
+
+  it('merges a bilingual duplicate atomically, archives the source and mirrors one live name', async () => {
+    const source = await createCompetitor(sql as never, ACCOUNT, CLIENT, {
+      name: '摩根士丹利', aliases: ['大摩'], domains: ['morganstanley.com.cn'],
+    })
+    const target = await createCompetitor(sql as never, ACCOUNT, CLIENT, {
+      name: 'Morgan Stanley', aliases: ['MS'], domains: ['morganstanley.com'],
+    })
+    const sourceId = source.status === 'created' ? source.competitor.id! : ''
+    const targetId = target.status === 'created' ? target.competitor.id! : ''
+    const result = await mergeCompetitor(sql as never, ACCOUNT, CLIENT, sourceId, targetId)
+    expect(result).toMatchObject({
+      status: 'merged', archivedId: sourceId,
+      competitor: {
+        id: targetId, name: 'Morgan Stanley', aliases: ['MS', '摩根士丹利', '大摩'],
+        domains: ['morganstanley.com', 'morganstanley.com.cn'],
+      },
+    })
+    expect(await arrayOf(CLIENT)).toEqual(['Morgan Stanley'])
+    expect((await listCompetitors(sql as never, ACCOUNT, CLIENT))!.map(c => c.name)).toEqual(['Morgan Stanley'])
+    const rows = await sql`select id, archived_at from competitors
+      where account_id = ${ACCOUNT}::uuid and client_id = ${CLIENT}::uuid`
+    expect(rows.find(row => row.id === targetId)?.archived_at).toBeNull()
+    expect(rows.find(row => row.id === sourceId)?.archived_at).toBeTruthy()
+    expect(await mergeCompetitor(sql as never, OTHER, CLIENT, sourceId, targetId)).toEqual({ status: 'not_found' })
   })
 })
 

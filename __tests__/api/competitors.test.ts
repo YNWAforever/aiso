@@ -9,6 +9,7 @@ let lockedRows: unknown[]
 let insertedRows: unknown[]
 let updatedRows: unknown[]
 let stateRows: unknown[]
+let mergedRows: unknown[]
 let failOn: RegExp | null
 let failWith: Error
 
@@ -22,6 +23,7 @@ const mockSql = Object.assign(vi.fn((strings: TemplateStringsArray, ...params: u
   if (/for no key update/i.test(text)) return Promise.resolve(lockedRows)
   if (/insert into competitors[\s\S]*unnest/i.test(text)) return Promise.resolve([])
   if (/insert into competitors/i.test(text)) return Promise.resolve(insertedRows)
+  if (/as archived_id/i.test(text)) return Promise.resolve(mergedRows)
   if (/update competitors/i.test(text)) return Promise.resolve(updatedRows)
   if (/update clients/i.test(text)) return Promise.resolve([])
   if (/name_taken/i.test(text)) return Promise.resolve(stateRows)
@@ -35,6 +37,7 @@ vi.mock('@/lib/auth', () => ({ getProfile: vi.fn() }))
 
 import { GET, POST } from '@/app/api/dashboard/clients/[clientId]/competitors/route'
 import { PATCH, DELETE } from '@/app/api/dashboard/clients/[clientId]/competitors/[competitorId]/route'
+import { POST as MERGE } from '@/app/api/dashboard/clients/[clientId]/competitors/[competitorId]/merge/route'
 import { getProfile } from '@/lib/auth'
 
 const profile = (plan = 'pro') => ({
@@ -44,6 +47,9 @@ const profile = (plan = 'pro') => ({
 
 const clientParams = { params: Promise.resolve({ clientId: 'client-1' }) }
 const itemParams = { params: Promise.resolve({ clientId: 'client-1', competitorId: 'comp-1' }) }
+const SOURCE_ID = '11111111-1111-4111-8111-111111111111'
+const TARGET_ID = '22222222-2222-4222-8222-222222222222'
+const mergeParams = { params: Promise.resolve({ clientId: 'client-1', competitorId: SOURCE_ID }) }
 const body = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value)
 
 const get = () => GET(new Request('http://localhost'), clientParams)
@@ -52,6 +58,8 @@ const post = (value: unknown = { name: 'Acme', aliases: ['Acme Co'], domains: ['
 const patch = (value: unknown = { aliases: ['AC'] }) =>
   PATCH(new Request('http://localhost', { method: 'PATCH', body: body(value) }), itemParams)
 const del = () => DELETE(new Request('http://localhost', { method: 'DELETE' }), itemParams)
+const merge = (value: unknown = { into: TARGET_ID }) =>
+  MERGE(new Request('http://localhost', { method: 'POST', body: body(value) }), mergeParams)
 
 const ROW = {
   id: 'comp-1', name: 'Acme', aliases: ['Acme Co'], domains: ['acme.com'],
@@ -68,6 +76,10 @@ beforeEach(() => {
   insertedRows = [ROW]
   updatedRows = [ROW]
   stateRows = [{ live_count: 1, name_taken: false }]
+  mergedRows = [{
+    status: 'merged', limit_field: null, id: TARGET_ID, name: 'Acme', aliases: ['Acme Co', '摩根士丹利'],
+    domains: ['acme.com'], created_at: ROW.created_at, updated_at: ROW.updated_at, archived_id: SOURCE_ID,
+  }]
   vi.mocked(getProfile).mockReset()
   vi.mocked(getProfile).mockResolvedValue(profile() as never)
 })
@@ -77,6 +89,7 @@ const ALL = [
   { name: 'POST', call: () => post() },
   { name: 'PATCH', call: () => patch() },
   { name: 'DELETE', call: () => del() },
+  { name: 'MERGE', call: () => merge() },
 ] as const
 
 describe('competitors routes: gate', () => {
@@ -213,5 +226,61 @@ describe('PATCH and DELETE a competitor', () => {
     expect(calls.some(c => /delete from competitors/i.test(c.text))).toBe(false)
     expect(calls.find(c => /update competitors/i.test(c.text))!.text).toMatch(/archived_at\s*=\s*now\(\)/i)
     expect(calls.some(c => /update clients/i.test(c.text))).toBe(true)
+  })
+})
+
+describe('POST merge competitor', () => {
+  it('returns the canonical target row and archived source id', async () => {
+    const res = await merge()
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      competitor: {
+        id: TARGET_ID, name: 'Acme', aliases: ['Acme Co', '摩根士丹利'], domains: ['acme.com'],
+        created_at: ROW.created_at, updated_at: ROW.updated_at,
+      },
+      archivedId: SOURCE_ID,
+    })
+    const mergeStatement = calls.find(call => /as archived_id/i.test(call.text))
+    expect(mergeStatement?.text).toMatch(/archived_at\s*=\s*now\(\)/i)
+    expect(calls.some(call => /delete from competitors/i.test(call.text))).toBe(false)
+    expect(mergeStatement?.params).toEqual(expect.arrayContaining([SOURCE_ID, TARGET_ID, 'client-1', 'acc-1']))
+  })
+
+  it.each([
+    ['not json', 'not json'],
+    [{ into: SOURCE_ID }, 'self merge'],
+    [{ into: 'not-a-uuid' }, 'bad target'],
+    [{ into: TARGET_ID, extra: true }, 'extra key'],
+    [{}, 'missing target'],
+  ])('refuses %j with 400 invalid_merge before querying', async (value, _label) => {
+    const res = await merge(value)
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'invalid_merge' })
+    expect(calls).toHaveLength(0)
+  })
+
+  it('answers 404 when the client or either live competitor is missing', async () => {
+    lockedRows = []
+    expect((await merge()).status).toBe(404)
+    lockedRows = [{ id: 'client-1' }]
+    mergedRows = []
+    expect((await merge()).status).toBe(404)
+  })
+
+  it.each([
+    ['aliases', 'too_many_aliases'],
+    ['domains', 'too_many_domains'],
+  ])('answers 409 %s cap overflow without partial write', async (field, error) => {
+    mergedRows = [{ status: 'limit', limit_field: field }]
+    const res = await merge()
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error })
+  })
+
+  it('answers 500 with a constant error when the merge fails', async () => {
+    failOn = /as archived_id/i
+    const res = await merge()
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'Competitor merge failed' })
   })
 })

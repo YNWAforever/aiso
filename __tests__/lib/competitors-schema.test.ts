@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { MAX_COMPETITORS, mergeCompetitorRefs, parseCompetitorInput } from '@/lib/competitors/schema'
+import { MAX_COMPETITORS, mergeCompetitorRefs, parseCompetitorInput, parseCompetitorMerge } from '@/lib/competitors/schema'
 
 describe('parseCompetitorInput', () => {
   it('trims the name and normalises aliases and domains', () => {
@@ -59,5 +59,28 @@ describe('mergeCompetitorRefs', () => {
 
   it('tolerates a missing array and malformed rows', () => {
     expect(mergeCompetitorRefs(null, [{ name: 'Acme', aliases: null }, { name: '' }] as never)).toEqual([{ name: 'Acme', aliases: [] }])
+  })
+})
+
+describe('parseCompetitorMerge', () => {
+  const SOURCE = '11111111-1111-4111-8111-111111111111'
+  const TARGET = '22222222-2222-4222-8222-222222222222'
+
+  it('accepts exactly one different target uuid and normalises it', () => {
+    expect(parseCompetitorMerge({ into: TARGET.toUpperCase() }, SOURCE)).toEqual({ ok: true, value: { into: TARGET } })
+  })
+
+  it.each([
+    [null, SOURCE],
+    [['into'], SOURCE],
+    ['string', SOURCE],
+    [{}, SOURCE],
+    [{ into: TARGET, extra: true }, SOURCE],
+    [{ into: 'not-a-uuid' }, SOURCE],
+    [{ into: TARGET }, 'not-a-uuid'],
+    [{ into: SOURCE }, SOURCE],
+    [{ into: SOURCE.toUpperCase() }, SOURCE],
+  ])('refuses %j with invalid_merge', (body, sourceId) => {
+    expect(parseCompetitorMerge(body, sourceId)).toEqual({ ok: false, error: 'invalid_merge' })
   })
 })

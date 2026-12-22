@@ -9,9 +9,10 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
-  checkCompetitorWebsite, removeCompetitor, saveCompetitor, splitList,
+  checkCompetitorWebsite, mergeCompetitor, removeCompetitor, saveCompetitor, splitList,
   type CompetitorErrorKey, type CompetitorView,
 } from '@/lib/competitors/client'
+import { previewCompetitorMerge } from '@/lib/competitors/merge'
 
 type Row = { key: string; id: string | null; legacyName: string | null; name: string; aliases: string; domains: string }
 type Notice = { kind: 'status' | 'alert'; text: string } | null
@@ -44,6 +45,8 @@ export function CompetitorsEditor({
   const [removing, setRemoving] = useState<string | null>(null)
   const [notice, setNotice] = useState<Notice>(null)
   const [siteChecks, setSiteChecks] = useState<Record<string, SiteCheck>>({})
+  const [mergeTargets, setMergeTargets] = useState<Record<string, string>>({})
+  const [mergeReview, setMergeReview] = useState<string | null>(null)
 
   const fail = (error: CompetitorErrorKey) => setNotice({ kind: 'alert', text: t(error, { max }) })
   const update = (key: string, patch: Partial<Row>) => setRows(current => current.map(r => r.key === key ? { ...r, ...patch } : r))
@@ -93,6 +96,25 @@ export function CompetitorsEditor({
     setNotice({ kind: 'status', text: t('removed') })
   }
 
+  async function confirmMerge(source: Row, intoId: string) {
+    if (!source.id) return
+    setBusy(source.key); setNotice(null)
+    const result = await mergeCompetitor(fetch, clientId, source.id, intoId)
+    setBusy(null); setMergeReview(null)
+    if (!result.ok) return fail(result.error)
+    setRows(current => current
+      .filter(row => row.key !== source.key)
+      .map(row => row.id === intoId ? { ...toRow(result.competitor, 0), key: row.key } : row))
+    setMergeTargets(current => {
+      const next: Record<string, string> = {}
+      for (const [key, value] of Object.entries(current)) {
+        if (key !== source.key && value !== source.id) next[key] = value
+      }
+      return next
+    })
+    setNotice({ kind: 'status', text: t('merged') })
+  }
+
   async function add(event: React.FormEvent) {
     event.preventDefault()
     setBusy('new'); setNotice(null)
@@ -106,6 +128,7 @@ export function CompetitorsEditor({
   }
 
   const atLimit = rows.length >= max
+  const savedRows = rows.filter((row): row is Row & { id: string } => row.id !== null)
 
   return (
     <div className="space-y-4">
@@ -121,6 +144,13 @@ export function CompetitorsEditor({
       {rows.map(row => {
         const id = `${formId}-${row.key}`
         const label = row.name || row.legacyName || ''
+        const mergeTargetRow = savedRows.find(candidate => candidate.id === mergeTargets[row.key])
+        const mergePreview = mergeTargetRow
+          ? previewCompetitorMerge(
+              { name: mergeTargetRow.name, aliases: splitList(mergeTargetRow.aliases), domains: splitList(mergeTargetRow.domains) },
+              { name: row.name, aliases: splitList(row.aliases), domains: splitList(row.domains) },
+            )
+          : null
         return (
           <Card key={row.key}>
             <CardContent className="p-4">
@@ -176,6 +206,66 @@ export function CompetitorsEditor({
                   </Button>
                 </div>
               </fieldset>
+              {row.id && savedRows.length > 1 && (
+                <div className="mt-3 grid gap-2 border-t pt-3">
+                  <Label htmlFor={`${id}-merge`}>{t('merge_label', { name: label })}</Label>
+                  <select
+                    id={`${id}-merge`}
+                    className="min-h-11 w-full rounded-md border border-border bg-input px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+                    value={mergeTargets[row.key] ?? ''}
+                    disabled={busy !== null}
+                    onChange={event => {
+                      setMergeTargets(current => ({ ...current, [row.key]: event.target.value }))
+                      setMergeReview(null)
+                    }}
+                  >
+                    <option value="">{t('merge_choose')}</option>
+                    {savedRows.filter(target => target.key !== row.key).map(target => (
+                      <option key={target.id} value={target.id}>{target.name}</option>
+                    ))}
+                  </select>
+                  {mergeTargetRow && mergePreview && mergeReview === row.key ? (
+                      <div className="grid gap-2" role="group" aria-label={t('merge_label', { name: label })}>
+                        <p className="text-sm text-muted-foreground">
+                          {t('merge_preview', {
+                            aliases: mergePreview.aliases.join(', ') || '—',
+                            target: mergeTargetRow.name,
+                            source: label,
+                          })}
+                        </p>
+                        {(mergePreview.overAliasLimit || mergePreview.overDomainLimit) && (
+                          <p role="alert" className="text-sm text-destructive">
+                            {t(mergePreview.overAliasLimit ? 'err_too_many_aliases' : 'err_too_many_domains')}
+                          </p>
+                        )}
+                        <div className="flex flex-wrap gap-2">
+                          <Button type="button" className="min-h-11"
+                            disabled={busy !== null || mergePreview.overAliasLimit || mergePreview.overDomainLimit}
+                            aria-label={t('merge_confirm_label', { name: label })}
+                            onClick={() => confirmMerge(row, mergeTargetRow.id)}>
+                            {busy === row.key ? t('saving') : t('merge_confirm')}
+                          </Button>
+                          <Button type="button" variant="outline" className="min-h-11" disabled={busy !== null}
+                            onClick={() => {
+                              setMergeReview(null)
+                              setMergeTargets(current => ({ ...current, [row.key]: '' }))
+                            }}>
+                            {t('merge_cancel')}
+                          </Button>
+                        </div>
+                      </div>
+                  ) : (
+                    <div>
+                      <Button type="button" variant="outline" className="min-h-11"
+                        disabled={busy !== null || !mergeTargetRow}
+                        aria-label={t('merge_review_label', { name: label })}
+                        onClick={() => { if (mergeTargetRow) setMergeReview(row.key) }}>
+                        {t('merge_review')}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
         )

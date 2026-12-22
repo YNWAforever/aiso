@@ -15,7 +15,7 @@ export type CompetitorDraft = { name: string; aliases: string[]; domains: string
 export type CompetitorErrorKey =
   | 'err_name_required' | 'err_name_too_long' | 'err_invalid_aliases' | 'err_too_many_aliases'
   | 'err_invalid_domain' | 'err_too_many_domains' | 'err_exists' | 'err_limit'
-  | 'err_signed_out' | 'err_generic'
+  | 'err_invalid_merge' | 'err_merge' | 'err_signed_out' | 'err_generic'
   | 'err_check_invalid' | 'err_check_limited' | 'err_check_unavailable'
 
 /** The live-check answer for a competitor's website. `unreachable` is a valid answer, not a failure. */
@@ -38,6 +38,8 @@ const API_ERRORS: Record<string, CompetitorErrorKey> = {
   too_many_aliases: 'err_too_many_aliases',
   invalid_domain: 'err_invalid_domain',
   too_many_domains: 'err_too_many_domains',
+  invalid_merge: 'err_invalid_merge',
+  'Competitor merge failed': 'err_merge',
   COMPETITOR_EXISTS: 'err_exists',
   COMPETITOR_LIMIT_REACHED: 'err_limit',
 }
@@ -115,6 +117,17 @@ export async function removeCompetitor(
   const res = await call(fetcher, `${base(clientId)}/${encodeURIComponent(target)}`, send('DELETE'))
   if (res && res.status === 200) return { ok: true }
   return { ok: false, error: res ? competitorErrorKey(res.status, res.body) : 'err_generic' }
+}
+
+/** Merges a saved source competitor into a different saved target after review. */
+export async function mergeCompetitor(
+  fetcher: Fetcher, clientId: string, sourceId: string, intoId: string,
+): Promise<Result<{ competitor: CompetitorView }>> {
+  const res = await call(fetcher, `${base(clientId)}/${encodeURIComponent(sourceId)}/merge`, send('POST', { into: intoId }))
+  if (!res) return { ok: false, error: 'err_generic' }
+  const competitor = (res.body as { competitor?: CompetitorView } | null)?.competitor
+  if (res.status === 200 && competitor) return { ok: true, competitor }
+  return { ok: false, error: competitorErrorKey(res.status, res.body) }
 }
 
 /**
