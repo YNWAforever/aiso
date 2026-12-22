@@ -191,6 +191,48 @@ export function formatStatus(status) {
   return lines.join('\n')
 }
 
+/**
+ * Executable readiness gate for the hosted acceptance rows. A valid register
+ * with unmet prerequisites is NOT READY (exit 2); an observed row recorded
+ * while prerequisites are unmet is REFUSED. Only a register with all five
+ * prerequisites in `met` is READY. This function never mutates its input.
+ */
+export function preflightRegister(register) {
+  const validation = validateRegister(register)
+  if (!validation.ok) {
+    return { valid: false, ok: false, ready: false, errors: validation.errors, blockers: [], prematureRows: [] }
+  }
+  const blockers = register.prerequisites
+    .filter(item => item.state !== 'met')
+    .map(({ id, state, note }) => ({ id, state, note }))
+  const observedRows = register.rows
+    .filter(row => typeof row.status === 'string' && row.status.startsWith('observed-'))
+    .map(row => row.id)
+  const prematureRows = blockers.length > 0 ? observedRows : []
+  const ok = prematureRows.length === 0
+  return { valid: true, ok, ready: ok && blockers.length === 0, errors: [], blockers, prematureRows }
+}
+
+export function formatPreflight(result) {
+  if (!result.valid) {
+    return ['hosted acceptance preflight: INVALID', ...result.errors.map(error => `  - ${error}`)].join('\n')
+  }
+  if (!result.ok) {
+    const lines = [
+      'hosted acceptance preflight: REFUSED',
+      `  observed rows recorded while prerequisites are unmet: ${result.prematureRows.join(', ')}`,
+    ]
+    for (const blocker of result.blockers) lines.push(`  - ${blocker.id}: ${blocker.state} — ${blocker.note}`)
+    return lines.join('\n')
+  }
+  if (!result.ready) {
+    const lines = ['hosted acceptance preflight: NOT READY']
+    for (const blocker of result.blockers) lines.push(`  - ${blocker.id}: ${blocker.state} — ${blocker.note}`)
+    return lines.join('\n')
+  }
+  return 'hosted acceptance preflight: READY'
+}
+
 function parseArgs(argv) {
   const command = argv[0]
   let file = DEFAULT_REGISTER
@@ -200,7 +242,9 @@ function parseArgs(argv) {
     else if (argv[index] === '--file' && typeof argv[index + 1] === 'string') { file = resolve(argv[++index]) }
     else return { error: `unexpected argument: ${argv[index]}` }
   }
-  if (command !== 'validate' && command !== 'status') return { error: 'usage: hosted-kit.mjs <validate|status> [--file <path>] [--json]' }
+  if (command !== 'validate' && command !== 'status' && command !== 'preflight') {
+    return { error: 'usage: hosted-kit.mjs <validate|status|preflight> [--file <path>] [--json]' }
+  }
   return { command, file, json }
 }
 
@@ -217,6 +261,11 @@ function main(argv) {
   if (args.error) { console.error(args.error); return 2 }
   const loaded = load(args.file)
   if (loaded.error) { console.error(loaded.error); return 1 }
+  if (args.command === 'preflight') {
+    const result = preflightRegister(loaded.value)
+    console.log(args.json ? JSON.stringify(result, null, 2) : formatPreflight(result))
+    return !result.valid ? 1 : result.ready ? 0 : 2
+  }
   const result = validateRegister(loaded.value)
   if (!result.ok) {
     console.error('invalid hosted acceptance register:')
