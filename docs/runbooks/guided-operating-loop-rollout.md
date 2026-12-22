@@ -207,8 +207,14 @@ scheduled collection remains paused throughout.
   The read-only operator view is
   `node scripts/observability/friction-report.mjs --from YYYY-MM-DD --to YYYY-MM-DD [--json]`.
   First dated read and limits: [Phase 6 step-friction baseline](../ux/phase6-friction-baseline.md).
-  Migration 127 is applied only under explicit approval before the production
-  build depends on it.
+  Migration 127 was applied under explicit approval on 22 December 2026 and
+  recorded (125 shipped migrations; table/constraints/RLS/grants verified
+  read-only). PR #384 merged at `d4273af7`; release receipt VERIFIED with
+  deployment `dpl_CAtHPCi9PGCec89Cw55C7kyTXJPu` READY on
+  `aiso-kappa.vercel.app`, all 13 checks green, schema gate recording all 125
+  shipped migrations, and Worker schedules unchanged. The first dated read at
+  `2026-12-22T12:33:10.472Z` returned 0 rows for the UTC day `2026-12-22`
+  (newly created table; read with the read-only app role; aggregate-only).
 - Hosted acceptance rows stay `blocked`/`unobserved` with their named
   prerequisites; fixtures and read-only checks never upgrade them. No live
   charge, no real-customer write, no unrelated mailbox access.

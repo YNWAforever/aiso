@@ -14,15 +14,19 @@ unchanged, Pulse paused).
 
 ## Status
 
-**First dated read: pending.** Migration `127_funnel_daily_aggregates.sql` is
-additive and requires explicit application approval before it is applied to
-production and before the production build depends on it. No aggregate value
-is recorded here yet, and none is inferred from runtime-log attempts or
-fixtures.
+**First dated read: observed (zero rows at the deployment cutoff).** On
+22 December 2026 the user approved applying additive migration
+`127_funnel_daily_aggregates.sql`. It was applied to production and recorded
+in `schema_migrations`; read-only checks confirmed the five columns, primary
+key and closed checks, RLS enabled with zero policies, and `aeo_app`
+select/insert/update only (no delete). All 125 shipped migrations are
+recorded.
 
-Once migration 127 is recorded and the production deployment is READY, take
-the first read and replace the pending line in **First dated read** with the
-actual UTC cutoff, build SHA, date range and aggregate-only output.
+PR #384 merged at `d4273af7f42391990f1192c63813bd3e65fa4539` and its release
+receipt is VERIFIED: deployment `dpl_CAtHPCi9PGCec89Cw55C7kyTXJPu` READY on
+`aiso-kappa.vercel.app`, all 13 CI checks successful, schema gate recorded all
+125 shipped migrations, and the deployed Worker schedules are unchanged
+(Pulse remains paused).
 
 ## What the aggregate measures
 
@@ -66,9 +70,8 @@ Counts are **directional only**:
 
 ## Read procedure (read-only)
 
-1. Apply migration 127 under the normal migration approval
-   (`npm run migrate -- --dry-run`, then `npm run migrate`, then
-   `npm run migrate -- --verify`) using the approved target in `.env.local`.
+1. Confirm migration 127 is recorded (`npm run migrate -- --verify`). It was
+   applied on 22 December 2026 under explicit approval.
 2. Merge, deploy and verify the release receipt before taking the production
    read. Do not read a preview database as production.
 3. Run the aggregate-only operator view with the read-only application
@@ -85,23 +88,26 @@ Counts are **directional only**:
 
 ## First dated read
 
-**Pending** — migration 127 has not been applied to production and the aggregate
-table is not deployed yet. No counts are recorded as of `2026-12-22T10:30:00Z`.
-
-When taken, record:
-
 | Field | Value |
 | --- | --- |
-| Read at (UTC) | pending |
-| Production build SHA | pending |
-| Range (`from`..`to`, UTC days) | pending |
-| Rows / total accepted beacons | pending |
-| Output | pending (aggregate-only; no identifiers exist to print) |
+| Read at (UTC) | `2026-12-22T12:33:10.472Z` |
+| Production build SHA | `d4273af7f42391990f1192c63813bd3e65fa4539` |
+| Range (`from`..`to`, UTC days) | `2026-12-22`..`2026-12-22` |
+| Rows / total accepted beacons | **0 rows / 0 accepted beacons** |
+| Command | `node scripts/observability/friction-report.mjs --from 2026-12-22 --to 2026-12-22 --json` |
+| Output | `{ "from": "2026-12-22", "to": "2026-12-22", "rows": [] }` |
+| Evidence class | `production-observation` (aggregate-only, read with the read-only app role) |
+
+The zero is an empty newly-created aggregate immediately after the write path
+became READY, not evidence that no journey happened. Beacons are
+best-effort and the table had only just been deployed; do not backfill from
+runtime logs. Take a later window once traffic has arrived and record it
+separately.
 
 ## Next checks
 
-- Take the first read immediately after the 6.1 production deployment and
-  record it here; then leave the table in place for a later mature comparison.
+- Leave the table in place and take a later dated window after traffic has
+  arrived; append it as a separate read rather than editing this first read.
 - Re-run the read after the hosted acceptance pass (6.0) to compare step
   volume, locale split and duration buckets; keep every conclusion
   directional and tie any 6.3 fix to a named friction or dead end.

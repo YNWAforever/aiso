@@ -151,17 +151,21 @@ blockers; the runbook makes the six rows repeatable without storing secrets.
 - [x] **Step 5: Operator CLI** `node scripts/observability/friction-report.mjs
   --from YYYY-MM-DD --to YYYY-MM-DD [--json]`, reading `DATABASE_URL` read-only,
   printing counts by day/event/locale/variant; no new dependency.
-- [ ] **Step 6: Apply migration 127 to production** under the normal migration
+- [x] **Step 6: Apply migration 127 to production** under the normal migration
   approval (`npm run migrate -- --dry-run`, then `npm run migrate`), then verify
   with `--verify`, and read-only checks of the table, constraints and
   `aeo_app` grants. Record the ledger count.
-- [ ] **Step 7: Merge and verify** the PR through green CI and the release
+- [x] **Step 7: Merge and verify** the PR through green CI and the release
   receipt; run a dated first friction read and record it in
   `docs/ux/phase6-friction-baseline.md` (0 rows or observed counts at that
   cutoff, with the explicit limit that beacons are directional only).
 
-Steps 6–7 are pending explicit production approval for migration 127; the
-implementation and its local gates are complete.
+Completed 22 December 2026 under explicit approval: migration 127 applied and
+recorded (125 shipped migrations; 126 ledger rows including the historical
+`000_baseline_2026-08-31.sql`); PR #384 merged at `d4273af7` with all 13 checks
+green and receipt VERIFIED (deployment `dpl_CAtHPCi9PGCec89Cw55C7kyTXJPu` READY,
+Worker schedules unchanged); first dated read at `2026-12-22T12:33:10.472Z`
+recorded as 0 rows for `2026-12-22`.
 
 **Exit:** aggregates persist with no identifiers, the beacon response is
 unchanged, the operator query returns counts/duration buckets by event, locale
