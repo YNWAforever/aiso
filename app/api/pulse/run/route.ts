@@ -18,6 +18,7 @@ import { currentScanWeek } from '@/lib/pulse/schedule'
 import { isoDate } from '@/lib/iso-date'
 import { mergeCompetitorRefs, type CompetitorRef } from '@/lib/competitors/schema'
 import { webSearchAllowance } from '@/lib/pulse/grounding'
+import { pilotAllowsClient, pulseExecutionGate } from '@/lib/pulse/pilot/gate'
 
 export const dynamic = 'force-dynamic'
 
@@ -84,6 +85,9 @@ export async function POST(req: NextRequest) {
   if (req.headers.get('x-cron-secret') !== cronSecret) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
+  const gate = pulseExecutionGate()
+  if (gate.state === 'blocked') return NextResponse.json({ error: gate.code }, { status: 503 })
+  const pilot = gate.state === 'pilot'
 
   let body: Record<string, unknown>
   try {
@@ -97,6 +101,9 @@ export async function POST(req: NextRequest) {
   const clientId = body.clientId
   if (typeof clientId !== 'string' || !clientId) {
     return NextResponse.json({ error: 'Invalid clientId' }, { status: 400 })
+  }
+  if (pilot && !pilotAllowsClient(gate, clientId)) {
+    return NextResponse.json({ error: 'PULSE_PILOT_SCOPE_DENIED' }, { status: 403 })
   }
   if ('mode' in body || 'batchNumber' in body || 'runId' in body || 'accountId' in body) {
     const batchNumber = body.batchNumber
@@ -177,10 +184,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(await runPulseChunk({accountId:client.account_id,clientId},{
         scanWeek:currentScanWeek(),platforms,limit:chunk,deadlineAt,
       }))
-    } catch {
+    } catch (error) {
+      const code = error instanceof Error ? error.message : ''
+      if (code === 'PULSE_PILOT_SCOPE_DENIED') return NextResponse.json({ error: code }, { status: 403 })
+      if (code === 'PULSE_COLLECTION_PAUSED' || code.startsWith('PULSE_PILOT_')) {
+        return NextResponse.json({ error: code }, { status: 503 })
+      }
       return NextResponse.json({error:'Pulse ledger unavailable',cursor},{status:503})
     }
   }
+  if (pilot) return NextResponse.json({ error: 'PULSE_PILOT_LEDGER_REQUIRED' }, { status: 503 })
 
   let prompts: Array<{id:string;question:string;category:string|null;language:string|null;market:string|null}>
   let scanWeek: string

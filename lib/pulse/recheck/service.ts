@@ -11,6 +11,7 @@ import {
   type RecheckScope,
 } from '@/lib/pulse/recheck/store'
 import { wakeAcceptedPulse } from '@/lib/pulse/runs/continuation'
+import { pulseExecutionGate } from '@/lib/pulse/pilot/gate'
 import { readStrictJsonObject } from '@/lib/security/strict-json'
 
 const BODY_LIMIT = 1024
@@ -106,6 +107,9 @@ export async function startAuthenticatedAnswerRecheck(
 ): Promise<Response> {
   try {
     if (!isFeatureEnabled('pulse_answer_recheck')) return failure('NOT_FOUND')
+    const gate = pulseExecutionGate()
+    if (gate.state === 'blocked') return failure('UNAVAILABLE')
+    if (gate.state === 'pilot') return failure('NOT_FOUND')
     const scope = await authenticate(clientId, itemId, versionId)
     if (scope instanceof Response) return scope
 

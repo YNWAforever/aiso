@@ -1,4 +1,5 @@
 import { callOpenRouter, type JsonSchemaFormat } from '@/lib/openrouter'
+import { pulseAnalysisModel } from '@/lib/pulse/pilot/gate'
 import {brandForms,literalBrandEvidenceAny,visibleAnswerText,naiveAnalysis,literalAbsenceAnalysis,coerceAnalysis,type AnswerAnalysisV2,type CompetitorMatch} from './analysis-fallback'
 export {naiveAnalysis} from './analysis-fallback'
 export type {AnswerAnalysisV2,CompetitorMatch} from './analysis-fallback'
@@ -68,7 +69,7 @@ export async function analyseAnswer(input: {
     raw = await callOpenRouter({
       label: 'pulse.answer_analysis',
       onEvidence:e=>{providerUsage={requestId:e.requestId,model:e.actualModel,promptTokens:e.promptTokens,completionTokens:e.completionTokens,costUsd:e.costUsd}},
-      model: ANALYSIS_MODEL,
+      model: pulseAnalysisModel(ANALYSIS_MODEL),
       maxTokens: 300,
       signal: AbortSignal.timeout(ANALYSIS_TIMEOUT_MS),
       responseFormat: ANALYSIS_FORMAT,

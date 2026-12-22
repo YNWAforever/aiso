@@ -8,11 +8,15 @@ import {computeWeeklySummary} from '@/lib/pulse/summary'
 import {isoDate} from '@/lib/iso-date'
 import {readRunCoverage} from './store'
 import type {PulseScope} from './schema'
+import {pulseExecutionGate} from '@/lib/pulse/pilot/gate'
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 type Input={runId:string;observationIds:string[];intentKey:string;deadlineAt:number}
 
 /** A new classifier version may assess a saved answer once. Collection receipts and the ordinary three attempts remain immutable. */
 export async function repairSavedRunClassifications(scope:PulseScope,input:Input,classifier:typeof analyseAnswer=analyseAnswer){
+ const gate=pulseExecutionGate()
+ if(gate.state==='blocked')throw new Error(gate.code)
+ if(gate.state==='pilot')throw new Error('PULSE_PILOT_SCOPE_DENIED')
  if(!uuid.test(input.runId)||input.observationIds.length>5||new Set(input.observationIds).size!==input.observationIds.length||input.observationIds.some(id=>!uuid.test(id))||!/^[a-zA-Z0-9:_-]{8,128}$/.test(input.intentKey)||!Number.isFinite(input.deadlineAt)||input.deadlineAt<=Date.now()||input.deadlineAt>Date.now()+120000)throw new Error('INVALID_LEGACY_REPAIR')
  const sql=db()
  const [owned]=await sql`select purpose from pulse_runs where id=${input.runId}::uuid and account_id=${scope.accountId} and client_id=${scope.clientId}::uuid`

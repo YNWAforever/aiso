@@ -11,6 +11,14 @@ import { isOutreachEntitled } from '@/lib/outreach/allowance'
 import { isFeatureEnabled } from '@/lib/flags'
 import { hasReservedRecheckRun } from './recheck-guard'
 import type { PulseRunPurpose, PulseScope } from './schema'
+import { pulseExecutionGate, pilotAllowsClient } from '@/lib/pulse/pilot/gate'
+import {
+  PILOT_MODEL,
+  PILOT_PLATFORM,
+  PILOT_QUESTION_MAX_CHARS,
+  PILOT_QUESTIONS_PER_BRAND,
+} from '@/lib/pulse/pilot/contract'
+import { readPilotBudget } from '@/lib/pulse/pilot/budget'
 export type DueRun=PulseScope & {id:string;scanWeek:string;allowedPlatforms:string[];purpose?:PulseRunPurpose}
 
 /** Machine-only discovery; reachable from authenticated cron, never a session API. */
@@ -26,12 +34,26 @@ export async function readPulseTarget(clientId:string){
 
 /** Machine-only inventory; saved answers and their derived rollup can need independent repair. */
 export async function listPendingRunPage(after:string|null){
+  const gate=pulseExecutionGate()
+  if(gate.state==='blocked')return {runs:[],cursor:null,exhausted:true}
+  const pilot=gate.state==='pilot'
+  const pilotIds=pilot?[...gate.clientIds].map(id=>id.toLowerCase()):null
   const recheckEnabled=isFeatureEnabled('pulse_answer_recheck')
   const rows=recheckEnabled
     ? await db()`select r.id,r.account_id,r.client_id,r.scan_week,r.purpose,a.plan,a.status,a.stripe_subscription_id,
       a.trial_ends_at,a.override_plan,a.override_expires_at
     from pulse_runs r join accounts a on a.id=r.account_id join clients c on c.id=r.client_id and c.account_id=r.account_id
     where c.status='active' and (${after}::uuid is null or r.id>${after}::uuid)
+      and (${pilotIds}::uuid[] is null or r.client_id = any(${pilotIds}::uuid[]))
+      and (not ${pilot}::boolean or (
+        r.purpose='canonical'
+        and jsonb_typeof(r.manifest->'items')='array'
+        and jsonb_array_length(r.manifest->'items') between 1 and ${PILOT_QUESTIONS_PER_BRAND}
+        and not exists (select 1 from jsonb_array_elements(r.manifest->'items') m
+          where m->>'platform' <> ${PILOT_PLATFORM} or m->>'model' <> ${PILOT_MODEL}
+            or coalesce(char_length(btrim(m->>'question')),0)=0
+            or char_length(m->>'question') > ${PILOT_QUESTION_MAX_CHARS})
+      ))
       and (
         r.purpose in ('canonical','retest','outreach')
         or (r.purpose='recheck' and exists(
@@ -62,6 +84,16 @@ export async function listPendingRunPage(after:string|null){
       a.trial_ends_at,a.override_plan,a.override_expires_at
     from pulse_runs r join accounts a on a.id=r.account_id join clients c on c.id=r.client_id and c.account_id=r.account_id
     where c.status='active' and (${after}::uuid is null or r.id>${after}::uuid)
+      and (${pilotIds}::uuid[] is null or r.client_id = any(${pilotIds}::uuid[]))
+      and (not ${pilot}::boolean or (
+        r.purpose='canonical'
+        and jsonb_typeof(r.manifest->'items')='array'
+        and jsonb_array_length(r.manifest->'items') between 1 and ${PILOT_QUESTIONS_PER_BRAND}
+        and not exists (select 1 from jsonb_array_elements(r.manifest->'items') m
+          where m->>'platform' <> ${PILOT_PLATFORM} or m->>'model' <> ${PILOT_MODEL}
+            or coalesce(char_length(btrim(m->>'question')),0)=0
+            or char_length(m->>'question') > ${PILOT_QUESTION_MAX_CHARS})
+      ))
       and r.purpose in ('canonical','retest','outreach')
       and (exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id and i.client_id=r.client_id
       and (i.status in ('queued','running','retry_wait')
@@ -85,15 +117,20 @@ export async function listPendingRunPage(after:string|null){
 }
 
 export async function unblockConfiguredItems(run:DueRun){
+  const gate=pulseExecutionGate()
+  if(gate.state==='blocked')return
+  if(gate.state==='pilot'&&(run.purpose!=='canonical'||!pilotAllowsClient(gate,run.clientId)))return
   if(run.purpose==='recheck'){
     if(!isFeatureEnabled('pulse_answer_recheck'))return
     if(!(await hasReservedRecheckRun(run,run.id)))return
   }
-  const allowed=pulseManifestFor(run.allowedPlatforms).map(v=>v.model)
-    .filter(model=>model===AIO_MODEL ? !!aiOverviewCollectorConfig() : !!process.env.OPENROUTER_API_KEY?.trim())
+  const allowed=gate.state==='pilot'
+    ?[PILOT_MODEL]
+    :pulseManifestFor(run.allowedPlatforms).map(v=>v.model)
+      .filter(model=>model===AIO_MODEL ? !!aiOverviewCollectorConfig() : !!process.env.OPENROUTER_API_KEY?.trim())
   // Rechecks replay the exact baseline requested model: never requeue through
   // the legacy Google collector alias.
-  if (allowed.includes(AIO_MODEL) && run.purpose !== 'recheck') allowed.push(LEGACY_AIO_MODEL)
+  if (gate.state!=='pilot'&&allowed.includes(AIO_MODEL) && run.purpose !== 'recheck') allowed.push(LEGACY_AIO_MODEL)
   if(!allowed.length)return
   await db()`update pulse_run_items i set status='queued',next_attempt_at=now(),updated_at=now()
     where i.account_id=${run.accountId} and i.client_id=${run.clientId}::uuid and i.run_id=${run.id}::uuid
@@ -181,6 +218,38 @@ async function hasDueRecheckItems(run:DueRun){
 }
 
 export async function hasDueItems(run:DueRun){
+  const gate=pulseExecutionGate()
+  if(gate.state==='blocked')return false
+  if(gate.state==='pilot'){
+    if(run.purpose!=='canonical'||!pilotAllowsClient(gate,run.clientId))return false
+    let position
+    try{position=await readPilotBudget(db(),gate)}catch{return false}
+    const collection=position.collectionSlots>0,classification=position.classificationSlots>0
+    if(!collection&&!classification)return false
+    const ids=[...gate.clientIds].map(id=>id.toLowerCase())
+    const [row]=await db()`select exists(
+      select 1 from pulse_run_items i
+      join pulse_runs r on r.id=i.run_id and r.account_id=i.account_id and r.client_id=i.client_id
+      where i.account_id=${run.accountId} and i.client_id=${run.clientId}::uuid and i.run_id=${run.id}::uuid
+        and r.purpose='canonical' and r.client_id=any(${ids}::uuid[])
+        and i.platform=${PILOT_PLATFORM} and i.model_id=${PILOT_MODEL}
+        and jsonb_typeof(r.manifest->'items')='array'
+        and jsonb_array_length(r.manifest->'items') between 1 and ${PILOT_QUESTIONS_PER_BRAND}
+        and not exists (select 1 from jsonb_array_elements(r.manifest->'items') m
+          where m->>'platform' <> ${PILOT_PLATFORM} or m->>'model' <> ${PILOT_MODEL}
+            or coalesce(char_length(btrim(m->>'question')),0)=0
+            or char_length(m->>'question') > ${PILOT_QUESTION_MAX_CHARS})
+        and (
+          (${collection}::boolean and i.attempt_count<3 and (
+            (i.status in ('queued','retry_wait') and i.next_attempt_at<=now())
+            or (i.status='running' and i.lease_until<now())))
+          or (${classification}::boolean and i.status='succeeded' and i.classification_status<>'classified'
+            and ((i.classification_attempt_count<3 and i.classification_next_at<=now() and i.classification_lease_until is null)
+              or i.classification_lease_until<now>()))
+        )
+    ) as due`
+    return row?.due===true
+  }
   if(run.purpose==='recheck')return hasDueRecheckItems(run)
   const canClassify=!!process.env.OPENROUTER_API_KEY&&run.allowedPlatforms.length>0
   const [row]=await db()`select exists(select 1 from pulse_run_items where account_id=${run.accountId} and client_id=${run.clientId}::uuid

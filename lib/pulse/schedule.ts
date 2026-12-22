@@ -61,9 +61,15 @@ export function currentScanWeek(now = new Date()): string {
 
 export async function selectPendingClientPage(sql: Sql, options: {
   limit: number; after?: CandidateCursor | null; scanWeek: string; deadlineMs: number
+  /** Pilot cohort restriction: no other brand may be inventoried. */
+  clientIds?: readonly string[]
+  /** Pilot question ceiling: the exact eight-question budget at activation. */
+  maxQuestions?: number
 }): Promise<PendingClientPage> {
   if (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 1000
     || !/^\d{4}-\d{2}-\d{2}$/.test(options.scanWeek)) throw new TypeError('Invalid candidate page')
+  const clientIds = options.clientIds ? [...options.clientIds].map(id => id.toLowerCase()) : null
+  const maxQuestions = options.maxQuestions ?? null
   const pageSize = Math.max(100, options.limit)
   let cursor = options.after ?? null
   const items: PendingClient[] = []
@@ -99,6 +105,9 @@ export async function selectPendingClientPage(sql: Sql, options: {
               and exists(select 1 from pulse_run_items i where i.run_id=r.id and i.account_id=r.account_id and i.status='succeeded'))))))
         and (a.override_plan is not null or a.plan in ('basic','pro','enterprise'))
         and (a.override_plan is not null or a.status not in ('past_due','cancelled'))
+        and (${clientIds}::uuid[] is null or c.id = any(${clientIds}::uuid[]))
+        and (${maxQuestions}::int is null or (select count(*) from prompt_bank pb
+          where pb.client_id=c.id and pb.is_active and pb.purpose='monitor') between 1 and ${maxQuestions}::int)
         and (${cursor?.createdAt??null}::timestamptz is null or (c.created_at,c.id)>(${cursor?.createdAt??null}::timestamptz,${cursor?.clientId??null}::uuid))
       order by c.created_at,c.id limit ${pageSize}
     ` : await sql`
@@ -125,6 +134,9 @@ export async function selectPendingClientPage(sql: Sql, options: {
       -- Over-inclusive on purpose; the real decision is made below.
       and (a.override_plan is not null or a.plan in ('basic', 'pro', 'enterprise'))
       and (a.override_plan is not null or a.status not in ('past_due', 'cancelled'))
+      and (${clientIds}::uuid[] is null or c.id = any(${clientIds}::uuid[]))
+      and (${maxQuestions}::int is null or (select count(*) from prompt_bank pb
+        where pb.client_id = c.id and pb.is_active and pb.purpose = 'monitor') between 1 and ${maxQuestions}::int)
       and (${cursor?.createdAt ?? null}::timestamptz is null
         or (c.created_at, c.id) > (${cursor?.createdAt ?? null}::timestamptz, ${cursor?.clientId ?? null}::uuid))
     order by c.created_at, c.id

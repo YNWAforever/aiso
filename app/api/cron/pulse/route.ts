@@ -6,6 +6,7 @@ import { db } from '@/lib/db'
 import { countConfiguredClients, currentScanWeek, selectPendingClientPage, type CandidateCursor, type PendingClientPage } from '@/lib/pulse/schedule'
 import {isFeatureEnabled} from '@/lib/flags'
 import {runLedgerCron} from '@/lib/pulse/runs/cron'
+import {pulseExecutionGate} from '@/lib/pulse/pilot/gate'
 
 export const dynamic = 'force-dynamic'
 
@@ -103,6 +104,12 @@ export async function GET(req: NextRequest) {
   const requestUrl=new URL(req.url)
   const mode=requestUrl.searchParams.get('mode')??'weekly'
   if(mode!=='weekly'&&mode!=='repair')return NextResponse.json({error:'Invalid Pulse mode'},{status:400})
+  const gate=pulseExecutionGate()
+  if(gate.state==='blocked')return NextResponse.json({skipped:gate.code,outcome:'blocked',done:false},{status:200})
+  if(gate.state==='pilot'){
+    if(!isFeatureEnabled('pulse_attempts'))return NextResponse.json({skipped:'PULSE_PILOT_LEDGER_REQUIRED',outcome:'blocked',done:false},{status:200})
+    return runLedgerCron(requestUrl,cronSecret)
+  }
   if(isFeatureEnabled('pulse_attempts'))return runLedgerCron(requestUrl,cronSecret)
   if(mode==='repair')return NextResponse.json({skipped:'flag_off',outcome:'blocked',done:false})
   const runId = await startCronRun('/api/cron/pulse')

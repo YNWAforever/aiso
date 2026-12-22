@@ -13,6 +13,7 @@ import { isOutreachEntitled } from '@/lib/outreach/allowance'
 import { readCitedPage } from '@/lib/outreach/page-fetch'
 import { robotsVerdict, type RobotsCacheEntry } from '@/lib/outreach/robots'
 import { judgePage, type PageJudgement } from '@/lib/outreach/judge'
+import { pulseExecutionGate } from '@/lib/pulse/pilot/gate'
 import {
   citedUrlsForRun, claimPageCheckSlot, listRecentOutreachRuns, loadPageCheckContext, pageChecksThisWeek, upsertPageCheck, urlsNeedingCheck,
   type NamedEntity, type PageCheckContext, type PageCheckRow,
@@ -113,6 +114,7 @@ const NONE: PageCheckResult = { checked: 0, skipped: 0, deferred: 0, ceilingReac
  *   page is started after a failure; reads already in progress finish first.
  */
 export async function checkOutreachPages(scope: PulseScope, runId: string, deps: Partial<PageCheckDeps> = {}): Promise<PageCheckResult> {
+  if (pulseExecutionGate().state !== 'unrestricted') return { ...NONE }
   const d: PageCheckDeps = { ...defaults(), ...deps, sql: deps.sql ?? db() }
   if (!(await d.entitled(scope))) return { ...NONE }
   const context = await d.loadContext(d.sql, scope)
@@ -226,6 +228,7 @@ export async function sweepOutreachPageChecks(
 ): Promise<SweepResult> {
   const result: SweepResult = { runs: 0, checked: 0, skipped: 0, deferred: 0, failures: 0 }
   if (!isFeatureEnabled('citation_outreach')) return result
+  if (pulseExecutionGate().state !== 'unrestricted') return result
   const check = deps.check ?? ((scope, runId, deadlineAt) => checkOutreachPages(scope, runId, { deadlineAt }))
   const runs = await listRecentOutreachRuns(deps.sql ?? db(), (options.now ?? (() => new Date()))(), SWEEP_RUN_LIMIT)
   for (const run of runs) {

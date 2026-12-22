@@ -9,6 +9,39 @@ import { MAX_PROMPTS, PULSE_ANSWER_MAX_TOKENS, pulseAnswerMaxTokens } from '@/li
 import { isOutreachManifest } from '@/lib/outreach/manifest'
 import { coverageFromCounts, type AttemptOutput, type LeasedItem, type ModelVariant, type PulseRun, type PulseRunPurpose, type PulseScope, type PulseIntent } from './schema'
 import { hasReservedRecheckRun } from './recheck-guard'
+import { readPulseTarget } from './queue'
+import {
+  isPilotManifest,
+  isPilotManifestItems,
+  PILOT_CLASSIFICATION_CEILING_MICROS,
+  PILOT_COLLECTION_CEILING_MICROS,
+  PILOT_MODEL,
+  PILOT_PLATFORM,
+  PILOT_QUESTION_MAX_CHARS,
+  PILOT_QUESTIONS_PER_BRAND,
+  PILOT_TOTAL_BUDGET_MICROS,
+} from '@/lib/pulse/pilot/contract'
+import { pilotAllowsClient, pulseExecutionGate, type PulsePilotGate } from '@/lib/pulse/pilot/gate'
+
+/** The exact cohort is verified against the live target and question bank before a pilot run can be created. */
+async function verifyPilotTarget(scope: PulseScope, gate: PulsePilotGate) {
+  if (!pilotAllowsClient(gate, scope.clientId)) throw new Error('PULSE_PILOT_SCOPE_DENIED')
+  const target = await readPulseTarget(scope.clientId)
+  if (!target || target.accountId !== scope.accountId || !target.allowedPlatforms.includes(PILOT_PLATFORM)) {
+    throw new Error('PULSE_PILOT_SCOPE_DENIED')
+  }
+  const [row] = await db()`select
+      count(*) filter (where pb.is_active and pb.purpose = 'monitor')::int as monitor_count,
+      count(*) filter (where pb.is_active and pb.purpose = 'monitor' and (
+        coalesce(char_length(btrim(pb.question)), 0) = 0 or char_length(pb.question) > ${PILOT_QUESTION_MAX_CHARS}
+      ))::int as invalid_count
+    from prompt_bank pb
+    join clients c on c.id = pb.client_id and c.account_id = ${scope.accountId}
+    where pb.client_id = ${scope.clientId}::uuid`
+  const monitor = Number(row?.monitor_count ?? 0)
+  const invalid = Number(row?.invalid_count ?? 0)
+  if (monitor < 1 || monitor > PILOT_QUESTIONS_PER_BRAND || invalid > 0) throw new Error('PULSE_PILOT_SCOPE_DENIED')
+}
 
 /**
  * Noninteractive HTTP batch: lock first, then read a fresh snapshot.
@@ -21,8 +54,17 @@ import { hasReservedRecheckRun } from './recheck-guard'
  * without items.
  */
 export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: string; manifest: ModelVariant[];purpose?:'canonical'|'outreach';intent?:PulseIntent;dispatch?:{requestHash:string;reservationCap:number;balanceReady?:boolean;checkBalance?:boolean} }): Promise<PulseRun | null> {
+  const gate = pulseExecutionGate()
+  if (gate.state === 'blocked') throw new Error(gate.code)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.scanWeek) || !input.manifest.length || input.manifest.length > 5
     || new Set(input.manifest.map(v => v.model)).size !== input.manifest.length) throw new Error('Invalid manifest')
+  const pilot = gate.state === 'pilot' ? gate : null
+  if (pilot) {
+    if (input.purpose === 'outreach' || input.dispatch || !isPilotManifest(input.manifest) || input.intent?.kind === 'retest') {
+      throw new Error('PULSE_PILOT_SCOPE_DENIED')
+    }
+    await verifyPilotTarget(scope, pilot)
+  }
   const outreach=input.purpose==='outreach'
   // Outreach is weekly and noninteractive only, and its manifest is searched-only.
   if(outreach&&(input.intent||input.dispatch||!isOutreachManifest(input.manifest)))throw new Error('Invalid manifest')
@@ -30,7 +72,12 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
   const purpose:PulseRunPurpose=outreach?'outreach':input.intent?.kind==='retest'?'retest':'canonical'
   const questionPurpose=outreach?'outreach':'monitor'
   if(input.intent&&!/^[a-zA-Z0-9:_-]{8,128}$/.test(input.intent.intentKey))throw new Error('Invalid intent')
-  if(input.intent?.kind==='repair'&&!input.dispatch){const [row]=await sql`select id,scan_week,manifest,purpose from pulse_runs where id=${input.intent.sourceRunId??null}::uuid and account_id=${scope.accountId} and client_id=${scope.clientId}::uuid`;return row?{id:String(row.id),scanWeek:isoDate(row.scan_week as string|Date,''),manifest:row.manifest as Record<string,unknown>,purpose:row.purpose as PulseRunPurpose}:null}
+  if(input.intent?.kind==='repair'&&!input.dispatch){const [row]=await sql`select id,scan_week,manifest,purpose from pulse_runs where id=${input.intent.sourceRunId??null}::uuid and account_id=${scope.accountId} and client_id=${scope.clientId}::uuid`;if(!row)return null
+    if(pilot){
+      const manifest=row.manifest as {items?:unknown}
+      if(row.purpose!=='canonical'||!isPilotManifestItems(manifest.items))throw new Error('PULSE_PILOT_SCOPE_DENIED')
+    }
+    return {id:String(row.id),scanWeek:isoDate(row.scan_week as string|Date,''),manifest:row.manifest as Record<string,unknown>,purpose:row.purpose as PulseRunPurpose}}
   if(outreach&&!isFeatureEnabled('citation_outreach'))return null
   let includeMonitoring=false
   if(outreach||isFeatureEnabled('closed_loop_visibility')){
@@ -41,6 +88,7 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
     if(outreach&&!features.citation_outreach)return null
     includeMonitoring=isFeatureEnabled('closed_loop_visibility')&&features.closed_loop_visibility
   }
+  const pilotActive = pilot !== null
   const results = await sql.transaction([
     ...(input.dispatch?[sql`select id from accounts where id=${scope.accountId} for update`]:[]),
     sql`select id from clients where account_id = ${scope.accountId} and id = ${scope.clientId}::uuid for no key update`,
@@ -77,7 +125,38 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
         exists(select 1 from pulse_legacy_aio_dispatch d where d.account_id=${scope.accountId}
           and d.client_id=${scope.clientId}::uuid and d.scan_week=${input.scanWeek}::date) as dispatched
     ), gate as (
-      select case when not ${!!input.dispatch} then null
+      select case
+       when ${pilotActive}::boolean and ${purpose} <> 'canonical' then 'PULSE_PILOT_SCOPE_DENIED'
+       when ${pilotActive}::boolean and exists(select 1 from prior_intent) and not exists(
+         select 1 from prior_intent pi where pi.purpose='canonical'
+           and jsonb_typeof(pi.manifest->'items')='array'
+           and jsonb_array_length(pi.manifest->'items') between 1 and ${PILOT_QUESTIONS_PER_BRAND}
+           and not exists (
+             select 1 from jsonb_array_elements(pi.manifest->'items') it
+             where it->>'platform' <> ${PILOT_PLATFORM} or it->>'model' <> ${PILOT_MODEL}
+               or coalesce(char_length(btrim(it->>'question')),0)=0 or char_length(it->>'question') > ${PILOT_QUESTION_MAX_CHARS}
+           )
+       ) then 'PULSE_PILOT_SCOPE_DENIED'
+       when ${pilotActive}::boolean and exists(select 1 from candidate) and not exists(
+         select 1 from candidate cand where cand.purpose='canonical'
+           and jsonb_typeof(cand.manifest->'items')='array'
+           and jsonb_array_length(cand.manifest->'items') between 1 and ${PILOT_QUESTIONS_PER_BRAND}
+           and not exists (
+             select 1 from jsonb_array_elements(cand.manifest->'items') it
+             where it->>'platform' <> ${PILOT_PLATFORM} or it->>'model' <> ${PILOT_MODEL}
+               or coalesce(char_length(btrim(it->>'question')),0)=0 or char_length(it->>'question') > ${PILOT_QUESTION_MAX_CHARS}
+           )
+       ) then 'PULSE_PILOT_SCOPE_DENIED'
+       when ${pilotActive}::boolean and not exists(select 1 from candidate) and not exists(
+         select 1 from snapshot s where jsonb_typeof(s.manifest->'items')='array'
+           and jsonb_array_length(s.manifest->'items') between 1 and ${PILOT_QUESTIONS_PER_BRAND}
+           and not exists (
+             select 1 from jsonb_array_elements(s.manifest->'items') it
+             where it->>'platform' <> ${PILOT_PLATFORM} or it->>'model' <> ${PILOT_MODEL}
+               or coalesce(char_length(btrim(it->>'question')),0)=0 or char_length(it->>'question') > ${PILOT_QUESTION_MAX_CHARS}
+           )
+       ) then 'PULSE_PILOT_SCOPE_DENIED'
+       when not ${!!input.dispatch} then null
        when exists(select 1 from prior_intent where request_hash<>${input.dispatch?.requestHash??null}) then 'PULSE_INTENT_CONFLICT'
        when exists(select 1 from prior_intent) then null
        when not exists(select 1 from commercial where plan in ('basic','pro','enterprise','partner') and (plan<>'basic' or ${input.manifest.every(v=>v.platform==='gemini-flash')})) then 'PULSE_ENTITLEMENT_CHANGED'
@@ -131,14 +210,106 @@ export async function createOrResumeRun(scope: PulseScope, input: { scanWeek: st
   return row ? { id: String(row.id), scanWeek: isoDate(row.scan_week as string | Date, input.scanWeek), manifest: row.manifest as Record<string, unknown>,purpose:row.purpose as PulseRunPurpose } : null
 }
 
+/**
+ * Pilot claims are the budget reservation boundary. Attempt rows are inserted
+ * only after an advisory-locked read of every collection and classification
+ * attempt for both pilot brands since the window start, with positive reported
+ * cost or the conservative per-call ceiling counted per row. The attempt row
+ * exists before egress, so concurrent claims cannot overshoot $25.
+ */
+async function claimPilotItems(
+  sql: ReturnType<typeof db>,
+  scope: PulseScope,
+  runId: string,
+  options: { owner: string; leaseUntil: Date; limit: number },
+  gate: PulsePilotGate,
+  token: string,
+  runPurpose: string,
+): Promise<LeasedItem[]> {
+  if (runPurpose !== 'canonical' || !pilotAllowsClient(gate, scope.clientId)) return []
+  const ids = gate.clientIds.map(id => id.toLowerCase())
+  const [, , , , rows] = await sql.transaction([
+    sql`select pg_advisory_xact_lock(hashtext('aiso:pulse-pilot-budget'))`,
+    sql`select id from pulse_runs where id = ${runId}::uuid and account_id = ${scope.accountId}
+      and client_id = ${scope.clientId}::uuid for no key update`,
+    sql`update pulse_item_attempts a set collection_status = 'interrupted',finished_at = now(),error_code = 'LEASE_EXPIRED_OUTCOME_UNKNOWN'
+      from pulse_run_items i where a.item_id = i.id and a.account_id = ${scope.accountId} and a.client_id = ${scope.clientId}::uuid
+        and i.run_id = ${runId}::uuid and i.status = 'running' and i.lease_until < now() and a.collection_status = 'started'`,
+    sql`update pulse_run_items set status = 'blocked',lease_token = null,lease_until = null,lease_owner = null,updated_at = now()
+      where account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid and run_id = ${runId}::uuid
+        and status = 'running' and lease_until < now()`,
+    sql`with budget as (
+        select greatest(0, floor((
+          ${PILOT_TOTAL_BUDGET_MICROS}::numeric - (
+            coalesce((select sum(case when a.cost_usd is not null and a.cost_usd > 0
+                then ceil(a.cost_usd * 1000000)::bigint else ${PILOT_COLLECTION_CEILING_MICROS}::bigint end)
+              from pulse_item_attempts a
+              where a.client_id = any(${ids}::uuid[]) and a.started_at >= ${gate.startAt}::timestamptz
+                and a.account_id = (select c.account_id from clients c where c.id = a.client_id)), 0)
+            + coalesce((select sum(case
+                when jsonb_typeof(ca.usage->'costUsd') = 'number'
+                  then case when (ca.usage->>'costUsd')::numeric > 0
+                    then ceil((ca.usage->>'costUsd')::numeric * 1000000)::bigint
+                    else ${PILOT_CLASSIFICATION_CEILING_MICROS}::bigint end
+                else ${PILOT_CLASSIFICATION_CEILING_MICROS}::bigint end)
+              from pulse_classification_attempts ca
+              where ca.client_id = any(${ids}::uuid[]) and ca.started_at >= ${gate.startAt}::timestamptz
+                and ca.account_id = (select c.account_id from clients c where c.id = ca.client_id)), 0)
+          )
+        ) / ${PILOT_COLLECTION_CEILING_MICROS}::numeric)::bigint) as slots
+      ), due as (
+        select i.id
+        from pulse_run_items i
+        join pulse_runs r on r.id = i.run_id and r.account_id = i.account_id and r.client_id = i.client_id
+        where i.account_id = ${scope.accountId} and i.client_id = ${scope.clientId}::uuid and i.run_id = ${runId}::uuid
+          and r.purpose = 'canonical' and r.client_id = any(${ids}::uuid[])
+          and i.attempt_count < 3
+          and ((i.status in ('queued','retry_wait') and i.next_attempt_at <= now()) or (i.status = 'running' and i.lease_until < now()))
+          and i.platform = ${PILOT_PLATFORM} and i.model_id = ${PILOT_MODEL}
+          and coalesce(char_length(btrim(i.snapshot->>'question')), 0) > 0
+          and char_length(i.snapshot->>'question') <= ${PILOT_QUESTION_MAX_CHARS}
+          and jsonb_typeof(r.manifest->'items') = 'array'
+          and jsonb_array_length(r.manifest->'items') between 1 and ${PILOT_QUESTIONS_PER_BRAND}
+          and not exists (
+            select 1 from jsonb_array_elements(r.manifest->'items') m
+            where m->>'platform' <> ${PILOT_PLATFORM} or m->>'model' <> ${PILOT_MODEL}
+              or coalesce(char_length(btrim(m->>'question')), 0) = 0
+              or char_length(m->>'question') > ${PILOT_QUESTION_MAX_CHARS}
+          )
+          and (select slots from budget) > 0
+        order by i.prompt_snapshot_id, i.model_id
+        for update of i skip locked
+        limit least(${options.limit}, (select slots from budget)::int)
+      ), claimed as (
+        update pulse_run_items i set status = 'running',lease_owner = ${options.owner},lease_token = ${token}::uuid,
+          lease_until = ${options.leaseUntil.toISOString()}::timestamptz,fence = fence + 1,attempt_count = attempt_count + 1,updated_at = now()
+        where i.id in (select id from due) returning i.*
+      ), attempts as (
+        insert into pulse_item_attempts(item_id,account_id,client_id,attempt_number,lease_token,fence,requested_model,collector)
+        select id,account_id,client_id,attempt_count,lease_token,fence,model_id,'openrouter_api' from claimed returning id,item_id
+      ) select i.*,a.id as attempt_id,r.scan_week,r.manifest->'brand' as brand,r.purpose as run_purpose,
+          null::jsonb as recheck_provenance
+        from claimed i join attempts a on a.item_id = i.id join pulse_runs r on r.id = i.run_id`,
+  ])
+  return rows.map(row => ({ ...scope, id: String(row.id), runId, scanWeek: isoDate(row.scan_week as string | Date, ''),
+    token: String(row.lease_token), fence: Number(row.fence), attempt: Number(row.attempt_count), attemptId: String(row.attempt_id),
+    platform: String(row.platform), model: String(row.model_id), snapshot: row.snapshot as LeasedItem['snapshot'], brand: row.brand as LeasedItem['brand'],
+    runPurpose: row.run_purpose as PulseRunPurpose }))
+}
+
 export async function claimDueItems(scope: PulseScope, runId: string, options: { owner: string; leaseUntil: Date; limit: number }): Promise<LeasedItem[]> {
   if (!options.owner || options.owner.length > 128 || !Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 15
     || options.leaseUntil.getTime() <= Date.now() || options.leaseUntil.getTime() > Date.now() + 120_000) throw new Error('Invalid lease')
+  const gate = pulseExecutionGate()
+  if (gate.state === 'blocked') return []
   const sql = db(), token = randomUUID()
   // A direct entry point cannot bypass the dark recheck flag: claim nothing for
   // a recheck run while it is off, without touching its leases or attempts.
   const [run] = await sql`select purpose from pulse_runs where id = ${runId}::uuid and account_id = ${scope.accountId} and client_id = ${scope.clientId}::uuid`
   if (!run) return []
+  if (gate.state === 'pilot') {
+    return claimPilotItems(sql, scope, runId, options, gate, token, String(run.purpose ?? ''))
+  }
   const recheckClaim = run.purpose === 'recheck' && isFeatureEnabled('pulse_answer_recheck')
   if (run.purpose === 'recheck' && !recheckClaim) return []
   if (recheckClaim && !(await hasReservedRecheckRun(scope, runId))) return []

@@ -18,6 +18,8 @@ import {coverageFromCounts,type MonitoringRunPurpose,type PulseScope,type PulseI
 import {wakeAcceptedPulse} from './continuation'
 import {groupQuestionModels,type StoredQuestionModel,type MonitoringQuestion} from './question-progress'
 import {ANALYSIS_VERSION} from '@/lib/pulse/analysis-fallback'
+import {pilotAllowsClient,pulseExecutionGate} from '@/lib/pulse/pilot/gate'
+import {PILOT_MODEL,PILOT_PLATFORM} from '@/lib/pulse/pilot/contract'
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 export function parsePulseIntent(raw:unknown):PulseIntent {
  if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('INVALID_PULSE_INTENT')
@@ -76,7 +78,10 @@ export async function readUserPulseRun(scope:PulseScope,runId:string):Promise<Us
 export async function readUserPulseOptions(scope:PulseScope){
  const sql=db();const [client]=await sql`select a.plan,a.status,a.stripe_subscription_id,a.trial_ends_at,a.override_plan,a.override_expires_at from clients c join accounts a on a.id=c.account_id where c.id=${scope.clientId}::uuid and c.account_id=${scope.accountId} and c.status='active'`
  if(!client)throw new Error('PULSE_RUN_NOT_FOUND')
- const entitlement=resolveCommercialEntitlement(client as CommercialAccount),variants=pulseManifestFor(pulsePlatformsFor(entitlement.features.platform_access))
+ const entitlement=resolveCommercialEntitlement(client as CommercialAccount),allVariants=pulseManifestFor(pulsePlatformsFor(entitlement.features.platform_access))
+ const gate=pulseExecutionGate()
+ const pilotOpts=gate.state==='pilot'&&pilotAllowsClient(gate,scope.clientId)
+ const variants=pilotOpts?allVariants.filter(v=>v.platform===PILOT_PLATFORM&&v.model===PILOT_MODEL).slice(0,1):allVariants
  const week=currentScanWeek(),cap=userPulseBudget(entitlement.features.max_brands,variants.length)
  // Independent reads, so they go out together: run back to back over Neon's
  // HTTP driver they held the monitor panel on "loading" for ~4 s.
@@ -96,6 +101,9 @@ export async function readUserPulseOptions(scope:PulseScope){
  return{...options,availability:derivePulseAvailability(options)}
 }
 export async function startOrResumeUserPulse(scope:PulseScope,intent:PulseIntent):Promise<PulseStartResult>{
+ const gate=pulseExecutionGate()
+ if(gate.state==='blocked')throw new Error(gate.code)
+ if(gate.state==='pilot')throw new Error('PULSE_PILOT_SCOPE_DENIED')
  const options=await readUserPulseOptions(scope)
  if(!options.enabled)throw new Error('PULSE_WORKER_DISABLED')
  if(!options.variants)throw new Error('PULSE_ENTITLEMENT_CHANGED')
