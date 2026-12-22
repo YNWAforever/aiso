@@ -179,6 +179,8 @@ function allRelations() {
     // 122: citation outreach pitch drafts; authored only.
     'outreach_pitch_briefs', 'outreach_pitch_drafts', 'outreach_pitch_draft_slots', 'outreach_target_dismissals',
     'work_item_answer_rechecks', 'work_item_answer_recheck_subjects',
+    // 127: Phase 6.1 sealed funnel daily aggregates; authored only.
+    'funnel_daily_aggregates',
     ...listMigrationFiles().flatMap(f => migrationCreatedIndexes(sqlFor(f))),
   ])
 }

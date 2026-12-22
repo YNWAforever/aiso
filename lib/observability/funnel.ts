@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto'
 import {
   CORE_FUNNEL_EVENTS,
   FUNNEL_EVENTS,
+  FUNNEL_ERROR_CODES,
   FUNNEL_LOCALES,
+  FUNNEL_PROVIDERS,
   GUIDED_EVENTS,
   ONBOARDING_EVENTS,
   isGuidedEventName,
@@ -17,10 +19,8 @@ export { FUNNEL_EVENTS, GUIDED_EVENTS, ONBOARDING_EVENTS }
 export type { FunnelEventInput, FunnelEventName, GuidedEventName }
 
 const SENSITIVE_KEYS = new Set(['email', 'url', 'results', 'competitors'])
-const PROVIDERS = new Set<FunnelEventInput['provider']>(['google', 'magic_link'])
-const ERROR_CODES = new Set<NonNullable<FunnelEventInput['errorCode']>>([
-  'not_found', 'conflict', 'unauthorized', 'rate_limited', 'temporary',
-])
+const PROVIDERS = new Set<string>(FUNNEL_PROVIDERS)
+const ERROR_CODES = new Set<string>(FUNNEL_ERROR_CODES)
 const UUID_COMPATIBLE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const LOCALE_SET: ReadonlySet<string> = new Set(FUNNEL_LOCALES)
 
@@ -81,8 +81,8 @@ export function redactFunnelEvent(input: unknown): Record<string, string> | null
   }
 
   if (!(CORE_FUNNEL_EVENTS as readonly string[]).includes(candidate.name as string)) return null
-  if (candidate.provider !== undefined && (!isNonEmptyString(candidate.provider) || !PROVIDERS.has(candidate.provider as FunnelEventInput['provider']))) return null
-  if (candidate.errorCode !== undefined && (!isNonEmptyString(candidate.errorCode) || !ERROR_CODES.has(candidate.errorCode as NonNullable<FunnelEventInput['errorCode']>))) return null
+  if (candidate.provider !== undefined && (!isNonEmptyString(candidate.provider) || !PROVIDERS.has(candidate.provider as string))) return null
+  if (candidate.errorCode !== undefined && (!isNonEmptyString(candidate.errorCode) || !ERROR_CODES.has(candidate.errorCode as string))) return null
   if (candidate.scanId !== undefined && !isNonEmptyString(candidate.scanId)) return null
 
   const redacted: Record<string, string> = {

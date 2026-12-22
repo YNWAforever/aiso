@@ -12,6 +12,10 @@ import { GUIDED_TARGET_ROUTE_IDS, LEGACY_ROUTE_IDS } from '@/lib/operating-loop/
 
 export const FUNNEL_LOCALES = ['en', 'zh-HK'] as const
 export type FunnelLocale = (typeof FUNNEL_LOCALES)[number]
+export const FUNNEL_PROVIDERS = ['google', 'magic_link'] as const
+export type FunnelProvider = (typeof FUNNEL_PROVIDERS)[number]
+export const FUNNEL_ERROR_CODES = ['not_found', 'conflict', 'unauthorized', 'rate_limited', 'temporary'] as const
+export type FunnelErrorCode = (typeof FUNNEL_ERROR_CODES)[number]
 
 export const ONBOARDING_EVENTS = ['onboarding_started','brand_draft_requested','brand_draft_reviewed','onboarding_manual_selected','onboarding_completed'] as const
 
@@ -85,8 +89,8 @@ export type FunnelEventInput = {
   attemptId: string
   locale: FunnelLocale
   scanId?: string
-  provider?: 'google' | 'magic_link'
-  errorCode?: 'not_found' | 'conflict' | 'unauthorized' | 'rate_limited' | 'temporary'
+  provider?: FunnelProvider
+  errorCode?: FunnelErrorCode
 }
 
 type GuidedSpec = typeof GUIDED_EVENT_SPECS
