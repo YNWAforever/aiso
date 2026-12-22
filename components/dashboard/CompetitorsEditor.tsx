@@ -211,7 +211,7 @@ export function CompetitorsEditor({
                   <Label htmlFor={`${id}-merge`}>{t('merge_label', { name: label })}</Label>
                   <select
                     id={`${id}-merge`}
-                    className="min-h-11 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+                    className="min-h-11 w-full rounded-md border border-border bg-input px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
                     value={mergeTargets[row.key] ?? ''}
                     disabled={busy !== null}
                     onChange={event => {
