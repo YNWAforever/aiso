@@ -1,5 +1,5 @@
 import type { db } from '@/lib/db'
-import { MAX_COMPETITORS, type CompetitorInput } from '@/lib/competitors/schema'
+import { MAX_ALIASES, MAX_COMPETITORS, MAX_DOMAINS, type CompetitorInput } from '@/lib/competitors/schema'
 
 type Sql = ReturnType<typeof db>
 
@@ -169,4 +169,126 @@ export async function archiveCompetitor(sql: Sql, accountId: string, clientId: s
     mirrorArray(sql, accountId, clientId),
   ])
   return !!locked[0] && archived.length > 0
+}
+
+export type MergeResult =
+  | { status: 'merged'; competitor: CompetitorRow; archivedId: string }
+  | { status: 'not_found' }
+  | { status: 'limit'; field: 'aliases' | 'domains' }
+  | { status: 'invalid' }
+
+/**
+ * Folds one live competitor row into another as reviewed aliases. The target
+ * keeps its id and name; the source is archived, never deleted. Both alias and
+ * domain unions are computed from the saved rows inside the transaction under
+ * the client lock, so stale client input cannot widen either list.
+ */
+export async function mergeCompetitor(
+  sql: Sql, accountId: string, clientId: string, sourceId: string, intoId: string,
+): Promise<MergeResult> {
+  if (sourceId.toLowerCase() === intoId.toLowerCase()) return { status: 'invalid' }
+  const [locked, , merged] = await sql.transaction([
+    lock(sql, accountId, clientId),
+    syncArray(sql, accountId, clientId),
+    sql`
+      with source as (
+        select s.id, s.name, s.aliases, s.domains
+        from competitors s
+        where s.id = ${sourceId} and s.client_id = ${clientId} and s.account_id = ${accountId} and s.archived_at is null
+      ), target as (
+        select t.id, t.name, t.aliases, t.domains
+        from competitors t
+        where t.id = ${intoId} and t.client_id = ${clientId} and t.account_id = ${accountId} and t.archived_at is null
+      ), candidate as (
+        select
+          t.id as target_id, t.name as target_name, s.id as source_id,
+          (
+            select coalesce(array_agg(x.value order by x.bucket, x.ord), '{}'::text[])
+            from (
+              select distinct on (lower(btrim(normalize(c.value, NFKC)))) c.value, c.bucket, c.ord
+              from (
+                select u.value, 1 as bucket, u.ordinality as ord
+                from unnest(t.aliases) with ordinality as u(value, ordinality)
+                union all
+                select s.name, 2, 1
+                union all
+                select u.value, 3 as bucket, u.ordinality as ord
+                from unnest(s.aliases) with ordinality as u(value, ordinality)
+              ) c
+              where btrim(c.value) <> ''
+                and lower(btrim(normalize(c.value, NFKC))) <> lower(btrim(normalize(t.name, NFKC)))
+              order by lower(btrim(normalize(c.value, NFKC))), c.bucket, c.ord
+            ) x
+          ) as next_aliases,
+          (
+            select coalesce(array_agg(y.value order by y.bucket, y.ord), '{}'::text[])
+            from (
+              select distinct on (lower(btrim(c.value))) c.value, c.bucket, c.ord
+              from (
+                select u.value, 1 as bucket, u.ordinality as ord
+                from unnest(t.domains) with ordinality as u(value, ordinality)
+                union all
+                select u.value, 2 as bucket, u.ordinality as ord
+                from unnest(s.domains) with ordinality as u(value, ordinality)
+              ) c
+              where btrim(c.value) <> ''
+              order by lower(btrim(c.value)), c.bucket, c.ord
+            ) y
+          ) as next_domains
+        from target t cross join source s
+      ), admitted as (
+        select *,
+          cardinality(next_aliases) <= ${MAX_ALIASES} as aliases_ok,
+          cardinality(next_domains) <= ${MAX_DOMAINS} as domains_ok,
+          cardinality(next_aliases) <= ${MAX_ALIASES} and cardinality(next_domains) <= ${MAX_DOMAINS} as allowed
+        from candidate
+      ), updated as (
+        update competitors k
+        set aliases = a.next_aliases, domains = a.next_domains, updated_at = now()
+        from admitted a
+        where a.allowed and k.id = a.target_id
+          and k.account_id = ${accountId} and k.client_id = ${clientId} and k.archived_at is null
+        returning k.id, k.name, k.aliases, k.domains, k.created_at, k.updated_at
+      ), archived as (
+        update competitors s
+        set archived_at = now(), updated_at = now()
+        from admitted a
+        where a.allowed and s.id = a.source_id
+          and s.account_id = ${accountId} and s.client_id = ${clientId} and s.archived_at is null
+        returning s.id
+      )
+      select
+        case when not a.allowed then 'limit' else 'merged' end as status,
+        case when not a.allowed and not a.aliases_ok then 'aliases'
+             when not a.allowed then 'domains' else null end as limit_field,
+        u.id, u.name, u.aliases, u.domains, u.created_at, u.updated_at,
+        a.source_id as archived_id
+      from admitted a
+      left join updated u on true
+    `,
+    mirrorArray(sql, accountId, clientId),
+  ])
+  if (!locked[0]) return { status: 'not_found' }
+  const row = merged[0] as {
+    status?: string
+    limit_field?: 'aliases' | 'domains' | null
+    id?: string
+    name?: string
+    aliases?: string[]
+    domains?: string[]
+    created_at?: string
+    updated_at?: string
+    archived_id?: string
+  } | undefined
+  if (!row) return { status: 'not_found' }
+  if (row.status === 'limit') return { status: 'limit', field: row.limit_field ?? 'aliases' }
+  if (!row.id || !row.name || !row.archived_id) throw new Error('COMPETITOR_MERGE_READBACK_MISSING')
+  return {
+    status: 'merged',
+    archivedId: row.archived_id,
+    competitor: {
+      id: row.id, name: row.name, aliases: row.aliases ?? [], domains: row.domains ?? [],
+      created_at: row.created_at ?? null, updated_at: row.updated_at ?? null,
+    },
+  }
 }

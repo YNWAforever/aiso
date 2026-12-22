@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { checkCompetitorWebsite, competitorErrorKey, removeCompetitor, saveCompetitor, splitList } from '@/lib/competitors/client'
+import { checkCompetitorWebsite, competitorErrorKey, mergeCompetitor, removeCompetitor, saveCompetitor, splitList } from '@/lib/competitors/client'
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const ROW = { id: 'comp-1', name: 'Acme', aliases: ['AC'], domains: ['acme.com'], created_at: 't', updated_at: 't' }
@@ -22,6 +22,10 @@ describe('competitorErrorKey', () => {
     [400, { error: 'too_many_domains' }, 'err_too_many_domains'],
     [409, { error: 'COMPETITOR_EXISTS' }, 'err_exists'],
     [409, { error: 'COMPETITOR_LIMIT_REACHED', max: 10 }, 'err_limit'],
+    [400, { error: 'invalid_merge' }, 'err_invalid_merge'],
+    [409, { error: 'too_many_aliases' }, 'err_too_many_aliases'],
+    [409, { error: 'too_many_domains' }, 'err_too_many_domains'],
+    [500, { error: 'Competitor merge failed' }, 'err_merge'],
     [401, { error: 'Unauthorized' }, 'err_signed_out'],
     [500, { error: 'Competitor create failed' }, 'err_generic'],
     [400, { error: 'something new' }, 'err_generic'],
@@ -94,6 +98,29 @@ describe('removeCompetitor', () => {
 
   it('reports a failed removal', async () => {
     expect(await removeCompetitor(vi.fn(async () => json(500, {})), 'client-1', 'comp-1')).toEqual({ ok: false, error: 'err_generic' })
+  })
+})
+
+describe('mergeCompetitor', () => {
+  it('POSTs the reviewed target id and returns the updated target row', async () => {
+    const fetcher = vi.fn(async () => json(200, { competitor: ROW, archivedId: 'comp-2' }))
+    expect(await mergeCompetitor(fetcher, 'client-1', 'comp-2', 'comp-1')).toEqual({ ok: true, competitor: ROW })
+    expect(fetcher).toHaveBeenCalledWith('/api/dashboard/clients/client-1/competitors/comp-2/merge', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ into: 'comp-1' }),
+    }))
+  })
+
+  it('maps merge failures without exposing server detail', async () => {
+    expect(await mergeCompetitor(vi.fn(async () => json(409, { error: 'too_many_aliases' })), 'c', 's', 't'))
+      .toEqual({ ok: false, error: 'err_too_many_aliases' })
+    expect(await mergeCompetitor(vi.fn(async () => json(409, { error: 'too_many_domains' })), 'c', 's', 't'))
+      .toEqual({ ok: false, error: 'err_too_many_domains' })
+    expect(await mergeCompetitor(vi.fn(async () => json(400, { error: 'invalid_merge' })), 'c', 's', 't'))
+      .toEqual({ ok: false, error: 'err_invalid_merge' })
+    expect(await mergeCompetitor(vi.fn(async () => json(500, { error: 'Competitor merge failed' })), 'c', 's', 't'))
+      .toEqual({ ok: false, error: 'err_merge' })
+    expect(await mergeCompetitor(vi.fn(async () => { throw new TypeError('offline') }), 'c', 's', 't'))
+      .toEqual({ ok: false, error: 'err_generic' })
   })
 })
 

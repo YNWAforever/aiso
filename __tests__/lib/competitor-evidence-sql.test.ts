@@ -5,6 +5,7 @@ import type { db } from '@/lib/db'
 import { readCompetitorEvidence, type CompetitorEvidence } from '@/lib/pulse/competitor-evidence'
 import { ALL_PLATFORMS, readShareOfVoice, shareOfVoiceCsv } from '@/lib/pulse/share-of-voice'
 import { computeWeeklySummary } from '@/lib/pulse/summary'
+import { listCompetitors, mergeCompetitor } from '@/lib/competitors/store'
 
 const ACCOUNT = '10000000-0000-4000-8000-000000000001'
 const OTHER = '10000000-0000-4000-8000-000000000002'
@@ -19,9 +20,24 @@ function sqlText(parts: TemplateStringsArray) {
   return parts.reduce((query, part, index) => query + (index ? `$${index}` : '') + part, '')
 }
 
-const sql = (async (parts: TemplateStringsArray, ...values: unknown[]) => {
-  return (await pg.query(sqlText(parts), values)).rows
-}) as unknown as ReturnType<typeof db>
+type PendingQuery = { text: string; values: unknown[] }
+const sql = Object.assign(
+  (parts: TemplateStringsArray, ...values: unknown[]) => {
+    const query: PendingQuery = { text: sqlText(parts), values }
+    return {
+      ...query,
+      then: (resolve: (rows: unknown[]) => unknown, reject: (error: unknown) => unknown) =>
+        pg.query(query.text, query.values).then(result => result.rows).then(resolve, reject),
+    }
+  },
+  {
+    transaction: async (queries: PendingQuery[]) => pg.transaction(async tx => {
+      const results: unknown[][] = []
+      for (const query of queries) results.push((await tx.query(query.text, query.values)).rows)
+      return results
+    }),
+  },
+) as unknown as ReturnType<typeof db>
 
 type ExplainNode = {
   'Node Type': string
@@ -49,7 +65,8 @@ beforeAll(async () => {
     create table prompt_bank(id uuid primary key, client_id uuid references clients(id));
     create table competitors(id uuid primary key default gen_random_uuid(), account_id uuid references accounts(id),
       client_id uuid references clients(id), name text, aliases text[] default '{}',
-      created_at timestamptz default now(), archived_at timestamptz);
+      domains text[] not null default '{}', created_at timestamptz default now(),
+      updated_at timestamptz default now(), archived_at timestamptz);
     create table pulse_runs(id uuid primary key, account_id uuid references accounts(id), client_id uuid references clients(id),
       scan_week date, purpose text, manifest jsonb default '{}');
     create table pulse_run_items(id uuid primary key, run_id uuid references pulse_runs(id),
@@ -535,5 +552,119 @@ describe('scoped competitor evidence', () => {
     expect(await sql`select grantee, privilege_type from information_schema.table_privileges
       where table_schema = 'public' and table_name = ${view} and grantee in ('aeo_app', 'PUBLIC')`)
       .toEqual([{ grantee: 'aeo_app', privilege_type: 'SELECT' }])
+  })
+})
+
+describe('reviewed competitor merge', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('merges two script rows into one canonical competitor and counts once per answer', async () => {
+    vi.stubEnv('FEATURE_PULSE_COMPETITOR_TRUST', '1')
+    const [target] = await sql`insert into competitors(account_id, client_id, name, aliases, domains, created_at)
+      values (${ACCOUNT}, ${CLIENT}, 'Morgan Stanley', array['MS'], array['morganstanley.com'], '2026-01-01')
+      returning id` as Array<{ id: string }>
+    const [source] = await sql`insert into competitors(account_id, client_id, name, aliases, domains, created_at)
+      values (${ACCOUNT}, ${CLIENT}, '摩根士丹利', array['大摩'], array['morganstanley.com.cn'], '2026-01-02')
+      returning id` as Array<{ id: string }>
+    await sql`update clients set competitors = array['Morgan Stanley', '摩根士丹利']
+      where id = ${CLIENT} and account_id = ${ACCOUNT}`
+    await answer(['Morgan Stanley', '摩根士丹利', 'MORGAN STANLEY'], { purpose: 'canonical', at: '2026-10-05T09:00:00Z' })
+    await answer(['摩根士丹利'], { platform: 'claude', at: '2026-10-05T10:00:00Z' })
+    await answer([], { platform: 'gpt-4o', at: '2026-10-05T11:00:00Z', noPrompt: true })
+
+    const before = await readCompetitorEvidence(sql, scope, 4)
+    expect(before?.configured.map(c => c.label)).toEqual(['Morgan Stanley', '摩根士丹利'])
+    expect(configuredMentionCounts(before, 'Morgan Stanley')).toEqual([1, 0, 0])
+    expect(configuredMentionCounts(before, '摩根士丹利')).toEqual([1, 1, 0])
+    const rawBefore = await rawMentionArrays()
+
+    const merged = await mergeCompetitor(sql, ACCOUNT, CLIENT, source!.id, target!.id)
+    expect(merged).toMatchObject({
+      status: 'merged',
+      archivedId: source!.id,
+      competitor: {
+        id: target!.id,
+        name: 'Morgan Stanley',
+        aliases: ['MS', '摩根士丹利', '大摩'],
+        domains: ['morganstanley.com', 'morganstanley.com.cn'],
+      },
+    })
+    expect(await sql`select archived_at from competitors where id = ${source!.id}`)
+      .not.toEqual([{ archived_at: null }])
+    expect((await listCompetitors(sql, ACCOUNT, CLIENT))?.map(c => c.name)).toEqual(['Morgan Stanley'])
+    expect(await sql`select competitors from clients where id = ${CLIENT}`)
+      .toEqual([{ competitors: ['Morgan Stanley'] }])
+
+    const after = await readCompetitorEvidence(sql, scope, 4)
+    expect(after?.configured).toEqual([{ key: 'competitor:morgan stanley', label: 'Morgan Stanley' }])
+    expect(configuredMentionCounts(after, 'Morgan Stanley')).toEqual([1, 1, 0])
+    expect(after?.answers[0].competitors).toEqual([
+      { key: 'competitor:morgan stanley', label: 'Morgan Stanley', kind: 'competitor' },
+    ])
+    expect(await rawMentionArrays()).toEqual(rawBefore)
+
+    const share = await readShareOfVoice(sql, ACCOUNT, CLIENT)
+    expect(share?.subjects.filter(subject => subject.kind === 'competitor').map(subject => subject.label))
+      .toEqual(['Morgan Stanley'])
+    expect(share?.ambiguous).toBe(false)
+    expect(shareOfVoiceCsv(share!)).toContain('Morgan Stanley,competitor,2,3,66.7')
+
+    await computeWeeklySummary(sql, { ...scope, scanWeek: WEEK })
+    const [aggregate] = await sql`select top_competitors from pulse_weekly_summary
+      where client_id = ${CLIENT} and scan_week = ${WEEK} and platform is null`
+    expect(aggregate?.top_competitors).toEqual({ 'Morgan Stanley': 2 })
+  })
+
+  it('rejects alias and domain cap overflow atomically without archiving or changing the target', async () => {
+    const [target] = await sql`insert into competitors(account_id, client_id, name, aliases, domains, created_at)
+      values (${ACCOUNT}, ${CLIENT}, 'Acme', array['A1','A2','A3','A4','A5'], array['a.com','b.com','c.com','d.com','e.com'], '2026-01-01')
+      returning id` as Array<{ id: string }>
+    const [aliasSource] = await sql`insert into competitors(account_id, client_id, name, created_at)
+      values (${ACCOUNT}, ${CLIENT}, 'Rival', '2026-01-02') returning id` as Array<{ id: string }>
+    expect(await mergeCompetitor(sql, ACCOUNT, CLIENT, aliasSource!.id, target!.id))
+      .toEqual({ status: 'limit', field: 'aliases' })
+    expect(await sql`select aliases, archived_at from competitors where id = ${target!.id}`)
+      .toEqual([{ aliases: ['A1', 'A2', 'A3', 'A4', 'A5'], archived_at: null }])
+    expect(await sql`select archived_at from competitors where id = ${aliasSource!.id}`)
+      .toEqual([{ archived_at: null }])
+
+    const [domainTarget] = await sql`insert into competitors(account_id, client_id, name, domains, created_at)
+      values (${ACCOUNT}, ${CLIENT}, 'Beta', array['a.com','b.com','c.com','d.com','e.com'], '2026-01-03')
+      returning id` as Array<{ id: string }>
+    const [domainSource] = await sql`insert into competitors(account_id, client_id, name, domains, created_at)
+      values (${ACCOUNT}, ${CLIENT}, 'Beta HK', array['f.com'], '2026-01-04') returning id` as Array<{ id: string }>
+    expect(await mergeCompetitor(sql, ACCOUNT, CLIENT, domainSource!.id, domainTarget!.id))
+      .toEqual({ status: 'limit', field: 'domains' })
+    expect(await sql`select aliases, domains, archived_at from competitors where id = ${domainTarget!.id}`)
+      .toEqual([{ aliases: [], domains: ['a.com', 'b.com', 'c.com', 'd.com', 'e.com'], archived_at: null }])
+    expect(await sql`select archived_at from competitors where id = ${domainSource!.id}`)
+      .toEqual([{ archived_at: null }])
+  })
+
+  it('refuses self, foreign, archived and missing rows', async () => {
+    const [target] = await sql`insert into competitors(account_id, client_id, name)
+      values (${ACCOUNT}, ${CLIENT}, 'Acme') returning id` as Array<{ id: string }>
+    const [source] = await sql`insert into competitors(account_id, client_id, name)
+      values (${ACCOUNT}, ${CLIENT}, 'Acme HK') returning id` as Array<{ id: string }>
+    const [foreign] = await sql`insert into competitors(account_id, client_id, name)
+      values (${OTHER}, ${FOREIGN}, 'Foreign Rival') returning id` as Array<{ id: string }>
+    expect(await mergeCompetitor(sql, ACCOUNT, CLIENT, source!.id, source!.id)).toEqual({ status: 'invalid' })
+    expect(await mergeCompetitor(sql, ACCOUNT, CLIENT, foreign!.id, target!.id)).toEqual({ status: 'not_found' })
+    expect(await mergeCompetitor(sql, OTHER, CLIENT, source!.id, target!.id)).toEqual({ status: 'not_found' })
+    expect(await mergeCompetitor(sql, ACCOUNT, CLIENT, source!.id, crypto.randomUUID())).toEqual({ status: 'not_found' })
+    await sql`update competitors set archived_at = now() where id = ${target!.id}`
+    expect(await mergeCompetitor(sql, ACCOUNT, CLIENT, source!.id, target!.id)).toEqual({ status: 'not_found' })
+  })
+
+  it('deduplicates reviewed aliases and domains by NFKC and case', async () => {
+    const [target] = await sql`insert into competitors(account_id, client_id, name, aliases, domains)
+      values (${ACCOUNT}, ${CLIENT}, 'Acme', array['ＨＳＢＣ', 'Acme Co'], array['acme.com']) returning id` as Array<{ id: string }>
+    const [source] = await sql`insert into competitors(account_id, client_id, name, aliases, domains)
+      values (${ACCOUNT}, ${CLIENT}, 'hsbc', array['HSBC', 'Acme Co', '  '], array['ACME.com', 'hk.example']) returning id` as Array<{ id: string }>
+    const result = await mergeCompetitor(sql, ACCOUNT, CLIENT, source!.id, target!.id)
+    expect(result).toMatchObject({
+      status: 'merged',
+      competitor: { aliases: ['ＨＳＢＣ', 'Acme Co'], domains: ['acme.com', 'hk.example'] },
+    })
   })
 })

@@ -17,6 +17,10 @@ const saved: CompetitorView = {
   created_at: '2026-10-10T00:00:00Z', updated_at: '2026-10-10T00:00:00Z',
 }
 const legacy: CompetitorView = { id: null, name: 'Hang Seng Bank', aliases: [], domains: [], created_at: null, updated_at: null }
+const second: CompetitorView = {
+  id: 'comp-2', name: 'Morgan Stanley', aliases: [], domains: ['morganstanley.com'],
+  created_at: '2026-10-11T00:00:00Z', updated_at: '2026-10-11T00:00:00Z',
+}
 
 function render(competitors: CompetitorView[], locale: 'en' | 'zh-HK' = 'en', max = 10) {
   return renderToStaticMarkup(
@@ -77,7 +81,27 @@ describe('CompetitorsEditor', () => {
   it('never renders a raw message key', () => {
     for (const locale of ['en', 'zh-HK'] as const) {
       expect(render([saved, legacy], locale)).not.toMatch(/competitors\.|err_|_label|_hint/)
+      expect(render([saved, second], locale)).not.toMatch(/competitors\.|err_|_label|_hint/)
     }
+  })
+
+  it('offers a reviewed merge only between saved competitors, in both locales', () => {
+    const html = render([saved, second])
+    expect(html).toContain('Merge HSBC Holdings into')
+    expect(html).toContain('Merge Morgan Stanley into')
+    expect(html).toContain('<option value="comp-2">Morgan Stanley</option>')
+    expect(html).toContain('<option value="comp-1">HSBC Holdings</option>')
+    expect(html).toContain('Choose a competitor')
+    expect(html).toContain('aria-label="Review merging HSBC Holdings"')
+    const mergeIds = [...html.matchAll(/<select[^>]*id="([^"]+)"/g)].map(match => match[1])
+    expect(mergeIds).toHaveLength(2)
+    for (const id of mergeIds) expect(html).toContain(`for="${id}"`)
+    expect(render([saved, legacy])).not.toContain('Merge HSBC Holdings into')
+
+    const zh = render([saved, second], 'zh-HK')
+    expect(zh).toContain('將 HSBC Holdings 合併至')
+    expect(zh).toContain('檢視合併 Morgan Stanley')
+    expect(zh).toContain('選擇競爭對手')
   })
 
   it('offers a live website check where a website exists, and names what its absence costs', () => {
