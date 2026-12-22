@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "phase": 6,
+  "baselineBuild": "3244d9ffb3d9feaf4144371291dc9a537248340d",
+  "cutoff": "2026-12-22T10:02:00.000Z",
+  "prerequisites": [
+    {
+      "id": "isolated_test_owner",
+      "state": "missing",
+      "note": "No dedicated isolated test-owner account or session is connected; the shared real-brand account is never used for writes."
+    },
+    {
+      "id": "distinct_approver",
+      "state": "missing",
+      "note": "No second test identity has been invited through the supported flow and granted approver access only on the test workspace."
+    },
+    {
+      "id": "designated_mailbox",
+      "state": "missing",
+      "note": "No designated test mailbox is connected for sign-in and delivery receipt."
+    },
+    {
+      "id": "stripe_test_mode",
+      "state": "unconfirmed",
+      "note": "Production Stripe key mode is unconfirmed; no test-mode checkout or webhook has been attempted."
+    },
+    {
+      "id": "controlled_scan_target",
+      "state": "missing",
+      "note": "No controlled scan domain or approved fixture target has been supplied for hosted scan creation."
+    }
+  ],
+  "rows": [
+    {
+      "id": "scan_creation",
+      "title": "Scan creation",
+      "status": "blocked",
+      "blocker": "Isolated test-owner session and controlled scan target not supplied.",
+      "attempts": []
+    },
+    {
+      "id": "onboarding_to_home",
+      "title": "Onboarding to Home",
+      "status": "blocked",
+      "blocker": "Fresh isolated test-owner sign-in and designated mailbox access required.",
+      "attempts": []
+    },
+    {
+      "id": "independent_approval",
+      "title": "Independent approval",
+      "status": "blocked",
+      "blocker": "Two distinct isolated test identities (owner and approver) required.",
+      "attempts": []
+    },
+    {
+      "id": "delivery_and_outcome",
+      "title": "Delivery and outcome",
+      "status": "blocked",
+      "blocker": "Approved test version and isolated owner session required.",
+      "attempts": []
+    },
+    {
+      "id": "email_delivery",
+      "title": "Email delivery",
+      "status": "blocked",
+      "blocker": "Designated test mailbox not connected; no unrelated mailbox may be read.",
+      "attempts": []
+    },
+    {
+      "id": "payment_test_mode",
+      "title": "Payment test mode",
+      "status": "blocked",
+      "blocker": "Stripe test mode unconfirmed and no isolated test checkout authorized.",
+      "attempts": []
+    }
+  ]
+}
