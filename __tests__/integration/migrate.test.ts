@@ -92,6 +92,8 @@ describe('migration runner against a real branch', () => {
     // server-side with no client policies.
     // 125's delivery event ledger is the same server-side, no-policy posture.
     // 126's recheck ledger and subject snapshots follow that same posture.
+    // 127's anonymous funnel aggregate is tenant-less and app-role-only with
+    // no client policies, reviewed as the same deliberate default-deny posture.
     const rows = await sql`
       select c.relname as table_name
       from pg_class c
@@ -110,6 +112,7 @@ describe('migration runner against a real branch', () => {
       'client_report_versions',
       'client_reports',
       'fix_billing_events',
+      'funnel_daily_aggregates',
       'google_drive_connections',
       'public_scan_rate_limits',
       'pulse_legacy_aio_dispatch',
