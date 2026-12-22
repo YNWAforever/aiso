@@ -6,7 +6,8 @@ Spec: [Phase 6.3/6.4 specification](../specs/2026-12-22-phase6-closeout-competit
 > **Execution status (22 December 2026).** The user approved Direction 1 and
 > instructed: write the 6.3/6.4 spec and phased plan, then proceed with **6.3**
 > and **6.4**, keeping **Pulse paused**. **6.2 monitoring restart is NOT
-> authorised.**
+> authorised.** 6.3 merged in PR #386 at `020ee709` with a VERIFIED production
+> receipt; 6.4 closeout is recorded in `docs/ux/phase6-closeout.md`.
 
 ## Constraints (apply to every PR)
 
@@ -110,16 +111,16 @@ source `archived_at/updated_at`; mirror `clients.competitors`. No delete.
   and affected browser suites; fixture class only.
 - Competitor regression evidence from 6.3 (fixture class).
 
-- [ ] **Step 1: After 6.3 merge and production receipt, take the dated
+- [x] **Step 1: After 6.3 merge and production receipt, take the dated
   read-only production snapshot.** Record only aggregate values, cutoff and
   SHA; label incomparable windows clearly.
-- [ ] **Step 2: Re-run hosted status and dead-end audit.** Keep 0/6 hosted
+- [x] **Step 2: Re-run hosted status and dead-end audit.** Keep 0/6 hosted
   blocked; no fixture row upgrades hosted evidence.
-- [ ] **Step 3: Write `docs/ux/phase6-closeout.md`.** Dated comparison table,
+- [x] **Step 3: Write `docs/ux/phase6-closeout.md`.** Dated comparison table,
   prioritized findings (competitor identity resolved in fixture/regression,
   hosted gap remains, friction window still immature), decisions (Pulse
   paused, 6.2 not authorised), next-scope recommendation.
-- [ ] **Step 4: Update plan/runbook and verify docs links, text audit, CI,
+- [x] **Step 4: Update plan/runbook and verify docs links, text audit, CI,
   merge and production receipt.**
 
 ## Verification commands

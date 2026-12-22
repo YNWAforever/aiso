@@ -221,3 +221,17 @@ scheduled collection remains paused throughout.
 - Pulse scheduled collection stays paused. No Worker schedule or configuration
   change is part of 6.0 or 6.1. 6.2 needs a separate decision plus a budget cap,
   bounded cohort, coverage/failure metrics and a verified stop path.
+- 6.3 reviewed competitor identity: PR #386 merged at `020ee709`; release
+  receipt VERIFIED (deployment `dpl_Egsyoxjg7nnYTERhogDmc3vSJgSx` READY on
+  `aiso-kappa.vercel.app`, 13 checks, all 125 shipped migrations recorded,
+  Worker schedules unchanged). A reviewed merge folds a duplicate source
+  competitor's name/aliases/domains into a canonical target within the existing
+  5-alias/5-domain caps, archives the source and mirrors one live name; PGlite
+  and Chromium/mobile browser tests prove both spellings count once per answer
+  and raw answer arrays/saved summaries are untouched. Production competitor
+  rows were not rewritten.
+- 6.4 closeout: [Phase 6 closeout](../ux/phase6-closeout.md) records the
+  `2026-12-22T15:14:02Z` read-only production snapshot, the dated Phase 5
+  comparison, prioritized findings and recommendation. Pulse remains paused;
+  6.2 is not authorised. No destination, module, flag, event or migration was
+  added by 6.3/6.4; migration 127 stays the latest applied migration.
