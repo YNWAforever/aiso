@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { readLimitedJson } from '@/lib/approvals/request'
 import { logRedactedFunnelEvent, redactFunnelEvent } from '@/lib/observability/funnel'
+import { recordFunnelAggregate } from '@/lib/observability/funnel-store'
 import {
   consumeFunnelEventRateLimit,
   funnelEventRateLimitHeaders,
@@ -28,23 +29,35 @@ export async function POST(request: NextRequest) {
   const redacted = redactFunnelEvent(body)
   if (!redacted) return NextResponse.json(INVALID_EVENT, { status: 400 })
 
-  // This endpoint is unauthenticated and appends a log line per request, which
-  // on Vercel is billed, quota'd storage. The 2 KiB cap above bounds each
-  // line's size; this bounds how many there can be.
+  // This endpoint is unauthenticated and writes a runtime log line plus one
+  // aggregate upsert per request. The 2 KiB cap above bounds each line's size;
+  // this bounds how many writes there can be.
   let headers: Headers | undefined
+  let metered = false
   try {
     const decision = await consumeFunnelEventRateLimit(request)
     headers = funnelEventRateLimitHeaders(decision)
     if (!decision.allowed) {
       return NextResponse.json({ error: 'Too many funnel events' }, { status: 429, headers })
     }
+    metered = true
   } catch {
-    // Fail open. This is a cost control, not a security boundary, and
-    // trackFunnelEvent is a fire-and-forget beacon the client cannot retry
-    // usefully — losing telemetry to a limiter outage is worse than serving it.
+    // Fail open for the runtime log line only. This is a cost control, not a
+    // security boundary, and the fire-and-forget beacon cannot act on an error.
+    // The aggregate write is skipped: an undecided limiter must not open an
+    // unmetered database write path.
     console.error('[funnel] rate-limit-failed')
   }
 
   logRedactedFunnelEvent(redacted)
+  if (metered) {
+    try {
+      await recordFunnelAggregate(redacted)
+    } catch {
+      // Telemetry is best-effort: a failed aggregate write never fails the
+      // beacon and never logs the payload.
+      console.error('[funnel] aggregate-failed')
+    }
+  }
   return NextResponse.json({ ok: true }, { headers })
 }

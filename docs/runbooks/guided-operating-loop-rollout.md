@@ -181,3 +181,37 @@ provision the isolated test owner, distinct approver, designated test mailbox
 and confirmed Stripe test mode; run the six hosted rows; take a mature
 post-release cohort read — before any Phase 6 product change. See the baseline's
 “Recommendation for the next phase”.
+
+## Phase 6 — 22 December 2026
+
+The user approved Direction 1: write the Phase 6 spec and phased plan, then
+proceed with 6.0 (hosted acceptance kit) and 6.1 (sealed daily funnel
+aggregates). The monitoring pilot (6.2) is **not authorised**, and Pulse
+scheduled collection remains paused throughout.
+
+- Spec and plan: [Phase 6 specification](../superpowers/specs/2026-12-22-phase6-prove-and-operate-the-loop.md)
+  and [phased plan](../superpowers/plans/2026-12-22-phase6-prove-and-operate-the-loop.md).
+- 6.0 hosted acceptance kit: [hosted acceptance runbook](hosted-acceptance.md),
+  [six-row register](../ux/phase6-hosted-acceptance.md) and its machine-readable
+  twin `docs/ux/phase6-hosted-acceptance.json`. At the `2026-12-22T10:02:00Z`
+  cutoff, **0 of 6 rows observed**; all rows `blocked` with named prerequisites
+  (isolated test owner, distinct approver, designated mailbox, confirmed Stripe
+  test mode, controlled scan target). The kit's `status` output separates
+  observed rows from full locale × viewport coverage (4 cells per row).
+- 6.1 sealed funnel aggregates: migration `127_funnel_daily_aggregates.sql`
+  creates the tenant-less daily aggregate table (no identifiers; RLS enabled
+  with no policies; `aeo_app` select/insert/update only). `/api/funnel-events`
+  upserts accepted beacons best-effort after validation and rate limiting; a
+  limiter failure keeps the runtime log line but skips the aggregate write.
+  Server-emitted `guided_legacy_redirect` log lines are not aggregated in 6.1.
+  The read-only operator view is
+  `node scripts/observability/friction-report.mjs --from YYYY-MM-DD --to YYYY-MM-DD [--json]`.
+  First dated read and limits: [Phase 6 step-friction baseline](../ux/phase6-friction-baseline.md).
+  Migration 127 is applied only under explicit approval before the production
+  build depends on it.
+- Hosted acceptance rows stay `blocked`/`unobserved` with their named
+  prerequisites; fixtures and read-only checks never upgrade them. No live
+  charge, no real-customer write, no unrelated mailbox access.
+- Pulse scheduled collection stays paused. No Worker schedule or configuration
+  change is part of 6.0 or 6.1. 6.2 needs a separate decision plus a budget cap,
+  bounded cohort, coverage/failure metrics and a verified stop path.

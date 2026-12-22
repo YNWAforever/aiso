@@ -133,7 +133,7 @@ blockers; the runbook makes the six rows repeatable without storing secrets.
   coverage is accepted `/api/funnel-events` beacons; server-emitted
   `guided_legacy_redirect` log lines are not aggregated in 6.1.
 
-- [ ] **Step 1: Write failing tests first.** Pure mapping tests (guided variant
+- [x] **Step 1: Cover the aggregate contract with tests.** Pure mapping tests (guided variant
   ordering/duration, core provider/errorCode, excluded `attemptId`/`scanHash`,
   UTC day boundary, unknown name/locale → null); PGlite test applying migration
   127 (create `aeo_app` role and check grants; two upserts → `hits = 2`; a new
@@ -141,14 +141,14 @@ blockers; the runbook makes the six rows repeatable without storing secrets.
   column; rejected values fail checks); route tests (aggregate called once for
   an accepted event, never for invalid/rate-limited, exception still returns
   200 with safe error marker).
-- [ ] **Step 2: Write migration 127** following project conventions: RLS
+- [x] **Step 2: Write migration 127** following project conventions: RLS
   enabled, guarded `do $acl$` role revokes/grants (`findUnguardedRoleStatements`
   clean), no policies, comment explaining the deliberately tenant-less
   aggregate and limits.
-- [ ] **Step 3: Implement the pure mapping and store.**
-- [ ] **Step 4: Wire the route** as best-effort; update route tests to mock the
+- [x] **Step 3: Implement the pure mapping and store.**
+- [x] **Step 4: Wire the route** as best-effort; update route tests to mock the
   store module explicitly (no real DB in unit tests).
-- [ ] **Step 5: Operator CLI** `node scripts/observability/friction-report.mjs
+- [x] **Step 5: Operator CLI** `node scripts/observability/friction-report.mjs
   --from YYYY-MM-DD --to YYYY-MM-DD [--json]`, reading `DATABASE_URL` read-only,
   printing counts by day/event/locale/variant; no new dependency.
 - [ ] **Step 6: Apply migration 127 to production** under the normal migration
@@ -159,6 +159,9 @@ blockers; the runbook makes the six rows repeatable without storing secrets.
   receipt; run a dated first friction read and record it in
   `docs/ux/phase6-friction-baseline.md` (0 rows or observed counts at that
   cutoff, with the explicit limit that beacons are directional only).
+
+Steps 6–7 are pending explicit production approval for migration 127; the
+implementation and its local gates are complete.
 
 **Exit:** aggregates persist with no identifiers, the beacon response is
 unchanged, the operator query returns counts/duration buckets by event, locale
