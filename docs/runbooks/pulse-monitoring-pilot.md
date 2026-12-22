@@ -4,6 +4,7 @@
 
 Spec: [Phase 8 specification](../superpowers/specs/2026-12-23-phase8-monitoring-pilot.md)
 · Plan: [phased plan](../superpowers/plans/2026-12-23-phase8-monitoring-pilot.md)
+· Phase 9 operator tooling and automatic closeout: [Phase 9 runbook](phase9-operator-closeout.md)
 
 ## Approved terms
 

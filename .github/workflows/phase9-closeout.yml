@@ -1,0 +1,51 @@
+name: Phase 9 evidence closeout
+
+# Read-only daily evidence-window evaluation. It never activates the pilot,
+# alters data, edits the hosted register or changes schedules. Without the
+# optional repository variables the decision is PAUSED (pilot_not_configured).
+on:
+  schedule:
+    - cron: '43 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase9-evidence-closeout
+  cancel-in-progress: false
+
+jobs:
+  closeout:
+    name: Evaluate evidence window and closeout decision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+      - run: npm ci
+      - name: Evaluate automatic closeout decision
+        env:
+          PULSE_PILOT_CLIENT_IDS: ${{ vars.PULSE_PILOT_CLIENT_IDS }}
+          PULSE_PILOT_START_AT: ${{ vars.PULSE_PILOT_START_AT }}
+          DATABASE_URL: ${{ secrets.PHASE9_READ_DATABASE_URL }}
+        run: |
+          mkdir -p artifacts/phase9
+          set -o pipefail
+          node scripts/operator/phase9-operator.ts closeout --out artifacts/phase9/closeout.json | tee artifacts/phase9/closeout.log
+      - name: Publish closeout summary
+        if: always()
+        run: |
+          if [ -f artifacts/phase9/closeout.log ]; then
+            cat artifacts/phase9/closeout.log >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload closeout receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase9-closeout
+          path: artifacts/phase9/
+          if-no-files-found: warn

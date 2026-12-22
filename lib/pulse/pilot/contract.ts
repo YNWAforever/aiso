@@ -50,13 +50,20 @@ const START_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3})
 
 export type PilotEnv = Record<string, string | undefined>
 
-export type PilotConfig = {
+export type PilotWindow = {
   clientIds: readonly [string, string]
   startAt: string
   startMs: number
   endMs: number
+}
+
+export type PilotConfig = PilotWindow & {
   apiKey: string
 }
+
+export type PilotWindowParse =
+  | { ok: true; window: PilotWindow }
+  | { ok: false; reasons: readonly string[] }
 
 export type PilotConfigParse =
   | { ok: true; config: PilotConfig }
@@ -76,7 +83,13 @@ export function pilotConfigVariablesPresent(env: PilotEnv = process.env): boolea
   return PILOT_CONFIG_KEYS.some(key => filled(env[key]) !== '')
 }
 
-export function parsePilotConfig(env: PilotEnv = process.env): PilotConfigParse {
+/**
+ * The non-secret definition of the approved pilot window (two brands and a
+ * 28-day start instant). It deliberately does not require the provider key or
+ * the enable/pause flags, so read-only operator tooling can evaluate the
+ * evidence window without receiving any provider secret or activating anything.
+ */
+export function parsePilotWindow(env: PilotEnv = process.env): PilotWindowParse {
   const reasons: string[] = []
 
   const idTokens = filled(env.PULSE_PILOT_CLIENT_IDS)
@@ -108,22 +121,27 @@ export function parsePilotConfig(env: PilotEnv = process.env): PilotConfigParse 
     }
   }
 
-  const apiKey = env.PULSE_PILOT_OPENROUTER_API_KEY ?? ''
-  if (!apiKey) reasons.push('api_key_missing')
-  else if (apiKey !== apiKey.trim()) reasons.push('api_key_format')
-  else if (apiKey === filled(env.OPENROUTER_API_KEY)) reasons.push('api_key_shared')
-
   if (reasons.length || !Number.isFinite(startMs)) return { ok: false, reasons }
   return {
     ok: true,
-    config: {
+    window: {
       clientIds: [parts[0], parts[1]] as const,
       startAt,
       startMs,
       endMs: startMs + PILOT_DURATION_MS,
-      apiKey,
     },
   }
+}
+
+export function parsePilotConfig(env: PilotEnv = process.env): PilotConfigParse {
+  const window = parsePilotWindow(env)
+  const reasons: string[] = window.ok ? [] : [...window.reasons]
+  const apiKey = env.PULSE_PILOT_OPENROUTER_API_KEY ?? ''
+  if (!apiKey) reasons.push('api_key_missing')
+  else if (apiKey !== apiKey.trim()) reasons.push('api_key_format')
+  else if (apiKey === filled(env.OPENROUTER_API_KEY)) reasons.push('api_key_shared')
+  if (!window.ok || reasons.length) return { ok: false, reasons }
+  return { ok: true, config: { ...window.window, apiKey } }
 }
 
 /** The exact variant a pilot run must request: Gemini Flash and nothing else. */

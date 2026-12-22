@@ -266,6 +266,34 @@ begin until all five prerequisites are `met` and
   127 stays the latest applied migration. No hosted row is upgraded by fixture,
   disposable-branch or read-only evidence.
 
+## Phase 9 — 23 December 2026
+
+The user approved Direction 1 with the **hosted evidence pass deferred** and
+the **pilot kept paused**. Phase 9.0–9.2 delivers read-only operator tooling,
+closed guardrails and an automatic evidence-window/closeout runner; no hosted
+test attempt, pilot configuration, provider spend, schedule change or
+migration is part of it.
+
+- Spec and plan: [Phase 9 specification](../superpowers/specs/2026-12-23-phase9-operator-tooling-closeout.md)
+  and [phased plan](../superpowers/plans/2026-12-23-phase9-operator-tooling-closeout.md).
+- Operator runbook: [operator console and automatic closeout](phase9-operator-closeout.md).
+- `npm run phase9:status` / `phase9:closeout` read the committed hosted
+  register and optional read-only facts, then emit a secret-free snapshot with
+  one closed outcome: `paused`, `pending`, `hold`, `stop` or `widen`. With no
+  pilot window configured the outcome is `paused` (`pilot_not_configured`) and
+  no database is contacted.
+- Decision guardrails are fail-closed: missing facts or evidence can only
+  produce `hold` (or `paused`/`pending`), never `widen`; any guard/budget or
+  hosted failure produces `stop`. The decision cannot activate or widen the
+  pilot.
+- `.github/workflows/phase9-closeout.yml` runs the closeout daily (read-only,
+  `contents: read`) and on demand, writing `phase9-closeout` artifact and job
+  summary. Repository variables for the pilot window and a read-only DB secret
+  are optional and remain unset while the pilot is paused; the scheduled run
+  reports `paused` until then.
+- The hosted register remains `0/6`; Pulse remains paused with unchanged
+  Worker schedules and migration 127 as the latest recorded migration.
+
 ## Phase 8 — 23 December 2026
 
 The user approved Direction 1: **two internal test brands, 8 questions, Gemini
