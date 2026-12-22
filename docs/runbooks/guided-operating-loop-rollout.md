@@ -133,3 +133,51 @@ Update this register and `docs/ux/phase5-baseline.md` with the dated evidence cl
 after each hosted check. A missing prerequisite stays a named blocker; it is not
 worked around by reading unrelated mail, borrowing a real customer account or
 submitting a live transaction.
+
+## Phase 5 closeout — 22 December 2026
+
+Phase 5 (First value to measured outcome) closes after the Phase 5.3 release
+`bbdd1b9b` (PR #381). Evidence and decisions:
+
+- Spec and plan: [Phase 5 specification](../superpowers/specs/2026-12-21-phase5-first-value-to-measured-outcome.md)
+  and [phased plan](../superpowers/plans/2026-12-21-phase5-first-value-to-measured-outcome.md).
+- Baseline and post-change window: [Phase 5 evidence baseline](../ux/phase5-baseline.md).
+  Original baseline 21 December 2026 (build `e5137ef3`); dated post-change window
+  22 December 2026 `03:19:13Z` (build `bbdd1b9b`, about 14 hours after the baseline
+  cutoff — every cohort row is labelled incomparable for effect claims).
+- Releases: #377 (spec and plan), #378 (baseline and hosted register), #379 (5.1
+  first value in one sitting), #380 (5.2 Work timeline), #381 (5.3 monthly close
+  queue and report view). Each merged with all required checks green and a
+  recorded production receipt; production at closeout runs `bbdd1b9b` with 124
+  migrations and the unchanged Worker schedules `0 9 * * *`, `17 16 * * *`,
+  `47 7 * * 1`.
+- Dead-end audit: 32 state rows (Home 15, Monitor 2, Work 8, monthly close 7)
+  walked in fixtures in `en` and `zh-HK`: **0 unexplained dead ends**, one
+  explicit safe terminal (`dismissed` Work state excluded from the active queue).
+  Test: `__tests__/lib/phase5-dead-end-audit.test.tsx`. Fixture audit only — the
+  hosted state walk is `unobserved`.
+- Usability tasks: the three tasks were walked in synthetic fixtures (completion
+  and friction recorded in the baseline); hosted test-account sessions are
+  `unobserved` (no isolated test owner, second approver identity, designated test
+  mailbox or confirmed Stripe test mode).
+- Post-change measures: no durable count moved in the 14-hour window. Targets
+  with denominators and windows are recorded in the baseline; none is claimed met
+  from this window. No improvement or regression claim is made.
+
+Decisions:
+
+- No further code change was opened in 5.4: the deterministic audit found no dead
+  end and the observation window is too short for an evidence-backed fix. Do not
+  add a new event, module, destination, migration or schedule change.
+- Pulse scheduled collection stays paused. `PULSE_COLLECTION_PAUSED` remains a
+  display setting only and is set only when the deployed Worker actually excludes
+  Pulse.
+- Hosted acceptance rows remain `unobserved` with their named blockers in the
+  baseline; do not work around them with real customer accounts, unrelated
+  mailboxes or live payments.
+
+Next scope recommendation: a narrow **hosted acceptance and measurement pass** —
+provision the isolated test owner, distinct approver, designated test mailbox
+and confirmed Stripe test mode; run the six hosted rows; take a mature
+post-release cohort read — before any Phase 6 product change. See the baseline's
+“Recommendation for the next phase”.
