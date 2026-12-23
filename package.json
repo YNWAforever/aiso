@@ -31,6 +31,7 @@
     "pulse:pilot:preflight": "node --env-file-if-exists=.env.local scripts/pulse/pilot-preflight.ts",
     "phase9:status": "node --env-file-if-exists=.env.local scripts/operator/phase9-operator.ts status",
     "phase9:closeout": "node --env-file-if-exists=.env.local scripts/operator/phase9-operator.ts closeout",
+    "lifecycle:inventory": "node scripts/lifecycle/phase10-inventory.ts",
     "release:receipt": "node --env-file-if-exists=.env.local scripts/release/receipt.mjs",
     "report:movement-replay": "node --env-file=.env.local scripts/replay-movement-rule.mjs",
     "report:brand-months-receipt": "node --env-file=.env.local scripts/brand-months-receipt.mjs"

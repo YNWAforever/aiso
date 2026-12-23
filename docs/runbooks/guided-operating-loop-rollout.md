@@ -318,3 +318,28 @@ schedule or configuration changes and no migration is added.
   configuration, so it reports `NOT READY` (`pilot_not_configured`) with exit
   2. 8.1 requires explicit brand UUIDs, start timestamp and dedicated provider
   key before activation.
+
+## Phase 10 — 23 December 2026
+
+Direction 1 remains blocked on hosted/pilot prerequisites. The product owner
+approved **Direction 2 — Habit and lifecycle automation** and instructed Phase
+**10.0 contract and inventory only**, keeping **Pulse paused and production
+email disabled**.
+
+- Spec and plan: [Phase 10 specification](../superpowers/specs/2026-12-23-phase10-habit-lifecycle.md)
+  and [phased plan](../superpowers/plans/2026-12-23-phase10-habit-lifecycle.md).
+- Inventory: [lifecycle inventory](../ux/phase10-lifecycle-inventory.md) and
+  [Phase 10 runbook](phase10-lifecycle.md).
+- `lib/lifecycle/contract.ts` defines four future touchpoints, closed Work /
+  monthly-close / Home due-state mappings, default-off preferences, HKT quiet
+  hours, fail-closed suppression, cadence scopes/occurrence keys and
+  one-internal-action validation.
+  `lib/lifecycle/copy.ts` provides matching `en`/`zh-HK` templates and
+  `lib/lifecycle/inventory.ts` catalogues existing senders, preferences,
+  dedupe and locale gaps.
+- `npm run lifecycle:inventory` is read-only and reports
+  `senderImplemented: false`; no sender, email send, notification write,
+  schedule, preference table or migration is added. `FEATURE_LIFECYCLE_EMAIL`
+  defaults off in `.env.example` and is not consumed by any sender.
+- `PULSE_COLLECTION_PAUSED=1`, hosted register `0/6` and Worker schedules are
+  unchanged. 10.1–10.4 remain future work requiring separate approval.
