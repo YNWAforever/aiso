@@ -3242,7 +3242,18 @@
     "pricingNote": "Catalogue prices describe plans; your billing portal shows your actual subscription charges.",
     "currencyUsd": "USD",
     "advancedTitle": "Advanced",
-    "advancedBody": "Staff access, Search Console and report branding. You do not need these for day-to-day work."
+    "advancedBody": "Staff access, Search Console and report branding. You do not need these for day-to-day work.",
+    "reminders": {
+      "title": "In-app reminders",
+      "weeklyNextMove": "Weekly next move",
+      "weeklyNextMoveBody": "Show one in-app reminder each week when there is a next move.",
+      "emailOff": "Email reminders are off.",
+      "save": "Save reminder",
+      "saving": "Saving…",
+      "saved": "Saved",
+      "saveError": "Could not save. Try again.",
+      "loadError": "Reminder settings are unavailable right now."
+    }
   },
   "pulseView": {
     "title": "Observed AI visibility",

@@ -16,6 +16,10 @@ import { listConnections } from '@/lib/integrations/search-console/store'
 import { GoogleConnectionsPanel } from '@/components/integrations/GoogleConnectionsPanel'
 import { isConsentErrorReason } from '@/lib/integrations/google/consent-reasons'
 import { PageHeader } from '@/components/ui/page-header'
+import { LifecyclePreferencesPanel } from '@/components/dashboard/LifecyclePreferencesPanel'
+import { isLifecycleInAppMasterEnabled } from '@/lib/lifecycle/in-app'
+import { loadOwnLifecyclePreferences } from '@/lib/lifecycle/habit-service'
+import type { LifecyclePreferencesView } from '@/lib/lifecycle/habit-state'
 
 export default async function SettingsPage({
   params,
@@ -48,6 +52,18 @@ export default async function SettingsPage({
   // this page never reads an account id from the URL.
   const selectedBrand = typeof search.brand === 'string' ? brands?.find(brand => brand.id === search.brand)?.id : undefined
   const assistantConnections = Boolean(selectedBrand && isConversationStudioEnabled(selectedBrand))
+  const lifecycleRemindersOn = isLifecycleInAppMasterEnabled() && (!guidedView || guidedView === 'overview')
+  let lifecyclePreferences: LifecyclePreferencesView | null = null
+  if (lifecycleRemindersOn) {
+    try {
+      lifecyclePreferences = await loadOwnLifecyclePreferences(profile)
+    } catch (error) {
+      console.error('[settings] lifecycle preferences failed', { name: error instanceof Error ? error.name : typeof error })
+    }
+  }
+  const lifecyclePanel = lifecycleRemindersOn
+    ? <LifecyclePreferencesPanel lang={lang} initial={lifecyclePreferences} />
+    : null
   const mentionT = await getTranslations('mentionReview')
   const membership = !guidedView || guidedView === 'team' ? await loadAccountMembers(profile.account_id) : null
   const searchConsoleOn = isFeatureEnabled('search_console')
@@ -140,6 +156,7 @@ export default async function SettingsPage({
     <SettingsView lang={lang} plan={plan} status={status} hasStripe={hasStripe}
       heading={operatingT('account')}
       billingDetails={{ href: `/${lang}/dashboard/billing${selectedBrand ? `?brand=${encodeURIComponent(selectedBrand)}` : ''}`, label: billingT('settings_link'), body: billingT('settings_body') }}>
+        {lifecyclePanel}
         {(!brands || brands.length>0) && <section className="rounded-xl border bg-card p-6"><h2 className="font-semibold">{mentionT('title')}</h2>
           {brands ? <ul>{brands.map(b=><li key={b.id}><Link className="inline-flex min-h-11 items-center underline" href={`/${lang}/dashboard/${b.id}/entities`}>{b.name}</Link></li>)}</ul> : <p>{mentionT('error')}</p>}
         </section>}

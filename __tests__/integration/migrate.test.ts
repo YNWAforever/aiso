@@ -94,6 +94,8 @@ describe('migration runner against a real branch', () => {
     // 126's recheck ledger and subject snapshots follow that same posture.
     // 127's anonymous funnel aggregate is tenant-less and app-role-only with
     // no client policies, reviewed as the same deliberate default-deny posture.
+    // 128's lifecycle preferences and reminder ledger are server-side,
+    // app-role-only tables with no client policies.
     const rows = await sql`
       select c.relname as table_name
       from pg_class c
@@ -114,6 +116,8 @@ describe('migration runner against a real branch', () => {
       'fix_billing_events',
       'funnel_daily_aggregates',
       'google_drive_connections',
+      'lifecycle_preferences',
+      'lifecycle_reminders',
       'public_scan_rate_limits',
       'pulse_legacy_aio_dispatch',
       'site_edit_job_events',

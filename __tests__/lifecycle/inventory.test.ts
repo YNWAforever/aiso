@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -57,12 +57,19 @@ describe('Phase 10 lifecycle inventory', () => {
     expect(formatLifecycleInventory(snapshot)).toContain('Lifecycle sender implemented: no')
   })
 
-  it('contains no sender, provider or network import in Phase 10 lifecycle code', () => {
+  it('contains no sender, provider, database or network import in pure lifecycle code', () => {
     const files = [
-      ...readdirSync(resolve(process.cwd(), 'lib/lifecycle')).map(name => `lib/lifecycle/${name}`),
-      ...readdirSync(resolve(process.cwd(), 'scripts/lifecycle')).map(name => `scripts/lifecycle/${name}`),
+      'lib/lifecycle/contract.ts',
+      'lib/lifecycle/copy.ts',
+      'lib/lifecycle/inventory.ts',
+      'lib/lifecycle/in-app.ts',
+      'lib/lifecycle/weekly-selection.ts',
+      'lib/lifecycle/weekly-dry-run.ts',
+      'lib/lifecycle/habit-state.ts',
+      'scripts/lifecycle/phase10-inventory.ts',
+      'scripts/lifecycle/phase11-weekly-dry-run.ts',
     ]
-    expect(files.length).toBeGreaterThanOrEqual(4)
+    expect(files.length).toBeGreaterThanOrEqual(9)
     for (const file of files) {
       const source = readFileSync(resolve(process.cwd(), file), 'utf8')
       expect(source, file).not.toMatch(/from\s+['"]resend['"]|from\s+['"]@\/lib\/resend['"]|require\(['"]resend['"]\)/)

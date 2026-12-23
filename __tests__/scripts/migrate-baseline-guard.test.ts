@@ -181,6 +181,8 @@ function allRelations() {
     'work_item_answer_rechecks', 'work_item_answer_recheck_subjects',
     // 127: Phase 6.1 sealed funnel daily aggregates; authored only.
     'funnel_daily_aggregates',
+    // 128: Phase 11.1 lifecycle preferences and in-app reminder ledger; authored only.
+    'lifecycle_preferences', 'lifecycle_reminders',
     ...listMigrationFiles().flatMap(f => migrationCreatedIndexes(sqlFor(f))),
   ])
 }

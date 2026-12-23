@@ -3244,7 +3244,18 @@
     "pricingNote": "標準價格用於說明方案；實際訂閱費用請查看帳單管理入口。",
     "currencyUsd": "美元",
     "advancedTitle": "進階",
-    "advancedBody": "員工存取、Search Console 及報告品牌。日常營運無需更改這些設定。"
+    "advancedBody": "員工存取、Search Console 及報告品牌。日常營運無需更改這些設定。",
+    "reminders": {
+      "title": "應用內提醒",
+      "weeklyNextMove": "每週下一步",
+      "weeklyNextMoveBody": "每週有下一步行動時，在應用內顯示一則提醒。",
+      "emailOff": "電郵提醒已停用。",
+      "save": "儲存提醒設定",
+      "saving": "儲存中…",
+      "saved": "已儲存",
+      "saveError": "未能儲存，請再試。",
+      "loadError": "提醒設定暫時未能使用。"
+    }
   },
   "pulseView": {
     "title": "AI 可見度觀測",
