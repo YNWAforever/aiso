@@ -8,14 +8,16 @@ Spec: [Phase 11 specification](../superpowers/specs/2026-12-23-phase11-in-app-ha
 
 ## Current state
 
-- **11.0 is a pure selector and read-only dry run.** No migration, preference
-  table, reminder ledger, settings UI, Home card, notification write or
-  schedule exists.
+- **11.0** provides the pure selector and read-only dry run.
+- **11.1** adds migration 128, explicit profile preferences, the reminder
+  ledger, atomic reservation/state transitions and a master-flag-gated
+  Settings preference panel. No Home card, notification write, digest renderer
+  or scheduler exists yet.
 - **Pulse remains paused.** `start_run`, `monitoring_status` and
   `create_brand` are never selected.
 - **Production lifecycle email remains disabled.** The separate
-  `FEATURE_LIFECYCLE_INAPP` flag defaults off and is not consumed by any writer
-  in 11.0. Existing email programs are unchanged.
+  `FEATURE_LIFECYCLE_INAPP` flag defaults off and gates only the 11.1
+  preference/state service. Existing email programs are unchanged.
 - **Hosted acceptance remains `0/6`.** This tool never changes the register.
 
 ## Dry-run command
@@ -91,6 +93,7 @@ means invalid arguments, unreadable/malformed JSON or invalid selection input.
   construct snapshots with strict account ownership and use the existing
   portfolio order (`created_at, id`).
 
-Before 11.1, obtain explicit migration approval for preferences and the
-reminder ledger. Before 11.2 writes, keep the master flag off, reserve the
-scope/occurrence atomically, and verify in fixtures before any hosted test.
+11.1 adds the approved preference/ledger migration and flag-gated Settings
+preferences only; see [the Phase 11.1 runbook](phase11.1-habit-state.md). The
+master flag stays off. Before 11.2 writes, reserve the scope/occurrence
+atomically in the ledger and verify in fixtures before any hosted test.

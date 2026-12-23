@@ -368,3 +368,20 @@ and production email disabled.
   approval.
 - `PULSE_COLLECTION_PAUSED=1`, hosted register `0/6` and Worker schedules are
   unchanged.
+
+## Phase 11.1 — 23 December 2026
+
+The product owner approved Direction 1 and the additive migration for durable
+habit state. 11.1 implements preferences, the reminder ledger, atomic weekly
+reservation and a flag-gated Settings preference panel only.
+
+- Spec and plan: [Phase 11.1 specification](../superpowers/specs/2026-12-23-phase11.1-durable-habit-state.md)
+  and [phased plan](../superpowers/plans/2026-12-23-phase11.1-durable-habit-state.md).
+- Runbook: [Phase 11.1 habit state](phase11.1-habit-state.md).
+- Migration 128 adds two empty tables, constraints, indexes, one reservation
+  function and explicit least-privilege grants. No backfill or default rows.
+- `FEATURE_LIFECYCLE_INAPP` remains off by default; with it off the preference
+  API returns 404 and Settings renders no reminder panel. No notification,
+  digest, schedule or sender is added. Lifecycle email remains disabled.
+- Pulse remains paused; hosted register stays `0/6`; Worker schedules stay
+  unchanged.
