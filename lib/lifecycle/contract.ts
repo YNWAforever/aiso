@@ -102,12 +102,27 @@ export function isLifecycleSendWindow(nowMs: number): boolean {
   return msOfDay >= 8 * 3_600_000 && msOfDay < 20 * 3_600_000
 }
 
+/** UTC ISO week key (Monday-based, ISO 8601 week-numbering year). */
+export function lifecycleUtcWeekKey(nowMs: number): string {
+  if (!Number.isFinite(nowMs)) throw new Error('INVALID_LIFECYCLE_PERIOD')
+  const date = new Date(nowMs)
+  if (!Number.isFinite(date.getTime())) throw new Error('INVALID_LIFECYCLE_PERIOD')
+  const weekday = date.getUTCDay() || 7
+  const thursday = new Date(Date.UTC(
+    date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 4 - weekday,
+  ))
+  const isoYear = thursday.getUTCFullYear()
+  const yearStart = Date.UTC(isoYear, 0, 1)
+  const week = Math.ceil(((thursday.getTime() - yearStart) / DAY_MS + 1) / 7)
+  return `${isoYear}-W${String(week).padStart(2, '0')}`
+}
+
 export function isLifecycleLocale(value: unknown): value is LifecycleLocale {
   return value === 'en' || value === 'zh-HK'
 }
 
 export function touchpointPreferenceEnabled(
-  preferences: LifecyclePreferences,
+  preferences: Pick<LifecyclePreferences, 'weeklyNextMove' | 'monthlyClose' | 'approvalNudge' | 'deliveryNudge'>,
   touchpoint: LifecycleTouchpoint,
 ): boolean {
   switch (touchpoint) {

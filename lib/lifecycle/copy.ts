@@ -81,7 +81,7 @@ export const LIFECYCLE_COPY: Readonly<Record<LifecycleTouchpoint, Readonly<Recor
   },
 }
 
-function lifecycleCopyValue(key: string, value: unknown): string {
+export function normalizeLifecycleCopyValue(key: string, value: unknown): string {
   if (typeof value !== 'string') throw new Error('MISSING_LIFECYCLE_COPY_VALUE')
   if (LIFECYCLE_COPY_CONTROL_RE.test(value)) throw new Error('INVALID_LIFECYCLE_COPY_VALUE')
   const normalized = value.trim()
@@ -103,7 +103,7 @@ export function renderLifecycleCopy(
   const template = LIFECYCLE_COPY[touchpoint]
   if (!template) throw new Error('INVALID_LIFECYCLE_TOUCHPOINT')
   const required = LIFECYCLE_COPY_PLACEHOLDERS[touchpoint]
-  const normalized = Object.fromEntries(required.map(key => [key, lifecycleCopyValue(key, values[key])]))
+  const normalized = Object.fromEntries(required.map(key => [key, normalizeLifecycleCopyValue(key, values[key])]))
   const render = (text: string) => text.replace(/\{([A-Za-z]\w*)\}/g, (_, key: string) => {
     if (!(required as readonly string[]).includes(key)) throw new Error('INVALID_LIFECYCLE_COPY_PLACEHOLDER')
     return normalized[key]!

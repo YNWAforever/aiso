@@ -343,3 +343,28 @@ email disabled**.
   defaults off in `.env.example` and is not consumed by any sender.
 - `PULSE_COLLECTION_PAUSED=1`, hosted register `0/6` and Worker schedules are
   unchanged. 10.1–10.4 remain future work requiring separate approval.
+
+## Phase 11 — 23 December 2026
+
+The product owner approved **Direction 1 — In-app habit loop, email-ready**
+and instructed Phase **11.0 selection and dry run only**, keeping Pulse paused
+and production email disabled.
+
+- Spec and plan: [Phase 11 specification](../superpowers/specs/2026-12-23-phase11-in-app-habit-loop.md)
+  and [phased plan](../superpowers/plans/2026-12-23-phase11-in-app-habit-loop.md).
+- Runbook: [in-app habit loop runbook](phase11-in-app-digest.md).
+- `lib/lifecycle/in-app.ts` defines a separate default-off in-app flag and
+  fail-closed recipient/preference eligibility. `lib/lifecycle/weekly-selection.ts`
+  picks one account-level weekly next move from existing Home actions using
+  portfolio order and the Phase 10 weekly cadence scope; alternative brands
+  cannot bypass one weekly digest per recipient.
+- `npm run lifecycle:weekly-dry-run -- --input <snapshot.json>` is a read-only
+  dry run over an explicit local snapshot. It reports
+  `writesEnabled:false`, `inAppDeliveryImplemented:false` and
+  `emailSenderImplemented:false`; it contacts no database or network.
+- No migration, preference table, reminder ledger, UI, notification write,
+  schedule or email sender is added. `FEATURE_LIFECYCLE_INAPP` and
+  `FEATURE_LIFECYCLE_EMAIL` remain default off. 11.1–11.4 require separate
+  approval.
+- `PULSE_COLLECTION_PAUSED=1`, hosted register `0/6` and Worker schedules are
+  unchanged.

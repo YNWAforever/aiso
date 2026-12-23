@@ -1,0 +1,68 @@
+{
+  "now": "2026-12-23T09:00:00.000Z",
+  "recipients": [
+    {
+      "accountId": "11111111-1111-4111-8111-111111111111",
+      "recipientProfileId": "22222222-2222-4222-8222-222222222222",
+      "active": true,
+      "suppressed": false,
+      "preferences": {
+        "inAppEnabled": true,
+        "weeklyNextMove": true,
+        "monthlyClose": false,
+        "approvalNudge": false,
+        "deliveryNudge": false,
+        "locale": "en"
+      },
+      "reservedScopeKeys": [],
+      "brands": [
+        {
+          "brandId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "brandName": "Northstar Studio",
+          "portfolioOrder": 0,
+          "nextStep": {
+            "kind": "monitoring_status",
+            "href": "/en/dashboard/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa?step=monitor#first-monitoring"
+          }
+        },
+        {
+          "brandId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "brandName": "Harbour Works",
+          "portfolioOrder": 1,
+          "nextStep": {
+            "kind": "review_work",
+            "href": "/en/dashboard/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/opportunities?draft=bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+          }
+        }
+      ]
+    },
+    {
+      "accountId": "11111111-1111-4111-8111-111111111111",
+      "recipientProfileId": "33333333-3333-4333-8333-333333333333",
+      "active": true,
+      "suppressed": false,
+      "preferences": {
+        "inAppEnabled": true,
+        "weeklyNextMove": true,
+        "monthlyClose": false,
+        "approvalNudge": false,
+        "deliveryNudge": false,
+        "locale": "zh-HK"
+      },
+      "reservedScopeKeys": [
+        "weekly_next_move:11111111-1111-4111-8111-111111111111:33333333-3333-4333-8333-333333333333:user_iso_week:2026-W52"
+      ],
+      "brands": [
+        {
+          "brandId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "brandName": "北極星工作室",
+          "portfolioOrder": 0,
+          "nextStep": {
+            "kind": "review_run",
+            "href": "/zh-HK/dashboard/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/observations?run=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa&week=2026-12-21&runStatus=unclassified#run-status"
+          }
+        }
+      ]
+    }
+  ]
+}
