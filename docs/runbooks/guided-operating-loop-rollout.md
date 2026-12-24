@@ -385,3 +385,21 @@ reservation and a flag-gated Settings preference panel only.
   digest, schedule or sender is added. Lifecycle email remains disabled.
 - Pulse remains paused; hosted register stays `0/6`; Worker schedules stay
   unchanged.
+
+## Phase 12.0 — 24 December 2026
+
+The product owner approved **Direction 1 — lifecycle proof and go/no-go** and
+instructed Phase **12.0 measurement and receipt only**.
+
+- Spec and plan: [Phase 12 specification](../superpowers/specs/2026-12-24-phase12-lifecycle-proof.md)
+  and [phased plan](../superpowers/plans/2026-12-24-phase12-lifecycle-proof.md).
+- Runbook: [Phase 12 lifecycle proof](phase12-lifecycle-proof.md).
+- `lib/lifecycle/proof.ts` defines the fixed `2026-12-24.v1` thresholds and
+  fail-closed per-touchpoint `hold / widen / retire` decision.
+  `lib/lifecycle/proof-db.ts` is a SELECT-only aggregate loader over the
+  existing reminder ledger, preferences and profiles.
+- `npm run lifecycle:receipt -- --since <time> --until <time>` is read-only:
+  no migration, no reminder write, no activation, no sender or schedule.
+- `FEATURE_LIFECYCLE_INAPP` and `FEATURE_LIFECYCLE_EMAIL` remain default off,
+  `PULSE_COLLECTION_PAUSED=1`, hosted register `0/6` and Worker schedules are
+  unchanged. 12.1–12.3 remain future work requiring separate approval.
