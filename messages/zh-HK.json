@@ -3249,6 +3249,12 @@
       "title": "應用內提醒",
       "weeklyNextMove": "每週下一步",
       "weeklyNextMoveBody": "每週有下一步行動時，在應用內顯示一則提醒。",
+        "monthlyClose": "月度結算",
+        "monthlyCloseBody": "本月結算需要下一步行動時提醒我。",
+        "approvalNudge": "待審批項目",
+        "approvalNudgeBody": "已提交的工作等待我審閱時提醒我。",
+        "deliveryNudge": "已批准但未交付",
+        "deliveryNudgeBody": "已批准的工作尚未交付時提醒我。",
       "emailOff": "電郵提醒已停用。",
       "save": "儲存提醒設定",
       "saving": "儲存中…",
@@ -5944,13 +5950,19 @@
   "weeklyFocus": {
     "title": "本週",
     "dismiss": "略過本週提醒",
+      "dismissReminder": "略過",
     "manage": "管理提醒",
     "stale": "這則提醒已不再適用。",
     "openFailed": "未能開啟這則提醒，請重試。",
     "dismissFailed": "未能略過這則提醒，請重試。",
-    "history": "你的每週提醒",
-    "empty": "暫時沒有每週提醒。",
-    "loadFailed": "暫時無法載入你的每週提醒。",
+      "history": "你的提醒",
+      "empty": "暫時沒有提醒。",
+      "loadFailed": "暫時無法載入你的提醒。",
+      "nudge": {
+        "monthly_close": "月度結算",
+        "approval_nudge": "等待審閱",
+        "delivery_nudge": "等待交付"
+      },
     "state": {
       "delivered": "提醒已送達",
       "actioned": "已開啟",
@@ -5963,7 +5975,10 @@
       "review_run": "查看這次監測",
       "review_results": "查看結果",
       "review_opportunity": "查看改善機會",
-      "review_work": "查看已儲存的工作"
+        "review_work": "查看已儲存的工作",
+        "open_monthly_close": "開啟月度結算",
+        "review_submitted_work": "審閱已提交的工作",
+        "open_work_delivery": "開啟交付"
     }
   },
   "notificationBell": {

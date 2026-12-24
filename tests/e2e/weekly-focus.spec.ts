@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { WeeklyFocus, WeeklyHistoryItem, WeeklyIntent } from '@/lib/lifecycle/weekly-focus'
+import type { ReminderHistoryItem } from '@/lib/lifecycle/nudges'
 import en from '../../messages/en.json'
 import zh from '../../messages/zh-HK.json'
 
@@ -9,6 +10,7 @@ const directory = process.env.AISO_SHELL_HTML_DIR
 const cssPath = process.env.AISO_SHELL_CSS_PATH
 const origin = 'https://weekly-focus.fixture'
 const endpoint = '/api/account/weekly-focus'
+const historyEndpoint = '/api/account/nudges'
 const enabled = '?fixtureWeeklyFocus=1'
 const brandId = '00000000-0000-4000-8000-000000000001'
 const otherBrandId = '00000000-0000-4000-8000-000000000000'
@@ -19,10 +21,10 @@ const current = {
   actionKind: 'review_work',
   periodKey: '2026-W52',
 } as const
-const past: WeeklyHistoryItem[] = [
-  { id: '88888888-8888-4888-8888-888888888887', brandName: 'Northside Bakery', actionKind: 'review_results', periodKey: '2026-W51', deliveredAt: '2026-12-14T09:00:00.000Z', state: 'delivered', actionable: false },
-  { id: '88888888-8888-4888-8888-888888888886', brandName: 'South Street Market', actionKind: 'review_work', periodKey: '2026-W50', deliveredAt: '2026-12-07T09:00:00.000Z', state: 'actioned', actionable: false },
-  { id: '88888888-8888-4888-8888-888888888885', brandName: 'Cliffside Cycles', actionKind: 'review_run', periodKey: '2026-W49', deliveredAt: '2026-11-30T09:00:00.000Z', state: 'cancelled', actionable: false },
+const past: ReminderHistoryItem[] = [
+  { id: '88888888-8888-4888-8888-888888888887', touchpoint: 'weekly_next_move', state: 'delivered', brandName: 'Northside Bakery', title: null, actionKind: 'review_results', periodKey: '2026-W51', deliveredAt: '2026-12-14T09:00:00.000Z', actionable: false },
+  { id: '88888888-8888-4888-8888-888888888886', touchpoint: 'weekly_next_move', state: 'actioned', brandName: 'South Street Market', title: null, actionKind: 'review_work', periodKey: '2026-W50', deliveredAt: '2026-12-07T09:00:00.000Z', actionable: false },
+  { id: '88888888-8888-4888-8888-888888888885', touchpoint: 'weekly_next_move', state: 'cancelled', brandName: 'Cliffside Cycles', title: null, actionKind: 'review_run', periodKey: '2026-W49', deliveredAt: '2026-11-30T09:00:00.000Z', actionable: false },
 ]
 const sharedAlert = {
   id: '99999999-9999-4999-8999-999999999999', type: 'sov_recovery',
@@ -54,15 +56,6 @@ async function weeklyJourney(page: Page, locale: WeeklyIntent['locale']) {
         state.visits++
         return route.fulfill({ json: { focus: state.reminder === 'delivered' ? focus : null } })
       }
-      if (request.method() === 'GET') {
-        state.historyReads++
-        if (state.historyUnavailable) return route.fulfill({ status: 503, json: { error: 'Unavailable' } })
-        const history = state.reminder ? [{
-          ...current, deliveredAt: '2026-12-21T09:00:00.000Z',
-          state: state.reminder, actionable: state.reminder === 'delivered',
-        }, ...past] : []
-        return route.fulfill({ json: { history } })
-      }
       expect(request.method()).toBe('PUT')
       const body = request.postDataJSON()
       expect(body).toEqual({ id: current.id, intent: expect.stringMatching(/^(open|dismiss)$/), locale })
@@ -73,6 +66,17 @@ async function weeklyJourney(page: Page, locale: WeeklyIntent['locale']) {
       }
       state.reminder = body.intent === 'open' ? 'actioned' : 'dismissed'
       return route.fulfill({ json: { href: body.intent === 'open' ? focus.href : null } })
+    }
+    if (url.pathname === historyEndpoint && request.method() === 'GET') {
+      expect(url.search).toBe('')
+      state.historyReads++
+      if (state.historyUnavailable) return route.fulfill({ status: 503, json: { error: 'Unavailable' } })
+      const history = state.reminder ? [{
+        ...current, touchpoint: 'weekly_next_move', title: null,
+        deliveredAt: '2026-12-21T09:00:00.000Z',
+        state: state.reminder, actionable: state.reminder === 'delivered',
+      }, ...past] : []
+      return route.fulfill({ json: { history } })
     }
     if (url.pathname === '/api/notifications' && request.method() === 'GET') {
       return route.fulfill({ json: { notifications: [{ ...sharedAlert, read: state.sharedWrites > 0 }] } })

@@ -171,6 +171,7 @@ describe('aeo_app can execute the RPCs the application calls', () => {
     'public.increment_client_report_view(text, integer)',
     'public.increment_client_report_cta_click(text, integer)',
     'public.lifecycle_reserve_weekly_in_app(uuid, uuid, uuid, text, text, timestamptz)',
+    'public.lifecycle_reserve_in_app(uuid, uuid, uuid, text, text, text, text, text, text, timestamptz)',
   ]
 
   it.each(CALLED_RPCS)('grants EXECUTE on %s', async (signature) => {

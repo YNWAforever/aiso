@@ -23,6 +23,7 @@ vi.mock('react/jsx-dev-runtime', async original => {
   return { ...runtime, jsxDEV(...args: Parameters<typeof runtime.jsxDEV>) {
     const props = args[1] as {
       'data-testid'?: string; 'aria-controls'?: string; children: string; onClick?: () => void
+      id?: string
       onChange?: (event: { target: { checked: boolean } }) => void
       onSubmit?: (event: { preventDefault: () => void }) => void
     }
@@ -30,8 +31,15 @@ vi.mock('react/jsx-dev-runtime', async original => {
       hooks.buttons.set(props['data-testid'] ?? (props['aria-controls'] ? 'trigger' : props.children), props.onClick)
     }
     if (args[0] === 'input' && props.onChange) {
-      hooks.buttons.set('opt out', () => props.onChange!({ target: { checked: false } }))
-      hooks.buttons.set('opt in', () => props.onChange!({ target: { checked: true } }))
+      const off = () => props.onChange!({ target: { checked: false } })
+      const on = () => props.onChange!({ target: { checked: true } })
+      if (props.id === 'lifecycle-weekly-next-move') {
+        hooks.buttons.set('opt out', off)
+        hooks.buttons.set('opt in', on)
+      } else if (props.id) {
+        hooks.buttons.set(`${props.id}:off`, off)
+        hooks.buttons.set(`${props.id}:on`, on)
+      }
     }
     if (args[0] === 'form' && props.onSubmit) hooks.buttons.set('save', () => props.onSubmit!({ preventDefault: vi.fn() }))
     return runtime.jsxDEV(...args)
@@ -56,6 +64,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push: hooks.push, refres
 vi.mock('@/lib/funnel-client', () => ({ consumeOneTimeFunnelEvent: () => true, trackGuidedEvent: hooks.track }))
 
 const endpoint = '/api/account/weekly-focus'
+const historyEndpoint = '/api/account/nudges'
 const brandId = '11111111-1111-4111-8111-111111111111'
 const otherBrand = '22222222-2222-4222-8222-222222222222'
 const id = '33333333-3333-4333-8333-333333333333'
@@ -290,6 +299,27 @@ describe('weekly interactions', () => {
     expect(request.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(2)
     expect(view.html()).not.toContain('weekly-open')
   })
+
+  it('saves all four reminder choices and announces the in-app refresh', async () => {
+    const events: string[] = []
+    for (const name of ['lifecycle-reminders-refresh', 'weekly-focus-clear', 'weekly-focus-refresh']) {
+      window.addEventListener(name, () => events.push(name))
+    }
+    const saved = {
+      ...defaultLifecyclePreferencesView(), inAppEnabled: true,
+      weeklyNextMove: false, monthlyClose: true, approvalNudge: true, deliveryNudge: false,
+      locale: 'en' as const, revision: 1, updatedAt: '2026-12-24T09:00:00.000Z',
+    }
+    request.mockResolvedValueOnce(Response.json({ preferences: saved }))
+    const view = mount(<LifecyclePreferencesPanel lang="en" initial={defaultLifecyclePreferencesView()} />)
+    await view.click('lifecycle-monthly-close:on')
+    await view.click('lifecycle-approval-nudge:on')
+    await view.click('save')
+    expect(JSON.parse(String(request.mock.calls[0]![1]?.body))).toEqual({
+      weeklyNextMove: false, monthlyClose: true, approvalNudge: true, deliveryNudge: false, locale: 'en',
+    })
+    expect(events).toEqual(['lifecycle-reminders-refresh', 'weekly-focus-clear'])
+  })
 })
 
 const alertResponse = () => Response.json({ notifications: [{
@@ -297,12 +327,13 @@ const alertResponse = () => Response.json({ notifications: [{
   read: false, created_at: '2026-12-22T09:00:00Z',
 }] })
 const current = {
-  id, brandName: 'Harbour Books', actionKind: 'review_results', periodKey: '2026-W52',
-  deliveredAt: '2026-12-22T09:00:00Z', state: 'delivered', actionable: true,
+  id, touchpoint: 'weekly_next_move' as const, brandName: 'Harbour Books', title: null,
+  actionKind: 'review_results' as const, periodKey: '2026-W52',
+  deliveredAt: '2026-12-22T09:00:00Z', state: 'delivered' as const, actionable: true,
 }
 const past = {
   ...current, id: '44444444-4444-4444-8444-444444444444', brandName: 'Old Brand', periodKey: '2026-W51',
-  deliveredAt: '2026-12-15T09:00:00Z', state: 'actioned', actionable: false,
+  deliveredAt: '2026-12-15T09:00:00Z', state: 'actioned' as const, actionable: false,
 }
 
 describe('personal weekly history', () => {
@@ -324,7 +355,7 @@ describe('personal weekly history', () => {
     await flush()
     expect(request).not.toHaveBeenCalled()
     await view.click('trigger')
-    expect(request.mock.calls[1]?.[0]).toBe(endpoint)
+    expect(request.mock.calls[1]?.[0]).toBe(historyEndpoint)
     expect(request.mock.calls[1]?.[1]?.method ?? 'GET').toBe('GET')
     expect(request.mock.calls[1]?.[1]?.body).toBeUndefined()
     const html = view.html()
@@ -337,6 +368,7 @@ describe('personal weekly history', () => {
     expect(view.html()).toContain('weekly-open')
     expect(view.html()).not.toContain(copy.notificationBell.mark)
     await view.click('weekly-open')
+    expect(request.mock.calls[3]?.[0]).toBe(endpoint)
     expect(JSON.parse(String(request.mock.calls[3]![1]?.body))).toEqual({ intent: 'open', id, locale })
     expect(hooks.push).toHaveBeenCalledWith(focus(locale).href)
   })
@@ -355,7 +387,7 @@ describe('personal weekly history', () => {
     await view.click('trigger')
     expect(view.html()).toContain('Old Brand')
     expect(view.html()).not.toContain('weekly-open')
-    expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/notifications', endpoint, endpoint])
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/notifications', historyEndpoint, historyEndpoint])
   })
 
   it('dismisses from the bell without marking alerts read or making another visit', async () => {
@@ -363,7 +395,6 @@ describe('personal weekly history', () => {
       .mockResolvedValueOnce(alertResponse())
       .mockResolvedValueOnce(Response.json({ history: [current] }))
       .mockResolvedValueOnce(Response.json({ href: null }))
-      .mockResolvedValueOnce(Response.json({ history: [{ ...current, actionable: false, state: 'dismissed' }] }))
     const view = mount(<>{home('en', true)}<NotificationBell initialCount={1} weeklyFocusEnabled /></>)
     await flush()
     await view.click('trigger')
@@ -375,8 +406,41 @@ describe('personal weekly history', () => {
     expect(view.html()).not.toContain('weekly-open')
     expect(view.html()).toContain('Mark all read')
     expect(request.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET'])).toEqual([
-      [endpoint, 'POST'], ['/api/notifications', 'GET'], [endpoint, 'GET'], [endpoint, 'PUT'], [endpoint, 'GET'],
+      [endpoint, 'POST'], ['/api/notifications', 'GET'], [historyEndpoint, 'GET'], [endpoint, 'PUT'],
     ])
     expect(hooks.push).not.toHaveBeenCalled()
+  })
+
+  it('renders monthly-close and Work reminders in the unified history and opens a nudge through its own route', async () => {
+    const monthly = {
+      id: '55555555-5555-4555-8555-555555555555', touchpoint: 'monthly_close' as const,
+      state: 'delivered' as const, brandName: 'Harbour Books', title: null,
+      periodKey: '2026-12', actionKind: 'open_monthly_close' as const,
+      deliveredAt: '2026-12-22T09:00:00Z', actionable: true,
+    }
+    const workNudge = {
+      id: '66666666-6666-4666-8666-666666666666', touchpoint: 'approval_nudge' as const,
+      state: 'delivered' as const, brandName: 'Harbour Books', title: 'Answer the top buyer question',
+      periodKey: 'v2', actionKind: 'review_submitted_work' as const,
+      deliveredAt: '2026-12-21T09:00:00Z', actionable: true,
+    }
+    const href = `/en/dashboard/${brandId}/actions/${workNudge.id}?view=review`
+    request.mockResolvedValueOnce(alertResponse())
+      .mockResolvedValueOnce(Response.json({ history: [monthly, workNudge] }))
+      .mockResolvedValueOnce(Response.json({ href }))
+    const view = mount(<NotificationBell initialCount={1} weeklyFocusEnabled />)
+    await view.click('trigger')
+    expect(view.html()).toContain('Harbour Books · December 2026')
+    expect(view.html()).toContain('Answer the top buyer question')
+    expect(view.html()).toContain(en.weeklyFocus.action.open_monthly_close)
+    expect(view.html()).toContain(en.weeklyFocus.action.review_submitted_work)
+    expect(request.mock.calls[1]?.[0]).toBe(historyEndpoint)
+    await view.click('weekly-open')
+    expect(request.mock.calls[2]?.[0]).toBe(historyEndpoint)
+    expect(JSON.parse(String(request.mock.calls[2]![1]?.body))).toEqual({
+      intent: 'open', id: workNudge.id, locale: 'en',
+    })
+    await flush()
+    expect(hooks.push).toHaveBeenCalledWith(href)
   })
 })

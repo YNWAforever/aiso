@@ -11,6 +11,7 @@ import { OperatingSectionTabs } from '@/components/dashboard/shell/OperatingSect
 import { AssistantPanelNav } from '@/components/operating/AssistantPanelNav'
 import { GuidedBrandHome } from '@/components/operating/GuidedBrandHome'
 import { GuidedActions } from '@/components/operating/GuidedActions'
+import { MonthlyCloseNudge } from '@/components/dashboard/InAppNudge'
 import { VisibilityView } from '@/components/pulse/VisibilityView'
 import { VersionWorkspace } from '@/components/change-sets/VersionWorkspace'
 import { ReportDocument } from '@/components/reports/ReportDocument'
@@ -62,7 +63,8 @@ const portfolio: Portfolio = { ...base, clients, capacity: { state: 'known', pla
 const brands = clients.map(client => ({ id: client.id, name: client.brand_name, domain: client.domain }))
 const brand = clients.find(client => location.pathname.split('/')[3] === client.id)
 const params = new URLSearchParams(location.search)
-const weeklyFocusEnabled = params.get('fixtureWeeklyFocus') === '1'
+const nudgesEnabled = params.get('fixtureNudges') === '1'
+const weeklyFocusEnabled = params.get('fixtureWeeklyFocus') === '1' || nudgesEnabled
 const account = location.pathname.endsWith('/settings')
 const accountView = params.get('view')
 
@@ -210,6 +212,7 @@ function guidedWork(client: Portfolio['clients'][number], workId: string) {
     outcomeViewerKey="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
     deliveryVerificationEnabled={false}
     answerRecheckEnabled={false}
+    remindersEnabled={nudgesEnabled}
   />
 }
 
@@ -324,10 +327,12 @@ function guidedReportsContent() {
     if (params.get('view') !== 'report') {
       return <main className="mx-auto w-full max-w-5xl space-y-4 px-4 py-8 sm:px-6">
         <h1 className="text-2xl font-black tracking-tight text-foreground">{t.rows.monthlyTitle.replace('{brand}', client.brand_name).replace('{month}', params.get('m') ?? '')}</h1>
+        <MonthlyCloseNudge lang={lang} clientId={client.id} enabled={nudgesEnabled} />
         <Link href={guidedMonthlyReportHref(lang, client.id, params.get('m') ?? undefined, { view: 'report' })} className="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground">{t.actions.monthly}</Link>
       </main>
     }
     return <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
+      <div className="mb-4"><MonthlyCloseNudge lang={lang} clientId={client.id} enabled={nudgesEnabled} /></div>
       <ReportDocument locale={lang} mode="preview" title={`${t.types.monthly} · ${params.get('m') ?? ''}`}
         brand={{ name: client.brand_name, domain: client.domain }} periodLabel={params.get('m') ?? undefined} state="draft"
         returnHref={guidedMonthlyReportHref(lang, client.id, params.get('m') ?? undefined)}

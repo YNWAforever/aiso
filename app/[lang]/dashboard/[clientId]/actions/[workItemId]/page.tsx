@@ -2,6 +2,7 @@ import { getTranslations } from 'next-intl/server'
 import { notFound, redirect } from 'next/navigation'
 import { requireAuth } from '@/lib/auth'
 import { isFeatureEnabled } from '@/lib/flags'
+import { isLifecycleInAppMasterEnabled } from '@/lib/lifecycle/in-app'
 import { readAuthenticatedDraft, WorkItemServiceError } from '@/lib/work-items/service'
 import { listAuthenticatedVersions, readAuthenticatedVersion } from '@/lib/change-sets/service'
 import { parseVersionDetail, parseVersionPage } from '@/lib/change-sets/read-view'
@@ -89,5 +90,6 @@ export default async function ActionWorkPage({
     answerRecheckEnabled={isFeatureEnabled('pulse_answer_recheck')}
     viewerProfileId={profile.id}
     initialView={initialView}
+    remindersEnabled={isLifecycleInAppMasterEnabled()}
   />
 }

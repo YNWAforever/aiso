@@ -1,7 +1,11 @@
 import 'server-only'
 import {
+  isLifecycleInAppActionKind,
   isLifecycleLocale,
   isWeeklyDigestActionKind,
+  type LifecycleInAppAction,
+  type LifecycleReason,
+  type LifecycleTouchpoint,
   type LifecycleWeeklyDigestAction,
 } from '@/lib/lifecycle/contract'
 import {
@@ -10,6 +14,7 @@ import {
 } from '@/lib/lifecycle/in-app'
 import {
   loadLifecyclePreferences,
+  reserveInAppReminder as reserveInAppStore,
   reserveWeeklyInAppReminder as reserveInStore,
   saveLifecyclePreferences,
   transitionLifecycleReminder as transitionInStore,
@@ -61,10 +66,30 @@ export async function updateOwnLifecyclePreferences(
   if (typeof update.weeklyNextMove !== 'boolean' || !isLifecycleLocale(update.locale)) {
     throw new Error('INVALID_LIFECYCLE_INPUT')
   }
+  for (const key of ['monthlyClose', 'approvalNudge', 'deliveryNudge'] as const) {
+    if (update[key] !== undefined && typeof update[key] !== 'boolean') {
+      throw new Error('INVALID_LIFECYCLE_INPUT')
+    }
+  }
+  const accountId = uuid(profile.account_id)
+  const profileId = uuid(profile.id)
+  let monthlyClose = update.monthlyClose
+  let approvalNudge = update.approvalNudge
+  let deliveryNudge = update.deliveryNudge
+  if (monthlyClose === undefined || approvalNudge === undefined || deliveryNudge === undefined) {
+    const current = await loadLifecyclePreferences({ accountId, profileId })
+    if (!current) throw new Error('LIFECYCLE_PROFILE_NOT_FOUND')
+    monthlyClose ??= current.monthlyClose
+    approvalNudge ??= current.approvalNudge
+    deliveryNudge ??= current.deliveryNudge
+  }
   const saved = await saveLifecyclePreferences({
-    accountId: uuid(profile.account_id),
-    profileId: uuid(profile.id),
+    accountId,
+    profileId,
     weeklyNextMove: update.weeklyNextMove,
+    monthlyClose,
+    approvalNudge,
+    deliveryNudge,
     locale: update.locale,
   })
   if (!saved) throw new Error('LIFECYCLE_PROFILE_NOT_FOUND')
@@ -123,6 +148,40 @@ export async function transitionLifecycleReminder(input: {
     reminderId: uuid(input.reminderId),
     target: input.target,
     weeklyRevision: input.weeklyRevision,
+    now: new Date(nowMs),
+  })
+}
+
+export async function reserveInAppReminder(input: {
+  accountId: string
+  recipientProfileId: string
+  clientId: string
+  touchpoint: LifecycleTouchpoint
+  reason: LifecycleReason
+  resourceId: string
+  periodKey: string
+  actionKind: LifecycleInAppAction
+  actionHref: string
+  nowMs?: number
+}, env: Env = process.env): Promise<LifecycleReservationResult> {
+  enabled(env)
+  const nowMs = input.nowMs ?? Date.now()
+  if (!Number.isFinite(nowMs)) throw new Error('INVALID_LIFECYCLE_INPUT')
+  if (!isLifecycleInAppActionKind(input.actionKind)
+    || typeof input.resourceId !== 'string' || typeof input.periodKey !== 'string'
+    || typeof input.actionHref !== 'string') {
+    throw new Error('INVALID_LIFECYCLE_INPUT')
+  }
+  return reserveInAppStore({
+    accountId: uuid(input.accountId),
+    recipientProfileId: uuid(input.recipientProfileId),
+    clientId: uuid(input.clientId),
+    touchpoint: input.touchpoint,
+    reason: input.reason,
+    resourceId: input.resourceId,
+    periodKey: input.periodKey,
+    actionKind: input.actionKind,
+    actionHref: input.actionHref,
     now: new Date(nowMs),
   })
 }

@@ -103,6 +103,7 @@ const INVALID_HREFS = [
   `${ANSWERS}?cursor=${'x'.repeat(2048)}`,
 ]
 const WEEKLY_FOCUS_SQL = readFileSync(resolve(process.cwd(), 'supabase/migrations/129_lifecycle_weekly_focus.sql'), 'utf8')
+const CLOSE_WORK_NUDGE_SQL = readFileSync(resolve(process.cwd(), 'supabase/migrations/130_lifecycle_close_work_nudges.sql'), 'utf8')
 
 const DDL = `
   create role aeo_app;
@@ -152,6 +153,7 @@ beforeAll(async () => {
   await state.pg.exec(DDL)
   await state.pg.exec(readFileSync(resolve(process.cwd(), 'supabase/migrations/128_lifecycle_habit_state.sql'), 'utf8'))
   await state.pg.exec(WEEKLY_FOCUS_SQL)
+  await state.pg.exec(CLOSE_WORK_NUDGE_SQL)
 })
 
 beforeEach(seed)
@@ -184,11 +186,18 @@ describe('lifecycle schema and privileges', () => {
     const functions = await query(`select proname, prosecdef, proconfig,
       has_function_privilege('aeo_app', oid, 'execute') as app_execute,
       has_function_privilege('public', oid, 'execute') as public_execute
-      from pg_proc where pronamespace = 'public'::regnamespace`)
-    expect(functions).toEqual([{
-      proname: 'lifecycle_reserve_weekly_in_app', prosecdef: false, proconfig: ['search_path=pg_catalog'],
-      app_execute: true, public_execute: false,
-    }])
+      from pg_proc where pronamespace = 'public'::regnamespace
+      order by proname`)
+    expect(functions).toEqual([
+      {
+        proname: 'lifecycle_reserve_in_app', prosecdef: false, proconfig: ['search_path=pg_catalog'],
+        app_execute: true, public_execute: false,
+      },
+      {
+        proname: 'lifecycle_reserve_weekly_in_app', prosecdef: false, proconfig: ['search_path=pg_catalog'],
+        app_execute: true, public_execute: false,
+      },
+    ])
   })
 
   it('rejects inconsistent preference and reminder constraints', async () => {
@@ -240,12 +249,14 @@ describe('lifecycle preferences', () => {
   it('denies foreign-account and deactivated profile reads/writes', async () => {
     expect(await loadLifecyclePreferences({ accountId: OTHER_ACCOUNT, profileId: PROFILE })).toBeNull()
     expect(await saveLifecyclePreferences({
-      accountId: OTHER_ACCOUNT, profileId: PROFILE, weeklyNextMove: true, locale: 'en',
+      accountId: OTHER_ACCOUNT, profileId: PROFILE, weeklyNextMove: true,
+      monthlyClose: false, approvalNudge: false, deliveryNudge: false, locale: 'en',
     })).toBeNull()
     await query(`update public.profiles set deactivated_at=now(), deactivated_by=$2 where id=$1`, [PROFILE, OTHER_PROFILE])
     expect(await loadLifecyclePreferences({ accountId: ACCOUNT, profileId: PROFILE })).toBeNull()
     expect(await saveLifecyclePreferences({
-      accountId: ACCOUNT, profileId: PROFILE, weeklyNextMove: true, locale: 'en',
+      accountId: ACCOUNT, profileId: PROFILE, weeklyNextMove: true,
+      monthlyClose: false, approvalNudge: false, deliveryNudge: false, locale: 'en',
     })).toBeNull()
     expect((await query('select count(*)::int as count from public.lifecycle_preferences'))[0].count).toBe(0)
   })

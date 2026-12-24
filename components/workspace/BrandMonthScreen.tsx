@@ -6,7 +6,9 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { MonthRecord } from '@/components/brand-month/MonthRecord'
 import { RecordSnapshotsButton } from '@/components/brand-month/RecordSnapshotsButton'
+import { MonthlyCloseNudge } from '@/components/dashboard/InAppNudge'
 import { requireAuth } from '@/lib/auth'
+import { isLifecycleInAppMasterEnabled } from '@/lib/lifecycle/in-app'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { dueSnapshots, hongKongMonthKey, isViewableMonth, periodOf, shiftMonth } from '@/lib/brand-month/period'
 import { readBrandMonth } from '@/lib/brand-month/store'
@@ -64,6 +66,9 @@ export async function BrandMonthScreen({ params, searchParams }: {
       snapshots={month.snapshots}
       activity={month.activity}
       recordAction={pending ? <RecordSnapshotsButton key={`${clientId}/${key}`} clientId={clientId} month={key} label={t('record')} failed={t('record_failed')} /> : undefined}
+      reminder={key === current
+        ? <MonthlyCloseNudge lang={locale} clientId={clientId} enabled={isLifecycleInAppMasterEnabled()} />
+        : undefined}
       copy={{
         title: t('title'), previous: t('previous'), next: t('next'), allBrands: t('all_brands'), report: t('report'),
         delivered: t('delivered'), verifiedLive: t('verified_live'), selfReported: t('self_reported'), none: t('none'),

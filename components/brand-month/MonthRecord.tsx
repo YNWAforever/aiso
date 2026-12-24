@@ -27,6 +27,8 @@ type Props = {
   copy: MonthRecordCopy
   /** Shown when a due snapshot is not recorded yet. */
   recordAction?: ReactNode
+  /** Quiet contextual reminder rendered after the month header. */
+  reminder?: ReactNode
 }
 
 type Cell = { text: string; muted?: boolean }
@@ -37,7 +39,7 @@ type Cell = { text: string; muted?: boolean }
  * closing figures as recorded, then what happened. Every missing value says
  * why (none / not connected / not recorded) instead of showing a zero.
  */
-export function MonthRecord({ lang, brandName, monthLabel, previousHref, queueHref, reportHref, nextHref, snapshots, activity, copy, recordAction }: Props) {
+export function MonthRecord({ lang, brandName, monthLabel, previousHref, queueHref, reportHref, nextHref, snapshots, activity, copy, recordAction, reminder }: Props) {
   const number = new Intl.NumberFormat(lang)
   const day = new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short', timeZone: 'Asia/Hong_Kong' })
   const byKind = (kind: SnapshotKind) => snapshots.find(s => s.kind === kind)?.figures ?? null
@@ -99,6 +101,7 @@ export function MonthRecord({ lang, brandName, monthLabel, previousHref, queueHr
           {nextHref ? <Link href={nextHref} className="inline-flex min-h-11 items-center gap-1 rounded-md border border-border px-3 text-sm hover:bg-muted">{copy.next}<ChevronRight aria-hidden="true" className="size-4" /></Link> : null}
         </nav>
       </header>
+      {reminder}
 
       <Card><CardContent className="space-y-4 p-5">
         <h2 className="text-lg font-semibold">{copy.delivered}</h2>

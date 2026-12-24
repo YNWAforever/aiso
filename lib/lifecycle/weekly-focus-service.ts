@@ -7,7 +7,7 @@ import type { LifecyclePreferencesView } from './habit-state'
 import type { LifecycleReminder, LifecycleReminderTransition } from './habit-store'
 import { isLifecycleInAppMasterEnabled, lifecycleInAppDecision } from './in-app'
 import { isWeeklyHref, type WeeklyFocus, type WeeklyHistoryItem, type WeeklyIntent } from './weekly-focus'
-import { readWeeklyRow, weeklyHistoryRows, weeklyStateIsCurrent } from './weekly-focus-store'
+import { readWeeklyRow, weeklyHistoryRows, weeklyStateIsCurrent, type WeeklyReminder } from './weekly-focus-store'
 import { currentWeeklyCandidate } from './weekly-home'
 import type { WeeklyNextMoveCandidate } from './weekly-selection'
 
@@ -73,7 +73,7 @@ export async function visitWeeklyFocus(profile: ProfileWithAccount, locale: Life
       accountId: profile.account_id, recipientProfileId: profile.id, clientId: candidate.brandId,
       actionKind: candidate.action.kind, actionHref: candidate.action.href, nowMs: now,
     })
-    row = result.reminder
+    row = result.reminder as WeeklyReminder | null
     if (!row || (row.state !== 'reserved' && row.state !== 'delivered')) return null
     if (result.status === 'already_reserved' && !matches(row, candidate)) {
       candidate = await currentWeeklyCandidate(profile, preferences, now, row.clientId)

@@ -1,7 +1,9 @@
 import 'server-only'
 import { db } from '@/lib/db'
 import {
+  isLifecycleInAppActionKind,
   isLifecycleLocale,
+  type LifecycleInAppAction,
   type LifecycleLocale,
   type LifecycleReason,
   type LifecycleTouchpoint,
@@ -34,7 +36,7 @@ export type LifecycleReminder = {
   occurrence: number
   scopeKey: string
   dedupeKey: string
-  actionKind: LifecycleWeeklyDigestAction
+  actionKind: LifecycleInAppAction
   actionHref: string
   reservedAt: string
   expiresAt: string
@@ -47,6 +49,7 @@ export type LifecycleReservationStatus =
   | 'reserved'
   | 'already_reserved'
   | 'invalid_now'
+  | 'invalid_touchpoint'
   | 'preference_missing'
   | 'recipient_inactive'
   | 'touchpoint_disabled'
@@ -54,6 +57,9 @@ export type LifecycleReservationStatus =
   | 'suppressed'
   | 'client_unavailable'
   | 'invalid_action'
+  | 'scope_busy'
+  | 'cadence_wait'
+  | 'cadence_exhausted'
 
 export type LifecycleReservationResult =
   | { status: 'reserved' | 'already_reserved'; reminder: LifecycleReminder }
@@ -71,10 +77,6 @@ const TOUCHPOINTS = new Set<LifecycleTouchpoint>([
 ])
 const REMINDER_STATES = new Set<LifecycleReminderState>([
   'reserved', 'delivered', 'actioned', 'dismissed', 'cancelled', 'expired',
-])
-const ACTIONS = new Set<LifecycleWeeklyDigestAction>([
-  'resume_questions', 'confirm_prompts', 'review_run',
-  'review_results', 'review_opportunity', 'review_work',
 ])
 const REASONS = new Set<LifecycleReason>([
   'home_next_move', 'work_awaiting_review', 'work_approved_not_delivered',
@@ -110,10 +112,10 @@ export function parseLifecycleReminder(value: unknown): LifecycleReminder {
   const channel = text(row, 'channel')
   const state = text(row, 'state') as LifecycleReminderState
   const reason = text(row, 'reason') as LifecycleReason
-  const actionKind = text(row, 'action_kind') as LifecycleWeeklyDigestAction
+  const actionKind = text(row, 'action_kind')
   const occurrence = row.occurrence
   if (!TOUCHPOINTS.has(touchpoint) || channel !== 'in_app' || !REMINDER_STATES.has(state)
-    || !REASONS.has(reason) || !ACTIONS.has(actionKind)
+    || !REASONS.has(reason) || !isLifecycleInAppActionKind(actionKind)
     || typeof occurrence !== 'number' || !Number.isInteger(occurrence) || occurrence < 1 || occurrence > 4) {
     throw new Error('INVALID_LIFECYCLE_REMINDER_ROW')
   }
@@ -211,6 +213,9 @@ export async function saveLifecyclePreferences(input: {
   accountId: string
   profileId: string
   weeklyNextMove: boolean
+  monthlyClose: boolean
+  approvalNudge: boolean
+  deliveryNudge: boolean
   locale: LifecycleLocale
 }): Promise<{ preferences: LifecyclePreferencesView; cancelled: number; optedOut: boolean } | null> {
   const sql = db()
@@ -222,26 +227,28 @@ export async function saveLifecyclePreferences(input: {
   const write = sql`
     with saved as (
       insert into public.lifecycle_preferences (
-        profile_id, account_id, in_app_enabled, weekly_next_move, locale
+        profile_id, account_id, in_app_enabled, weekly_next_move, monthly_close,
+        approval_nudge, delivery_nudge, locale
       )
-      select p.id, p.account_id, ${input.weeklyNextMove}, ${input.weeklyNextMove}, ${input.locale}
+      select p.id, p.account_id,
+        (${input.weeklyNextMove} or ${input.monthlyClose} or ${input.approvalNudge} or ${input.deliveryNudge}),
+        ${input.weeklyNextMove}, ${input.monthlyClose}, ${input.approvalNudge}, ${input.deliveryNudge}, ${input.locale}
       from public.profiles p
       where p.id = ${input.profileId}::uuid
         and p.account_id = ${input.accountId}::uuid
         and p.deactivated_at is null
       on conflict (profile_id) do update
       set weekly_next_move = excluded.weekly_next_move,
-          in_app_enabled = (
-            excluded.weekly_next_move
-            or lifecycle_preferences.monthly_close
-            or lifecycle_preferences.approval_nudge
-            or lifecycle_preferences.delivery_nudge
-          ),
+          monthly_close = excluded.monthly_close,
+          approval_nudge = excluded.approval_nudge,
+          delivery_nudge = excluded.delivery_nudge,
+          in_app_enabled = excluded.in_app_enabled,
           locale = excluded.locale,
           revision = lifecycle_preferences.revision + 1,
           updated_at = now()
       where lifecycle_preferences.account_id = excluded.account_id
-      returning weekly_next_move, to_jsonb(lifecycle_preferences.*) as preferences
+      returning weekly_next_move, monthly_close, approval_nudge, delivery_nudge,
+        to_jsonb(lifecycle_preferences.*) as preferences
     ), cancelled as (
       update public.lifecycle_reminders reminder
       set state = 'cancelled',
@@ -249,10 +256,15 @@ export async function saveLifecyclePreferences(input: {
           updated_at = greatest(now(), reminder.reserved_at, coalesce(reminder.delivered_at, reminder.reserved_at))
       where reminder.account_id = ${input.accountId}::uuid
         and reminder.recipient_profile_id = ${input.profileId}::uuid
-        and reminder.touchpoint = 'weekly_next_move'
         and reminder.channel = 'in_app'
         and reminder.state in ('reserved', 'delivered')
-        and exists (select 1 from saved where not saved.weekly_next_move)
+        and exists (
+          select 1 from saved saved_row where
+            (reminder.touchpoint = 'weekly_next_move' and not saved_row.weekly_next_move)
+            or (reminder.touchpoint = 'monthly_close' and not saved_row.monthly_close)
+            or (reminder.touchpoint = 'approval_nudge' and not saved_row.approval_nudge)
+            or (reminder.touchpoint = 'delivery_nudge' and not saved_row.delivery_nudge)
+        )
       returning reminder.id
     )
     select
@@ -296,6 +308,49 @@ export async function reserveWeeklyInAppReminder(input: {
   const closed = new Set<LifecycleReservationStatus>([
     'invalid_now', 'preference_missing', 'recipient_inactive', 'touchpoint_disabled',
     'locale_unsupported', 'suppressed', 'client_unavailable', 'invalid_action',
+  ])
+  if (typeof status !== 'string' || !closed.has(status as LifecycleReservationStatus)) {
+    throw new Error('INVALID_LIFECYCLE_RESERVATION_RESULT')
+  }
+  return { status: status as Exclude<LifecycleReservationStatus, 'reserved' | 'already_reserved'>, reminder: null }
+}
+
+export async function reserveInAppReminder(input: {
+  accountId: string
+  recipientProfileId: string
+  clientId: string
+  touchpoint: LifecycleTouchpoint
+  reason: LifecycleReason
+  resourceId: string
+  periodKey: string
+  actionKind: LifecycleInAppAction
+  actionHref: string
+  now: Date
+}): Promise<LifecycleReservationResult> {
+  const sql = db()
+  const rows = await sql`
+    select public.lifecycle_reserve_in_app(
+      ${input.accountId}::uuid,
+      ${input.recipientProfileId}::uuid,
+      ${input.clientId}::uuid,
+      ${input.touchpoint},
+      ${input.reason},
+      ${input.resourceId},
+      ${input.periodKey},
+      ${input.actionKind},
+      ${input.actionHref},
+      ${input.now.toISOString()}::timestamptz
+    ) as result
+  ` as Array<Record<string, unknown>>
+  const result = object(rows[0]?.result)
+  const status = result.status
+  if (status === 'reserved' || status === 'already_reserved') {
+    return { status, reminder: parseLifecycleReminder(result.reminder) }
+  }
+  const closed = new Set<LifecycleReservationStatus>([
+    'invalid_now', 'invalid_touchpoint', 'preference_missing', 'recipient_inactive',
+    'touchpoint_disabled', 'locale_unsupported', 'suppressed', 'client_unavailable',
+    'invalid_action', 'scope_busy', 'cadence_wait', 'cadence_exhausted',
   ])
   if (typeof status !== 'string' || !closed.has(status as LifecycleReservationStatus)) {
     throw new Error('INVALID_LIFECYCLE_RESERVATION_RESULT')
