@@ -175,6 +175,34 @@ export function isWeeklyDigestActionKind(value: unknown): value is LifecycleWeek
   return typeof value === 'string' && (LIFECYCLE_WEEKLY_DIGEST_ACTIONS as readonly string[]).includes(value)
 }
 
+export const LIFECYCLE_NUDGE_ACTIONS = [
+  'open_monthly_close',
+  'review_submitted_work',
+  'open_work_delivery',
+] as const
+
+export type LifecycleNudgeAction = (typeof LIFECYCLE_NUDGE_ACTIONS)[number]
+export type LifecycleNudgeTouchpoint = 'monthly_close' | 'approval_nudge' | 'delivery_nudge'
+export type LifecycleInAppAction = LifecycleWeeklyDigestAction | LifecycleNudgeAction
+
+export function isLifecycleNudgeActionKind(value: unknown): value is LifecycleNudgeAction {
+  return typeof value === 'string' && (LIFECYCLE_NUDGE_ACTIONS as readonly string[]).includes(value)
+}
+
+export function isLifecycleInAppActionKind(value: unknown): value is LifecycleInAppAction {
+  return isWeeklyDigestActionKind(value) || isLifecycleNudgeActionKind(value)
+}
+
+export const MONTHLY_CLOSE_NUDGE_REASONS = [
+  'monthly_close_not_started',
+  'monthly_close_draft',
+  'monthly_close_changes_requested',
+  'monthly_close_approved_not_published',
+] as const satisfies readonly LifecycleReason[]
+
+export const APPROVAL_NUDGE_REASON: LifecycleReason = 'work_awaiting_review'
+export const DELIVERY_NUDGE_REASON: LifecycleReason = 'work_approved_not_delivered'
+
 export const WORK_REMINDER_BY_STATE: Readonly<Record<WorkState, { touchpoint: 'approval_nudge' | 'delivery_nudge'; reason: LifecycleReason } | null>> = {
   suggested: null,
   drafting: null,

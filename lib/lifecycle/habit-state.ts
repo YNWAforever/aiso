@@ -12,6 +12,9 @@ export type LifecyclePreferencesView = LifecycleInAppPreferences & {
 
 export type LifecyclePreferenceUpdate = {
   weeklyNextMove: boolean
+  monthlyClose?: boolean
+  approvalNudge?: boolean
+  deliveryNudge?: boolean
   locale: LifecycleLocale
 }
 
@@ -31,10 +34,26 @@ function record(value: unknown): Record<string, unknown> | null {
 /** Exact API body: no unknown fields, no account/profile identifiers. */
 export function parseLifecyclePreferenceUpdate(value: unknown): LifecyclePreferenceUpdate | null {
   const input = record(value)
-  if (!input || Object.keys(input).length !== 2
-    || !Object.hasOwn(input, 'weeklyNextMove') || !Object.hasOwn(input, 'locale')
-    || typeof input.weeklyNextMove !== 'boolean' || !isLifecycleLocale(input.locale)) return null
-  return { weeklyNextMove: input.weeklyNextMove, locale: input.locale }
+  if (!input) return null
+  const keys = Object.keys(input)
+  const full = ['weeklyNextMove', 'monthlyClose', 'approvalNudge', 'deliveryNudge', 'locale'] as const
+  if (keys.length === full.length && full.every(key => Object.hasOwn(input, key))
+    && typeof input.weeklyNextMove === 'boolean' && typeof input.monthlyClose === 'boolean'
+    && typeof input.approvalNudge === 'boolean' && typeof input.deliveryNudge === 'boolean'
+    && isLifecycleLocale(input.locale)) {
+    return {
+      weeklyNextMove: input.weeklyNextMove,
+      monthlyClose: input.monthlyClose,
+      approvalNudge: input.approvalNudge,
+      deliveryNudge: input.deliveryNudge,
+      locale: input.locale,
+    }
+  }
+  if (keys.length === 2 && Object.hasOwn(input, 'weeklyNextMove') && Object.hasOwn(input, 'locale')
+    && typeof input.weeklyNextMove === 'boolean' && isLifecycleLocale(input.locale)) {
+    return { weeklyNextMove: input.weeklyNextMove, locale: input.locale }
+  }
+  return null
 }
 
 export function parseLifecyclePreferencesView(value: unknown): LifecyclePreferencesView | null {

@@ -11,6 +11,7 @@ import { installReportNavigationBlocker } from '@/lib/reports/navigation-blocker
 import { VersionDetails } from './VersionDetails'
 import { ReviewHelp } from '@/components/change-sets/ReviewHelp'
 import { DeliveryVerification } from '@/components/delivery/DeliveryVerification'
+import { WorkNudge } from '@/components/dashboard/InAppNudge'
 import { DeliveryWorkspace } from '@/components/delivery/DeliveryWorkspace'
 import { HandoffPanel } from '@/components/site-edit/HandoffPanel'
 import { OutcomeWorkspace } from '@/components/outcomes/OutcomeWorkspace'
@@ -53,6 +54,7 @@ export type VersionWorkspaceProps = {
   /** Local outcome read identity; independent of SME review-help presentation and never sent as authority. */
   outcomeViewerKey: string
   initialView?: GuidedWorkView
+  remindersEnabled?: boolean
 }
 
 function sameVersion(left: VersionSummary, right: VersionSummary): boolean {
@@ -106,7 +108,7 @@ export function VersionWorkspace(props: VersionWorkspaceProps) {
 function ScopedVersionWorkspace({
   clientId, workItemId, initialDraft, initial, initialVersion = null,
   initialError = '', deliveryVerificationEnabled = false, answerRecheckEnabled = false,
-  viewerProfileId, outcomeViewerKey, initialView = 'overview',
+  viewerProfileId, outcomeViewerKey, initialView = 'overview', remindersEnabled = false,
 }: VersionWorkspaceProps) {
   const t = useTranslations('changeSets'), lang = useLocale()
   const tLoop = useTranslations('operatingLoop')
@@ -540,6 +542,9 @@ function ScopedVersionWorkspace({
           className={`inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${view === key ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-secondary hover:text-foreground'}`}
         >{tLoop(`work.views.${key}`)}</button>)}
       </nav>
+      {remindersEnabled
+        ? <WorkNudge lang={lang} clientId={clientId} workId={workItemId} view={view} enabled />
+        : null}
       {error && <p role="alert" className="rounded-xl border border-tone-danger/40 bg-tone-danger-soft p-3 text-sm text-tone-danger-fg">{t(error)}</p>}
       <p role="status" tabIndex={-1} ref={statusRef} className="text-sm text-muted-foreground">{busy ? t('loading') : status ? t(status) : ''}</p>
       {dirty && <p className="rounded-xl border border-tone-warning/40 bg-tone-warning-soft p-3 text-sm text-tone-warning-fg">{t('sme.finishReview')}</p>}

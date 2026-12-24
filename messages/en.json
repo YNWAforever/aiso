@@ -3247,6 +3247,12 @@
       "title": "In-app reminders",
       "weeklyNextMove": "Weekly next move",
       "weeklyNextMoveBody": "Show one in-app reminder each week when there is a next move.",
+      "monthlyClose": "Monthly close",
+      "monthlyCloseBody": "Remind me when this month’s close needs a next step.",
+      "approvalNudge": "Approval requests",
+      "approvalNudgeBody": "Remind me when submitted work is waiting for my review.",
+      "deliveryNudge": "Approved work awaiting delivery",
+      "deliveryNudgeBody": "Remind me when approved work has not been delivered yet.",
       "emailOff": "Email reminders are off.",
       "save": "Save reminder",
       "saving": "Saving…",
@@ -5931,13 +5937,19 @@
   "weeklyFocus": {
     "title": "This week",
     "dismiss": "Dismiss this week",
+    "dismissReminder": "Dismiss",
     "manage": "Manage reminders",
     "stale": "This reminder is no longer available.",
     "openFailed": "Couldn’t open this reminder. Try again.",
     "dismissFailed": "Couldn’t dismiss this reminder. Try again.",
-    "history": "Your weekly reminders",
-    "empty": "No weekly reminders yet.",
-    "loadFailed": "Couldn’t load your weekly reminders.",
+    "history": "Your reminders",
+    "empty": "No reminders yet.",
+    "loadFailed": "Couldn’t load your reminders.",
+    "nudge": {
+      "monthly_close": "Monthly close",
+      "approval_nudge": "Waiting for review",
+      "delivery_nudge": "Waiting for delivery"
+    },
     "state": {
       "delivered": "Reminder delivered",
       "actioned": "Opened",
@@ -5950,7 +5962,10 @@
       "review_run": "Review the monitoring run",
       "review_results": "Review results",
       "review_opportunity": "Review the opportunity",
-      "review_work": "Review saved work"
+      "review_work": "Review saved work",
+      "open_monthly_close": "Open monthly close",
+      "review_submitted_work": "Review submitted work",
+      "open_work_delivery": "Open work delivery"
     }
   },
   "notificationBell": {

@@ -9,6 +9,13 @@ import zhHK from '@/messages/zh-HK.json'
 
 type Notice = 'idle' | 'saved' | 'error'
 
+const OPTIONS = [
+  { key: 'weeklyNextMove', id: 'lifecycle-weekly-next-move', body: 'weeklyNextMoveBody' },
+  { key: 'monthlyClose', id: 'lifecycle-monthly-close', body: 'monthlyCloseBody' },
+  { key: 'approvalNudge', id: 'lifecycle-approval-nudge', body: 'approvalNudgeBody' },
+  { key: 'deliveryNudge', id: 'lifecycle-delivery-nudge', body: 'deliveryNudgeBody' },
+] as const
+
 export function LifecyclePreferencesPanel({
   lang,
   initial,
@@ -18,7 +25,12 @@ export function LifecyclePreferencesPanel({
 }) {
   const locale = lang === 'zh-HK' ? 'zh-HK' : 'en'
   const copy = (locale === 'zh-HK' ? zhHK : en).settings.reminders
-  const [enabled, setEnabled] = useState(initial?.weeklyNextMove ?? false)
+  const [enabled, setEnabled] = useState({
+    weeklyNextMove: initial?.weeklyNextMove ?? false,
+    monthlyClose: initial?.monthlyClose ?? false,
+    approvalNudge: initial?.approvalNudge ?? false,
+    deliveryNudge: initial?.deliveryNudge ?? false,
+  })
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<Notice>('idle')
 
@@ -30,14 +42,20 @@ export function LifecyclePreferencesPanel({
       const response = await fetch('/api/account/lifecycle-preferences', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ weeklyNextMove: enabled, locale }),
+        body: JSON.stringify({ ...enabled, locale }),
       })
       const body = parseLifecyclePreferencesResponse(await response.json().catch(() => null))
       if (!response.ok || !body) throw new Error('Invalid lifecycle preference response')
-      const { weeklyNextMove } = body.preferences
-      setEnabled(weeklyNextMove)
+      const preferences = body.preferences
+      setEnabled({
+        weeklyNextMove: preferences.weeklyNextMove,
+        monthlyClose: preferences.monthlyClose,
+        approvalNudge: preferences.approvalNudge,
+        deliveryNudge: preferences.deliveryNudge,
+      })
       setNotice('saved')
-      window.dispatchEvent(new Event(weeklyNextMove ? 'weekly-focus-refresh' : 'weekly-focus-clear'))
+      window.dispatchEvent(new Event('lifecycle-reminders-refresh'))
+      window.dispatchEvent(new Event(preferences.weeklyNextMove ? 'weekly-focus-refresh' : 'weekly-focus-clear'))
     } catch {
       setNotice('error')
     } finally {
@@ -52,23 +70,26 @@ export function LifecyclePreferencesPanel({
         <p role="alert" className="mt-3 text-sm text-muted-foreground">{copy.loadError}</p>
       ) : (
         <form onSubmit={save} className="mt-4 space-y-4">
-          <label htmlFor="lifecycle-weekly-next-move" className="flex min-h-11 cursor-pointer items-start gap-3">
-            <input
-              id="lifecycle-weekly-next-move"
-              type="checkbox"
-              checked={enabled}
-              disabled={saving}
-              onChange={event => {
-                setEnabled(event.target.checked)
-                setNotice('idle')
-              }}
-              className="mt-0.5 size-5 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            />
-            <span className="min-w-0">
-              <span className="block text-sm font-semibold text-foreground">{copy.weeklyNextMove}</span>
-              <span className="mt-1 block text-sm text-muted-foreground">{copy.weeklyNextMoveBody}</span>
-            </span>
-          </label>
+          {OPTIONS.map(option => (
+            <label key={option.key} htmlFor={option.id} className="flex min-h-11 cursor-pointer items-start gap-3">
+              <input
+                id={option.id}
+                type="checkbox"
+                checked={enabled[option.key]}
+                disabled={saving}
+                onChange={event => {
+                  const checked = event.target.checked
+                  setEnabled(current => ({ ...current, [option.key]: checked }))
+                  setNotice('idle')
+                }}
+                className="mt-0.5 size-5 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-foreground">{copy[option.key]}</span>
+                <span className="mt-1 block text-sm text-muted-foreground">{copy[option.body]}</span>
+              </span>
+            </label>
+          ))}
           <p className="text-sm text-muted-foreground">{copy.emailOff}</p>
           <div aria-live="polite" className="min-h-6 text-sm">
             {notice === 'saved' && <span className="text-tone-success-fg">{copy.saved}</span>}

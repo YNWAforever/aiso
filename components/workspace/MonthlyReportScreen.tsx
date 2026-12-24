@@ -4,10 +4,12 @@ import { notFound } from 'next/navigation'
 import { MonthlyReportBody } from '@/components/monthly-report/MonthlyReportBody'
 import { RecordSnapshotsButton } from '@/components/brand-month/RecordSnapshotsButton'
 import { MonthlyReportEditor } from '@/components/monthly-report/MonthlyReportEditor'
+import { MonthlyCloseNudge } from '@/components/dashboard/InAppNudge'
 import { MonthlyReportPublish } from '@/components/monthly-report/MonthlyReportPublish'
 import { MonthlyReviewStatus } from '@/components/monthly-report/MonthlyReviewStatus'
 import { requireAuth } from '@/lib/auth'
 import { resolveCommercialEntitlement } from '@/lib/tier'
+import { isLifecycleInAppMasterEnabled } from '@/lib/lifecycle/in-app'
 import { db } from '@/lib/db'
 import { dueSnapshots, hongKongMonthKey, isViewableMonth, periodOf } from '@/lib/brand-month/period'
 import { readRecordedSnapshotKinds } from '@/lib/brand-month/store'
@@ -124,6 +126,9 @@ export async function MonthlyReportScreen({ params, searchParams }: {
         <Link href={guidedReportsHref(locale, { brand: clientId, type: 'monthly' })}
           className="inline-flex min-h-11 items-center rounded-md border border-border px-3 text-sm hover:bg-muted">{t('back_to_month')}</Link>
       </div>
+      {key === hongKongMonthKey(now)
+        ? <MonthlyCloseNudge lang={locale} clientId={clientId} enabled={isLifecycleInAppMasterEnabled()} />
+        : null}
       {(pendingFigures.length > 0 || hasNewFigures || recordedKinds === null) ? (
         <section className="space-y-3 rounded-lg border border-border p-4 text-sm">
           {pendingFigures.length > 0 ? <div className="flex flex-wrap items-center justify-between gap-3">

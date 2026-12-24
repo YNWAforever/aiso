@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 vi.mock('server-only', () => ({}))
 
 import {
+  reserveInAppReminder,
   reserveWeeklyInAppReminder,
   transitionLifecycleReminder,
   updateOwnLifecyclePreferences,
@@ -159,5 +160,39 @@ describe('lifecycle habits on a disposable Neon branch', () => {
     } finally {
       await reservation.end()
     }
+  }, 60_000)
+
+  it('serializes generalized monthly-close reservation and cancels it on touchpoint opt-out', async () => {
+    await updateOwnLifecyclePreferences(PROFILE_REF, {
+      weeklyNextMove: false, monthlyClose: true, approvalNudge: false, deliveryNudge: false, locale: 'zh-HK',
+    }, ENV_ON)
+    const input = {
+      accountId: ACCOUNT, recipientProfileId: PROFILE, clientId: CLIENT_A,
+      touchpoint: 'monthly_close' as const, reason: 'monthly_close_not_started' as const,
+      resourceId: 'monthly_close', periodKey: '2026-12',
+      actionKind: 'open_monthly_close' as const,
+      actionHref: `/zh-HK/dashboard/reports/monthly/${CLIENT_A}?m=2026-12&view=report`,
+      nowMs: Date.parse('2026-12-23T09:00:00.000Z'),
+    }
+    const [left, right] = await Promise.all([
+      reserveInAppReminder(input, ENV_ON), reserveInAppReminder(input, ENV_ON),
+    ])
+    expect([left.status, right.status].sort()).toEqual(['already_reserved', 'reserved'])
+    if (left.status === 'reserved' && right.status === 'already_reserved') expect(right.reminder.id).toBe(left.reminder.id)
+    else if (right.status === 'reserved' && left.status === 'already_reserved') expect(left.reminder.id).toBe(right.reminder.id)
+    else throw new Error('expected one reserved and one replayed monthly-close reservation')
+    const rows = await owner`select occurrence, period_key, action_kind, action_href, state
+      from public.lifecycle_reminders where account_id = ${ACCOUNT}::uuid and recipient_profile_id = ${PROFILE}::uuid`
+    expect(rows).toEqual([{
+      occurrence: 1, period_key: '2026-12', action_kind: 'open_monthly_close',
+      action_href: input.actionHref, state: 'reserved',
+    }])
+    const disabled = await updateOwnLifecyclePreferences(PROFILE_REF, {
+      weeklyNextMove: false, monthlyClose: false, approvalNudge: false, deliveryNudge: false, locale: 'zh-HK',
+    }, ENV_ON)
+    expect(disabled.inAppEnabled).toBe(false)
+    const after = await owner`select state, settled_at from public.lifecycle_reminders
+      where account_id = ${ACCOUNT}::uuid and recipient_profile_id = ${PROFILE}::uuid`
+    expect(after).toEqual([{ state: 'cancelled', settled_at: expect.anything() }])
   }, 60_000)
 })

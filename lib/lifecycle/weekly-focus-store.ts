@@ -2,12 +2,17 @@ import 'server-only'
 import { db } from '@/lib/db'
 import type { Profile } from '@/lib/types'
 import { parseLifecycleReminder, type LifecycleReminder } from './habit-store'
+import type { LifecycleWeeklyDigestAction } from './contract'
 
 type Member = Pick<Profile, 'id' | 'account_id'>
+export type WeeklyReminder = LifecycleReminder & {
+  touchpoint: 'weekly_next_move'
+  actionKind: LifecycleWeeklyDigestAction
+}
 
 export async function readWeeklyRow(
   profile: Member, key: { period: string } | { id: string },
-): Promise<LifecycleReminder | null> {
+): Promise<WeeklyReminder | null> {
   const id = 'id' in key ? key.id : null
   const period = 'period' in key ? key.period : null
   const rows = await db()`
@@ -19,7 +24,7 @@ export async function readWeeklyRow(
       and (reminder.id = ${id}::uuid or reminder.period_key = ${period}::text)
     limit 1
   `
-  return rows[0] ? parseLifecycleReminder(rows[0].reminder) : null
+  return rows[0] ? parseLifecycleReminder(rows[0].reminder) as WeeklyReminder : null
 }
 
 export async function weeklyHistoryRows(profile: Member) {
@@ -34,7 +39,10 @@ export async function weeklyHistoryRows(profile: Member) {
     order by reminder.delivered_at desc, reminder.id desc
     limit 8
   `
-  return rows.map(row => ({ reminder: parseLifecycleReminder(row.reminder), brandName: row.brand_name as unknown }))
+  return rows.map(row => ({
+    reminder: parseLifecycleReminder(row.reminder) as WeeklyReminder,
+    brandName: row.brand_name as unknown,
+  }))
 }
 
 export async function weeklyStateIsCurrent(

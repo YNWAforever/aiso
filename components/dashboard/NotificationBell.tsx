@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl'
 import { Bell, CircleCheck, TriangleAlert, TrendingDown, type LucideIcon } from 'lucide-react'
 import type { Notification } from '@/lib/types'
 import { observationsHref } from '@/lib/observations/links'
-import { WeeklyHistory } from '@/components/dashboard/WeeklyFocus'
+import { ReminderHistory } from '@/components/dashboard/ReminderHistory'
 
 type BellNotification = Pick<Notification, 'id' | 'title' | 'message' | 'type' | 'read' | 'created_at'> &
   Partial<Pick<Notification, 'client_id' | 'scan_week'>>
@@ -133,7 +133,7 @@ export function NotificationBell({ initialCount, lang = 'en', weeklyFocusEnabled
             </div>
           )}
           {writeError && <p role="status" className="px-4 py-3 text-sm text-destructive">{t('writeFailed')}</p>}
-          {weeklyFocusEnabled && <WeeklyHistory key={lang} lang={lang} onOpenedAction={() => setOpen(false)} />}
+          {weeklyFocusEnabled && <ReminderHistory key={lang} lang={lang} onOpenedAction={() => setOpen(false)} />}
         </section>
       )}
     </div>
