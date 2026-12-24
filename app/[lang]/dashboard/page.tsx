@@ -2,6 +2,7 @@ import { cookies } from 'next/headers'
 import { getTranslations } from 'next-intl/server'
 import { redirect } from 'next/navigation'
 import { requireAuth } from '@/lib/auth'
+import { isLifecycleInAppMasterEnabled } from '@/lib/lifecycle/in-app'
 import { loadOwnedPortfolio } from '@/lib/workspace/load-owned-portfolio'
 import { buildPortfolio } from '@/lib/view-models/portfolio'
 import { buildActivationProgress } from '@/lib/view-models/activation-progress'
@@ -51,7 +52,8 @@ export default async function DashboardPage({ params, searchParams }: {
   const savedScanId = portfolio.capacity.count === 0 && typeof scan === 'string'
     ? portfolio.history.data?.find(entry => entry.id === scan)?.id
     : undefined
-  return <PortfolioView portfolio={portfolio} lang={lang} creationControl={creationControl}
+  return <PortfolioView key={profile.id} portfolio={portfolio} lang={lang} creationControl={creationControl}
+    weeklyFocusEnabled={isLifecycleInAppMasterEnabled()}
     activation={buildActivationProgress(activation)} firstRunScanId={savedScanId ?? await pendingClaimScanId()}
     destination={view === 'brands' ? readOperatingPickerDestination(destination) : undefined}/>
 }

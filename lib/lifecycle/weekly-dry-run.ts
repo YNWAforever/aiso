@@ -30,7 +30,7 @@ export type WeeklyDryRunSnapshot = {
   now: string
   periodKey: string
   writesEnabled: false
-  inAppDeliveryImplemented: false
+  inAppDeliveryImplemented: true
   emailSenderImplemented: false
   summary: { recipients: number; selected: number; skipped: number }
   results: WeeklyNextMoveSelection[]

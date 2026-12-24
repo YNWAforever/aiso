@@ -36,6 +36,7 @@ interface Props {
   /** The account's active brands; null when the list could not be read. */
   brands: ShellBrand[] | null
   unreadCount: number | null
+  weeklyFocusEnabled?: boolean
   features: NavFeatures
   profile?: ShellProfile
   /** Owned brands where Assistant capability is enabled. Foreign staff brands stay out. */
@@ -47,7 +48,7 @@ interface Props {
  * palette, notifications, help and account controls. Everything reads the one
  * operating navigation model so the sidebar, tabs and palette agree.
  */
-export function TopBar({ lang, brands, unreadCount, features, profile, assistantBrands = [] }: Props) {
+export function TopBar({ lang, brands, unreadCount, features, profile, assistantBrands = [], weeklyFocusEnabled = false }: Props) {
   const t = useTranslations('dashboard')
   const shell = useTranslations('dashboard.shell')
   const ui = useTranslations('ui')
@@ -202,7 +203,12 @@ export function TopBar({ lang, brands, unreadCount, features, profile, assistant
           <span className="sr-only sm:not-sr-only">{shell('search')}</span>
           <kbd aria-hidden="true" className="hidden rounded border border-border px-1 text-[11px] font-medium sm:inline pointer-coarse:hidden">⌘K</kbd>
         </button>
-        <NotificationBell key={unreadCount ?? 'unknown'} initialCount={unreadCount} lang={lang} />
+        <NotificationBell
+          key={weeklyFocusEnabled ? `${lang}:${pathname}:${unreadCount}` : unreadCount ?? 'unknown'}
+          initialCount={unreadCount}
+          lang={lang}
+          weeklyFocusEnabled={weeklyFocusEnabled}
+        />
         {assistantAvailable && assistantContext && <AssistantDock
           lang={lang}
           context={assistantContext}

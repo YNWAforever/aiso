@@ -43,7 +43,7 @@ describe('Phase 11 weekly dry-run CLI', () => {
       readOnly: true,
       periodKey: '2026-W52',
       writesEnabled: false,
-      inAppDeliveryImplemented: false,
+      inAppDeliveryImplemented: true,
       emailSenderImplemented: false,
       summary: { recipients: 2, selected: 1, skipped: 1 },
     })

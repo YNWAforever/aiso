@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl'
 import { Bell, CircleCheck, TriangleAlert, TrendingDown, type LucideIcon } from 'lucide-react'
 import type { Notification } from '@/lib/types'
 import { observationsHref } from '@/lib/observations/links'
+import { WeeklyHistory } from '@/components/dashboard/WeeklyFocus'
 
 type BellNotification = Pick<Notification, 'id' | 'title' | 'message' | 'type' | 'read' | 'created_at'> &
   Partial<Pick<Notification, 'client_id' | 'scan_week'>>
@@ -21,7 +22,11 @@ function isBellNotification(value: unknown): value is BellNotification {
 
 const TYPE_ICON: Record<string, LucideIcon> = { sov_threshold: TrendingDown, sov_wow_drop: TriangleAlert, sov_recovery: CircleCheck }
 
-export function NotificationBell({ initialCount, lang = 'en' }: { initialCount: number | null; lang?: string }) {
+export function NotificationBell({ initialCount, lang = 'en', weeklyFocusEnabled = false }: {
+  initialCount: number | null
+  lang?: string
+  weeklyFocusEnabled?: boolean
+}) {
   const t = useTranslations('notificationBell')
   const [open, setOpen] = useState(false)
   const [count, setCount] = useState(initialCount)
@@ -103,7 +108,7 @@ export function NotificationBell({ initialCount, lang = 'en' }: { initialCount: 
         {count === null && <span aria-hidden="true" className="absolute top-0 right-0 text-xs">?</span>}
       </button>
       {open && (
-        <section id={panelId} aria-label={t('title')} className="absolute inset-x-3 top-full z-50 max-h-[70dvh] overflow-y-auto rounded-xl border border-border bg-popover shadow-e3 sm:right-0 sm:left-auto sm:mt-1 sm:w-80">
+        <section id={panelId} aria-label={t('title')} tabIndex={weeklyFocusEnabled ? 0 : undefined} className="absolute inset-x-3 top-full z-50 max-h-[70dvh] overflow-y-auto rounded-xl border border-border bg-popover shadow-e3 focus-visible:outline-2 focus-visible:outline-primary sm:right-0 sm:left-auto sm:mt-1 sm:w-80">
           <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-border">
             <h2 className="text-sm font-bold text-popover-foreground">{t('title')}</h2>
             {((count ?? 0) > 0 || notifications.some(item => !item.read)) && <button type="button" onClick={markAllRead} disabled={saving || loading} className="min-h-11 text-xs text-primary-accessible disabled:opacity-60">{t('mark')}</button>}
@@ -128,6 +133,7 @@ export function NotificationBell({ initialCount, lang = 'en' }: { initialCount: 
             </div>
           )}
           {writeError && <p role="status" className="px-4 py-3 text-sm text-destructive">{t('writeFailed')}</p>}
+          {weeklyFocusEnabled && <WeeklyHistory key={lang} lang={lang} onOpenedAction={() => setOpen(false)} />}
         </section>
       )}
     </div>

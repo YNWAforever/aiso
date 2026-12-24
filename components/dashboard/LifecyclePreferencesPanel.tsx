@@ -34,8 +34,10 @@ export function LifecyclePreferencesPanel({
       })
       const body = parseLifecyclePreferencesResponse(await response.json().catch(() => null))
       if (!response.ok || !body) throw new Error('Invalid lifecycle preference response')
-      setEnabled(body.preferences.weeklyNextMove)
+      const { weeklyNextMove } = body.preferences
+      setEnabled(weeklyNextMove)
       setNotice('saved')
+      window.dispatchEvent(new Event(weeklyNextMove ? 'weekly-focus-refresh' : 'weekly-focus-clear'))
     } catch {
       setNotice('error')
     } finally {

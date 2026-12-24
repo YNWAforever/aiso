@@ -10,7 +10,7 @@ import {
 
 export const LIFECYCLE_IN_APP_FLAG = 'FEATURE_LIFECYCLE_INAPP'
 export const LIFECYCLE_IN_APP_RULE_VERSION = '2026-12-23.v1'
-export const LIFECYCLE_IN_APP_DELIVERY_IMPLEMENTED = false
+export const LIFECYCLE_IN_APP_DELIVERY_IMPLEMENTED = true
 
 export type LifecycleInAppPreferences = {
   inAppEnabled: boolean

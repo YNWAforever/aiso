@@ -4,6 +4,7 @@ import { LoadError } from '@/components/dashboard/states/LoadError'
 import { GuidedBrandHome } from '@/components/operating/GuidedBrandHome'
 import { requireAuth } from '@/lib/auth'
 import { isFeatureEnabled } from '@/lib/flags'
+import { isLifecycleInAppMasterEnabled } from '@/lib/lifecycle/in-app'
 import { loadOwnedWorkspace } from '@/lib/workspace/load-owned-workspace'
 import { buildWorkspaceHome } from '@/lib/view-models/workspace-home'
 import { readCurrentMonthReportEntry } from '@/lib/monthly-report/store'
@@ -37,5 +38,13 @@ export async function BrandHomeScreen({ params, searchParams }: {
   // never turn the workspace home into an error page.
   const monthlyReport = features.client_reports_online ? await readCurrentMonthReportEntry(profile.account_id, clientId) : null
   const workspace = buildWorkspaceHome(owned, monthlyReport)
-  return <GuidedBrandHome workspace={workspace} lang={lang} clientReportsOnline={features.client_reports_online} canEditPrompts={features.edit_prompts} collectionPaused={isPulseCollectionPaused()} />
+  return <GuidedBrandHome
+    key={profile.id}
+    workspace={workspace}
+    lang={lang}
+    clientReportsOnline={features.client_reports_online}
+    canEditPrompts={features.edit_prompts}
+    collectionPaused={isPulseCollectionPaused()}
+    weeklyFocusEnabled={isLifecycleInAppMasterEnabled()}
+  />
 }

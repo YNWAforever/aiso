@@ -68,6 +68,7 @@ export async function updateOwnLifecyclePreferences(
     locale: update.locale,
   })
   if (!saved) throw new Error('LIFECYCLE_PROFILE_NOT_FOUND')
+  if (saved.optedOut) console.info('[weekly-focus]', 'opted_out')
   return saved.preferences
 }
 
@@ -109,6 +110,7 @@ export async function transitionLifecycleReminder(input: {
   reminderId: string
   target: LifecycleReminderTransition
   nowMs?: number
+  weeklyRevision?: number
 }, env: Env = process.env): Promise<LifecycleReminderTransitionResult> {
   enabled(env)
   const nowMs = input.nowMs ?? Date.now()
@@ -120,6 +122,7 @@ export async function transitionLifecycleReminder(input: {
     recipientProfileId: uuid(input.recipientProfileId),
     reminderId: uuid(input.reminderId),
     target: input.target,
+    weeklyRevision: input.weeklyRevision,
     now: new Date(nowMs),
   })
 }

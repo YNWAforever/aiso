@@ -8,6 +8,7 @@ import { BrandCard } from '@/components/dashboard/BrandCard'
 import { PortfolioBrandGrid } from '@/components/dashboard/PortfolioBrandGrid'
 import { RecentScans } from '@/components/dashboard/RecentScans'
 import { UpgradeCard } from '@/components/dashboard/UpgradeCard'
+import { WeeklyFocus } from '@/components/dashboard/WeeklyFocus'
 import { operatingBrandHref, type OperatingPickerDestination } from '@/lib/operating-nav'
 import en from '@/messages/en.json'
 import zhHK from '@/messages/zh-HK.json'
@@ -19,9 +20,10 @@ type Props = {
   activation: Progress
   firstRunScanId: string | null
   destination?: OperatingPickerDestination
+  weeklyFocusEnabled?: boolean
 }
 
-export function PortfolioView({ portfolio, lang, creationControl, activation, firstRunScanId, destination }: Props) {
+export function PortfolioView({ portfolio, lang, creationControl, activation, firstRunScanId, destination, weeklyFocusEnabled = false }: Props) {
   const messages = lang === 'zh-HK' ? zhHK : en
   const copy = messages.portfolio
   const upgrade = messages.dashboard.upgrade
@@ -50,6 +52,7 @@ export function PortfolioView({ portfolio, lang, creationControl, activation, fi
       </div>
       {canCreate && !firstRun && <div className="[&_a]:min-h-11 [&_button]:min-h-11">{creationControl}</div>}
     </header>
+    {weeklyFocusEnabled && clients.length > 0 && <WeeklyFocus key={lang} lang={lang} />}
     {capacity.state === 'known' && capacity.canCreate === false && capacity.limit !== null && <UpgradeCard
       title={copy.capacityLimit}
       body={upgrade.brandLimitBody.replace('{limit}', String(capacity.limit))}

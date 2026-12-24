@@ -1,4 +1,4 @@
-import { neon } from '@neondatabase/serverless'
+import { Client, neon } from '@neondatabase/serverless'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('server-only', () => ({}))
@@ -82,37 +82,32 @@ afterAll(async () => {
   }
 })
 
-describe('Phase 11.1 habit state on a disposable Neon branch', () => {
-  it('serializes concurrent weekly reservations as aeo_app and keeps one ledger row', async () => {
-    const view = await updateOwnLifecyclePreferences(PROFILE_REF, { weeklyNextMove: true, locale: 'en' }, ENV_ON)
-    expect(view).toMatchObject({ inAppEnabled: true, weeklyNextMove: true, revision: 1 })
+describe('lifecycle habits on a disposable Neon branch', () => {
+  it.each(['en', 'zh-HK'] as const)('serializes %s reservations as aeo_app and cancels the winner on opt-out', async locale => {
+    const view = await updateOwnLifecyclePreferences(PROFILE_REF, { weeklyNextMove: true, locale }, ENV_ON)
+    expect(view).toMatchObject({ inAppEnabled: true, weeklyNextMove: true, locale, revision: 1 })
 
+    const workHref = `/${locale}/dashboard/${CLIENT_A}/actions/${CLIENT_A}?view=review`
+    const runHref = `/${locale}/dashboard/${CLIENT_B}/monitor/answers?run=${CLIENT_B}&week=2026-12-21&runStatus=failed#run-status`
     const [left, right] = await Promise.all([
       reserveWeeklyInAppReminder({
         accountId: ACCOUNT, recipientProfileId: PROFILE, clientId: CLIENT_A,
-        actionKind: 'review_work',
-        actionHref: `/en/dashboard/${CLIENT_A}/opportunities?draft=${CLIENT_A}`,
-        nowMs: NOW_MS,
+        actionKind: 'review_work', actionHref: workHref, nowMs: NOW_MS,
       }, ENV_ON),
       reserveWeeklyInAppReminder({
         accountId: ACCOUNT, recipientProfileId: PROFILE, clientId: CLIENT_B,
-        actionKind: 'review_run',
-        actionHref: `/en/dashboard/${CLIENT_B}/observations?run=${CLIENT_B}&week=2026-12-21#run-status`,
-        nowMs: NOW_MS,
+        actionKind: 'review_run', actionHref: runHref, nowMs: NOW_MS,
       }, ENV_ON),
     ])
     expect([left.status, right.status].sort()).toEqual(['already_reserved', 'reserved'])
-    if (left.status === 'reserved' && right.status === 'already_reserved') {
-      expect(right.reminder.id).toBe(left.reminder.id)
-    } else if (right.status === 'reserved' && left.status === 'already_reserved') {
-      expect(left.reminder.id).toBe(right.reminder.id)
-    } else {
-      throw new Error('expected one reserved and one replayed reservation')
-    }
-    const rows = await owner`select id, state, period_key, scope_key, dedupe_key
-      from public.lifecycle_reminders where account_id = ${ACCOUNT}::uuid`
-    expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({ state: 'reserved', period_key: '2026-W52' })
+    expect(left.reminder).toEqual(right.reminder)
+    const rows = await owner`select id, client_id, action_href, state, period_key, occurrence
+      from public.lifecycle_reminders where account_id = ${ACCOUNT}::uuid and recipient_profile_id = ${PROFILE}::uuid`
+    expect(rows).toEqual([{
+      id: left.reminder?.id, state: 'reserved', period_key: '2026-W52', occurrence: 1,
+      client_id: left.status === 'reserved' ? CLIENT_A : CLIENT_B,
+      action_href: left.status === 'reserved' ? workHref : runHref,
+    }])
 
     const reminderId = String(rows[0].id)
     const delivered = await transitionLifecycleReminder({
@@ -120,16 +115,49 @@ describe('Phase 11.1 habit state on a disposable Neon branch', () => {
       nowMs: NOW_MS + 60_000,
     }, ENV_ON)
     expect(delivered.status).toBe('updated')
-    const disabled = await updateOwnLifecyclePreferences(PROFILE_REF, { weeklyNextMove: false, locale: 'en' }, ENV_ON)
+    const disabled = await updateOwnLifecyclePreferences(PROFILE_REF, { weeklyNextMove: false, locale }, ENV_ON)
     expect(disabled.weeklyNextMove).toBe(false)
     const [afterOptOut] = await owner`select state, delivered_at, settled_at
-      from public.lifecycle_reminders where id = ${reminderId}::uuid`
+      from public.lifecycle_reminders where id = ${reminderId}::uuid and account_id = ${ACCOUNT}::uuid`
     expect(afterOptOut.state).toBe('cancelled')
     expect(afterOptOut.delivered_at).not.toBeNull()
     expect(afterOptOut.settled_at).not.toBeNull()
 
     const app = neon(appUrl)
-    await expect(app`delete from public.lifecycle_reminders where id = ${reminderId}::uuid`)
+    await expect(app`delete from public.lifecycle_reminders where id = ${reminderId}::uuid and account_id = ${ACCOUNT}::uuid`)
       .rejects.toThrow(/permission denied|42501/i)
+  }, 60_000)
+
+  it('cancels a reservation that commits while opt-out waits for the preference lock', async () => {
+    await updateOwnLifecyclePreferences(PROFILE_REF, { weeklyNextMove: true, locale: 'zh-HK' }, ENV_ON)
+    const reservation = new Client({ connectionString: appUrl })
+    await reservation.connect()
+    try {
+      await reservation.query('begin')
+      const { rows: [held] } = await reservation.query(`
+        select pg_backend_pid() as pid, public.lifecycle_reserve_weekly_in_app(
+          $1::uuid, $2::uuid, $3::uuid, 'review_opportunity', $4, $5::timestamptz
+        ) as result`, [
+        ACCOUNT, PROFILE, CLIENT_A, `/zh-HK/dashboard/${CLIENT_A}/actions?view=opportunities`, new Date(NOW_MS),
+      ])
+      expect(held.result.status).toBe('reserved')
+
+      const [disabled] = await Promise.all([
+        updateOwnLifecyclePreferences(PROFILE_REF, { weeklyNextMove: false, locale: 'zh-HK' }, ENV_ON),
+        vi.waitFor(async () => {
+          const waiting = await owner`select 1 from pg_stat_activity
+            where usename = 'aeo_app' and ${held.pid}::int = any(pg_blocking_pids(pid))`
+          expect(waiting).toHaveLength(1)
+        }, { timeout: 10_000, interval: 100 }).then(() => reservation.query('commit')),
+      ])
+      expect(disabled.weeklyNextMove).toBe(false)
+      const rows = await owner`select id, state, delivered_at, settled_at
+        from public.lifecycle_reminders where account_id = ${ACCOUNT}::uuid and recipient_profile_id = ${PROFILE}::uuid`
+      expect(rows).toEqual([{
+        id: held.result.reminder.id, state: 'cancelled', delivered_at: null, settled_at: expect.anything(),
+      }])
+    } finally {
+      await reservation.end()
+    }
   }, 60_000)
 })
