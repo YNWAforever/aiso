@@ -44,8 +44,10 @@ export async function writeC9cFixture(
     entry,
     `import React,{useEffect}from'react';import{hydrateRoot}from'react-dom/client';import{NextIntlClientProvider}from'next-intl';import{${component}}from'${module}';const d=JSON.parse(document.getElementById('fixture-props').textContent);function Fixture(){useEffect(()=>{window.c9cFixtureReady=true},[]);const c=React.createElement(${component},{...d.props,onSaved:()=>{}});return React.createElement(NextIntlClientProvider,{locale:d.lang,messages:d.messages,timeZone:"UTC"},${component === 'DraftEditor' ? "React.createElement('main',null,React.createElement('h1',null,'Draft fixture'),c)" : 'c'})}hydrateRoot(document.getElementById('root'),React.createElement(Fixture));`,
   )
-  const navigationShim=component==='SourcePackWorkspace'?join(resolve(dir),'navigation-shim.js'):null
-  if(navigationShim)writeFileSync(navigationShim,"export function useRouter(){return {refresh(){window.dispatchEvent(new Event('fixture-refresh'))}}}")
+  const navigationShim=join(resolve(dir),'navigation-shim.js')
+  writeFileSync(navigationShim, component==='SourcePackWorkspace'
+    ? "export function useRouter(){return {refresh(){window.dispatchEvent(new Event('fixture-refresh'))}}}"
+    : "export function useParams(){const [,lang,,clientId]=location.pathname.split('/');return {lang,clientId}}\nexport function usePathname(){return location.pathname}\nexport function useSearchParams(){return new URLSearchParams(location.search)}\nexport function useRouter(){return {push(href){location.assign(href)},replace(href){location.assign(href)},refresh(){location.reload()},prefetch(){}}}")
   // Browser fixtures render components that link to other routes; a plain anchor
   // avoids bundling Next's client router (and its process.env reads) into the
   // standalone HTML fixture.
@@ -55,7 +57,7 @@ export async function writeC9cFixture(
     configFile: false,
     envDir: false,
     oxc: { jsx: { development: false } },
-    resolve: { alias: { '@': resolve('.'),'next/link':linkShim,...(navigationShim?{'next/navigation':navigationShim}:{}) } },
+    resolve: { alias: { '@': resolve('.'),'next/link':linkShim,'next/navigation':navigationShim } },
     define: { 'process.env.NODE_ENV': '"production"' },
     build: {
       outDir: resolve(dir),
@@ -69,6 +71,6 @@ export async function writeC9cFixture(
     },
   })
   unlinkSync(entry)
-  if(navigationShim)unlinkSync(navigationShim)
+  unlinkSync(navigationShim)
   unlinkSync(linkShim)
 }
