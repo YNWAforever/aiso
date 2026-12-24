@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { ArrowRight, CheckCircle2, ChevronDown, Circle } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
+import { WeeklyFocus } from '@/components/dashboard/WeeklyFocus'
 import { ActionCard } from '@/components/operating/ActionCard'
 import { LoopSummary } from '@/components/operating/LoopSummary'
 import { MetricStrip, type MetricItem } from '@/components/operating/MetricStrip'
@@ -57,12 +58,13 @@ function reportEvidence(workspace: WorkspaceHome, online: boolean): EvidenceSumm
   return workspace.monthlyReport ? { state: 'measured' } : { state: 'not_measured' }
 }
 
-export function GuidedBrandHome({ workspace, lang, clientReportsOnline, canEditPrompts = false, collectionPaused = false }: {
+export function GuidedBrandHome({ workspace, lang, clientReportsOnline, canEditPrompts = false, collectionPaused = false, weeklyFocusEnabled = false }: {
   workspace: WorkspaceHome
   lang: string
   clientReportsOnline: boolean
   canEditPrompts?: boolean
   collectionPaused?: boolean
+  weeklyFocusEnabled?: boolean
 }) {
   const locale = useLocale() === 'zh-HK' ? 'zh-HK' : 'en'
   const tLoop = useTranslations('operatingLoop')
@@ -281,6 +283,16 @@ export function GuidedBrandHome({ workspace, lang, clientReportsOnline, canEditP
   }
 
   const recent = savedTasks.slice(0, 5)
+  const hero = {
+    item: nextMove,
+    onActionOpened: () => trackGuidedEvent({
+      name: 'guided_next_move_opened',
+      locale,
+      actionKind: nextMoveKind,
+      evidenceState: nextMove.evidence.state,
+    }),
+    evidenceDetails: { title: nextMove.title, sources: evidenceSources },
+  }
   const asOfRaw = workspace.visibility.observedAt ?? workspace.siteHealth.observedAt
   const asOfDate = asOfRaw && Number.isFinite(Date.parse(asOfRaw))
     ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(asOfRaw))
@@ -303,17 +315,9 @@ export function GuidedBrandHome({ workspace, lang, clientReportsOnline, canEditP
 
       <section aria-labelledby="next-move-heading" className="min-w-0">
         <h2 id="next-move-heading" className="sr-only">{tLoop('home.nextMove')}</h2>
-        <ActionCard
-          item={nextMove}
-          variant="hero"
-          onActionOpened={() => trackGuidedEvent({
-            name: 'guided_next_move_opened',
-            locale,
-            actionKind: nextMoveKind,
-            evidenceState: nextMove.evidence.state,
-          })}
-          evidenceDetails={{ title: nextMove.title, sources: evidenceSources }}
-        />
+        {weeklyFocusEnabled
+          ? <WeeklyFocus key={`${lang}:${clientId}:${nextMove.primaryAction.href}`} lang={lang} hero={hero} />
+          : <ActionCard variant="hero" {...hero} />}
       </section>
 
       <section aria-labelledby="recent-changes-heading" className="min-w-0 space-y-3">

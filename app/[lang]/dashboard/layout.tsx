@@ -11,6 +11,7 @@ import { listOwnedBrands, type OwnedBrand } from '@/lib/workspace/list-owned-bra
 import { getTrialStatus } from '@/lib/trial'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { isConversationStudioEnabled } from '@/lib/flags'
+import { isLifecycleInAppMasterEnabled } from '@/lib/lifecycle/in-app'
 import { DashboardChrome } from '@/components/dashboard/shell/DashboardChrome'
 import { OperatingSectionTabs } from '@/components/dashboard/shell/OperatingSectionTabs'
 
@@ -63,9 +64,11 @@ export default async function DashboardLayout({
         sectionTabs={<OperatingSectionTabs lang={lang} brands={brands} features={entitlement.features} />}
         sidebar={<DashboardSidebar entitlement={entitlement} brands={brands} />}
         topbar={<TopBar
+          key={profile.id}
           lang={lang}
           brands={brands}
           unreadCount={unreadCount}
+          weeklyFocusEnabled={isLifecycleInAppMasterEnabled()}
           features={entitlement.features}
           assistantBrands={assistantBrands}
           profile={{ displayName: profile.display_name ?? null, email: profile.email ?? null, isAdmin: profile.is_admin === true, plan: entitlement.plan }}

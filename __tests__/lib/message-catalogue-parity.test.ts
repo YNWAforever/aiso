@@ -157,7 +157,7 @@ describe('the parity check cannot pass vacuously', () => {
       'notFound', 'notificationBell', 'observations', 'onboardingSetup', 'onboardingWizard', 'operatingLoop', 'opportunities', 'outcomeIntegrations', 'outcomes', 'pillarCards', 'planNames', 'portfolio', 'pricing',
       'publicPages', 'pulse', 'pulseView', 'reportBranding', 'reportPage', 'reports', 'result', 'resultPage', 'runProgress',
       'sampleReport', 'scanEvidence', 'scanPage', 'searchConsole', 'seo', 'settings', 'shareOfVoice', 'siteEditHandoff', 'sources', 'staffAccess', 'studioImprovements', 'today', 'trustSignals', 'ui', 'unavailable',
-      'upsell', 'visuals', 'workspaceHome',
+      'upsell', 'visuals', 'weeklyFocus', 'workspaceHome',
     ])
   })
 

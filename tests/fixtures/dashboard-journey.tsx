@@ -62,6 +62,7 @@ const portfolio: Portfolio = { ...base, clients, capacity: { state: 'known', pla
 const brands = clients.map(client => ({ id: client.id, name: client.brand_name, domain: client.domain }))
 const brand = clients.find(client => location.pathname.split('/')[3] === client.id)
 const params = new URLSearchParams(location.search)
+const weeklyFocusEnabled = params.get('fixtureWeeklyFocus') === '1'
 const account = location.pathname.endsWith('/settings')
 const accountView = params.get('view')
 
@@ -162,7 +163,9 @@ function guidedHome(client: Portfolio['clients'][number]) {
   const home = workspaceHomeFixture('ready', lang)
   const priority = { checkKey: 'c2_llms_txt' as const, bucket: 'core' as const, assessment: 'fail' as const, pointsAtStake: 8 }
   home.client = { id: client.id, brand_name: client.brand_name, domain: client.domain, industry: 'retail_ecommerce', status: 'active' }
-  home.priorities = { state: 'ready', priorities: [priority], primaryAction: priority, needsEvidence: [], observedFindings: 1 }
+  home.priorities = weeklyFocusEnabled && client.id === clients[1]!.id
+    ? { state: 'all-clear', priorities: [], primaryAction: null, needsEvidence: [], observedFindings: 0 }
+    : { state: 'ready', priorities: [priority], primaryAction: priority, needsEvidence: [], observedFindings: 1 }
   home.nextStep = { kind: 'review_results', labelKey: 'results', href: `/__locale__/dashboard/${client.id}/observations` }
   home.savedWork = {
     status: 'ok',
@@ -269,7 +272,7 @@ function guidedContent(client: Portfolio['clients'][number]) {
       <h1 className="text-2xl font-bold text-foreground">{messages.dashboard.nav_brand_profile}</h1>
     </main>
   }
-  return <GuidedBrandHome workspace={guidedHome(client)} lang={lang} clientReportsOnline={false} />
+  return <GuidedBrandHome workspace={guidedHome(client)} lang={lang} clientReportsOnline={false} weeklyFocusEnabled={weeklyFocusEnabled} />
 }
 
 function guidedAssistantContent(client: Portfolio['clients'][number], sub?: string) {
@@ -396,6 +399,7 @@ createRoot(document.getElementById('root')!).render(
       sectionTabs={<OperatingSectionTabs lang={lang} brands={brands} features={entitlement.features} />}
       sidebar={<DashboardSidebar brands={brands} entitlement={entitlement} />}
       topbar={<TopBar lang={lang} brands={brands} unreadCount={0} features={entitlement.features}
+        weeklyFocusEnabled={weeklyFocusEnabled}
         assistantBrands={brands.map(item => item.id)}
         profile={{ displayName: 'Fixture Owner', email: null, plan: 'pro', isAdmin: false }} />}
     >
@@ -405,6 +409,7 @@ createRoot(document.getElementById('root')!).render(
       : accountReportsRoute ? guidedReportsContent()
       : brand ? guidedContent(brand)
       : <PortfolioView portfolio={portfolio} lang={lang} creationControl={null} activation={{ state: 'unavailable' }} firstRunScanId={null}
+        weeklyFocusEnabled={weeklyFocusEnabled}
         destination={params.get('view') === 'brands' ? readOperatingPickerDestination(params.get('destination')) : undefined} />}
     </DashboardChrome>
   </NextIntlClientProvider>,

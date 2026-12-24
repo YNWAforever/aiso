@@ -212,9 +212,14 @@ export async function saveLifecyclePreferences(input: {
   profileId: string
   weeklyNextMove: boolean
   locale: LifecycleLocale
-}): Promise<{ preferences: LifecyclePreferencesView; cancelled: number } | null> {
+}): Promise<{ preferences: LifecyclePreferencesView; cancelled: number; optedOut: boolean } | null> {
   const sql = db()
-  const rows = await sql`
+  const previous = sql`
+    select weekly_next_move from public.lifecycle_preferences
+    where account_id = ${input.accountId}::uuid and profile_id = ${input.profileId}::uuid
+    for update
+  `
+  const write = sql`
     with saved as (
       insert into public.lifecycle_preferences (
         profile_id, account_id, in_app_enabled, weekly_next_move, locale
@@ -253,12 +258,14 @@ export async function saveLifecyclePreferences(input: {
     select
       (select preferences from saved limit 1) as preferences,
       (select count(*)::int from cancelled) as cancelled
-  ` as Array<Record<string, unknown>>
+  `
+  const [before, rows] = await sql.transaction([previous, write], { isolationLevel: 'ReadCommitted' })
   const row = rows[0]
   if (!row || !row.preferences) return null
   return {
     preferences: preferencesFromJson(row.preferences),
     cancelled: Number(row.cancelled ?? 0),
+    optedOut: before[0]?.weekly_next_move === true && !input.weeklyNextMove,
   }
 }
 
@@ -302,40 +309,43 @@ export async function transitionLifecycleReminder(input: {
   reminderId: string
   target: LifecycleReminderTransition
   now: Date
+  weeklyRevision?: number
 }): Promise<LifecycleReminderTransitionResult> {
   const sql = db()
   const now = input.now.toISOString()
-  let updatedRows: Array<Record<string, unknown>>
-  if (input.target === 'delivered') {
-    updatedRows = await sql`
-      update public.lifecycle_reminders reminder
-      set state = 'delivered',
-          delivered_at = greatest(${now}::timestamptz, reminder.reserved_at),
-          updated_at = greatest(${now}::timestamptz, reminder.reserved_at)
-      where reminder.id = ${input.reminderId}::uuid
-        and reminder.account_id = ${input.accountId}::uuid
-        and reminder.recipient_profile_id = ${input.recipientProfileId}::uuid
-        and reminder.state = 'reserved'
-        and reminder.expires_at > ${now}::timestamptz
-      returning to_jsonb(reminder.*) as reminder
-    ` as Array<Record<string, unknown>>
-  } else {
-    updatedRows = await sql`
+  const revision = input.weeklyRevision ?? null
+  const updatedRows = await sql`
       update public.lifecycle_reminders reminder
       set state = ${input.target},
-          settled_at = greatest(${now}::timestamptz, reminder.reserved_at, coalesce(reminder.delivered_at, reminder.reserved_at)),
+          delivered_at = case when ${input.target} = 'delivered'
+            then greatest(${now}::timestamptz, reminder.reserved_at) else reminder.delivered_at end,
+          settled_at = case when ${input.target} = 'delivered' then null
+            else greatest(${now}::timestamptz, reminder.reserved_at, reminder.delivered_at) end,
           updated_at = greatest(${now}::timestamptz, reminder.reserved_at, coalesce(reminder.delivered_at, reminder.reserved_at))
       where reminder.id = ${input.reminderId}::uuid
         and reminder.account_id = ${input.accountId}::uuid
         and reminder.recipient_profile_id = ${input.recipientProfileId}::uuid
         and (
-          (${input.target} = 'cancelled' and reminder.state in ('reserved', 'delivered'))
+          (${input.target} = 'delivered' and reminder.state = 'reserved' and reminder.expires_at > ${now}::timestamptz)
+          or (${input.target} = 'cancelled' and reminder.state in ('reserved', 'delivered'))
           or (${input.target} = 'expired' and reminder.state = 'reserved' and reminder.expires_at <= ${now}::timestamptz)
           or (${input.target} in ('actioned', 'dismissed') and reminder.state = 'delivered')
         )
+        and (${revision}::int is null or (
+          reminder.channel = 'in_app' and reminder.touchpoint = 'weekly_next_move'
+          and reminder.period_key = to_char(${now}::timestamptz at time zone 'UTC', 'IYYY-"W"IW')
+          and exists (
+            select 1 from public.lifecycle_preferences pref
+            join public.profiles member on member.account_id = pref.account_id and member.id = pref.profile_id
+            join public.clients client on client.account_id = pref.account_id and client.id = reminder.client_id
+            where pref.profile_id = reminder.recipient_profile_id and pref.account_id = reminder.account_id
+              and pref.revision = ${revision}::int and pref.in_app_enabled and pref.weekly_next_move
+              and not pref.suppressed and member.deactivated_at is null and client.status = 'active'
+            for update of pref
+          )
+        ))
       returning to_jsonb(reminder.*) as reminder
     ` as Array<Record<string, unknown>>
-  }
   if (updatedRows[0]?.reminder) {
     return { status: 'updated', reminder: parseLifecycleReminder(updatedRows[0].reminder) }
   }

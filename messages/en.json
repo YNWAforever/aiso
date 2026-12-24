@@ -5928,6 +5928,31 @@
       }
     }
   },
+  "weeklyFocus": {
+    "title": "This week",
+    "dismiss": "Dismiss this week",
+    "manage": "Manage reminders",
+    "stale": "This reminder is no longer available.",
+    "openFailed": "Couldn’t open this reminder. Try again.",
+    "dismissFailed": "Couldn’t dismiss this reminder. Try again.",
+    "history": "Your weekly reminders",
+    "empty": "No weekly reminders yet.",
+    "loadFailed": "Couldn’t load your weekly reminders.",
+    "state": {
+      "delivered": "Reminder delivered",
+      "actioned": "Opened",
+      "dismissed": "Dismissed",
+      "cancelled": "Cancelled"
+    },
+    "action": {
+      "resume_questions": "Continue setting up questions",
+      "confirm_prompts": "Confirm questions",
+      "review_run": "Review the monitoring run",
+      "review_results": "Review results",
+      "review_opportunity": "Review the opportunity",
+      "review_work": "Review saved work"
+    }
+  },
   "notificationBell": {
     "title": "Notifications",
     "unknown": "Unread count unavailable",

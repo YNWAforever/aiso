@@ -11,8 +11,10 @@ Spec: [Phase 11 specification](../superpowers/specs/2026-12-23-phase11-in-app-ha
 - **11.0** provides the pure selector and read-only dry run.
 - **11.1** adds migration 128, explicit profile preferences, the reminder
   ledger, atomic reservation/state transitions and a master-flag-gated
-  Settings preference panel. No Home card, notification write, digest renderer
-  or scheduler exists yet.
+  Settings preference panel.
+- **11.2** adds the weekly Home focus and personal history. See the
+  [Phase 11.2 runbook](phase11.2-weekly-focus.md). The master flag stays off
+  in production. No scheduler or email path is added.
 - **Pulse remains paused.** `start_run`, `monitoring_status` and
   `create_brand` are never selected.
 - **Production lifecycle email remains disabled.** The separate

@@ -5941,6 +5941,31 @@
       }
     }
   },
+  "weeklyFocus": {
+    "title": "本週",
+    "dismiss": "略過本週提醒",
+    "manage": "管理提醒",
+    "stale": "這則提醒已不再適用。",
+    "openFailed": "未能開啟這則提醒，請重試。",
+    "dismissFailed": "未能略過這則提醒，請重試。",
+    "history": "你的每週提醒",
+    "empty": "暫時沒有每週提醒。",
+    "loadFailed": "暫時無法載入你的每週提醒。",
+    "state": {
+      "delivered": "提醒已送達",
+      "actioned": "已開啟",
+      "dismissed": "已略過",
+      "cancelled": "已取消"
+    },
+    "action": {
+      "resume_questions": "繼續設定問題",
+      "confirm_prompts": "確認問題",
+      "review_run": "查看這次監測",
+      "review_results": "查看結果",
+      "review_opportunity": "查看改善機會",
+      "review_work": "查看已儲存的工作"
+    }
+  },
   "notificationBell": {
     "title": "通知",
     "unknown": "未讀數量暫時無法取得",

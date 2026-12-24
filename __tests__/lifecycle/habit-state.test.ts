@@ -21,6 +21,11 @@ vi.mock('@/lib/db', async () => {
     }
     return statement
   }
+  tag.transaction = async (statements: PromiseLike<unknown>[]) => {
+    const results: unknown[] = []
+    for (const statement of statements) results.push(await statement)
+    return results
+  }
   return { db: () => tag }
 })
 
@@ -43,15 +48,61 @@ const OTHER_ACCOUNT = '10000000-0000-4000-8000-000000000112'
 const PROFILE = '20000000-0000-4000-8000-000000000111'
 const OTHER_PROFILE = '20000000-0000-4000-8000-000000000112'
 const FOREIGN_PROFILE = '20000000-0000-4000-8000-000000000113'
-const BRAND_A = '30000000-0000-4000-8000-000000000111'
+const BRAND_A = '3abc0000-0000-4000-8000-000000000111'
 const BRAND_B = '30000000-0000-4000-8000-000000000112'
 const ARCHIVED_BRAND = '30000000-0000-4000-8000-000000000113'
 const FOREIGN_BRAND = '30000000-0000-4000-8000-000000000114'
+const WORK_ID = '4abc0000-0000-4000-8000-000000000111'
 const NOW = new Date('2026-12-23T09:00:00.000Z')
 const ENV_ON = { FEATURE_LIFECYCLE_INAPP: '1' }
 const ENV_OFF = {}
 const PROFILE_REF = { id: PROFILE, account_id: ACCOUNT }
 const WORK_HREF = `/en/dashboard/${BRAND_A}/opportunities?draft=${BRAND_A}`
+const ANSWERS = `/en/dashboard/${BRAND_A}/monitor/answers`
+const WRONG_BRAND = `/en/dashboard/${BRAND_B}/monitor/answers`
+const INVALID_HREFS = [
+  WRONG_BRAND,
+  `/en/dashboard/${FOREIGN_BRAND}/monitor/answers`,
+  `/en/dashboard/${BRAND_A.toUpperCase()}/monitor/answers`,
+  `/en/dashboard/${BRAND_A}0/monitor/answers`,
+  `/zh-hk/dashboard/${BRAND_A}/monitor/answers`,
+  `/fr/dashboard/${BRAND_A}/monitor/answers`,
+  `/en/dashboard/${BRAND_A}/settings`,
+  `/en/dashboard/${BRAND_A}`,
+  '/en/dashboard',
+  '/en/onboarding',
+  `https://example.test${ANSWERS}`,
+  `//example.test${ANSWERS}`,
+  `${ANSWERS}/../actions`,
+  `${ANSWERS}/./actions`,
+  `${ANSWERS}//actions`,
+  `${ANSWERS}/%252e%252e/actions`,
+  `${ANSWERS}\\actions`,
+  `${ANSWERS}?review=token`,
+  `${ANSWERS}?week=2026-12-21&access_Token=x#run-status`,
+  `${ANSWERS}?ReVieW-Token=x`,
+  `${ANSWERS}?api.key=x`,
+  `${ANSWERS}?session=x`,
+  `${ANSWERS}?run=abc&signature=x`,
+  `${ANSWERS}?clientId=${BRAND_B}`,
+  `${ANSWERS}?re%76iew=x`,
+  `${ANSWERS}?run=//example.test`,
+  `${ANSWERS}?run=https://example.test`,
+  `${ANSWERS}?run=%2Factions`,
+  `${ANSWERS}?run=../actions`,
+  `${ANSWERS}?run=`,
+  `${ANSWERS}?run=abc&&week=2026-12-21`,
+  `${ANSWERS}?run=abc\n`,
+  `${ANSWERS}?run=abc?week=2026-12-21`,
+  `${ANSWERS}#`,
+  `${ANSWERS}#1bad`,
+  `${ANSWERS}#run.status`,
+  `${ANSWERS}#run-status/more`,
+  `${ANSWERS}#run-status#more`,
+  `${ANSWERS}#${'a'.repeat(65)}`,
+  `${ANSWERS}?cursor=${'x'.repeat(2048)}`,
+]
+const WEEKLY_FOCUS_SQL = readFileSync(resolve(process.cwd(), 'supabase/migrations/129_lifecycle_weekly_focus.sql'), 'utf8')
 
 const DDL = `
   create role aeo_app;
@@ -100,6 +151,7 @@ beforeAll(async () => {
   await state.pg.exec("set time zone 'UTC'")
   await state.pg.exec(DDL)
   await state.pg.exec(readFileSync(resolve(process.cwd(), 'supabase/migrations/128_lifecycle_habit_state.sql'), 'utf8'))
+  await state.pg.exec(WEEKLY_FOCUS_SQL)
 })
 
 beforeEach(seed)
@@ -108,7 +160,7 @@ afterAll(async () => {
   await state.pg?.close()
 })
 
-describe('migration 128 schema and privileges', () => {
+describe('lifecycle schema and privileges', () => {
   it('enables RLS with no policies and restricts aeo_app to read/insert/update', async () => {
     const tables = await query(`
       select relname, relrowsecurity from pg_class
@@ -129,9 +181,14 @@ describe('migration 128 schema and privileges', () => {
                has_table_privilege('aeo_app', $1, 'delete') as can_delete`, [`public.${table}`])
       expect(rights).toEqual({ can_select: true, can_insert: true, can_update: true, can_delete: false })
     }
-    const [fn] = await query(`select has_function_privilege('aeo_app',
-      'public.lifecycle_reserve_weekly_in_app(uuid,uuid,uuid,text,text,timestamptz)', 'execute') as can_execute`)
-    expect(fn.can_execute).toBe(true)
+    const functions = await query(`select proname, prosecdef, proconfig,
+      has_function_privilege('aeo_app', oid, 'execute') as app_execute,
+      has_function_privilege('public', oid, 'execute') as public_execute
+      from pg_proc where pronamespace = 'public'::regnamespace`)
+    expect(functions).toEqual([{
+      proname: 'lifecycle_reserve_weekly_in_app', prosecdef: false, proconfig: ['search_path=pg_catalog'],
+      app_execute: true, public_execute: false,
+    }])
   })
 
   it('rejects inconsistent preference and reminder constraints', async () => {
@@ -195,6 +252,81 @@ describe('lifecycle preferences', () => {
 })
 
 describe('weekly in-app reservation and state machine', () => {
+  it.each(['en', 'zh-HK'] as const)('reserves Home actions in the saved locale %s', async locale => {
+    await enableWeekly(locale)
+    const actionHref = `/${locale}/dashboard/${BRAND_A}/monitor/questions`
+    const result = await reserveWeeklyInAppReminder({
+      accountId: ACCOUNT, recipientProfileId: PROFILE, clientId: BRAND_A,
+      actionKind: 'resume_questions', actionHref, nowMs: NOW.getTime(),
+    }, ENV_ON)
+    expect(result.status).toBe('reserved')
+    expect(result.reminder?.actionHref).toBe(actionHref)
+  })
+
+  it.each(['en', 'zh-HK'] as const)('preserves mixed-case %s query keys and a safe anchor', async locale => {
+    await enableWeekly(locale)
+    const actionHref = `/${locale}/dashboard/${BRAND_A}/monitor/answers?run=${BRAND_A}&promptId=${WORK_ID}&runStatus=unclassified#run-status`
+    const result = await reserveInStore({
+      accountId: ACCOUNT, recipientProfileId: PROFILE, clientId: BRAND_A,
+      actionKind: 'review_run', actionHref, now: NOW,
+    })
+    expect(result.status).toBe('reserved')
+    expect(result.reminder?.actionHref).toBe(actionHref)
+  })
+
+  it('accepts source review with a version and an anchor', async () => {
+    await enableWeekly('zh-HK')
+    const actionHref = `/zh-HK/dashboard/${BRAND_A}/sources?source=${WORK_ID}&version=${BRAND_B}#source-review`
+    const result = await reserveInStore({
+      accountId: ACCOUNT, recipientProfileId: PROFILE, clientId: BRAND_A,
+      actionKind: 'review_work', actionHref, now: NOW,
+    })
+    expect(result.status).toBe('reserved')
+    expect(result.reminder?.actionHref).toBe(actionHref)
+  })
+
+  it('reapplies 129 without changing a saved Work reservation or spending another occurrence', async () => {
+    await enableWeekly('zh-HK')
+    const input = {
+      accountId: ACCOUNT, recipientProfileId: PROFILE, clientId: BRAND_A,
+      actionKind: 'review_work' as const, actionHref: `/zh-HK/dashboard/${BRAND_A}/actions/${WORK_ID}?view=review`, now: NOW,
+    }
+    const result = await reserveInStore(input)
+    expect(result.status).toBe('reserved')
+    await state.pg!.exec(WEEKLY_FOCUS_SQL)
+    expect(await reserveInStore(input)).toEqual({ status: 'already_reserved', reminder: result.reminder })
+  })
+
+  it('rejects unsafe destinations and mismatched saved locales in SQL without spending the week', async () => {
+    await enableWeekly()
+    const reserve = (actionHref: string) => reserveInStore({
+      accountId: ACCOUNT, recipientProfileId: PROFILE, clientId: BRAND_A,
+      actionKind: 'review_run', actionHref, now: NOW,
+    })
+    for (const href of [...INVALID_HREFS, `/zh-HK/dashboard/${BRAND_A}/monitor/answers`]) {
+      expect(await reserve(href), href).toEqual({ status: 'invalid_action', reminder: null })
+    }
+    await enableWeekly('zh-HK')
+    expect(await reserve(ANSWERS)).toEqual({ status: 'invalid_action', reminder: null })
+    expect((await query('select count(*)::int as count from public.lifecycle_reminders'))[0].count).toBe(0)
+  })
+
+  it('enforces the brand and href contract on direct ledger writes as well as replays', async () => {
+    await enableWeekly()
+    const input = {
+      accountId: ACCOUNT, recipientProfileId: PROFILE, clientId: BRAND_A,
+      actionKind: 'review_work' as const, actionHref: WORK_HREF, now: NOW,
+    }
+    const result = await reserveInStore(input)
+    if (result.status !== 'reserved') throw new Error('expected reservation')
+    for (const href of INVALID_HREFS) {
+      await expect(query(`update public.lifecycle_reminders set action_href=$1 where id=$2 and account_id=$3`,
+        [href, result.reminder.id, ACCOUNT]), href).rejects.toThrow(/lifecycle_reminders_action_href_check/)
+    }
+    expect(await reserveInStore({ ...input, actionHref: WRONG_BRAND }))
+      .toEqual({ status: 'invalid_action', reminder: null })
+  })
+
   it('fails closed before any ledger row for missing preference, disabled, locale, suppression, tenant and client', async () => {
     const reserve = () => reserveWeeklyInAppReminder({
       accountId: ACCOUNT, recipientProfileId: PROFILE, clientId: BRAND_A,

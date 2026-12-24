@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
 import { EvidenceBadge } from '@/components/ui/evidence-badge'
@@ -9,7 +9,7 @@ import { WorkStatusPill } from '@/components/operating/WorkStatusPill'
 import type { EvidenceSource, WorkSummary } from '@/lib/operating-loop/contracts'
 import { cn } from '@/lib/utils'
 
-export function ActionCard({ item, variant = 'row', onPrimaryAction, onActionOpened, busy = false, className, evidenceDetails }: {
+export function ActionCard({ item, variant = 'row', onPrimaryAction, onActionOpened, busy = false, className, evidenceDetails, weeklyFocus }: {
   item: WorkSummary
   variant?: 'hero' | 'row'
   onPrimaryAction?: () => void
@@ -18,13 +18,15 @@ export function ActionCard({ item, variant = 'row', onPrimaryAction, onActionOpe
   busy?: boolean
   className?: string
   evidenceDetails?: { title: string; sources: readonly EvidenceSource[] }
+  weeklyFocus?: { label: string; controls: ReactNode }
 }) {
   const [evidenceOpen, setEvidenceOpen] = useState(false)
   const hero = variant === 'hero'
-  const linkable = !item.href.startsWith('#')
+  const linkable = !item.href.startsWith('#') && !(weeklyFocus && item.href === item.primaryAction.href)
   const primary = onPrimaryAction ? (
     <button
       type="button"
+      data-testid={weeklyFocus ? 'weekly-open' : undefined}
       disabled={busy}
       onClick={onPrimaryAction}
       className={cn(
@@ -60,6 +62,7 @@ export function ActionCard({ item, variant = 'row', onPrimaryAction, onActionOpe
       )}
     >
       <div className="flex flex-wrap items-center gap-2">
+        {weeklyFocus && <span className="text-sm font-bold text-primary-accessible">{weeklyFocus.label}</span>}
         <WorkStatusPill state={item.status} />
         <EvidenceBadge evidence={item.evidence} onOpenDetail={evidenceDetails ? () => setEvidenceOpen(true) : undefined} />
         {evidenceDetails && (
@@ -74,7 +77,7 @@ export function ActionCard({ item, variant = 'row', onPrimaryAction, onActionOpe
       <p className={cn('mt-1.5 text-muted-foreground', hero ? 'text-sm leading-6' : 'text-sm')}>{item.whyItMatters}</p>
       <div className="mt-4 flex flex-wrap items-center gap-3">
         {primary}
-        {item.secondaryAction && (
+        {item.secondaryAction && (!weeklyFocus || item.secondaryAction.href !== item.primaryAction.href) && (
           <Link
             href={item.secondaryAction.href}
             onClick={onActionOpened}
@@ -84,6 +87,7 @@ export function ActionCard({ item, variant = 'row', onPrimaryAction, onActionOpe
           </Link>
         )}
       </div>
+      {weeklyFocus?.controls}
     </article>
   )
 }
