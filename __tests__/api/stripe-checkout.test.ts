@@ -3,9 +3,12 @@ import { NextRequest } from 'next/server'
 
 const createCheckoutSession = vi.fn()
 const getProfile = vi.fn()
+const sessions = vi.fn(), subscriptions = vi.fn(), retrieve = vi.fn(), expire = vi.fn(), portal = vi.fn()
+const account = vi.fn(), requireAuth = vi.fn()
+vi.mock('@/lib/billing/accounts', () => ({ loadBillingAccount: account, ensureStripeCustomer: async () => ({ status: 'ok', customerId: 'cus_1' }) }))
 
 vi.mock('@/lib/stripe', () => ({
-  stripe: { checkout: { sessions: { create: createCheckoutSession } } },
+  stripe: { checkout: { sessions: { create: createCheckoutSession, list: sessions, expire } }, subscriptions: { list: subscriptions, retrieve }, billingPortal: { sessions: { create: portal } } },
   STRIPE_PRICES: {
     basic: 'price_basic_test',
     pro: 'price_pro_test',
@@ -14,7 +17,7 @@ vi.mock('@/lib/stripe', () => ({
   APP_URL: 'https://app.example.com',
 }))
 
-vi.mock('@/lib/auth', () => ({ getProfile }))
+vi.mock('@/lib/auth', () => ({ getProfile, requireAuth }))
 
 async function postCheckout(body: unknown, raw = false) {
   const { POST } = await import('@/app/api/stripe/checkout/route')
@@ -28,6 +31,10 @@ async function postCheckout(body: unknown, raw = false) {
 describe('POST /api/stripe/checkout', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    account.mockResolvedValue({ id: 'account-1', stripe_customer_id: 'cus_1' })
+    sessions.mockReturnValue([])
+    subscriptions.mockReturnValue([])
+    portal.mockResolvedValue({ url: 'https://billing.stripe.test/session' })
     getProfile.mockResolvedValue({ account_id: 'account-1', email: 'owner@example.com' })
     createCheckoutSession.mockResolvedValue({ url: 'https://checkout.stripe.test/session' })
   })
@@ -40,7 +47,7 @@ describe('POST /api/stripe/checkout', () => {
       line_items: [{ price: 'price_pro_test', quantity: 1 }],
       success_url: 'https://app.example.com/zh-HK/dashboard',
       cancel_url: 'https://app.example.com/zh-HK/pricing',
-    }))
+    }), { idempotencyKey: 'checkout:cus_1:first' })
   })
 
   it.each([null, [], 'pro', 1, { plan: {} }, { plan: null }, { plan: 1 }, { plan: 'pro', lang: [] }, { plan: 'pro', lang: null }])('rejects malformed checkout input %j without Stripe work', async body => {
@@ -75,7 +82,7 @@ describe('POST /api/stripe/checkout', () => {
       line_items: [{ price: 'price_enterprise_test', quantity: 1 }],
       success_url: 'https://app.example.com/en/dashboard',
       cancel_url: 'https://app.example.com/en/pricing',
-    }))
+    }), { idempotencyKey: 'checkout:cus_1:first' })
   })
 
   it.each(['free', 'unexpected', ''])('rejects non-checkout plan %j', async plan => {
@@ -99,6 +106,61 @@ describe('POST /api/stripe/checkout', () => {
     expect(createCheckoutSession).toHaveBeenCalledWith(expect.objectContaining({
       line_items: [{ price, quantity: 1 }],
       metadata: { account_id: 'account-1', plan },
-    }))
+    }), { idempotencyKey: 'checkout:cus_1:first' })
+  })
+
+  it.each(['active', 'paused', 'past_due', 'unpaid'])('manages a linked %s subscription in the portal', async status => {
+    account.mockResolvedValue({ id: 'account-1', stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_old', status: 'cancelled' })
+    retrieve.mockResolvedValue({ status, customer: 'cus_1' })
+    expect(await (await postCheckout({ plan: 'pro', lang: 'zh-HK' })).json()).toEqual({ url: 'https://billing.stripe.test/session' })
+    expect(portal).toHaveBeenCalledWith({ customer: 'cus_1', return_url: 'https://app.example.com/zh-HK/dashboard/settings' })
+    expect(createCheckoutSession).not.toHaveBeenCalled()
+  })
+
+  it('allows a terminal subscription to restart with the same customer and prior subscription reference', async () => {
+    account.mockResolvedValue({ id: 'account-1', stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_old', status: 'cancelled' })
+    retrieve.mockResolvedValue({ status: 'canceled', customer: 'cus_1' })
+    expect((await postCheckout({ plan: 'basic' })).status).toBe(200)
+    expect(createCheckoutSession.mock.calls[0][0]).toMatchObject({ customer: 'cus_1', metadata: { previous_subscription_id: 'sub_old' } })
+  })
+
+  it('reuses an open session, and uses its identity to replace an expired attempt', async () => {
+    const previous = { id: 'cs_1', mode: 'subscription', status: 'open', url: 'https://checkout.stripe.test/open',
+      metadata: { account_id: 'account-1', plan: 'pro' }, success_url: 'https://app.example.com/en/dashboard' }
+    sessions.mockReturnValue([previous])
+    expect(await (await postCheckout({ plan: 'pro' })).json()).toEqual({ url: previous.url })
+    expect(createCheckoutSession).not.toHaveBeenCalled()
+    expect((await postCheckout({ plan: 'basic' })).status).toBe(200)
+    expect(expire).toHaveBeenCalledWith('cs_1')
+    expect(createCheckoutSession.mock.calls[0][1]).toEqual({ idempotencyKey: 'checkout:cus_1:cs_1' })
+  })
+
+  it('uses one provider idempotency key for simultaneous first attempts on different plans', async () => {
+    const created = new Map<string, string>()
+    createCheckoutSession.mockImplementation((params, options) => {
+      const key = options.idempotencyKey
+      if (created.has(key)) throw new Error('concurrent provider request')
+      created.set(key, params.line_items[0].price)
+      return { url: 'https://checkout.stripe.test/open' }
+    })
+    const responses = await Promise.all(['basic', 'pro'].map(plan => postCheckout({ plan })))
+    expect(responses.map(response => response.status).sort()).toEqual([200, 500])
+    expect(created.size).toBe(1)
+  })
+
+  it('detects completion before its webhook arrives', async () => {
+    subscriptions.mockReturnValue([{ status: 'active' }])
+    expect((await postCheckout({ plan: 'basic' })).status).toBe(200)
+    expect(portal).toHaveBeenCalledOnce()
+    expect(createCheckoutSession).not.toHaveBeenCalled()
+  })
+
+  it.each(['en', 'zh-HK', 'other'])('keeps the existing portal return for lang=%s', async input => {
+    const { GET } = await import('@/app/api/stripe/portal/route')
+    requireAuth.mockResolvedValue({ accounts: { stripe_customer_id: 'cus_1' } })
+    void input
+    await GET()
+    expect(requireAuth).toHaveBeenCalledWith()
+    expect(portal).toHaveBeenCalledWith({ customer: 'cus_1', return_url: 'https://app.example.com/en/dashboard/settings' })
   })
 })

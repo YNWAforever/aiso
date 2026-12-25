@@ -445,7 +445,17 @@ export async function commitAttempt(lease: LeasedItem, output: AttemptOutput): P
           and account_id = ${lease.accountId} and client_id = ${lease.clientId}::uuid
           and not exists(select 1 from accepted)`,
   ])
-  return (rows[0]?.outcome ?? 'stale-lease') as 'committed' | 'stale-lease' | 'already-recorded'
+  const outcome = (rows[0]?.outcome ?? 'stale-lease') as 'committed' | 'stale-lease' | 'already-recorded'
+  if (outcome === 'committed' && receipt?.grounding === 'web'
+    && (lease.runPurpose === undefined || lease.runPurpose === 'canonical' || lease.runPurpose === 'retest')) {
+    try {
+      await sql`delete from grounded_search_reservations
+        where id = ${lease.attemptId}::uuid and account_id = ${lease.accountId}::uuid and source = 'pulse'`
+    } catch {
+      console.error('[pulse] recorded web attempt; reservation retained for reconciliation')
+    }
+  }
+  return outcome
 }
 
 export async function recordClassification(lease: LeasedItem, classification: {

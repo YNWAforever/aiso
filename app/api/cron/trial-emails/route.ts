@@ -2,6 +2,7 @@ import { db } from '@/lib/db'
 import { appOrigin } from '@/lib/app-origin'
 import { startCronRun, finishCronRun } from '@/lib/cron/recordRun'
 import { sendTrialEmail } from '@/lib/resend'
+import { matchesCronSecret } from '@/lib/security/cron-secret'
 import { daysSinceTrialStart, pendingTrialEmails } from '@/lib/trial-emails'
 
 export const dynamic = 'force-dynamic'
@@ -57,7 +58,7 @@ export async function GET(req: Request) {
     console.error('[cron/trial-emails] CRON_SECRET is unset or shorter than 16 characters')
     return Response.json({ error: 'Server misconfiguration' }, { status: 500 })
   }
-  if (req.headers.get('authorization') !== `Bearer ${secret}`) {
+  if (!matchesCronSecret(req.headers.get('authorization'), `Bearer ${secret}`)) {
     return Response.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
@@ -105,7 +106,10 @@ export async function GET(req: Request) {
         const [row] = await recipients(candidate.id)
         if (!row?.email) continue
         for (const email of dueFor(row)) {
-          await sendTrialEmail({ to: row.email, subject: email.subject, text: email.text })
+          await sendTrialEmail({
+            to: row.email, subject: email.subject, text: email.text,
+            idempotencyKey: `trial-email:${row.id}:${email.bit}`,
+          })
           await sql`UPDATE accounts SET trial_emails_sent = coalesce(trial_emails_sent, 0) | ${email.bit} WHERE id = ${row.id}`
           sent++
         }

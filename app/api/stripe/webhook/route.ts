@@ -37,30 +37,24 @@ const LIFECYCLE_EVENTS = new Set([
  * Statuses for admin-issued one-off invoices (model C). These have no
  * subscription, so they never reach apply_stripe_account_event: the mirror in
  * billing_invoices is updated instead. Subscription invoices keep the existing
- * lifecycle path unchanged — the presence of `object.subscription` decides.
+ * lifecycle path using the current or legacy subscription reference.
  */
-const ONE_OFF_INVOICE_EVENTS = new Set([
-  'invoice.finalized',
-  'invoice.paid',
-  'invoice.payment_failed',
-  'invoice.voided',
-])
-
 const ONE_OFF_INVOICE_STATUS: Record<string, InvoiceStatus> = {
   'invoice.finalized': 'open',
   'invoice.paid': 'paid',
   'invoice.payment_failed': 'open',
   'invoice.voided': 'void',
+  'invoice.marked_uncollectible': 'uncollectible',
 }
 
 async function handleOneOffInvoiceEvent(event: {
   type: string
   data: { object: unknown }
 }): Promise<Response | null> {
-  if (!ONE_OFF_INVOICE_EVENTS.has(event.type)) return null
+  if (!Object.hasOwn(ONE_OFF_INVOICE_STATUS, event.type)) return null
 
   const object = event.data.object as Record<string, unknown>
-  if (stripeId(object.subscription)) return null // subscription invoice: existing path below
+  if (invoiceSubscriptionId(object)) return null // subscription invoice: existing path below
 
   const stripeInvoiceId = stripeId(object.id)
   if (!stripeInvoiceId) return invalidEvent('Invalid invoice id')
@@ -70,9 +64,11 @@ async function handleOneOffInvoiceEvent(event: {
     typeof object.hosted_invoice_url === 'string' ? object.hosted_invoice_url : null
 
   try {
-    // false means no mirrored row for this id — a Stripe invoice this app did
-    // not issue is not ours to mirror, and that is still a delivered event.
-    await updateOneOffInvoiceStatus({ stripeInvoiceId, status, hostedInvoiceUrl })
+    // A webhook may arrive between a successful Stripe send and the local mirror write.
+    const matched = await updateOneOffInvoiceStatus({ stripeInvoiceId, status, hostedInvoiceUrl })
+    if (!matched && (object.metadata as { source?: string } | undefined)?.source === 'aiso_admin_one_off') {
+      return NextResponse.json({ error: 'Invoice mirror is not ready' }, { status: 503 })
+    }
   } catch (error) {
     // Surface a 5xx so Stripe retries: the invoice exists and its status is the
     // point of this event.
@@ -141,8 +137,14 @@ function retryableLeaseResponse(message: string) {
   )
 }
 
+function invoiceSubscriptionId(object: Record<string, unknown>): string | null {
+  const parent = object.parent as { subscription_details?: { subscription?: unknown } } | null
+  return stripeId(parent?.subscription_details?.subscription) ?? stripeId(object.subscription)
+}
+
 function getSubscriptionId(eventType: string, object: Record<string, unknown>): string | null {
-  if (eventType === 'checkout.session.completed' || eventType === 'invoice.payment_failed') {
+  if (eventType === 'invoice.payment_failed') return invoiceSubscriptionId(object)
+  if (eventType === 'checkout.session.completed') {
     return stripeId(object.subscription)
   }
   return stripeId(object.id)
@@ -159,6 +161,7 @@ async function persistEvent(args: {
   eventId: string
   eventType: string
   leaseOwner: string
+  previousSubscriptionId: string | null
 }) {
   const rows = await args.sql`
     select apply_stripe_account_event(
@@ -172,7 +175,19 @@ async function persistEvent(args: {
       p_event_type      => ${args.eventType},
       p_lease_owner     => ${args.leaseOwner}::uuid
     ) as result
+    where ${args.accountId}::uuid is null or exists (
+      select 1 from stripe_webhook_events where event_id = ${args.eventId} and account_id = ${args.accountId}::uuid
+    ) or exists (
+      select 1 from accounts where id = ${args.accountId}::uuid
+        and (nullif(stripe_customer_id, '') is null or stripe_customer_id = ${args.customerId})
+        and (nullif(stripe_subscription_id, '') is null or stripe_subscription_id = ${args.subscriptionId}
+             or (status = 'cancelled' and stripe_subscription_id = ${args.previousSubscriptionId}))
+      for update
+    )
   `
+  if (!rows.length && args.accountId) {
+    return NextResponse.json({ error: 'Checkout billing relationship requires reconciliation' }, { status: 409 })
+  }
   const outcome = rows[0]?.result as PersistenceOutcome | undefined
 
   if (outcome === 'not_found') {
@@ -225,12 +240,14 @@ export async function POST(req: NextRequest) {
   if (!subscriptionId) return invalidEvent('Invalid event subscription')
 
   let accountId: string | null = null
+  let previousSubscriptionId: string | null = null
   let checkoutCustomerId: string | null = null
   if (event.type === 'checkout.session.completed') {
-    const metadata = object.metadata as { account_id?: unknown } | null | undefined
+    const metadata = object.metadata as { account_id?: unknown; previous_subscription_id?: unknown } | null | undefined
     accountId = typeof metadata?.account_id === 'string' && metadata.account_id
       ? metadata.account_id
       : null
+    previousSubscriptionId = stripeId(metadata?.previous_subscription_id)
     checkoutCustomerId = stripeId(object.customer)
     if (!accountId || !checkoutCustomerId) {
       return invalidEvent('Invalid checkout metadata')
@@ -287,6 +304,7 @@ export async function POST(req: NextRequest) {
       eventId: event.id,
       eventType: event.type,
       leaseOwner,
+      previousSubscriptionId,
     })
     if (failure) return failure
   } catch (error) {

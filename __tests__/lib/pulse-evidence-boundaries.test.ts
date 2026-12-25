@@ -116,6 +116,7 @@ beforeAll(async () => {
   }
   await state.pg.exec(readFileSync('supabase/migrations/119_pulse_mention_conflicts.sql', 'utf8'))
   await state.pg.exec(readFileSync('supabase/migrations/123_pulse_usable_answers.sql', 'utf8'))
+  await state.pg.exec(readFileSync('supabase/migrations/132_grounded_search_reservations.sql', 'utf8'))
 })
 afterAll(async () => { await state.pg?.close() })
 beforeEach(async () => {

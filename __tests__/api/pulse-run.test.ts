@@ -32,6 +32,10 @@ const mockSql = vi.fn((strings: TemplateStringsArray, ...params: unknown[]) => {
   if (failOn && failOn.test(text)) return Promise.reject(new Error('write failed'))
 
   if (/insert into pulse_legacy_aio_dispatch|update pulse_legacy_aio_dispatch/i.test(text)) return Promise.resolve([{token:'fixture-token'}])
+  if (/insert into grounded_search_reservations/i.test(text)) {
+    const count = Number(params.at(-3) ?? 1)
+    return Promise.resolve(Array.from({ length: count }, (_, index) => ({ id: `reservation-${index}` })))
+  }
   if (/as used/i.test(text)) return Promise.resolve([{used:0}])
   if (/from clients c/i.test(text)) return Promise.resolve(clientRow ? [clientRow] : [])
   if (/from prompt_bank/i.test(text)) return Promise.resolve(promptRows.map(prompt => ({ language: 'en', market: 'HK', ...prompt })))

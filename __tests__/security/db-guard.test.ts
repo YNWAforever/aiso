@@ -151,6 +151,26 @@ describe('the guard runs before the first query', () => {
 
     expect(identityProbes()).toHaveLength(1)
   })
+
+  it('retries identity verification after a transient failure, then caches success', async () => {
+    const workingFetch = neonConfig.fetchFunction
+    let fail = true
+    neonConfig.fetchFunction = async (url: string, opts: { body: string }) => {
+      if (fail) {
+        fail = false
+        sent.push(JSON.parse(opts.body) as SentRequest)
+        throw new Error('transient network failure')
+      }
+      return workingFetch(url, opts)
+    }
+    const sql = (await loadDb())()
+
+    await expect(sql`select 1 as ok`).rejects.toThrow(/could not be identified/)
+    await expect(sql`select 1 as ok`).resolves.toEqual([{ ok: 1 }])
+    await sql`select 1 as ok`
+
+    expect(identityProbes()).toHaveLength(2)
+  })
 })
 
 describe('the guard fails closed', () => {

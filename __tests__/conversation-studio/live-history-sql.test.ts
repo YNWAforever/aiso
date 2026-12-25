@@ -29,6 +29,7 @@ beforeAll(async () => {
     create table pulse_runs(id uuid, account_id uuid, scan_week date, purpose text);
     create table pulse_run_items(id uuid, account_id uuid, run_id uuid);
     create table pulse_item_attempts(id uuid, account_id uuid, item_id uuid, grounding text);
+    create table grounded_search_reservations(id uuid primary key, account_id uuid, scan_week date, source text);
   `)
   await state.pg.query("insert into clients values($1,$2,'FOTOMAX','active')", [clientId, accountId])
   await state.pg.query('insert into studio_threads values($1,$2,$3,$4)', [threadId, accountId, clientId, profileId])

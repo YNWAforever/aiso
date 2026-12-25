@@ -3,14 +3,15 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { POST } from '@/app/api/admin/billing/invoices/route'
-import { mirrorOneOffInvoice, updateOneOffInvoiceStatus } from '@/lib/billing/invoices'
+import { listAccountInvoices, mirrorOneOffInvoice, updateOneOffInvoiceStatus } from '@/lib/billing/invoices'
 
 const pg = new PGlite()
 const accountId = randomUUID()
 const adminId = randomUUID()
+const otherAccountId = randomUUID()
 vi.mock('@/lib/admin-guard', () => ({ requireApiAdmin: async () => ({ ok: true, profile: { id: adminId } }) }))
 vi.mock('@/lib/billing/accounts', () => ({
-  loadBillingAccount: async () => ({ id: accountId }),
+  loadBillingAccount: async () => ({ id: accountId, stripe_customer_id: 'cus_fixture' }),
   ensureStripeCustomer: async () => ({ status: 'ok', customerId: 'cus_usd_default' }),
 }))
 vi.mock('@/lib/db', () => ({ db: () => async (parts: TemplateStringsArray, ...values: unknown[]) => {
@@ -22,14 +23,14 @@ vi.mock('@/lib/db', () => ({ db: () => async (parts: TemplateStringsArray, ...va
 const operations = new Map<string, string>()
 let loseSend = false
 let remainingDue = 3000
-const providerInvoices = new Map<string, { id: string; status: string; total: number; currency: string; description: string; metadata: Record<string, string> }>()
+const providerInvoices = new Map<string, { id: string; customer: string; status: string; total: number; currency: string; description: string; metadata: Record<string, string> }>()
 function accepted(options: { idempotencyKey: string }, id: string) {
   if (!operations.has(options.idempotencyKey)) operations.set(options.idempotencyKey, id)
   return { id: operations.get(options.idempotencyKey)! }
 }
 vi.mock('@/lib/stripe', () => ({ invoiceDaysUntilDue: () => 14, stripe: {
   invoices: {
-    retrieve: async (id: string) => providerInvoices.get(id) ?? ({ id, status: 'paid', total: 5000, amount_due: remainingDue, currency: 'hkd',
+    retrieve: async (id: string) => providerInvoices.get(id) ?? ({ id, customer: 'cus_fixture', status: 'paid', total: 5000, amount_due: remainingDue, currency: 'hkd',
       description: 'Credited service', metadata: { account_id: accountId, created_by: adminId } }),
     create: async (params: { currency: string }, opts: { idempotencyKey: string }) => {
       expect(params.currency).toBe('hkd')
@@ -54,7 +55,7 @@ beforeAll(async () => {
   for (const file of ['107_per_fix_billing.sql', '120_admin_invoice_requests.sql']) {
     await pg.exec(readFileSync(`supabase/migrations/${file}`, 'utf8'))
   }
-  await pg.query('insert into accounts values ($1)', [accountId])
+  await pg.query('insert into accounts values ($1), ($2)', [accountId, otherAccountId])
   await pg.exec('set role aeo_app')
 })
 afterAll(async () => { await pg.close() })
@@ -101,6 +102,27 @@ describe('admin invoice submissions on local PostgreSQL', () => {
     expect(await mirrorOneOffInvoice(id)).toMatchObject({ status: 'ok', invoice: { amountCents: 5000, status: 'paid' } })
   })
 
+  it('does not move an invoice mirror to the account named in its metadata', async () => {
+    const id = `in_${randomUUID()}`
+    await pg.query(`insert into billing_invoices(account_id,stripe_invoice_id,description,amount_cents,currency,status,created_by)
+      values ($1,$2,'Other account',700,'hkd','open',$3)`, [otherAccountId, id, adminId])
+    providerInvoices.set(id, { id, customer: 'cus_fixture', description: 'Retainer', total: 700, status: 'open', currency: 'hkd',
+      metadata: { account_id: accountId, created_by: adminId, source: 'aiso_admin_one_off' } })
+
+    expect(await mirrorOneOffInvoice(id)).toEqual({ status: 'stripe_failed', code: 'INVOICE_MIRROR_FAILED' })
+    const rows = await pg.query('select account_id from billing_invoices where stripe_invoice_id=$1', [id])
+    expect(rows.rows).toEqual([{ account_id: otherAccountId }])
+  })
+
+  it('keeps the old hosted payment link reachable behind fifty newer paid invoices', async () => {
+    await pg.query(`insert into billing_invoices(account_id,stripe_invoice_id,description,amount_cents,currency,status,hosted_invoice_url,created_by,created_at)
+      select $1,'page_' || i,'Statement',100,'hkd',case when i=0 then 'open' else 'paid' end,
+        'https://invoice.stripe.test/' || i,$2,now()+i*interval '1 day' from generate_series(0,50) i`, [accountId, adminId])
+    const invoices = await listAccountInvoices(accountId)
+    expect(invoices).toHaveLength(50)
+    expect(invoices.every(row => row.accountId === accountId)).toBe(true)
+    expect(invoices.some(row => row.stripeInvoiceId === 'page_0')).toBe(false)
+  })
   it('links a verified sent invoice to its expired request without another provider operation', async () => {
     const requestId = randomUUID()
     loseSend = true
@@ -111,7 +133,7 @@ describe('admin invoice submissions on local PostgreSQL', () => {
       await pg.query("update billing_invoice_requests set created_at=now()-interval '25 hours' where request_id=$1", [requestId])
     } finally { await pg.exec('set role aeo_app') }
     const count = operations.size
-    const providerInvoice = { id, description: 'Retainer', total: 700, status: 'open', currency: 'hkd',
+    const providerInvoice = { id, customer: 'cus_fixture', description: 'Retainer', total: 700, status: 'open', currency: 'hkd',
       metadata: { account_id: accountId, created_by: adminId, source: 'aiso_admin_one_off', request_id: requestId } }
     providerInvoices.set(id, providerInvoice)
     const repair = async (confirmedSent = false) => POST(new Request('http://localhost/api/admin/billing/invoices', {

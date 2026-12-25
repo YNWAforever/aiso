@@ -228,6 +228,7 @@ export async function setAccountMemberActive(
     if (result === 'updated' || result === 'unchanged') {
       return Response.json({ active, changed: result === 'updated' }, { headers })
     }
+    if (result === 'limit_reached') throw new MemberServiceError('MEMBER_LIMIT_REACHED')
     throw new MemberServiceError(
       result === 'self' ? 'MEMBER_CANNOT_REMOVE_SELF' : 'MEMBER_NOT_FOUND',
     )

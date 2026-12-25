@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { stripe, STRIPE_PRICES, APP_URL } from '@/lib/stripe'
+import { ensureStripeCustomer, loadBillingAccount } from '@/lib/billing/accounts'
 import { getProfile } from '@/lib/auth'
 import { getCheckoutPlanId } from '@/lib/plans/catalog'
 import { readLimitedJson } from '@/lib/approvals/request'
@@ -42,15 +43,58 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    const account = await loadBillingAccount(profile.account_id)
+    if (!account) throw new Error('Billing account unavailable')
+    if (account.stripe_subscription_id && !account.stripe_customer_id) {
+      return NextResponse.json({ error: 'Contact billing to verify your subscription.' }, { status: 409 })
+    }
+    const customer = await ensureStripeCustomer(account)
+    if (customer.status !== 'ok') throw new Error('Billing customer unavailable')
+    const customerId = customer.customerId
+    const portal = async () => {
+      const session = await stripe.billingPortal.sessions.create({ customer: customerId,
+        return_url: `${APP_URL}/${supportedLang}/dashboard/settings` })
+      return NextResponse.json({ url: session.url })
+    }
+    if (account.stripe_subscription_id) {
+      const linked = await stripe.subscriptions.retrieve(account.stripe_subscription_id)
+      const owner = typeof linked.customer === 'string' ? linked.customer : linked.customer.id
+      if (owner !== customerId) throw new Error('Subscription customer mismatch')
+      if (linked.status !== 'canceled' && linked.status !== 'incomplete_expired') return await portal()
+      if (account.status !== 'cancelled') throw new Error('Subscription update pending')
+    }
+    // The latest attempt supplies the same creation key to concurrent requests,
+    // including requests for different plans. Never derive the key from the clock.
+    let previous
+    for await (const attempt of stripe.checkout.sessions.list({ customer: customerId, limit: 100 })) {
+      if (attempt.mode === 'subscription' && attempt.metadata?.account_id === account.id) { previous = attempt; break }
+    }
+    // Check the provider even when the checkout webhook has not linked its subscription yet.
+    for await (const subscription of stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 })) {
+      if (subscription.status !== 'canceled' && subscription.status !== 'incomplete_expired') return await portal()
+    }
+    if (previous?.status === 'open') {
+      if (previous.metadata?.plan === plan && previous.success_url === `${APP_URL}/${supportedLang}/dashboard` && previous.url) {
+        return NextResponse.json({ url: previous.url })
+      }
+      // Stripe refuses expiration if the customer completed it in another tab.
+      await stripe.checkout.sessions.expire(previous.id)
+    }
+    if (previous?.status === 'complete') {
+      if (typeof previous.subscription !== 'string') throw new Error('Checkout settlement pending')
+      const linked = await stripe.subscriptions.retrieve(previous.subscription)
+      if (linked.status !== 'canceled' && linked.status !== 'incomplete_expired') return await portal()
+    }
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
       payment_method_types: ['card'],
       line_items: [{ price: priceId, quantity: 1 }],
-      customer_email: profile.email ?? undefined,
-      metadata: { account_id: profile.account_id, plan },
+      customer: customerId,
+      metadata: { account_id: profile.account_id, plan, ...(account.stripe_subscription_id ? { previous_subscription_id: account.stripe_subscription_id } : {}) },
       success_url: `${APP_URL}/${supportedLang}/dashboard`,
       cancel_url:  `${APP_URL}/${supportedLang}/pricing`,
-    })
+    }, { idempotencyKey: `checkout:${customerId}:${previous?.id ?? 'first'}` })
+    if (!session.url) throw new Error('Checkout session unavailable')
     return NextResponse.json({ url: session.url })
   } catch {
     console.error('[stripe/checkout] session creation failed')

@@ -69,6 +69,15 @@ export async function provisionAccountForUser(
         pg_catalog.hashtextextended('webhooks/neon:user.created:' || ${userId}, 0)
       )
     `,
+    // A revocation cannot commit while this provisioning batch chooses its account.
+    sql`
+      select i.id from account_invitations i
+      where i.email = lower(normalize(btrim(${email}), NFC))
+        and i.accepted_at is null and i.revoked_at is null and i.expires_at > now()
+      order by i.invited_at asc, i.id asc
+      limit 1
+      for update
+    `,
     // No fresh account when an invitation will supply one.
     sql`
       insert into accounts (id, plan, status)
@@ -234,6 +243,13 @@ export async function POST(req: NextRequest) {
     // It decides which account this profile joins (migration 047), so it must
     // be the value the auth database holds rather than the one a caller sent.
     await provisionAccountForUser(sql, { userId, email: knownEmail, name: name ?? null })
+    const provisioned = await sql`
+      select id from profiles where id = ${userId} and account_id is not null
+    `
+    if (provisioned.length === 0) {
+      console.error(`[webhooks/neon] provisioning completed without an owned profile for user ${userId}`)
+      return NextResponse.json({ error: 'Provisioning failed' }, { status: 500 })
+    }
   } catch (err) {
     console.error(
       `[webhooks/neon] provisioning failed for user ${userId} (${email}):`,

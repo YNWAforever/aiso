@@ -116,9 +116,12 @@ export async function POST(request: Request): Promise<Response> {
       )
     case 'account_link_failed':
       return NextResponse.json(
-        { error: 'ACCOUNT_LINK_FAILED', message: 'The subscription could not be linked to the account and was cancelled.' },
+        { error: 'ACCOUNT_LINK_FAILED', subscriptionId: outcome.subscriptionId, message: 'The subscription has ended. The account link failed.' },
         { status: 503 },
       )
+    case 'subscription_review':
+      return NextResponse.json({ error: 'SUBSCRIPTION_RECONCILIATION_REQUIRED', reference: outcome.reference,
+        message: 'Check the subscription in Stripe. Its link or cancellation could not be confirmed.' }, { status: 503 })
     case 'stripe_failed':
       return NextResponse.json({ error: outcome.code }, { status: 502 })
   }

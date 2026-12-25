@@ -15,6 +15,7 @@ vi.mock('resend', () => ({
 
 const emailPayload = {
   to: 'owner@example.com',
+  idempotencyKey: 'alert-email:client-1:sov_threshold:2026-10-05',
   brandName: 'Acme',
   type: 'sov_threshold' as const,
   currentSov: 40,
@@ -42,6 +43,7 @@ describe('sendAlertEmail', () => {
 
     expect(h.send).toHaveBeenCalledWith(
       expect.objectContaining({ from: 'alerts@fimmick-aeo.com' }),
+      { idempotencyKey: emailPayload.idempotencyKey },
     )
   })
 
@@ -55,7 +57,7 @@ describe('sendAlertEmail', () => {
       to: 'owner@example.com',
       subject: expect.stringContaining('Acme'),
       text: expect.stringContaining('Share of Voice fell below 50%'),
-    })
+    }, { idempotencyKey: emailPayload.idempotencyKey })
   })
 
   it('carries the week, the counts behind the score and the link to the answers', async () => {
@@ -103,14 +105,14 @@ describe('sendTrialEmail', () => {
     delete process.env.RESEND_FROM_EMAIL
     h.send.mockResolvedValue({ data: { id: 'email-1' }, error: null })
 
-    await sendTrialEmail({ to: 'user@example.com', subject: 'Hi', text: 'Body' })
+    await sendTrialEmail({ to: 'user@example.com', subject: 'Hi', text: 'Body', idempotencyKey: 'trial-email:account:8' })
 
     expect(h.send).toHaveBeenCalledWith({
       from: 'hello@fimmick-aeo.com',
       to: 'user@example.com',
       subject: 'Hi',
       text: 'Body',
-    })
+    }, { idempotencyKey: 'trial-email:account:8' })
   })
 
   it('honours RESEND_TRIAL_FROM_EMAIL independently of RESEND_FROM_EMAIL', async () => {
@@ -118,9 +120,9 @@ describe('sendTrialEmail', () => {
     process.env.RESEND_TRIAL_FROM_EMAIL = 'trial@example.com'
     h.send.mockResolvedValue({ data: { id: 'email-1' }, error: null })
 
-    await sendTrialEmail({ to: 'user@example.com', subject: 'Hi', text: 'Body' })
+    await sendTrialEmail({ to: 'user@example.com', subject: 'Hi', text: 'Body', idempotencyKey: 'trial-email:account:8' })
 
-    expect(h.send).toHaveBeenCalledWith(expect.objectContaining({ from: 'trial@example.com' }))
+    expect(h.send).toHaveBeenCalledWith(expect.objectContaining({ from: 'trial@example.com' }), { idempotencyKey: 'trial-email:account:8' })
     delete process.env.RESEND_TRIAL_FROM_EMAIL
   })
 
@@ -129,7 +131,7 @@ describe('sendTrialEmail', () => {
     h.send.mockResolvedValue({ data: null, error: providerError })
 
     let thrown: unknown
-    await sendTrialEmail({ to: 'user@example.com', subject: 'Hi', text: 'Body' }).catch(error => {
+    await sendTrialEmail({ to: 'user@example.com', subject: 'Hi', text: 'Body', idempotencyKey: 'trial-email:account:8' }).catch(error => {
       thrown = error
     })
 

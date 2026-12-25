@@ -106,6 +106,13 @@ describe('POST /api/admin/billing/accounts', () => {
     expect(response.status).toBe(expected)
   })
 
+  it('identifies a subscription needing reconciliation after a cleanup failure', async () => {
+    mocks.openAccountBilling.mockResolvedValue({ status: 'subscription_review', reference: 'sub_open' })
+    const res = await POST(request({ accountId: ACCOUNT_ID, mode: 'metered' }))
+    expect(res.status).toBe(503)
+    expect(await res.json()).toMatchObject({ reference: 'sub_open', error: 'SUBSCRIPTION_RECONCILIATION_REQUIRED' })
+  })
+
   it('returns 500 rather than a success when the billing action throws', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     mocks.openAccountBilling.mockRejectedValue(new Error('connection terminated'))

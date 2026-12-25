@@ -46,6 +46,7 @@ export type MirrorInvoiceOutcome =
 
 type StripeInvoiceShape = {
   id: string
+  customer?: unknown
   status: string
   hosted_invoice_url?: string | null
   total?: number | null
@@ -116,6 +117,7 @@ async function writeInvoiceMirror(args: {
           amount_cents = excluded.amount_cents,
           hosted_invoice_url = coalesce(excluded.hosted_invoice_url, billing_invoices.hosted_invoice_url),
           updated_at = now()
+    where billing_invoices.account_id = excluded.account_id
     returning id, account_id, stripe_invoice_id, description, amount_cents,
               currency, status, hosted_invoice_url, created_by, created_at, updated_at
   `
@@ -265,6 +267,13 @@ export async function mirrorOneOffInvoice(stripeInvoiceId: string, confirmedSent
 
   const account = await loadBillingAccount(accountId)
   if (!account) return { status: 'not_found' }
+
+  const customer = typeof invoice.customer === 'string' ? invoice.customer
+    : invoice.customer && typeof invoice.customer === 'object' && 'id' in invoice.customer
+      ? invoice.customer.id : null
+  if (!account.stripe_customer_id || customer !== account.stripe_customer_id) {
+    return { status: 'invalid', code: 'INVOICE_CUSTOMER_MISMATCH' }
+  }
 
   if (!isInvoiceStatus(invoice.status)) {
     return { status: 'invalid', code: 'INVOICE_STATUS_UNSUPPORTED' }

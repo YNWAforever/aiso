@@ -49,6 +49,7 @@ describe('POST /api/cron/evaluate-alerts', () => {
       loadSnapshot: vi.fn(),
       upsertNotification: vi.fn(),
       claimEmailDelivery: vi.fn(),
+      recordEmailSent: vi.fn(),
       releaseEmailDelivery: vi.fn(),
     })
     h.runAlertEvaluation.mockResolvedValue({ skipped, processed: 3, stale: 0, evaluated: 3, fired: 2, emailed: 2, deferred: 0, emailFailures: 0, notificationFailures: 0 })
@@ -98,6 +99,7 @@ describe('POST /api/cron/evaluate-alerts', () => {
       loadSnapshot: vi.fn(),
       upsertNotification: vi.fn(),
       claimEmailDelivery: vi.fn(),
+      recordEmailSent: vi.fn(),
       releaseEmailDelivery: vi.fn(),
     }
     h.createNeonAlertStore.mockReturnValue(store)
@@ -221,6 +223,7 @@ describe('GET /api/cron/evaluate-alerts', () => {
       loadSnapshot: vi.fn(),
       upsertNotification: vi.fn(),
       claimEmailDelivery: vi.fn(),
+      recordEmailSent: vi.fn(),
       releaseEmailDelivery: vi.fn(),
     })
     h.runAlertEvaluation.mockResolvedValue({ skipped, processed: 3, stale: 0, evaluated: 3, fired: 2, emailed: 2, deferred: 0, emailFailures: 0, notificationFailures: 0 })
@@ -345,6 +348,7 @@ describe('GET /api/cron/evaluate-alerts', () => {
       loadSnapshot: vi.fn(),
       upsertNotification: vi.fn(),
       claimEmailDelivery: vi.fn(),
+      recordEmailSent: vi.fn(),
       releaseEmailDelivery: vi.fn(),
     }
     h.createNeonAlertStore.mockReturnValue(store)

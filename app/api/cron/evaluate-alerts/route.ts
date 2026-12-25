@@ -24,6 +24,7 @@ import { createNeonAlertStore } from '@/lib/alerts/neon-store'
 import { startCronRun, finishCronRun } from '@/lib/cron/recordRun'
 import { db } from '@/lib/db'
 import { sendAlertEmail as deliverAlertEmail } from '@/lib/resend'
+import { matchesCronSecret } from '@/lib/security/cron-secret'
 
 export const dynamic = 'force-dynamic'
 
@@ -79,7 +80,7 @@ export async function GET(req: Request) {
     return Response.json({ error: 'Server misconfiguration' }, { status: 500 })
   }
 
-  if (req.headers.get('authorization') !== `Bearer ${secret}`) {
+  if (!matchesCronSecret(req.headers.get('authorization'), `Bearer ${secret}`)) {
     return Response.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
@@ -101,8 +102,7 @@ export async function POST(req: Request) {
     return Response.json({ error: 'Cron not configured' }, { status: 500 })
   }
 
-  const incomingSecret = req.headers.get('x-cron-secret')
-  if (!incomingSecret || incomingSecret !== secret) {
+  if (!matchesCronSecret(req.headers.get('x-cron-secret'), secret)) {
     return Response.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
