@@ -20,7 +20,7 @@ const getProfile = vi.fn()
 const openSessions = new Map<string, { id: string; mode: string; status: string; metadata: { account_id: string } }>()
 const createCheckout = vi.fn()
 const beforeCreate = vi.fn()
-const retrieveCustomer = vi.fn(async (id: string) => ({ id, metadata: { account_id: id, source: 'aiso_admin_billing' } }))
+const retrieveCustomer = vi.fn(async (id: string) => ({ id, metadata: {} }))
 const retrieveInvoice = vi.fn()
 let loseLinkResponse = false
 let loseResponse = false
@@ -41,7 +41,13 @@ vi.mock('@/lib/stripe', () => ({ STRIPE_PRICES: { basic: 'basic_price' }, invoic
   APP_URL: 'https://fixture.test',
   fixPackMeterConfig: () => ({ priceId: 'meter_price', eventName: 'fix' }), stripe: {
     customers: { retrieve: (id: string) => retrieveCustomer(id) },
-    invoices: { retrieve: (id: string) => retrieveInvoice(id) },
+    invoices: {
+      retrieve: (id: string) => retrieveInvoice(id),
+      list: async function* ({ customer }: { customer: string }) {
+        const invoice = await retrieveInvoice('in_fixture')
+        if (invoice?.customer === customer) yield invoice
+      },
+    },
     checkout: { sessions: {
       list: ({ customer }: { customer?: string }) => customer
         ? openSessions.has(customer) ? [openSessions.get(customer)] : []
@@ -278,6 +284,10 @@ async function legacyCheckout() {
   await pg.query('insert into neon_auth."user"(id, email) values ($1, $2)', [accountId, email])
   await pg.exec('set role aeo_app')
   await pg.query('insert into profiles(id, account_id) values ($1, $1)', [accountId])
+  const requestId = randomUUID()
+  const invoiceId = `in_${randomUUID()}`
+  await pg.query(`insert into billing_invoice_requests(request_id, account_id, created_by, payload, days_until_due, sent_invoice_id)
+    values ($1, $2, $3, '["Prior service",2000,"usd"]', 14, $4)`, [requestId, accountId, admin, invoiceId])
   const customer = `cus_${randomUUID()}`
   const subscription = `sub_${randomUUID()}`
   subscriptions.set(subscription, { id: subscription, customer, status: 'active', metadata: { request_id: '' },
@@ -289,26 +299,30 @@ async function legacyCheckout() {
       id: `evt_${type}_${subscription}`, type, created: 100, data: { object },
     }) }))
   const account = async () => (await pg.query('select stripe_customer_id, stripe_subscription_id, status from accounts where id=$1', [accountId])).rows[0]
-  return { accountId, session, deliver, account }
+  return { accountId, session, deliver, account, requestId, invoiceId }
 }
 
 it('links a paid pre-cutover Checkout for an active member with an invoice-only customer and accepts lifecycle events', async () => {
-  const { accountId, session, deliver, account } = await legacyCheckout()
+  const { accountId, session, deliver, account, requestId, invoiceId } = await legacyCheckout()
+  retrieveInvoice.mockResolvedValue({ id: invoiceId, customer: accountId, status: 'paid', total: 2000, currency: 'usd',
+    description: 'Prior service', metadata: { account_id: accountId, source: 'aiso_admin_one_off', request_id: requestId, created_by: admin } })
   await pg.query(`insert into billing_invoices(account_id, stripe_invoice_id, description, amount_cents, currency, created_by)
-    values ($1, 'in_prior', 'Prior service', 2000, 'usd', $2)`, [accountId, admin])
+    values ($1, $2, 'Prior service', 2000, 'usd', $3)`, [accountId, invoiceId, admin])
   expect((await deliver()).status).toBe(200)
   expect((await deliver()).status).toBe(200)
   expect((await pg.query('select event_id from stripe_webhook_events where account_id=$1', [accountId])).rows).toHaveLength(1)
   expect(await account()).toEqual({ stripe_customer_id: session.customer, stripe_subscription_id: session.subscription, status: 'active' })
-  expect((await deliver('invoice.paid', { id: 'in_prior', customer: accountId })).status).toBe(200)
-  expect((await pg.query('select status from billing_invoices where account_id=$1', [accountId])).rows).toEqual([{ status: 'paid' }])
+  expect((await deliver('invoice.paid', { id: invoiceId, customer: accountId })).status).toBe(200)
+  expect((await pg.query('select status from billing_invoices where account_id=$1 and stripe_invoice_id=$2', [accountId, invoiceId])).rows).toEqual([{ status: 'paid' }])
   subscriptions.get(session.subscription)!.status = 'past_due'
   expect((await deliver('customer.subscription.updated', { id: session.subscription })).status).toBe(200)
   expect(await account()).toMatchObject({ status: 'past_due' })
 })
 
 it.each(['included', 'cancelled'])('reconciles a verified legacy payment after a prior %s relationship', async kind => {
-  const { accountId, session, deliver, account } = await legacyCheckout()
+  const { accountId, session, deliver, account, requestId, invoiceId } = await legacyCheckout()
+  retrieveInvoice.mockResolvedValue({ id: invoiceId, customer: accountId, status: 'paid', total: 2000, currency: 'usd',
+    description: 'Prior service', metadata: { account_id: accountId, source: 'aiso_admin_one_off', request_id: requestId, created_by: admin } })
   if (kind === 'cancelled') {
     const previous = `sub_${randomUUID()}`
     retrieveCustomer.mockResolvedValueOnce({ id: accountId, metadata: { account_id: '', source: '' } })
@@ -327,13 +341,13 @@ it.each(['included', 'cancelled'])('reconciles a verified legacy payment after a
 })
 
 it('repairs a missing prior invoice mirror only from its exact durable send receipt after a legacy payment', async () => {
-  const { accountId, deliver } = await legacyCheckout()
-  const requestId = randomUUID()
-  await pg.query(`insert into billing_invoice_requests(request_id, account_id, created_by, payload, days_until_due, sent_invoice_id)
-    values ($1, $2, $3, '["Prior service",2000,"usd"]', 14, 'in_missing')`, [requestId, accountId, admin])
+  const { accountId, deliver, requestId, invoiceId } = await legacyCheckout()
+  retrieveInvoice.mockResolvedValue({ id: invoiceId, customer: accountId, status: 'paid', total: 2000, currency: 'usd',
+    description: 'Prior service', metadata: { account_id: accountId, source: 'aiso_admin_one_off', request_id: requestId, created_by: admin } })
   expect((await deliver()).status).toBe(200)
   const prior = { customer: accountId, description: 'Prior service', total: 2000, currency: 'usd', status: 'paid',
     metadata: { account_id: accountId, source: 'aiso_admin_one_off', request_id: requestId, created_by: admin } }
+  await pg.query(`update billing_invoice_requests set sent_invoice_id='in_missing' where request_id=$1`, [requestId])
   retrieveInvoice.mockResolvedValueOnce({ ...prior, id: 'in_unrelated' }).mockResolvedValueOnce({ ...prior, id: 'in_missing' })
   expect(await mirrorOneOffInvoice('in_unrelated')).toEqual({ status: 'invalid', code: 'INVOICE_CUSTOMER_MISMATCH' })
   expect(await mirrorOneOffInvoice('in_missing')).toMatchObject({ status: 'ok', reconciledRequestId: requestId })
@@ -341,7 +355,7 @@ it('repairs a missing prior invoice mirror only from its exact durable send rece
 })
 
 it.each(['nonmember', 'inactive member', 'no prefill', 'unpaid', 'wrong customer owner', 'already linked customer',
-  'competing subscription', 'paused subscription', 'metered billing', 'open Checkout'])(
+  'competing prior subscription', 'second new-customer subscription', 'paused subscription', 'metered billing', 'open Checkout'])(
   'does not replace a customer on a legacy Checkout with %s', async reason => {
     const { accountId, session, deliver, account } = await legacyCheckout()
     if (reason === 'nonmember') session.customer_email = 'somebody-else@example.test'
@@ -352,8 +366,11 @@ it.each(['nonmember', 'inactive member', 'no prefill', 'unpaid', 'wrong customer
       id: accountId, metadata: { account_id: randomUUID(), source: 'aiso_admin_billing' },
     })
     if (reason === 'already linked customer') await pg.query('insert into accounts(id, stripe_customer_id) values ($1, $2)', [randomUUID(), session.customer])
-    if (reason === 'competing subscription') subscriptions.set('sub_pending', {
+    if (reason === 'competing prior subscription') subscriptions.set('sub_pending', {
       ...subscriptions.get(session.subscription)!, id: 'sub_pending', customer: accountId,
+    })
+    if (reason === 'second new-customer subscription') subscriptions.set('sub_pending', {
+      ...subscriptions.get(session.subscription)!, id: 'sub_pending', customer: session.customer,
     })
     if (reason === 'paused subscription') {
       await pg.query("update accounts set status='cancelled', stripe_subscription_id='sub_paused' where id=$1", [accountId])

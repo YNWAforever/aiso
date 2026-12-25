@@ -155,13 +155,23 @@ async function canReplaceLegacyCustomer(account: BillingAccountLookup, customerI
   const customer = await stripe.customers.retrieve(customerId)
   if (customer.deleted || customer.id !== customerId || (customer.metadata.account_id && customer.metadata.account_id !== account.id)) return false
   if (await conflictingCheckout(account.id, customerId)) return false
-  let verified = !account.stripe_subscription_id && customer.metadata.account_id === account.id
-    && ['aiso_admin_billing', 'aiso_billing'].includes(customer.metadata.source)
+  let verified = false
   for await (const subscription of stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 })) {
     if (subscription.status !== 'canceled' && subscription.status !== 'incomplete_expired') return false
     if (subscription.id === account.stripe_subscription_id && stripeId(subscription.customer) === customerId) verified = true
   }
-  return verified
+  if (account.stripe_subscription_id) return verified
+  if (customer.metadata.account_id === account.id && ['aiso_admin_billing', 'aiso_billing'].includes(customer.metadata.source)) return true
+  // Checkout customers can lack metadata. A durable invoice receipt still ties them to this account.
+  for await (const invoice of stripe.invoices.list({ customer: customerId, limit: 100 })) {
+    if (invoice.metadata?.account_id !== account.id || invoice.metadata?.source !== 'aiso_admin_one_off') continue
+    const requestId = invoice.metadata.request_id
+    if (!requestId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) continue
+    const rows = await db()`select 1 from billing_invoice_requests
+      where account_id = ${account.id}::uuid and request_id = ${requestId}::uuid and sent_invoice_id = ${invoice.id}`
+    if (rows.length) return true
+  }
+  return false
 }
 
 async function persistEvent(args: {
