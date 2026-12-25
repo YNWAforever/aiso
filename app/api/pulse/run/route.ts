@@ -383,6 +383,7 @@ export async function POST(req: NextRequest) {
             and exists (select 1 from clients c where c.id = pulse_metrics.client_id and c.account_id = ${client.account_id})
         `,
           sql`
+          with inserted as (
           insert into pulse_metrics (
             client_id, prompt_id, platform, question, raw_answer,
             brand_mentioned, sentiment, mention_position, competitors_mentioned, scan_week,
@@ -408,13 +409,14 @@ export async function POST(req: NextRequest) {
                 ))
             )
           returning id
-        `,
-          sql`delete from grounded_search_reservations
+          ), released as (
+            delete from grounded_search_reservations
             where id = ${webSearch ? reservationByPlatform.get(response.platform) ?? null : null}::uuid
-              and account_id = ${client.account_id}::uuid and ${response.grounding === 'web'}::boolean
-              and exists (select 1 from pulse_metrics where client_id = ${clientId} and prompt_id = ${prompt.id}
-                and scan_week = ${scanWeek}::date and platform = ${response.platform} and run_item_id is null)
-            returning id`,
+              and account_id = ${client.account_id}::uuid and scan_week = ${scanWeek}::date and source = 'legacy'
+              and ${response.grounding === 'web'}::boolean and exists (select 1 from inserted)
+          )
+          select id from inserted
+        `,
           ...(response.platform===AIO_PLATFORM && aioToken ? [finishLegacyAio(slot,aioToken)] : []),
         ])
         if (!inserted.length) return 0

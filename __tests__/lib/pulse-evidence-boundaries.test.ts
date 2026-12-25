@@ -71,6 +71,7 @@ import { db } from '@/lib/db'
 import { selectPendingClientPage } from '@/lib/pulse/schedule'
 import { POST } from '@/app/api/pulse/run/route'
 import { NextRequest } from 'next/server'
+import { webSearchAllowance } from '@/lib/pulse/grounding'
 
 const ACCOUNT = '10000000-0000-4000-8000-000000000001'
 const CLIENT = '20000000-0000-4000-8000-000000000001'
@@ -155,6 +156,40 @@ describe('compatibility Pulse target status', () => {
   })
 })
 afterEach(() => vi.unstubAllEnvs())
+
+describe('compatibility Pulse search accounting', () => {
+  it.each([
+    { overlap: false, reserved: 0, used: 1 },
+    { overlap: true, reserved: 1, used: 2 },
+  ])('retains the search charge when another response wins the write: $overlap', async ({ overlap, reserved, used }) => {
+    const secret = 'offline-pulse-budget-fixture'
+    vi.stubEnv('CRON_SECRET', secret)
+    vi.stubEnv('FEATURE_PULSE_ATTEMPTS', '0')
+    vi.stubEnv('FEATURE_PULSE_GROUNDING', '1')
+    vi.stubEnv('PULSE_GROUNDED_ANSWERS_PER_WEEK', '2')
+    await state.pg!.query("update accounts set plan='basic' where id=$1", [ACCOUNT])
+    const { rows: [clock] } = await state.pg!.query<{ week: string }>(
+      "select date_trunc('week', now() at time zone 'UTC')::date::text as week",
+    )
+    state.fanout.mockImplementationOnce(async () => {
+      if (overlap) {
+        await state.pg!.query(`insert into pulse_metrics(client_id, prompt_id, platform, question, scan_week, raw_answer, grounding)
+          values($1,$2,'gemini-flash','Active question?',$3,'Earlier completed response.','web')`, [CLIENT, PROMPT, clock.week])
+      }
+      return [{ platform: 'gemini-flash', answer: 'Current grounded response.', grounding: 'web' }]
+    })
+    const response = await POST(new NextRequest('http://localhost/api/pulse/run', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cron-secret': secret },
+      body: JSON.stringify({ clientId: CLIENT }) }))
+    expect(response.status).toBe(200)
+    expect(state.fanout.mock.calls[0]?.[4]).toEqual({ webSearch: true })
+    const metrics = await state.pg!.query('select raw_answer from pulse_metrics where client_id=$1 and prompt_id=$2 and scan_week=$3', [CLIENT, PROMPT, clock.week])
+    expect(metrics.rows).toEqual([{ raw_answer: overlap ? 'Earlier completed response.' : 'Current grounded response.' }])
+    const reservations = await state.pg!.query("select id from grounded_search_reservations where account_id=$1 and scan_week=$2 and source='legacy'", [ACCOUNT, clock.week])
+    expect(reservations.rows).toHaveLength(reserved)
+    expect(await webSearchAllowance(db(), ACCOUNT, clock.week)).toEqual({ allowed: !overlap, used, cap: 2 })
+  })
+})
 
 describe('Pulse dispatch respects the current target', () => {
   it('freezes monitored intent and sampling for collection and exact-manifest retests',async()=>{
