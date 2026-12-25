@@ -27,14 +27,20 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/stripe', () => ({
   stripe: {
-    checkout: { sessions: { create: mocks.createCheckoutSession } },
-    subscriptions: { retrieve: mocks.retrieveSubscription },
+    checkout: { sessions: { list: () => [], create: mocks.createCheckoutSession } },
+    subscriptions: { list: () => [], retrieve: mocks.retrieveSubscription },
     webhooks: { constructEvent: mocks.constructEvent },
   },
   STRIPE_PRICES: mocks.stripePrices,
   APP_URL: 'https://app.example.com',
 }))
 
+vi.mock('@/lib/billing/accounts', () => ({
+  loadBillingAccount: async () => ({ id: 'account-1' }),
+  conflictingCheckout: async () => null,
+  ensureStripeCustomer: async () => ({ status: 'ok', customerId: 'customer-1' }),
+  acquireSubscriptionOpening: async () => ({ canOpen: async () => true, release: vi.fn() }),
+}))
 vi.mock('@/lib/auth', () => ({ getProfile: mocks.getProfile }))
 
 vi.mock('@/lib/db', () => ({ db: () => mocks.sql }))
@@ -235,7 +241,7 @@ describe('Stripe entitlement integrity', () => {
       expect(response.status).toBe(200)
       expect(mocks.createCheckoutSession).toHaveBeenCalledWith(expect.objectContaining({
         metadata: { account_id: 'account-1', plan },
-      }))
+      }), { idempotencyKey: 'checkout:customer-1:first' })
     },
   )
 

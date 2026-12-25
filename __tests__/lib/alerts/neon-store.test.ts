@@ -62,6 +62,7 @@ function notification(): AlertNotificationInput {
 
 function deliveryKey() {
   return {
+    account_id: 'account-1',
     client_id: 'client-1',
     type: 'sov_threshold' as const,
     scan_week: '2026-08-08',
@@ -337,44 +338,43 @@ describe('createNeonAlertStore', () => {
 
 describe('email delivery ledger', () => {
   it('claims a delivery by inserting, and reports the insert happened', async () => {
-    const { sql, calls } = makeSql(() => [{ id: 'delivery-1' }])
+    const { sql, calls } = makeSql(() => [{ lease_token: 'lease-1' }])
 
     const claimed = await createNeonAlertStore(sql).claimEmailDelivery(deliveryKey())
 
-    expect(claimed).toBe(true)
+    expect(claimed).toBe('lease-1')
     expect(calls).toHaveLength(1)
     expect(calls[0].text).toMatch(
-      /ON CONFLICT\s*\(client_id,\s*type,\s*scan_week\)\s*DO NOTHING/i,
+      /ON CONFLICT\s*\(client_id,\s*type,\s*scan_week\)\s*DO UPDATE/i,
     )
-    // RETURNING is what makes the claim observable: without it the driver
-    // reports nothing and a re-run cannot tell a fresh insert from a no-op.
-    expect(calls[0].text).toMatch(/RETURNING id/i)
+    expect(calls[0].text).toMatch(/RETURNING delivery.lease_token/i)
     expect(calls[0].params).toEqual([
       'client-1',
+      'account-1',
       'sov_threshold',
       '2026-08-08',
       'owner@example.com',
+      'sov_threshold',
+      '2026-08-08',
     ])
   })
 
   it('reports no claim when the row already exists', async () => {
-    // ON CONFLICT DO NOTHING returns zero rows, which is the whole dedupe
-    // signal — this is the case that must stop a second email going out.
     const { sql, calls } = makeSql(() => [])
 
     const claimed = await createNeonAlertStore(sql).claimEmailDelivery(deliveryKey())
 
-    expect(claimed).toBe(false)
+    expect(claimed).toBeNull()
     expect(calls).toHaveLength(1)
   })
 
-  it('releases a claim by deleting exactly that week row', async () => {
+  it('releases only the matching lease and retains its first-attempt timestamp', async () => {
     const { sql, calls } = makeSql(() => [])
 
-    await createNeonAlertStore(sql).releaseEmailDelivery(deliveryKey())
+    await createNeonAlertStore(sql).releaseEmailDelivery(deliveryKey(), 'lease-1')
 
     expect(calls).toHaveLength(1)
-    expect(calls[0].text).toMatch(/DELETE FROM public\.alert_email_deliveries/i)
-    expect(calls[0].params).toEqual(['client-1', 'sov_threshold', '2026-08-08'])
+    expect(calls[0].text).toMatch(/SET lease_until = NULL/i)
+    expect(calls[0].params).toEqual(['account-1', 'client-1', 'sov_threshold', '2026-08-08', 'lease-1'])
   })
 })

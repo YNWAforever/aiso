@@ -70,6 +70,7 @@ export async function sendInvitationEmail({
 
 export async function sendAlertEmail({
   to,
+  idempotencyKey,
   brandName,
   type,
   currentSov,
@@ -81,6 +82,7 @@ export async function sendAlertEmail({
   evidence,
 }: {
   to: string
+  idempotencyKey: string
   brandName: string
   type: 'sov_threshold' | 'sov_wow_drop' | 'sov_recovery'
   currentSov: number
@@ -126,7 +128,7 @@ export async function sendAlertEmail({
     to,
     subject,
     text: body,
-  })
+  }, { idempotencyKey })
 
   if (error) {
     throw new Error('Resend alert email failed', { cause: error })
@@ -137,10 +139,12 @@ export async function sendTrialEmail({
   to,
   subject,
   text,
+  idempotencyKey,
 }: {
   to: string
   subject: string
   text: string
+  idempotencyKey: string
 }) {
   const resend = new Resend(process.env.RESEND_API_KEY)
 
@@ -150,7 +154,7 @@ export async function sendTrialEmail({
     to,
     subject,
     text,
-  })
+  }, { idempotencyKey })
 
   if (error) {
     throw new Error('Resend trial email failed', { cause: error })

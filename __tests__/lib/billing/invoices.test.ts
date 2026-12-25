@@ -228,6 +228,7 @@ describe('mirrorOneOffInvoice', () => {
   it.each([3000, 0])('stores the issued total when the remaining amount due is %i', async amountDue => {
     stripeMock.invoiceRetrieve.mockResolvedValue({
       id: 'in_123',
+      customer: 'cus_1',
       status: 'paid',
       amount_due: amountDue,
       total: 5000,
@@ -247,6 +248,7 @@ describe('mirrorOneOffInvoice', () => {
     const upsert = queries[0]!
     expect(upsert).toContain('amount_cents = excluded.amount_cents')
     expect(upsert).toMatch(/on conflict \(stripe_invoice_id\) do update/i)
+    expect(upsert).toMatch(/where billing_invoices.account_id = excluded.account_id/i)
     expect(lastQueryParams()).toEqual([
       ACCOUNT_ID, 'in_123', 'Monthly retainer', 5000, 'usd', 'paid',
       'https://invoice.stripe.com/in_123', ADMIN_ID,
@@ -272,9 +274,20 @@ describe('mirrorOneOffInvoice', () => {
     expect(queries).toHaveLength(0)
   })
 
+  it('refuses to mirror an invoice belonging to another Stripe customer', async () => {
+    stripeMock.invoiceRetrieve.mockResolvedValue({
+      id: 'in_123', customer: 'cus_other', status: 'open', total: 5000, currency: 'usd',
+      metadata: { account_id: ACCOUNT_ID, created_by: ADMIN_ID },
+    })
+    await expect(mirrorOneOffInvoice('in_123')).resolves.toEqual({
+      status: 'invalid', code: 'INVOICE_CUSTOMER_MISMATCH',
+    })
+    expect(queries).toHaveLength(0)
+  })
+
   it('refuses an unsupported currency rather than writing a row the DB would reject', async () => {
     stripeMock.invoiceRetrieve.mockResolvedValue({
-      id: 'in_123', status: 'open', amount_due: 100, currency: 'eur',
+      id: 'in_123', customer: 'cus_1', status: 'open', amount_due: 100, currency: 'eur',
       metadata: { account_id: ACCOUNT_ID, created_by: ADMIN_ID },
     })
 

@@ -183,6 +183,8 @@ function allRelations() {
     'funnel_daily_aggregates',
     // 128: Phase 11.1 lifecycle preferences and in-app reminder ledger; authored only.
     'lifecycle_preferences', 'lifecycle_reminders',
+    // 131-133: subscription recovery, weekly search reservations and alert send tracking.
+    'billing_subscription_requests', 'grounded_search_reservations',
     ...listMigrationFiles().flatMap(f => migrationCreatedIndexes(sqlFor(f))),
   ])
 }

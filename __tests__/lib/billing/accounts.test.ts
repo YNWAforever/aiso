@@ -29,7 +29,9 @@ const meterConfig = vi.hoisted(() => ({
 vi.mock('@/lib/stripe', () => ({
   stripe: {
     customers: { create: stripeMock.customersCreate },
+    checkout: { sessions: { list: () => [] } },
     subscriptions: {
+      list: () => [],
       retrieve: stripeMock.subscriptionsRetrieve,
       create: stripeMock.subscriptionsCreate,
       cancel: stripeMock.subscriptionsCancel,
@@ -58,6 +60,9 @@ const ACCOUNT = {
   owner_email: 'owner@example.com',
 }
 
+const REQUEST = { request_id: 'req_1', customer_id: 'cus_1', plan: 'basic', plan_price: 'price_basic',
+  meter_price: 'price_metered', days_until_due: 14, replayable: true, subscription_id: null }
+
 const BILLING_ROW = {
   account_id: ACCOUNT_ID,
   stripe_customer_id: 'cus_1',
@@ -72,12 +77,14 @@ const BILLING_ROW = {
 const SUBSCRIPTION = {
   id: 'sub_1',
   status: 'active',
+  customer: 'cus_1',
   items: { data: [{ id: 'si_plan', price: { id: 'price_pro' } }] },
 }
 
 const SUBSCRIPTION_WITH_METER = {
   id: 'sub_1',
   status: 'active',
+  customer: 'cus_1',
   items: {
     data: [
       { id: 'si_plan', price: { id: 'price_pro' } },
@@ -148,20 +155,21 @@ describe('openAccountBilling', () => {
     expect(queries).toHaveLength(1)
   })
 
-  it('fails closed when the metered price is not configured', async () => {
-    meterConfig.priceId = ''
-    nextResults = [[ACCOUNT]]
+  it.each(['priceId', 'eventName'] as const)('requires %s before creating a Stripe customer or metered item', async field => {
+    meterConfig[field] = ''
+    nextResults = [[{ ...ACCOUNT, stripe_customer_id: null }]]
 
     const outcome = await openAccountBilling({ accountId: ACCOUNT_ID, mode: 'metered', openedBy: ADMIN_ID })
 
     expect(outcome).toEqual({ status: 'metered_not_configured' })
+    expect(queries).toHaveLength(1)
+    expect(stripeMock.customersCreate).not.toHaveBeenCalled()
     expect(stripeMock.subscriptionItemsCreate).not.toHaveBeenCalled()
   })
 
   it('keeps included mode on a subscription-less account and records the control row', async () => {
     nextResults = [
       [{ ...ACCOUNT, stripe_subscription_id: null }],
-      [],
       [{ ...BILLING_ROW, stripe_subscription_id: null, stripe_metered_item_id: null, mode: 'included' }],
     ]
 
@@ -173,17 +181,17 @@ describe('openAccountBilling', () => {
     expect(lastQueryParams()).toEqual([ACCOUNT_ID, 'cus_1', null, null, 'included', ADMIN_ID])
   })
 
-  it('switching back to included detaches the stored metered item', async () => {
+  it('switching to included removes the actual replacement meter and preserves the plan', async () => {
+    stripeMock.subscriptionsRetrieve.mockResolvedValue({ ...SUBSCRIPTION, items: { data: [...SUBSCRIPTION.items.data, { id: 'si_replacement', price: { id: 'price_metered' } }] } })
     nextResults = [
       [ACCOUNT],
-      [BILLING_ROW],
       [{ ...BILLING_ROW, stripe_metered_item_id: null, mode: 'included' }],
     ]
 
     const outcome = await openAccountBilling({ accountId: ACCOUNT_ID, mode: 'included', openedBy: ADMIN_ID })
 
     expect(outcome.status).toBe('ok')
-    expect(stripeMock.subscriptionItemsDel).toHaveBeenCalledWith('si_meter')
+    expect(stripeMock.subscriptionItemsDel.mock.calls).toEqual([['si_replacement']])
     expect(lastQueryParams()).toEqual([ACCOUNT_ID, 'cus_1', 'sub_1', null, 'included', ADMIN_ID])
   })
 
@@ -192,7 +200,6 @@ describe('openAccountBilling', () => {
     nextResults = [
       [{ ...ACCOUNT, stripe_customer_id: null, stripe_subscription_id: null }],
       [{ stripe_customer_id: 'cus_new' }],
-      [],
       [{ ...BILLING_ROW, stripe_customer_id: 'cus_new', stripe_subscription_id: null, stripe_metered_item_id: null, mode: 'included' }],
     ]
 
@@ -201,8 +208,8 @@ describe('openAccountBilling', () => {
     expect(outcome.status).toBe('ok')
     expect(stripeMock.customersCreate).toHaveBeenCalledWith({
       email: 'owner@example.com',
-      metadata: { account_id: ACCOUNT_ID, source: 'aiso_admin_billing' },
-    })
+      metadata: { account_id: ACCOUNT_ID, source: 'aiso_billing' },
+    }, { idempotencyKey: `billing-customer:${ACCOUNT_ID}` })
     const update = queries.find(query => /update accounts/i.test(query))!
     expect(update).toMatch(/stripe_customer_id is null/i)
     expect(lastQueryParams()).toEqual([ACCOUNT_ID, 'cus_new', null, null, 'included', ADMIN_ID])
@@ -220,14 +227,15 @@ describe('openAccountBilling', () => {
     consoleError.mockRestore()
   })
 
-  it('rejects a subscription with lines it did not create', async () => {
+  it.each(['price_unknown', 'price_basic'])('rejects an additional line with price %s before attaching the meter', async extraPrice => {
     stripeMock.subscriptionsRetrieve.mockResolvedValue({
       id: 'sub_1',
       status: 'active',
+      customer: 'cus_1',
       items: {
         data: [
           { id: 'si_plan', price: { id: 'price_pro' } },
-          { id: 'si_other', price: { id: 'price_unknown' } },
+          { id: 'si_other', price: { id: extraPrice } },
         ],
       },
     })
@@ -248,6 +256,26 @@ describe('openAccountBilling', () => {
     expect(outcome).toEqual({ status: 'stripe_failed', code: 'SUBSCRIPTION_INACTIVE' })
   })
 
+  it('refuses to attach a meter to another customer\'s subscription', async () => {
+    stripeMock.subscriptionsRetrieve.mockResolvedValue({ ...SUBSCRIPTION, customer: 'cus_other' })
+    nextResults = [[ACCOUNT]]
+
+    const outcome = await openAccountBilling({ accountId: ACCOUNT_ID, mode: 'metered', openedBy: ADMIN_ID })
+
+    expect(outcome).toEqual({ status: 'stripe_failed', code: 'SUBSCRIPTION_CUSTOMER_MISMATCH' })
+    expect(stripeMock.subscriptionItemsCreate).not.toHaveBeenCalled()
+  })
+
+  it('refuses to detach a meter from another customer\'s subscription', async () => {
+    stripeMock.subscriptionsRetrieve.mockResolvedValue({ ...SUBSCRIPTION_WITH_METER, customer: 'cus_other' })
+    nextResults = [[ACCOUNT]]
+
+    const outcome = await openAccountBilling({ accountId: ACCOUNT_ID, mode: 'included', openedBy: ADMIN_ID })
+
+    expect(outcome).toEqual({ status: 'stripe_failed', code: 'SUBSCRIPTION_CUSTOMER_MISMATCH' })
+    expect(stripeMock.subscriptionItemsDel).not.toHaveBeenCalled()
+  })
+
   it('creates a send-invoice subscription and links it through the guarded event path', async () => {
     stripeMock.subscriptionsCreate.mockResolvedValue({
       id: 'sub_new',
@@ -262,8 +290,11 @@ describe('openAccountBilling', () => {
     nextResults = [
       [{ ...ACCOUNT, plan: 'basic', stripe_customer_id: 'cus_1', stripe_subscription_id: null }],
       [{ acquired: true }],
+      [{ request_id: REQUEST.request_id }], [REQUEST], [{ allowed: true }], [{ request_id: REQUEST.request_id }],
+      [{ acquired: true }],
       [{ result: 'applied' }],
-      [],
+      [{ released: true }],
+      [{ released: true }],
       [{ ...BILLING_ROW, stripe_subscription_id: 'sub_new', stripe_metered_item_id: 'si_meter_new' }],
     ]
 
@@ -281,8 +312,8 @@ describe('openAccountBilling', () => {
       items: [{ price: 'price_basic' }, { price: 'price_metered' }],
       collection_method: 'send_invoice',
       days_until_due: 14,
-      metadata: { account_id: ACCOUNT_ID, source: 'aiso_admin_billing_open' },
-    })
+      metadata: { account_id: ACCOUNT_ID, source: 'aiso_admin_billing_open', request_id: 'req_1' },
+    }, { idempotencyKey: 'admin-subscription:req_1' })
     const applyCall = sqlMock.mock.calls.find(([strings]) =>
       strings.join('?').includes('apply_stripe_account_event'),
     )!
@@ -298,7 +329,8 @@ describe('openAccountBilling', () => {
     expect(stripeMock.subscriptionsCancel).not.toHaveBeenCalled()
   })
 
-  it('cancels an unlinked subscription and reports the failure', async () => {
+  it.each([true, false])('reports whether cancellation succeeded after a rejected account link (%s)', async cancelled => {
+    if (!cancelled) stripeMock.subscriptionsCancel.mockRejectedValueOnce(new Error('Cancellation unavailable'))
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     stripeMock.subscriptionsCreate.mockResolvedValue({
       id: 'sub_new',
@@ -313,6 +345,8 @@ describe('openAccountBilling', () => {
     nextResults = [
       [{ ...ACCOUNT, plan: 'basic', stripe_subscription_id: null }],
       [{ acquired: true }],
+      [{ request_id: REQUEST.request_id }], [REQUEST], [{ allowed: true }], [{ request_id: REQUEST.request_id }],
+      [{ acquired: true }],
       [{ result: 'not_found' }],
       [],
     ]
@@ -325,7 +359,9 @@ describe('openAccountBilling', () => {
       openedBy: ADMIN_ID,
     })
 
-    expect(outcome).toEqual({ status: 'account_link_failed' })
+    expect(outcome).toEqual(cancelled
+      ? { status: 'account_link_failed', subscriptionId: 'sub_new' }
+      : { status: 'subscription_review', reference: 'sub_new' })
     expect(stripeMock.subscriptionsCancel).toHaveBeenCalledWith('sub_new')
     expect(queries.some(query => /insert into account_billing/i.test(query))).toBe(false)
     consoleError.mockRestore()

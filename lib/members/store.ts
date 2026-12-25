@@ -133,7 +133,8 @@ export type CreateInvitationResult =
   | { kind: 'limit_reached' }
 
 /**
- * Two statements, not one.
+ * The account lock serializes capacity checks with other invitation creates
+ * and member restores. The remaining statements are deliberately separate.
  *
  * Freeing the slot an expired invitation still occupies has to commit before
  * the insert is attempted, because `account_invitations_live_email_uniq` cannot
@@ -164,6 +165,7 @@ export async function createInvitation({
   const sql = db()
 
   const results = await sql.transaction([
+    sql`select id from accounts where id = ${account}::uuid for update`,
     sql`
       update account_invitations
       set revoked_at = now(), revoked_reason = 'superseded'
@@ -291,7 +293,7 @@ export async function revokeInvitation({
   return rows.length > 0
 }
 
-export type SetMemberActiveResult = 'updated' | 'unchanged' | 'self' | 'not_found'
+export type SetMemberActiveResult = 'updated' | 'unchanged' | 'self' | 'not_found' | 'limit_reached'
 
 /**
  * Remove somebody from the workspace, or put them back.
@@ -334,6 +336,12 @@ export async function setMemberActive({
     ), target as (
       select deactivated_at from profiles
       where id = ${target}::uuid and account_id = ${account}::uuid
+    ), capacity as (
+      select (select count(*) from profiles
+               where account_id = ${account}::uuid and deactivated_at is null)
+           + (select count(*) from account_invitations
+               where account_id = ${account}::uuid
+                 and accepted_at is null and revoked_at is null and expires_at > now()) as used
     ), changed as (
       update profiles set
         deactivated_at = case when ${active} then null else now() end,
@@ -344,12 +352,15 @@ export async function setMemberActive({
         -- Only when the state actually differs, so a repeat call cannot
         -- rewrite who removed them, or when they were removed.
         and (deactivated_at is null) <> ${active}
+        and (not ${active} or (select used from capacity) < ${MAX_ACCOUNT_MEMBERS})
       returning id
     )
     select
       exists (select 1 from actor) as actor_ok,
       exists (select 1 from target) as target_ok,
-      exists (select 1 from changed) as changed
+      exists (select 1 from changed) as changed,
+      exists (select 1 from target where deactivated_at is not null) as target_inactive,
+      (select used from capacity) as used
   `], { isolationLevel: 'ReadCommitted' })
 
   const row = rows[0]
@@ -357,5 +368,7 @@ export async function setMemberActive({
   // the caller, so distinguishing them would confirm that a profile exists.
   if (!row || row.actor_ok !== true || row.target_ok !== true) return 'not_found'
   if (target === actor) return 'self'
-  return row.changed === true ? 'updated' : 'unchanged'
+  if (row.changed === true) return 'updated'
+  if (active && row.target_inactive === true && Number(row.used) >= MAX_ACCOUNT_MEMBERS) return 'limit_reached'
+  return 'unchanged'
 }

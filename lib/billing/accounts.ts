@@ -38,7 +38,8 @@ export type OpenBillingOutcome =
   | { status: 'metered_not_configured' }
   | { status: 'subscription_required' }
   | { status: 'stripe_failed'; code: string }
-  | { status: 'account_link_failed' }
+  | { status: 'account_link_failed'; subscriptionId: string }
+  | { status: 'subscription_review'; reference: string }
 
 export type OpenBillingInput = {
   accountId: string
@@ -67,7 +68,7 @@ type StripeSubscriptionShape = {
   id: string
   status: string
   customer?: unknown
-  items?: { data?: Array<{ id: string; price?: { id?: string } }> }
+  items?: { has_more?: boolean; data?: Array<{ id: string; price?: { id?: string } }> }
 }
 
 /** One account, with the owner's auth email used only when creating a customer. */
@@ -80,7 +81,7 @@ export async function loadBillingAccount(accountId: string): Promise<BillingAcco
         from profiles p
         join neon_auth."user" u on u.id = p.id
         where p.account_id = a.id and p.deactivated_at is null
-        order by p.created_at
+        order by p.created_at, p.id
         limit 1
       ) as owner_email
     from accounts a
@@ -104,14 +105,11 @@ export async function ensureStripeCustomer(
   try {
     const customer = await stripe.customers.create({
       email: account.owner_email ?? undefined,
-      metadata: { account_id: account.id, source: 'aiso_admin_billing' },
-    })
+      metadata: { account_id: account.id, source: 'aiso_billing' },
+    }, { idempotencyKey: `billing-customer:${account.id}` })
     customerId = customer.id
-  } catch (error) {
-    console.error(
-      '[billing] customer create failed:',
-      error instanceof Error ? error.message : 'unknown error',
-    )
+  } catch {
+    console.error('[billing] customer create failed')
     return { status: 'stripe_failed', code: 'CUSTOMER_CREATE_FAILED' }
   }
 
@@ -125,20 +123,15 @@ export async function ensureStripeCustomer(
     `
     if (rows.length > 0) return { status: 'ok', customerId }
 
-    // Lost the race: another action linked a customer first. Use the stored one
-    // and leave the just-created customer orphaned in Stripe (logged, never
-    // silently ignored).
+    // A concurrent checkout or admin operation may already have linked this customer.
     const current = await loadBillingAccount(account.id)
     if (current?.stripe_customer_id) {
-      console.warn('[billing] discarded duplicate Stripe customer', customerId)
+      if (current.stripe_customer_id !== customerId) console.warn('[billing] discarded duplicate Stripe customer', customerId)
       return { status: 'ok', customerId: current.stripe_customer_id }
     }
     return { status: 'stripe_failed', code: 'CUSTOMER_LINK_FAILED' }
-  } catch (error) {
-    console.error(
-      '[billing] customer link failed:',
-      error instanceof Error ? error.message : 'unknown error',
-    )
+  } catch {
+    console.error('[billing] customer link failed')
     return { status: 'stripe_failed', code: 'CUSTOMER_LINK_FAILED' }
   }
 }
@@ -197,6 +190,55 @@ function subscriptionItems(subscription: StripeSubscriptionShape) {
   return subscription.items?.data ?? []
 }
 
+function stripeCustomerId(value: unknown): string | null {
+  if (typeof value === 'string' && value) return value
+  if (value && typeof value === 'object' && 'id' in value && typeof (value as { id?: unknown }).id === 'string') {
+    return (value as { id: string }).id
+  }
+  return null
+}
+
+export async function acquireSubscriptionOpening(account: BillingAccountLookup, customerId: string) {
+  const sql = db()
+  const key = `account-opening:${account.id}`
+  const owner = randomUUID()
+  const [lease] = await sql`select acquire_stripe_subscription_lease(${key}, ${owner}::uuid) as acquired`
+  if (lease?.acquired !== true) return null
+  return {
+    async canOpen(requestId: string | null = null) {
+      const [row] = await sql`
+        select true as allowed from accounts a
+        where a.id = ${account.id}::uuid and a.stripe_customer_id = ${customerId}
+          and a.stripe_subscription_id is not distinct from ${account.stripe_subscription_id}::text
+          and exists (
+            select 1 from stripe_subscription_processing_leases
+            where subscription_id = ${key} and lease_owner = ${owner}::uuid and lease_expires_at > clock_timestamp()
+          )
+          and not exists (
+            select 1 from billing_subscription_requests
+            where account_id = a.id and previous_subscription_id = ${account.stripe_subscription_id ?? ''}
+              and cancelled_at is null and request_id is distinct from ${requestId}::uuid
+          )`
+      return row?.allowed === true
+    },
+    async release() {
+      try {
+        await sql`select release_stripe_subscription_lease(${key}, ${owner}::uuid)`
+      } catch {
+        console.error('[billing] subscription opening lease release failed')
+      }
+    },
+  }
+}
+
+export async function conflictingCheckout(accountId: string, customerId: string, allowedSessionId?: string) {
+  for await (const session of stripe.checkout.sessions.list({ status: 'open', limit: 100 })) {
+    if (session.mode !== 'subscription' || session.id === allowedSessionId) continue
+    if (session.metadata?.account_id === accountId || stripeCustomerId(session.customer) === customerId) return session.id
+  }
+  return null
+}
+
 function meteredItemIn(
   subscription: StripeSubscriptionShape,
   meteredPriceId: string,
@@ -205,17 +247,17 @@ function meteredItemIn(
 }
 
 /**
- * Reject a subscription whose paid lines are not exactly plan prices or the
- * configured metered price. A subscription carrying anything unexpected must
- * not be silently modified, because getPurchasedPlan would then resolve it as a
- * guess (see app/api/stripe/webhook/route.ts).
+ * The webhook requires exactly one plan item. The admin action also checks
+ * that the only additional item is the configured meter it manages.
  */
-function hasUnexpectedItems(subscription: StripeSubscriptionShape, meteredPriceId: string): boolean {
-  return subscriptionItems(subscription).some(item => {
-    const priceId = item.price?.id ?? ''
-    if (priceId === meteredPriceId) return false
-    return getPlanFromStripePrice(priceId, STRIPE_PRICES) === null
-  })
+function hasUnexpectedItems(subscription: StripeSubscriptionShape, meteredPriceId: string, expectedPlanPrice?: string): boolean {
+  const items = subscriptionItems(subscription)
+  const plans = items.filter(item => expectedPlanPrice !== undefined
+    ? item.price?.id === expectedPlanPrice
+    : getPlanFromStripePrice(item.price?.id ?? '', STRIPE_PRICES) !== null)
+  if (plans.length !== 1 || plans[0].price?.id === meteredPriceId) return true
+  const otherItems = items.filter(item => item !== plans[0])
+  return otherItems.length > 1 || otherItems.some(item => item.price?.id !== meteredPriceId)
 }
 
 function isResourceMissing(error: unknown): boolean {
@@ -230,8 +272,8 @@ function isResourceMissing(error: unknown): boolean {
 /**
  * Link an admin-created subscription to its account through the guarded event
  * path. A raw UPDATE would bypass the event ledger, the lease and the stale
- * ordering that the Stripe webhook depends on. Returns false when the link
- * could not be confirmed, so the caller can cancel the unlinked subscription.
+ * ordering that the Stripe webhook depends on. Only a definite rejection
+ * permits cleanup. A lost response can follow a successful commit.
  */
 async function linkSubscriptionToAccount(args: {
   accountId: string
@@ -239,9 +281,10 @@ async function linkSubscriptionToAccount(args: {
   customerId: string
   plan: CheckoutPlanId
   stripeStatus: string
-}): Promise<boolean> {
+  previousSubscriptionId: string | null
+}): Promise<'linked' | 'rejected' | 'unconfirmed'> {
   const accountStatus = ACCOUNT_STATUS_BY_STRIPE_STATUS[args.stripeStatus]
-  if (!accountStatus) return false
+  if (!accountStatus) return 'rejected'
 
   const leaseOwner = randomUUID()
   const sql = db()
@@ -252,7 +295,7 @@ async function linkSubscriptionToAccount(args: {
         p_lease_owner     => ${leaseOwner}::uuid
       ) as acquired
     `
-    if (acquiredRows[0]?.acquired !== true) return false
+    if (acquiredRows[0]?.acquired !== true) return 'unconfirmed'
 
     try {
       const rows = await sql`
@@ -266,10 +309,17 @@ async function linkSubscriptionToAccount(args: {
           p_event_id        => ${`adminbilling:${randomUUID()}`},
           p_event_type      => 'admin.billing.open',
           p_lease_owner     => ${leaseOwner}::uuid
-        ) as result
+        ) as result from (
+          select id from accounts where id = ${args.accountId}::uuid
+            and (stripe_subscription_id is not distinct from ${args.previousSubscriptionId}::text
+                 or stripe_subscription_id = ${args.subscriptionId})
+          for update
+        ) eligible
       `
       const outcome = rows[0]?.result
-      return outcome === 'applied' || outcome === 'duplicate' || outcome === 'stale'
+      if (outcome === 'applied') return 'linked'
+      if (outcome === 'not_found' || rows.length === 0) return 'rejected'
+      return 'unconfirmed'
     } finally {
       try {
         await sql`
@@ -287,19 +337,21 @@ async function linkSubscriptionToAccount(args: {
       '[billing] admin subscription link failed:',
       error instanceof Error ? error.message : 'unknown error',
     )
-    return false
+    return 'unconfirmed'
   }
 }
 
-async function cancelUnlinkedSubscription(subscriptionId: string): Promise<void> {
+async function cancelUnlinkedSubscription(subscriptionId: string): Promise<boolean> {
   try {
-    await stripe.subscriptions.cancel(subscriptionId)
+    const cancelled = await stripe.subscriptions.cancel(subscriptionId)
+    return cancelled.id === subscriptionId && cancelled.status === 'canceled'
   } catch (error) {
     console.error(
       '[billing] failed to cancel unlinked subscription',
       subscriptionId,
       error instanceof Error ? error.message : 'unknown error',
     )
+    return false
   }
 }
 
@@ -347,24 +399,30 @@ async function upsertAccountBilling(args: {
  * (or creating the whole subscription when explicitly requested and none
  * exists). Returns the metered item id on success.
  */
-async function ensureMeteredItem(args: {
+type MeteredResult =
+  | { status: 'ok'; subscriptionId: string; meteredItemId: string }
+  | Exclude<OpenBillingOutcome, { status: 'ok' }>
+
+type MeteredInput = {
   account: BillingAccountLookup
   customerId: string
   plan: CheckoutPlanId
   createSubscription: boolean
-}): Promise<
-  | { status: 'ok'; subscriptionId: string | null; meteredItemId: string }
-  | { status: 'metered_not_configured' }
-  | { status: 'subscription_required' }
-  | { status: 'account_link_failed' }
-  | { status: 'stripe_failed'; code: string }
-> {
+}
+
+async function ensureMeteredItem(args: MeteredInput): Promise<MeteredResult> {
   const { priceId: meteredPriceId } = fixPackMeterConfig()
   if (!meteredPriceId) return { status: 'metered_not_configured' }
 
   if (args.account.stripe_subscription_id) {
     const subscription = await retrieveSubscription(args.account.stripe_subscription_id)
     if (!subscription) return { status: 'stripe_failed', code: 'SUBSCRIPTION_LOOKUP_FAILED' }
+    if (stripeCustomerId(subscription.customer) !== args.customerId) {
+      return { status: 'stripe_failed', code: 'SUBSCRIPTION_CUSTOMER_MISMATCH' }
+    }
+    if (args.createSubscription && ['canceled', 'incomplete_expired'].includes(subscription.status)) {
+      return startMeteredSubscription(args, meteredPriceId)
+    }
     if (!ACTIVE_SUBSCRIPTION_STATUSES.has(subscription.status)) {
       return { status: 'stripe_failed', code: 'SUBSCRIPTION_INACTIVE' }
     }
@@ -396,26 +454,76 @@ async function ensureMeteredItem(args: {
   }
 
   if (!args.createSubscription) return { status: 'subscription_required' }
+  return startMeteredSubscription(args, meteredPriceId)
+}
 
+async function startMeteredSubscription(args: MeteredInput, meteredPriceId: string): Promise<MeteredResult> {
   const planPrice = STRIPE_PRICES[args.plan]
   if (!planPrice) return { status: 'stripe_failed', code: 'PLAN_PRICE_MISSING' }
+  const opening = await acquireSubscriptionOpening(args.account, args.customerId)
+  if (!opening) return { status: 'subscription_review', reference: args.account.id }
+  try {
+    try {
+      const sessionId = await conflictingCheckout(args.account.id, args.customerId)
+      if (sessionId) return { status: 'subscription_review', reference: sessionId }
+    } catch {
+      return { status: 'stripe_failed', code: 'CHECKOUT_LOOKUP_FAILED' }
+    }
+    return await resumeMeteredSubscription(args, planPrice, meteredPriceId, opening.canOpen)
+  } finally {
+    await opening.release()
+  }
+}
 
+async function resumeMeteredSubscription(
+  args: MeteredInput, planPrice: string, meteredPriceId: string, canOpen: (requestId: string) => Promise<boolean>,
+): Promise<MeteredResult> {
+  const sql = db()
+  const previous = args.account.stripe_subscription_id ?? ''
+  const reserved = await sql`
+    insert into billing_subscription_requests
+      (account_id, previous_subscription_id, customer_id, plan, plan_price, meter_price, days_until_due)
+    values (${args.account.id}::uuid, ${previous}, ${args.customerId}, ${args.plan}, ${planPrice}, ${meteredPriceId}, ${invoiceDaysUntilDue()})
+    on conflict (account_id, previous_subscription_id) where cancelled_at is null do nothing
+    returning request_id
+  `
+  const [request] = await sql`
+    select request_id, customer_id, plan, plan_price, meter_price, days_until_due, subscription_id,
+           created_at > now() - interval '23 hours' as replayable
+    from billing_subscription_requests where account_id = ${args.account.id}::uuid
+      and previous_subscription_id = ${previous} and cancelled_at is null
+  `
+  if (!request) throw new Error('Subscription request changed during opening')
+  const reference = String(request.subscription_id ?? request.request_id)
+  if (request.customer_id !== args.customerId || request.plan !== args.plan
+    || request.plan_price !== planPrice || request.meter_price !== meteredPriceId) {
+    return { status: 'subscription_review', reference }
+  }
   let subscription: StripeSubscriptionShape
   try {
-    // send_invoice keeps this B2B flow payment-method-free: the brand is
-    // invoiced rather than charged at creation. The admin action says so
-    // explicitly (`createSubscription`), so an account is never subscribed by
-    // an accidental mode switch.
-    subscription = await stripe.subscriptions.create({
-      customer: args.customerId,
-      items: [{ price: planPrice }, { price: meteredPriceId }],
-      collection_method: 'send_invoice',
-      days_until_due: invoiceDaysUntilDue(),
-      metadata: {
-        account_id: args.account.id,
-        source: 'aiso_admin_billing_open',
-      },
-    }) as unknown as StripeSubscriptionShape
+    if (request.subscription_id) {
+      subscription = await stripe.subscriptions.retrieve(request.subscription_id)
+    } else {
+      // Checkout can already have subscribed this customer while its webhook is pending.
+      // Only an exact match to this admin request is ours to recover or cancel.
+      let recovered: StripeSubscriptionShape | undefined
+      for await (const candidate of stripe.subscriptions.list({ customer: args.customerId, status: 'all', limit: 100 })) {
+        if (candidate.metadata.request_id === request.request_id) {
+          if (recovered) return { status: 'subscription_review', reference }
+          recovered = candidate
+        } else if (candidate.status !== 'canceled' && candidate.status !== 'incomplete_expired') {
+          return { status: 'subscription_review', reference: candidate.id }
+        }
+      }
+      if (!recovered && (!request.replayable || !await canOpen(request.request_id))) return { status: 'subscription_review', reference }
+      subscription = recovered ?? await stripe.subscriptions.create({
+        customer: args.customerId,
+        items: [{ price: request.plan_price }, { price: request.meter_price }],
+        collection_method: 'send_invoice',
+        days_until_due: request.days_until_due,
+        metadata: { account_id: args.account.id, source: 'aiso_admin_billing_open', request_id: request.request_id },
+      }, { idempotencyKey: `admin-subscription:${request.request_id}` })
+    }
   } catch (error) {
     console.error(
       '[billing] subscription create failed:',
@@ -424,22 +532,42 @@ async function ensureMeteredItem(args: {
     return { status: 'stripe_failed', code: 'SUBSCRIPTION_CREATE_FAILED' }
   }
 
-  const meteredItem = meteredItemIn(subscription, meteredPriceId)
-  if (!meteredItem) {
-    await cancelUnlinkedSubscription(subscription.id)
-    return { status: 'stripe_failed', code: 'METERED_ITEM_MISSING' }
+  if (!request.subscription_id) {
+    const saved = await sql`update billing_subscription_requests set subscription_id = ${subscription.id}
+      where account_id = ${args.account.id}::uuid and request_id = ${request.request_id}::uuid
+        and cancelled_at is null and (subscription_id is null or subscription_id = ${subscription.id})
+      returning request_id`
+    if (!saved.length) return { status: 'subscription_review', reference: subscription.id }
+    if (request.replayable && !reserved.length) {
+      // Replaying a Stripe create can return yesterday's response. Read the current subscription.
+      const current = await retrieveSubscription(subscription.id)
+      if (!current) return { status: 'subscription_review', reference: subscription.id }
+      subscription = current
+    }
   }
-
-  const linked = await linkSubscriptionToAccount({
+  const terminal = ['canceled', 'incomplete_expired'].includes(subscription.status)
+  // An operator may have edited the recovered subscription while the opening was pending.
+  if (!terminal && hasUnexpectedItems(subscription, request.meter_price, request.plan_price)) {
+    return { status: 'subscription_review', reference: subscription.id }
+  }
+  const meteredItem = meteredItemIn(subscription, request.meter_price)
+  const linked = meteredItem && !terminal ? await linkSubscriptionToAccount({
     accountId: args.account.id,
     subscriptionId: subscription.id,
     customerId: args.customerId,
     plan: args.plan,
     stripeStatus: subscription.status,
-  })
-  if (!linked) {
-    await cancelUnlinkedSubscription(subscription.id)
-    return { status: 'account_link_failed' }
+    previousSubscriptionId: args.account.stripe_subscription_id,
+  }) : 'rejected'
+  // An uncertain database response (or a competing lease) can mean the link succeeded.
+  if (linked === 'unconfirmed') return { status: 'subscription_review', reference: subscription.id }
+  if (linked === 'rejected' || !meteredItem) {
+    if (!terminal && !await cancelUnlinkedSubscription(subscription.id)) {
+      return { status: 'subscription_review', reference: subscription.id }
+    }
+    await sql`update billing_subscription_requests set cancelled_at = now()
+      where account_id = ${args.account.id}::uuid and request_id = ${request.request_id}::uuid`
+    return { status: 'account_link_failed', subscriptionId: subscription.id }
   }
 
   return { status: 'ok', subscriptionId: subscription.id, meteredItemId: meteredItem.id }
@@ -447,37 +575,36 @@ async function ensureMeteredItem(args: {
 
 /**
  * Detach the metered item when switching back to `included`. The ledger rows
- * stay — they record what was billable at the time — but no new pack is
- * reported because enqueueFixPackUsage only writes when mode = 'metered'.
+ * stay — they record what was billable at the time — and future included generations produce no usage.
  */
 async function detachMeteredItem(
   account: BillingAccountLookup,
 ): Promise<{ status: 'ok' } | { status: 'stripe_failed'; code: string }> {
-  const existing = await loadAccountBilling(account.id)
-  let itemId = existing?.stripeMeteredItemId ?? null
-
-  if (!itemId && account.stripe_subscription_id) {
-    const priceId = fixPackMeterConfig().priceId
-    if (priceId) {
-      const subscription = await retrieveSubscription(account.stripe_subscription_id)
-      if (!subscription) return { status: 'stripe_failed', code: 'SUBSCRIPTION_LOOKUP_FAILED' }
-      itemId = meteredItemIn(subscription, priceId)?.id ?? null
+  if (!account.stripe_subscription_id || account.status === 'cancelled') return { status: 'ok' }
+  const priceId = fixPackMeterConfig().priceId
+  if (!priceId) {
+    const existing = await loadAccountBilling(account.id)
+    if (!existing?.stripeMeteredItemId && existing?.mode !== 'metered') return { status: 'ok' }
+    return { status: 'stripe_failed', code: 'METERED_PRICE_MISSING' }
+  }
+  const subscription = await retrieveSubscription(account.stripe_subscription_id)
+  if (!subscription) return { status: 'stripe_failed', code: 'SUBSCRIPTION_LOOKUP_FAILED' }
+  if (!account.stripe_customer_id || stripeCustomerId(subscription.customer) !== account.stripe_customer_id) {
+    return { status: 'stripe_failed', code: 'SUBSCRIPTION_CUSTOMER_MISMATCH' }
+  }
+  if (!Array.isArray(subscription.items?.data) || subscription.items.has_more) return { status: 'stripe_failed', code: 'INCOMPLETE_SUBSCRIPTION_ITEMS' }
+  for (const item of subscriptionItems(subscription).filter(item => item.price?.id === priceId)) {
+    try {
+      await stripe.subscriptionItems.del(item.id)
+    } catch (error) {
+      if (!isResourceMissing(error)) return { status: 'stripe_failed', code: 'METERED_ITEM_DETACH_FAILED' }
+      // The item changed again. Keep the operation retryable until Stripe
+      // confirms the current subscription no longer carries this meter.
+      const current = await retrieveSubscription(subscription.id)
+      if (!Array.isArray(current?.items?.data) || current.items.has_more || meteredItemIn(current, priceId)) return { status: 'stripe_failed', code: 'METERED_ITEM_DETACH_FAILED' }
     }
   }
-
-  if (!itemId) return { status: 'ok' }
-
-  try {
-    await stripe.subscriptionItems.del(itemId)
-    return { status: 'ok' }
-  } catch (error) {
-    if (isResourceMissing(error)) return { status: 'ok' }
-    console.error(
-      '[billing] metered item detach failed:',
-      error instanceof Error ? error.message : 'unknown error',
-    )
-    return { status: 'stripe_failed', code: 'METERED_ITEM_DETACH_FAILED' }
-  }
+  return { status: 'ok' }
 }
 
 /**
@@ -488,6 +615,10 @@ export async function openAccountBilling(input: OpenBillingInput): Promise<OpenB
   const account = await loadBillingAccount(input.accountId)
   if (!account) return { status: 'account_not_found' }
 
+  if (input.mode === 'metered') {
+    const { priceId, eventName } = fixPackMeterConfig()
+    if (!priceId || !eventName) return { status: 'metered_not_configured' }
+  }
   const customer = await ensureStripeCustomer(account)
   if (customer.status !== 'ok') return customer
 

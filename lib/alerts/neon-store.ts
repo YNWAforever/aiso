@@ -37,7 +37,7 @@ type EmailRow = {
 
 export type NeonAlertStore = Pick<
   AlertEvaluationPorts,
-  'loadSnapshot' | 'upsertNotification' | 'claimEmailDelivery' | 'releaseEmailDelivery'
+  'loadSnapshot' | 'upsertNotification' | 'claimEmailDelivery' | 'recordEmailSent' | 'releaseEmailDelivery'
 >
 
 export function createNeonAlertStore(sql: Sql): NeonAlertStore {
@@ -45,7 +45,8 @@ export function createNeonAlertStore(sql: Sql): NeonAlertStore {
     loadSnapshot: () => loadSnapshot(sql),
     upsertNotification: notification => upsertNotification(sql, notification),
     claimEmailDelivery: key => claimEmailDelivery(sql, key),
-    releaseEmailDelivery: key => releaseEmailDelivery(sql, key),
+    recordEmailSent: (key, leaseToken) => recordEmailSent(sql, key, leaseToken),
+    releaseEmailDelivery: (key, leaseToken) => releaseEmailDelivery(sql, key, leaseToken),
   }
 }
 
@@ -216,40 +217,65 @@ async function upsertNotification(sql: Sql, notification: AlertNotificationInput
   `
 }
 
-/**
- * Reserve this week's email for one client and alert type.
- *
- * RETURNING on a single-table insert is safe. The rule against `returning *`
- * applies to statements that join — the HTTP driver builds rows with
- * Object.fromEntries, so duplicate column names across joined tables silently
- * overwrite, last wins. There is no join here and the column is named.
- */
-async function claimEmailDelivery(sql: Sql, key: AlertEmailDeliveryKey): Promise<boolean> {
-  const rows = (await sql`
-    INSERT INTO public.alert_email_deliveries (client_id, type, scan_week, recipient)
-    VALUES (${key.client_id}, ${key.type}, ${key.scan_week}, ${key.recipient})
-    ON CONFLICT (client_id, type, scan_week) DO NOTHING
-    RETURNING id
-  `) as Array<{ id: string }>
-
-  return rows.length > 0
+async function claimEmailDelivery(sql: Sql, key: AlertEmailDeliveryKey): Promise<string | null> {
+  const [row] = await sql`
+    WITH target AS (
+      SELECT id FROM public.clients WHERE id = ${key.client_id} AND account_id = ${key.account_id}
+    ), claimed AS (
+      INSERT INTO public.alert_email_deliveries AS delivery
+        (client_id, type, scan_week, recipient, lease_token, lease_until)
+      SELECT id, ${key.type}, ${key.scan_week}::date, ${key.recipient}, gen_random_uuid(), now() + interval '10 minutes'
+      FROM target
+      ON CONFLICT (client_id, type, scan_week) DO UPDATE
+        SET recipient = EXCLUDED.recipient, lease_token = EXCLUDED.lease_token, lease_until = EXCLUDED.lease_until
+        WHERE delivery.sent_at IS NULL
+          AND delivery.lease_token IS NOT NULL
+          AND (delivery.lease_until IS NULL OR delivery.lease_until <= now())
+          AND delivery.created_at > now() - interval '23 hours'
+      RETURNING delivery.lease_token
+    )
+    SELECT lease_token, false AS reconciliation_required FROM claimed
+    UNION ALL
+    SELECT NULL::uuid, true
+    FROM public.alert_email_deliveries AS delivery
+    JOIN target ON delivery.client_id = target.id
+    WHERE delivery.type = ${key.type}
+      AND delivery.scan_week = ${key.scan_week}
+      AND delivery.sent_at IS NULL
+      AND delivery.lease_token IS NOT NULL
+      AND delivery.created_at <= now() - interval '23 hours'
+      AND NOT EXISTS (SELECT 1 FROM claimed)
+  `
+  if (row?.reconciliation_required === true) throw new Error('ALERT_EMAIL_RECONCILIATION_REQUIRED')
+  return row?.lease_token ?? null
 }
 
-/**
- * Hand a claim back after a failed send so a later run retries this week.
- *
- * Deliberately does not filter on recipient: (client_id, type, scan_week) is
- * the whole natural key, and recipient is only insert payload. Adding
- * `AND recipient = ...` here would make the delete a no-op whenever the
- * account's email changed between the claim and this release, permanently
- * stranding the claimed row — no later run could re-claim it, so no email
- * would go out for that client/type for the rest of the week.
- */
-async function releaseEmailDelivery(sql: Sql, key: AlertEmailDeliveryKey): Promise<void> {
+async function recordEmailSent(sql: Sql, key: AlertEmailDeliveryKey, leaseToken: string): Promise<void> {
+  const rows = await sql`
+    UPDATE public.alert_email_deliveries AS delivery
+    SET sent_at = now(), lease_until = NULL
+    FROM public.clients AS client
+    WHERE client.id = delivery.client_id AND client.account_id = ${key.account_id}
+      AND delivery.client_id = ${key.client_id}
+      AND delivery.type = ${key.type}
+      AND delivery.scan_week = ${key.scan_week}
+      AND delivery.lease_token = ${leaseToken}::uuid
+      AND delivery.sent_at IS NULL
+    RETURNING delivery.id
+  `
+  if (rows.length !== 1) throw new Error('ALERT_EMAIL_LEASE_LOST')
+}
+
+async function releaseEmailDelivery(sql: Sql, key: AlertEmailDeliveryKey, leaseToken: string): Promise<void> {
   await sql`
-    DELETE FROM public.alert_email_deliveries
-    WHERE client_id = ${key.client_id}
-      AND type = ${key.type}
-      AND scan_week = ${key.scan_week}
+    UPDATE public.alert_email_deliveries AS delivery
+    SET lease_until = NULL
+    FROM public.clients AS client
+    WHERE client.id = delivery.client_id AND client.account_id = ${key.account_id}
+      AND delivery.client_id = ${key.client_id}
+      AND delivery.type = ${key.type}
+      AND delivery.scan_week = ${key.scan_week}
+      AND delivery.lease_token = ${leaseToken}::uuid
+      AND delivery.sent_at IS NULL
   `
 }

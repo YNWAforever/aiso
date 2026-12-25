@@ -360,6 +360,17 @@ describe('PATCH /api/account/members/[profileId]', () => {
     expect((await PATCH(body({ active: false }), context())).status).toBe(404)
   })
 
+  it('reports the member cap when restoring would exceed it', async () => {
+    signedIn()
+    mocks.setMemberActive.mockResolvedValue('limit_reached')
+    const { PATCH } = await import('@/app/api/account/members/[profileId]/route')
+
+    const response = await PATCH(body({ active: true }), context())
+
+    expect(response.status).toBe(403)
+    expect((await response.json()).error).toBe('MEMBER_LIMIT_REACHED')
+  })
+
   it.each([
     ['a missing field', {}],
     ['a non-boolean', { active: 'no' }],
