@@ -198,6 +198,47 @@ function stripeCustomerId(value: unknown): string | null {
   return null
 }
 
+export async function acquireSubscriptionOpening(account: BillingAccountLookup, customerId: string) {
+  const sql = db()
+  const key = `account-opening:${account.id}`
+  const owner = randomUUID()
+  const [lease] = await sql`select acquire_stripe_subscription_lease(${key}, ${owner}::uuid) as acquired`
+  if (lease?.acquired !== true) return null
+  return {
+    async canOpen(requestId: string | null = null) {
+      const [row] = await sql`
+        select true as allowed from accounts a
+        where a.id = ${account.id}::uuid and a.stripe_customer_id = ${customerId}
+          and a.stripe_subscription_id is not distinct from ${account.stripe_subscription_id}::text
+          and exists (
+            select 1 from stripe_subscription_processing_leases
+            where subscription_id = ${key} and lease_owner = ${owner}::uuid and lease_expires_at > clock_timestamp()
+          )
+          and not exists (
+            select 1 from billing_subscription_requests
+            where account_id = a.id and previous_subscription_id = ${account.stripe_subscription_id ?? ''}
+              and cancelled_at is null and request_id is distinct from ${requestId}::uuid
+          )`
+      return row?.allowed === true
+    },
+    async release() {
+      try {
+        await sql`select release_stripe_subscription_lease(${key}, ${owner}::uuid)`
+      } catch {
+        console.error('[billing] subscription opening lease release failed')
+      }
+    },
+  }
+}
+
+export async function conflictingCheckout(accountId: string, customerId: string, allowedSessionId?: string) {
+  for await (const session of stripe.checkout.sessions.list({ status: 'open', limit: 100 })) {
+    if (session.mode !== 'subscription' || session.id === allowedSessionId) continue
+    if (session.metadata?.account_id === accountId || stripeCustomerId(session.customer) === customerId) return session.id
+  }
+  return null
+}
+
 function meteredItemIn(
   subscription: StripeSubscriptionShape,
   meteredPriceId: string,
@@ -417,10 +458,26 @@ async function ensureMeteredItem(args: MeteredInput): Promise<MeteredResult> {
 }
 
 async function startMeteredSubscription(args: MeteredInput, meteredPriceId: string): Promise<MeteredResult> {
-
   const planPrice = STRIPE_PRICES[args.plan]
   if (!planPrice) return { status: 'stripe_failed', code: 'PLAN_PRICE_MISSING' }
+  const opening = await acquireSubscriptionOpening(args.account, args.customerId)
+  if (!opening) return { status: 'subscription_review', reference: args.account.id }
+  try {
+    try {
+      const sessionId = await conflictingCheckout(args.account.id, args.customerId)
+      if (sessionId) return { status: 'subscription_review', reference: sessionId }
+    } catch {
+      return { status: 'stripe_failed', code: 'CHECKOUT_LOOKUP_FAILED' }
+    }
+    return await resumeMeteredSubscription(args, planPrice, meteredPriceId, opening.canOpen)
+  } finally {
+    await opening.release()
+  }
+}
 
+async function resumeMeteredSubscription(
+  args: MeteredInput, planPrice: string, meteredPriceId: string, canOpen: (requestId: string) => Promise<boolean>,
+): Promise<MeteredResult> {
   const sql = db()
   const previous = args.account.stripe_subscription_id ?? ''
   const reserved = await sql`
@@ -438,7 +495,8 @@ async function startMeteredSubscription(args: MeteredInput, meteredPriceId: stri
   `
   if (!request) throw new Error('Subscription request changed during opening')
   const reference = String(request.subscription_id ?? request.request_id)
-  if (request.customer_id !== args.customerId || request.plan !== args.plan) {
+  if (request.customer_id !== args.customerId || request.plan !== args.plan
+    || request.plan_price !== planPrice || request.meter_price !== meteredPriceId) {
     return { status: 'subscription_review', reference }
   }
   let subscription: StripeSubscriptionShape
@@ -457,7 +515,7 @@ async function startMeteredSubscription(args: MeteredInput, meteredPriceId: stri
           return { status: 'subscription_review', reference: candidate.id }
         }
       }
-      if (!recovered && !request.replayable) return { status: 'subscription_review', reference }
+      if (!recovered && (!request.replayable || !await canOpen(request.request_id))) return { status: 'subscription_review', reference }
       subscription = recovered ?? await stripe.subscriptions.create({
         customer: args.customerId,
         items: [{ price: request.plan_price }, { price: request.meter_price }],

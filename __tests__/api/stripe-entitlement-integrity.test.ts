@@ -35,7 +35,12 @@ vi.mock('@/lib/stripe', () => ({
   APP_URL: 'https://app.example.com',
 }))
 
-vi.mock('@/lib/billing/accounts', () => ({ loadBillingAccount: async () => ({ id: 'account-1' }), ensureStripeCustomer: async () => ({ status: 'ok', customerId: 'customer-1' }) }))
+vi.mock('@/lib/billing/accounts', () => ({
+  loadBillingAccount: async () => ({ id: 'account-1' }),
+  conflictingCheckout: async () => null,
+  ensureStripeCustomer: async () => ({ status: 'ok', customerId: 'customer-1' }),
+  acquireSubscriptionOpening: async () => ({ canOpen: async () => true, release: vi.fn() }),
+}))
 vi.mock('@/lib/auth', () => ({ getProfile: mocks.getProfile }))
 
 vi.mock('@/lib/db', () => ({ db: () => mocks.sql }))

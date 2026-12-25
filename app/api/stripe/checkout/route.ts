@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { stripe, STRIPE_PRICES, APP_URL } from '@/lib/stripe'
-import { ensureStripeCustomer, loadBillingAccount } from '@/lib/billing/accounts'
+import { acquireSubscriptionOpening, conflictingCheckout, ensureStripeCustomer, loadBillingAccount } from '@/lib/billing/accounts'
 import { getProfile } from '@/lib/auth'
 import { getCheckoutPlanId } from '@/lib/plans/catalog'
 import { readLimitedJson } from '@/lib/approvals/request'
@@ -42,6 +42,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: `Price not configured for plan: ${plan}` }, { status: 500 })
   }
 
+  let opening: Awaited<ReturnType<typeof acquireSubscriptionOpening>> = null
   try {
     const account = await loadBillingAccount(profile.account_id)
     if (!account) throw new Error('Billing account unavailable')
@@ -63,20 +64,31 @@ export async function POST(req: NextRequest) {
       if (linked.status !== 'canceled' && linked.status !== 'incomplete_expired') return await portal()
       if (account.status !== 'cancelled') throw new Error('Subscription update pending')
     }
+    opening = await acquireSubscriptionOpening(account, customerId)
+    if (!opening) return NextResponse.json({ error: 'Subscription opening in progress' }, { status: 409 })
     // The latest attempt supplies the same creation key to concurrent requests,
     // including requests for different plans. Never derive the key from the clock.
     let previous
     for await (const attempt of stripe.checkout.sessions.list({ customer: customerId, limit: 100 })) {
       if (attempt.mode === 'subscription' && attempt.metadata?.account_id === account.id) { previous = attempt; break }
     }
+    if (await conflictingCheckout(account.id, customerId, previous?.id)) {
+      return NextResponse.json({ error: 'Another subscription Checkout is still open' }, { status: 409 })
+    }
     // Check the provider even when the checkout webhook has not linked its subscription yet.
     for await (const subscription of stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 })) {
       if (subscription.status !== 'canceled' && subscription.status !== 'incomplete_expired') return await portal()
     }
+    const pendingReview = () => NextResponse.json({ error: 'Subscription opening pending review' }, { status: 409 })
     if (previous?.status === 'open') {
-      if (previous.metadata?.plan === plan && previous.success_url === `${APP_URL}/${supportedLang}/dashboard` && previous.url) {
-        return NextResponse.json({ url: previous.url })
+      let reusable = false
+      if (previous.metadata?.plan === plan && previous.success_url === `${APP_URL}/${supportedLang}/dashboard` && previous.url
+        && (previous.metadata.previous_subscription_id ?? null) === (account.stripe_subscription_id ?? null)) {
+        const items = await stripe.checkout.sessions.listLineItems(previous.id, { limit: 2 })
+        reusable = items.has_more === false && items.data.length === 1 && items.data[0].price?.id === priceId && items.data[0].quantity === 1
       }
+      if (!await opening.canOpen()) return pendingReview()
+      if (reusable) return NextResponse.json({ url: previous.url })
       // Stripe refuses expiration if the customer completed it in another tab.
       await stripe.checkout.sessions.expire(previous.id)
     }
@@ -85,6 +97,7 @@ export async function POST(req: NextRequest) {
       const linked = await stripe.subscriptions.retrieve(previous.subscription)
       if (linked.status !== 'canceled' && linked.status !== 'incomplete_expired') return await portal()
     }
+    if (!await opening.canOpen()) return pendingReview()
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
       payment_method_types: ['card'],
@@ -99,5 +112,7 @@ export async function POST(req: NextRequest) {
   } catch {
     console.error('[stripe/checkout] session creation failed')
     return NextResponse.json({ error: 'Checkout temporarily unavailable' }, { status: 500 })
+  } finally {
+    await opening?.release()
   }
 }

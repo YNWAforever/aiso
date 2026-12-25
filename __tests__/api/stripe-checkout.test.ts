@@ -2,13 +2,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const createCheckoutSession = vi.fn()
+const listLineItems = vi.fn()
+const canOpen = vi.fn()
 const getProfile = vi.fn()
 const sessions = vi.fn(), subscriptions = vi.fn(), retrieve = vi.fn(), expire = vi.fn(), portal = vi.fn()
 const account = vi.fn(), requireAuth = vi.fn()
-vi.mock('@/lib/billing/accounts', () => ({ loadBillingAccount: account, ensureStripeCustomer: async () => ({ status: 'ok', customerId: 'cus_1' }) }))
+vi.mock('@/lib/billing/accounts', () => ({
+  loadBillingAccount: account,
+  conflictingCheckout: async () => null,
+  ensureStripeCustomer: async () => ({ status: 'ok', customerId: 'cus_1' }),
+  acquireSubscriptionOpening: async () => ({ canOpen, release: vi.fn() }),
+}))
 
 vi.mock('@/lib/stripe', () => ({
-  stripe: { checkout: { sessions: { create: createCheckoutSession, list: sessions, expire } }, subscriptions: { list: subscriptions, retrieve }, billingPortal: { sessions: { create: portal } } },
+  stripe: { checkout: { sessions: { create: createCheckoutSession, list: sessions, expire, listLineItems } }, subscriptions: { list: subscriptions, retrieve }, billingPortal: { sessions: { create: portal } } },
   STRIPE_PRICES: {
     basic: 'price_basic_test',
     pro: 'price_pro_test',
@@ -31,6 +38,7 @@ async function postCheckout(body: unknown, raw = false) {
 describe('POST /api/stripe/checkout', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    canOpen.mockResolvedValue(true)
     account.mockResolvedValue({ id: 'account-1', stripe_customer_id: 'cus_1' })
     sessions.mockReturnValue([])
     subscriptions.mockReturnValue([])
@@ -109,6 +117,15 @@ describe('POST /api/stripe/checkout', () => {
     }), { idempotencyKey: 'checkout:cus_1:first' })
   })
 
+  it('does not create a replacement if the opening lease was lost during expiration', async () => {
+    sessions.mockReturnValue([{ id: 'cs_old', mode: 'subscription', status: 'open',
+      metadata: { account_id: 'account-1', plan: 'basic' } }])
+    expire.mockImplementationOnce(async () => { canOpen.mockResolvedValue(false) })
+    expect((await postCheckout({ plan: 'pro' })).status).toBe(409)
+    expect(expire).toHaveBeenCalledWith('cs_old')
+    expect(createCheckoutSession).not.toHaveBeenCalled()
+  })
+
   it.each(['active', 'paused', 'past_due', 'unpaid'])('manages a linked %s subscription in the portal', async status => {
     account.mockResolvedValue({ id: 'account-1', stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_old', status: 'cancelled' })
     retrieve.mockResolvedValue({ status, customer: 'cus_1' })
@@ -128,11 +145,29 @@ describe('POST /api/stripe/checkout', () => {
     const previous = { id: 'cs_1', mode: 'subscription', status: 'open', url: 'https://checkout.stripe.test/open',
       metadata: { account_id: 'account-1', plan: 'pro' }, success_url: 'https://app.example.com/en/dashboard' }
     sessions.mockReturnValue([previous])
+    listLineItems.mockResolvedValueOnce({ data: [{ price: { id: 'price_pro_test' }, quantity: 1 }], has_more: false })
     expect(await (await postCheckout({ plan: 'pro' })).json()).toEqual({ url: previous.url })
+    expect(listLineItems).toHaveBeenCalledWith('cs_1', { limit: 2 })
     expect(createCheckoutSession).not.toHaveBeenCalled()
     expect((await postCheckout({ plan: 'basic' })).status).toBe(200)
     expect(expire).toHaveBeenCalledWith('cs_1')
     expect(createCheckoutSession.mock.calls[0][1]).toEqual({ idempotencyKey: 'checkout:cus_1:cs_1' })
+  })
+
+  it.each([
+    { price: 'price_pro_retired', quantity: 1, more: false },
+    { price: 'price_pro_test', quantity: 2, more: false },
+    { price: 'price_pro_test', quantity: 1, more: true },
+  ])('replaces an open session whose live line items differ from the current offer: %j', async ({ price, quantity, more }) => {
+    sessions.mockReturnValue([{ id: 'cs_old', mode: 'subscription', status: 'open', url: 'https://checkout.stripe.test/old',
+      metadata: { account_id: 'account-1', plan: 'pro' }, success_url: 'https://app.example.com/en/dashboard' }])
+    listLineItems.mockResolvedValueOnce({ data: [{ price: { id: price }, quantity }], has_more: more })
+    expect(await (await postCheckout({ plan: 'pro' })).json()).toEqual({ url: 'https://checkout.stripe.test/session' })
+    expect(expire).toHaveBeenCalledWith('cs_old')
+    expect(expire).toHaveBeenCalledBefore(createCheckoutSession)
+    expect(createCheckoutSession).toHaveBeenCalledWith(expect.objectContaining({
+      line_items: [{ price: 'price_pro_test', quantity: 1 }],
+    }), { idempotencyKey: 'checkout:cus_1:cs_old' })
   })
 
   it('uses one provider idempotency key for simultaneous first attempts on different plans', async () => {

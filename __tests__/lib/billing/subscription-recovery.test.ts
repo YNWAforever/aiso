@@ -1,10 +1,12 @@
 import { NextRequest } from 'next/server'
+import { POST as checkout } from '@/app/api/stripe/checkout/route'
 import { POST as webhook } from '@/app/api/stripe/webhook/route'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { openAccountBilling } from '@/lib/billing/accounts'
+import { mirrorOneOffInvoice } from '@/lib/billing/invoices'
 
 const pg = new PGlite()
 const admin = randomUUID()
@@ -14,11 +16,18 @@ const subscriptions = new Map<string, {
 }>()
 const providerKeys = new Map<string, string>()
 const createResponses = new Map<string, NonNullable<ReturnType<typeof subscriptions.get>>>()
+const getProfile = vi.fn()
+const openSessions = new Map<string, { id: string; mode: string; status: string; metadata: { account_id: string } }>()
+const createCheckout = vi.fn()
+const beforeCreate = vi.fn()
+const retrieveCustomer = vi.fn(async (id: string) => ({ id, metadata: { account_id: id, source: 'aiso_admin_billing' } }))
+const retrieveInvoice = vi.fn()
 let loseLinkResponse = false
 let loseResponse = false
 let rejectCleanup = false
 let missingMeter = false
 
+vi.mock('@/lib/auth', () => ({ getProfile: () => getProfile() }))
 vi.mock('@/lib/db', () => ({ db: () => async (parts: TemplateStringsArray, ...values: unknown[]) => {
   const text = parts.reduce((sql, part, i) => sql + (i ? `$${i}` : '') + part, '')
   const result = await pg.query(text, values)
@@ -29,8 +38,19 @@ vi.mock('@/lib/db', () => ({ db: () => async (parts: TemplateStringsArray, ...va
   return result.rows
 } }))
 vi.mock('@/lib/stripe', () => ({ STRIPE_PRICES: { basic: 'basic_price' }, invoiceDaysUntilDue: () => 14,
-  fixPackMeterConfig: () => ({ priceId: 'meter_price', eventName: 'fix' }), stripe: { webhooks: { constructEvent: (raw: string) => JSON.parse(raw) }, subscriptions: {
+  APP_URL: 'https://fixture.test',
+  fixPackMeterConfig: () => ({ priceId: 'meter_price', eventName: 'fix' }), stripe: {
+    customers: { retrieve: (id: string) => retrieveCustomer(id) },
+    invoices: { retrieve: (id: string) => retrieveInvoice(id) },
+    checkout: { sessions: {
+      list: ({ customer }: { customer?: string }) => customer
+        ? openSessions.has(customer) ? [openSessions.get(customer)] : []
+        : [...openSessions.values()],
+      create: () => createCheckout(),
+    } },
+    webhooks: { constructEvent: (raw: string) => JSON.parse(raw) }, subscriptions: {
     create: async (params: { customer: string; metadata: { request_id: string }; items: { price: string }[] }, options: { idempotencyKey: string }) => {
+      await beforeCreate()
       const id = providerKeys.get(options.idempotencyKey) ?? `sub_${randomUUID()}`
       providerKeys.set(options.idempotencyKey, id)
       if (!subscriptions.has(id)) subscriptions.set(id, { id, status: 'active', customer: params.customer, metadata: params.metadata,
@@ -55,9 +75,9 @@ beforeAll(async () => {
   await pg.exec(`create role aeo_app bypassrls; create schema neon_auth;
     create table neon_auth."user"(id uuid, email text);
     create table profiles(id uuid, account_id uuid, deactivated_at timestamptz, created_at timestamptz);
-    create table accounts(id uuid primary key, plan text, status text, stripe_customer_id text, stripe_subscription_id text);
+    create table accounts(id uuid primary key, plan text, status text, stripe_customer_id text unique, stripe_subscription_id text);
     create table clients(id uuid, account_id uuid, unique(id, account_id)); create table fix_packs(id uuid primary key);`)
-  for (const file of ['024_stripe_lifecycle_integrity.sql', '107_per_fix_billing.sql']) {
+  for (const file of ['024_stripe_lifecycle_integrity.sql', '107_per_fix_billing.sql', '120_admin_invoice_requests.sql']) {
     await pg.exec(readFileSync(`supabase/migrations/${file}`, 'utf8'))
   }
   await pg.exec('grant all on all tables in schema public to aeo_app; grant execute on all functions in schema public to aeo_app; grant usage on schema neon_auth to aeo_app; grant select on neon_auth."user" to aeo_app')
@@ -71,8 +91,77 @@ async function makeAccount() {
   return id
 }
 const start = (accountId: string) => openAccountBilling({ accountId, openedBy: admin, mode: 'metered', createSubscription: true })
+const openCheckout = (accountId: string) => {
+  getProfile.mockResolvedValueOnce({ account_id: accountId })
+  return checkout(new NextRequest('https://fixture.test/api/stripe/checkout', { method: 'POST', body: '{"plan":"basic"}' }))
+}
 
 describe('recurring subscription recovery on local PostgreSQL', () => {
+  it.each([['old_basic', 'meter_price'], ['basic_price', 'old_meter']])(
+    'sends a reserved price pair %s/%s to review after rotation without creating or cancelling', async (planPrice, meterPrice) => {
+      const id = await makeAccount()
+      const requestId = randomUUID()
+      await pg.query(`insert into billing_subscription_requests
+        (account_id, previous_subscription_id, customer_id, plan, plan_price, meter_price, days_until_due, request_id)
+        values ($1, '', $2, 'basic', $3, $4, 14, $5)`, [id, id, planPrice, meterPrice, requestId])
+      expect(await start(id)).toEqual({ status: 'subscription_review', reference: requestId })
+      expect(providerKeys.has(`admin-subscription:${requestId}`)).toBe(false)
+      expect((await pg.query('select subscription_id, cancelled_at from billing_subscription_requests where account_id=$1', [id])).rows)
+        .toEqual([{ subscription_id: null, cancelled_at: null }])
+    },
+  )
+
+  it('does not restart a cancelled subscription while a subscription Checkout is open', async () => {
+    const id = await makeAccount()
+    const previous = `sub_${randomUUID()}`
+    subscriptions.set(previous, { id: previous, customer: id, status: 'canceled', metadata: { request_id: '' }, items: { data: [] } })
+    await pg.query("update accounts set status='cancelled', stripe_subscription_id=$2 where id=$1", [id, previous])
+    openSessions.set(id, { id: 'cs_open', mode: 'subscription', status: 'open', metadata: { account_id: id } })
+    expect(await start(id)).toEqual({ status: 'subscription_review', reference: 'cs_open' })
+    expect([...subscriptions.values()].filter(sub => sub.customer === id && sub.status === 'active')).toHaveLength(0)
+    expect((await pg.query('select 1 from billing_subscription_requests where account_id=$1', [id])).rows).toEqual([])
+    openSessions.delete(id)
+    expect((await start(id)).status).toBe('ok')
+  })
+
+  it('blocks both entry points on an unbound pre-cutover session only for its own account', async () => {
+    const id = await makeAccount()
+    openSessions.set('unbound', { id: 'cs_legacy', mode: 'subscription', status: 'open', metadata: { account_id: id } })
+    createCheckout.mockClear().mockResolvedValue({ url: 'https://checkout.stripe.test/open' })
+    expect((await openCheckout(id)).status).toBe(409)
+    expect(createCheckout).not.toHaveBeenCalled()
+    expect(await start(id)).toEqual({ status: 'subscription_review', reference: 'cs_legacy' })
+    expect((await openCheckout(await makeAccount())).status).toBe(200)
+    openSessions.delete('unbound')
+  })
+
+  it('keeps an admin opening out while Checkout is being created, before Stripe lists it', async () => {
+    const id = await makeAccount()
+    let competing
+    createCheckout.mockImplementationOnce(async () => {
+      competing = await start(id)
+      return { url: 'https://checkout.stripe.test/open' }
+    })
+    expect((await openCheckout(id)).status).toBe(200)
+    expect(competing).toMatchObject({ status: 'subscription_review' })
+    expect([...subscriptions.values()].some(sub => sub.customer === id)).toBe(false)
+  })
+
+  it('keeps Checkout out during admin creation and after an ambiguous provider response', async () => {
+    const id = await makeAccount()
+    let competing
+    createCheckout.mockClear().mockResolvedValue({ url: 'https://checkout.stripe.test/open' })
+    beforeCreate.mockImplementationOnce(async () => {
+      competing = (await openCheckout(id)).status
+      throw new Error('Unknown Stripe outcome')
+    })
+    expect((await start(id)).status).toBe('stripe_failed')
+    expect(competing).toBe(409)
+    expect((await openCheckout(id)).status).toBe(409)
+    expect(createCheckout).not.toHaveBeenCalled()
+    expect((await start(id)).status).toBe('ok')
+  })
+
   it('sends an unlinked checkout subscription to review without creating or cancelling subscriptions', async () => {
     const customer = await makeAccount()
     const existing = `sub_${randomUUID()}`
@@ -181,3 +270,104 @@ it('protects an existing billing relationship and accepts replay after a legitim
   expect((await checkout(first)).status).toBe(200)
   expect((await pg.query('select stripe_subscription_id from accounts where id=$1', [id])).rows).toEqual([{ stripe_subscription_id: second }])
 })
+
+async function legacyCheckout() {
+  const accountId = await makeAccount()
+  const email = `${accountId}@example.test`
+  await pg.exec('reset role')
+  await pg.query('insert into neon_auth."user"(id, email) values ($1, $2)', [accountId, email])
+  await pg.exec('set role aeo_app')
+  await pg.query('insert into profiles(id, account_id) values ($1, $1)', [accountId])
+  const customer = `cus_${randomUUID()}`
+  const subscription = `sub_${randomUUID()}`
+  subscriptions.set(subscription, { id: subscription, customer, status: 'active', metadata: { request_id: '' },
+    items: { data: [{ id: 'si_plan', price: { id: 'basic_price' } }] } })
+  const session = { id: `cs_${randomUUID()}`, mode: 'subscription', status: 'complete', payment_status: 'paid',
+    customer_email: email, customer, subscription, metadata: { account_id: accountId, plan: 'basic' } }
+  const deliver = (type = 'checkout.session.completed', object: object = session) =>
+    webhook(new NextRequest('https://fixture.test/api/stripe/webhook', { method: 'POST', body: JSON.stringify({
+      id: `evt_${type}_${subscription}`, type, created: 100, data: { object },
+    }) }))
+  const account = async () => (await pg.query('select stripe_customer_id, stripe_subscription_id, status from accounts where id=$1', [accountId])).rows[0]
+  return { accountId, session, deliver, account }
+}
+
+it('links a paid pre-cutover Checkout for an active member with an invoice-only customer and accepts lifecycle events', async () => {
+  const { accountId, session, deliver, account } = await legacyCheckout()
+  await pg.query(`insert into billing_invoices(account_id, stripe_invoice_id, description, amount_cents, currency, created_by)
+    values ($1, 'in_prior', 'Prior service', 2000, 'usd', $2)`, [accountId, admin])
+  expect((await deliver()).status).toBe(200)
+  expect((await deliver()).status).toBe(200)
+  expect((await pg.query('select event_id from stripe_webhook_events where account_id=$1', [accountId])).rows).toHaveLength(1)
+  expect(await account()).toEqual({ stripe_customer_id: session.customer, stripe_subscription_id: session.subscription, status: 'active' })
+  expect((await deliver('invoice.paid', { id: 'in_prior', customer: accountId })).status).toBe(200)
+  expect((await pg.query('select status from billing_invoices where account_id=$1', [accountId])).rows).toEqual([{ status: 'paid' }])
+  subscriptions.get(session.subscription)!.status = 'past_due'
+  expect((await deliver('customer.subscription.updated', { id: session.subscription })).status).toBe(200)
+  expect(await account()).toMatchObject({ status: 'past_due' })
+})
+
+it.each(['included', 'cancelled'])('reconciles a verified legacy payment after a prior %s relationship', async kind => {
+  const { accountId, session, deliver, account } = await legacyCheckout()
+  if (kind === 'cancelled') {
+    const previous = `sub_${randomUUID()}`
+    retrieveCustomer.mockResolvedValueOnce({ id: accountId, metadata: { account_id: '', source: '' } })
+    await pg.query("update accounts set status='cancelled', stripe_subscription_id=$2 where id=$1", [accountId, previous])
+    subscriptions.set(previous, { id: previous, customer: accountId, status: 'canceled', metadata: { request_id: '' }, items: { data: [] } })
+  } else {
+    await pg.query(`insert into account_billing(account_id, stripe_customer_id, mode, opened_by)
+      values ($1, $2, 'included', $3)`, [accountId, accountId, admin])
+  }
+  expect((await deliver()).status).toBe(200)
+  expect(await account()).toMatchObject({ stripe_customer_id: session.customer, stripe_subscription_id: session.subscription })
+  if (kind === 'included') {
+    expect((await pg.query('select stripe_customer_id, stripe_subscription_id, mode from account_billing where account_id=$1', [accountId])).rows)
+      .toEqual([{ stripe_customer_id: session.customer, stripe_subscription_id: session.subscription, mode: 'included' }])
+  }
+})
+
+it('repairs a missing prior invoice mirror only from its exact durable send receipt after a legacy payment', async () => {
+  const { accountId, deliver } = await legacyCheckout()
+  const requestId = randomUUID()
+  await pg.query(`insert into billing_invoice_requests(request_id, account_id, created_by, payload, days_until_due, sent_invoice_id)
+    values ($1, $2, $3, '["Prior service",2000,"usd"]', 14, 'in_missing')`, [requestId, accountId, admin])
+  expect((await deliver()).status).toBe(200)
+  const prior = { customer: accountId, description: 'Prior service', total: 2000, currency: 'usd', status: 'paid',
+    metadata: { account_id: accountId, source: 'aiso_admin_one_off', request_id: requestId, created_by: admin } }
+  retrieveInvoice.mockResolvedValueOnce({ ...prior, id: 'in_unrelated' }).mockResolvedValueOnce({ ...prior, id: 'in_missing' })
+  expect(await mirrorOneOffInvoice('in_unrelated')).toEqual({ status: 'invalid', code: 'INVOICE_CUSTOMER_MISMATCH' })
+  expect(await mirrorOneOffInvoice('in_missing')).toMatchObject({ status: 'ok', reconciledRequestId: requestId })
+  expect((await deliver('invoice.paid', { id: 'in_missing', customer: accountId })).status).toBe(200)
+})
+
+it.each(['nonmember', 'inactive member', 'no prefill', 'unpaid', 'wrong customer owner', 'already linked customer',
+  'competing subscription', 'paused subscription', 'metered billing', 'open Checkout'])(
+  'does not replace a customer on a legacy Checkout with %s', async reason => {
+    const { accountId, session, deliver, account } = await legacyCheckout()
+    if (reason === 'nonmember') session.customer_email = 'somebody-else@example.test'
+    if (reason === 'inactive member') await pg.query('update profiles set deactivated_at=now() where account_id=$1', [accountId])
+    if (reason === 'no prefill') session.customer_email = ''
+    if (reason === 'unpaid') session.payment_status = 'unpaid'
+    if (reason === 'wrong customer owner') retrieveCustomer.mockResolvedValueOnce({
+      id: accountId, metadata: { account_id: randomUUID(), source: 'aiso_admin_billing' },
+    })
+    if (reason === 'already linked customer') await pg.query('insert into accounts(id, stripe_customer_id) values ($1, $2)', [randomUUID(), session.customer])
+    if (reason === 'competing subscription') subscriptions.set('sub_pending', {
+      ...subscriptions.get(session.subscription)!, id: 'sub_pending', customer: accountId,
+    })
+    if (reason === 'paused subscription') {
+      await pg.query("update accounts set status='cancelled', stripe_subscription_id='sub_paused' where id=$1", [accountId])
+      subscriptions.set('sub_paused', { ...subscriptions.get(session.subscription)!, id: 'sub_paused', customer: accountId, status: 'paused' })
+    }
+    if (reason === 'metered billing') await pg.query(`insert into account_billing
+      (account_id, stripe_customer_id, stripe_subscription_id, stripe_metered_item_id, mode, opened_by)
+      values ($1, $2, 'sub_prior', 'si_meter', 'metered', $3)`, [accountId, accountId, admin])
+    if (reason === 'open Checkout') openSessions.set(accountId, {
+      id: 'cs_other', mode: 'subscription', status: 'open', metadata: { account_id: accountId },
+    })
+    const prior = await account()
+    expect((await deliver()).status).toBe(409)
+    expect(await account()).toEqual(prior)
+    expect((await pg.query('select 1 from stripe_webhook_events where account_id=$1', [accountId])).rows).toEqual([])
+  },
+)

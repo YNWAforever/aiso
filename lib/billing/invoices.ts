@@ -272,7 +272,14 @@ export async function mirrorOneOffInvoice(stripeInvoiceId: string, confirmedSent
     : invoice.customer && typeof invoice.customer === 'object' && 'id' in invoice.customer
       ? invoice.customer.id : null
   if (!account.stripe_customer_id || customer !== account.stripe_customer_id) {
-    return { status: 'invalid', code: 'INVOICE_CUSTOMER_MISMATCH' }
+    const receipt = account.stripe_customer_id && account.stripe_subscription_id && typeof customer === 'string' && customer
+      && invoice.id === stripeInvoiceId && metadata.source === 'aiso_admin_one_off' && UUID_RE.test(metadata.request_id ?? '')
+      ? await db()`select 1 from billing_invoice_requests
+          where account_id = ${accountId}::uuid and request_id = ${metadata.request_id}::uuid
+            and created_by = ${createdBy}::uuid and sent_invoice_id = ${stripeInvoiceId}
+            and payload = ${JSON.stringify([invoice.description, invoice.total, invoice.currency])}::jsonb`
+      : []
+    if (!receipt.length) return { status: 'invalid', code: 'INVOICE_CUSTOMER_MISMATCH' }
   }
 
   if (!isInvoiceStatus(invoice.status)) {

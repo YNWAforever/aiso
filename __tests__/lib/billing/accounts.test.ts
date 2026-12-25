@@ -29,6 +29,7 @@ const meterConfig = vi.hoisted(() => ({
 vi.mock('@/lib/stripe', () => ({
   stripe: {
     customers: { create: stripeMock.customersCreate },
+    checkout: { sessions: { list: () => [] } },
     subscriptions: {
       list: () => [],
       retrieve: stripeMock.subscriptionsRetrieve,
@@ -288,9 +289,11 @@ describe('openAccountBilling', () => {
     })
     nextResults = [
       [{ ...ACCOUNT, plan: 'basic', stripe_customer_id: 'cus_1', stripe_subscription_id: null }],
-      [{ request_id: REQUEST.request_id }], [REQUEST], [{ request_id: REQUEST.request_id }],
+      [{ acquired: true }],
+      [{ request_id: REQUEST.request_id }], [REQUEST], [{ allowed: true }], [{ request_id: REQUEST.request_id }],
       [{ acquired: true }],
       [{ result: 'applied' }],
+      [{ released: true }],
       [{ released: true }],
       [{ ...BILLING_ROW, stripe_subscription_id: 'sub_new', stripe_metered_item_id: 'si_meter_new' }],
     ]
@@ -341,7 +344,8 @@ describe('openAccountBilling', () => {
     })
     nextResults = [
       [{ ...ACCOUNT, plan: 'basic', stripe_subscription_id: null }],
-      [{ request_id: REQUEST.request_id }], [REQUEST], [{ request_id: REQUEST.request_id }],
+      [{ acquired: true }],
+      [{ request_id: REQUEST.request_id }], [REQUEST], [{ allowed: true }], [{ request_id: REQUEST.request_id }],
       [{ acquired: true }],
       [{ result: 'not_found' }],
       [],

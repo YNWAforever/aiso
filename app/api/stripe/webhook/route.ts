@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { randomUUID } from 'node:crypto'
 import { stripe, STRIPE_PRICES } from '@/lib/stripe'
 import { db } from '@/lib/db'
+import { acquireSubscriptionOpening, conflictingCheckout, loadBillingAccount, type BillingAccountLookup } from '@/lib/billing/accounts'
 import { updateOneOffInvoiceStatus, type InvoiceStatus } from '@/lib/billing/invoices'
 import {
   getPlanFromStripePrice,
@@ -150,6 +151,19 @@ function getSubscriptionId(eventType: string, object: Record<string, unknown>): 
   return stripeId(object.id)
 }
 
+async function canReplaceLegacyCustomer(account: BillingAccountLookup, customerId: string) {
+  const customer = await stripe.customers.retrieve(customerId)
+  if (customer.deleted || customer.id !== customerId || (customer.metadata.account_id && customer.metadata.account_id !== account.id)) return false
+  if (await conflictingCheckout(account.id, customerId)) return false
+  let verified = !account.stripe_subscription_id && customer.metadata.account_id === account.id
+    && ['aiso_admin_billing', 'aiso_billing'].includes(customer.metadata.source)
+  for await (const subscription of stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 })) {
+    if (subscription.status !== 'canceled' && subscription.status !== 'incomplete_expired') return false
+    if (subscription.id === account.stripe_subscription_id && stripeId(subscription.customer) === customerId) verified = true
+  }
+  return verified
+}
+
 async function persistEvent(args: {
   sql: Sql
   accountId: string | null
@@ -162,8 +176,10 @@ async function persistEvent(args: {
   eventType: string
   leaseOwner: string
   previousSubscriptionId: string | null
+  legacyEmail: string | null
 }) {
-  const rows = await args.sql`
+  const apply = (legacy?: BillingAccountLookup) => args.sql`
+    with applied as (
     select apply_stripe_account_event(
       p_account_id      => ${args.accountId}::uuid,
       p_subscription_id => ${args.subscriptionId},
@@ -179,12 +195,44 @@ async function persistEvent(args: {
       select 1 from stripe_webhook_events where event_id = ${args.eventId} and account_id = ${args.accountId}::uuid
     ) or exists (
       select 1 from accounts where id = ${args.accountId}::uuid
-        and (nullif(stripe_customer_id, '') is null or stripe_customer_id = ${args.customerId})
+        and (nullif(stripe_customer_id, '') is null or stripe_customer_id = ${args.customerId}
+          or (stripe_customer_id = ${legacy?.stripe_customer_id ?? null}
+            and stripe_subscription_id is not distinct from ${legacy?.stripe_subscription_id ?? null}::text
+            and not exists (
+              select 1 from account_billing b where b.account_id = accounts.id
+                and (b.mode <> 'included' or b.stripe_metered_item_id is not null or b.stripe_customer_id <> accounts.stripe_customer_id)
+            )
+            and not exists (select 1 from accounts linked where linked.stripe_customer_id = ${args.customerId} and linked.id <> accounts.id)
+            and exists (
+              select 1 from profiles p join neon_auth."user" u on u.id = p.id
+              where p.account_id = accounts.id and p.deactivated_at is null
+                and lower(u.email) = lower(${args.legacyEmail}::text)
+            )))
         and (nullif(stripe_subscription_id, '') is null or stripe_subscription_id = ${args.subscriptionId}
-             or (status = 'cancelled' and stripe_subscription_id = ${args.previousSubscriptionId}))
+             or (status = 'cancelled' and stripe_subscription_id = ${args.previousSubscriptionId ?? legacy?.stripe_subscription_id ?? null}))
       for update
     )
+    ), synced as (
+      update account_billing set stripe_customer_id = ${args.customerId}, stripe_subscription_id = ${args.subscriptionId}, updated_at = now()
+      where account_id = ${args.accountId}::uuid and stripe_customer_id = ${legacy?.stripe_customer_id ?? null}
+        and mode = 'included' and exists (select 1 from applied where result = 'applied')
+    )
+    select result from applied
   `
+  let rows = await apply()
+  if (!rows.length && args.accountId && args.legacyEmail) {
+    const account = await loadBillingAccount(args.accountId)
+    const prior = account?.stripe_customer_id
+    if (account && prior && prior !== args.customerId && (!account.stripe_subscription_id || account.status === 'cancelled')) {
+      const opening = await acquireSubscriptionOpening(account, prior)
+      if (!opening) return retryableLeaseResponse('Subscription opening in progress')
+      try {
+        if (await canReplaceLegacyCustomer(account, prior) && await opening.canOpen()) rows = await apply(account)
+      } finally {
+        await opening.release()
+      }
+    }
+  }
   if (!rows.length && args.accountId) {
     return NextResponse.json({ error: 'Checkout billing relationship requires reconciliation' }, { status: 409 })
   }
@@ -305,6 +353,10 @@ export async function POST(req: NextRequest) {
       eventType: event.type,
       leaseOwner,
       previousSubscriptionId,
+      legacyEmail: accountId && !previousSubscriptionId && object.mode === 'subscription'
+        && object.status === 'complete' && object.payment_status === 'paid'
+        && (object.metadata as { plan?: string })?.plan === purchasedPlan
+        && typeof object.customer_email === 'string' ? object.customer_email.trim() : null,
     })
     if (failure) return failure
   } catch (error) {
