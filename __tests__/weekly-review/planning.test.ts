@@ -17,6 +17,19 @@ it('puts escalations and overdue work ahead of historical movement and uses stab
   expect(rankRecommendations([...rows].reverse(), [])).toEqual(ranked)
 })
 
+it('shrinks small samples and keeps even unanimous feedback within the current urgency band', () => {
+  const history = [{ action: candidate.action, completed: 3, lower: 0, higher: 3, unchanged: 0, pending: 0, insufficient: 0 }]
+  const items = [candidate, { ...candidate, id:'b' }, { ...candidate, id:'c', action:'CHECK_SAMPLE' as const }]
+  const rank = rankRecommendations(items, history, new Map([
+    ['b', { votes:1, net:1, mine:'raise' as const, version:1 }],
+    ['c', { votes:1000, net:-1000, mine:null, version:1 }],
+  ]))
+  expect(rank.map(r => r.id)).toEqual(['c','b','a'])
+  expect(rank[0].adjustment).toBeGreaterThan(-0.25)
+  expect(rank[1].calibrated).toBeCloseTo(0.5 + 0.25 / 3)
+  expect(rank[2].calibrated).toBe(0.5)
+})
+
 it('keeps overdue work in projected load and makes additional intake explicit', () => {
   const series = projectLoad({ open: 5, finishes: [1,3,4], limit: 6, arrivals: 3, weeks: 2 }, 1)
   expect(series.map(row => row.projected)).toEqual([7,7,11])

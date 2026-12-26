@@ -6,6 +6,7 @@ import { pastWork } from './past-work'
 import { GET } from '@/app/api/cron/weekly-reviews/route'
 import { GET as customers } from '@/app/api/dashboard/weekly-reviews/route'
 import { POST as decide } from '@/app/api/clients/[clientId]/enterprise/[action]/route'
+import type { Monitor } from '@/lib/integrations/weekly-review/types'
 import { collectOutcomes } from '@/lib/integrations/weekly-review/automation'
 
 vi.mock('@/lib/cron/recordRun', () => ({ startCronRun: async () => null, finishCronRun: async () => {} }))
@@ -13,7 +14,7 @@ let revision = 0, workId = ''
 const policy = (enabled: boolean, version = 0, reminderDays = 2) => call({
   op: 'setPolicy', revision, policyVersion: version, autoMeasure: enabled, reminderDays,
 })
-const read = async () => (await route(new Request('http://localhost' + path + '?monitor=1'))).json()
+const read = async (): Promise<Monitor> => (await route(new Request('http://localhost' + path + '?monitor=1'))).json()
 const health = async () => {
   const result = await customers(new Request('http://localhost/api/dashboard/weekly-reviews'))
   expect(result.status).toBe(200)
@@ -133,6 +134,13 @@ it('holds inconsistent totals, backs off and recovers only inside the release wi
   await pg.exec('reset role; update outcome_events set conversions=conversions+1; set role aeo_app')
   expect(await (await sweep()).json()).toMatchObject({ outcomes: { held: 1 } })
   expect(await health()).toMatchObject({ health: 'attention', blocked: 1 })
+  const first = (await read()).attention.find(job => job.state === 'measurement')!
+  expect(first.hours).toBe(24)
+  await pg.exec('update weekly_review_outcome_holds set retry_at=now()')
+  expect(await (await sweep()).json()).toMatchObject({ outcomes: { held: 1 } })
+  const repeated = await read()
+  expect(repeated.attention.find(job => job.state === 'measurement')?.updated).toBe(first.updated)
+  expect(repeated.exceptions?.breakdown).toContainEqual(expect.objectContaining({ category:'measurement', open:1 }))
   await pg.exec('reset role; update outcome_events set conversions=conversions-1; set role aeo_app')
   await sweep()
   expect((await read()).items[0].measurements).toHaveLength(0)

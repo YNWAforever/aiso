@@ -11,6 +11,28 @@ function version(value: unknown) {
   return value
 }
 
+export async function setTarget(scope: Actor, body: Record<string, unknown>) {
+  const { accountId, clientId, actor } = scope
+  const revision = version(body.revision), expected = version(body.targetVersion), hours = version(body.hours)
+  if (![4,8,24,48].includes(hours)) throw new OutcomeError('INVALID_WEEKLY_INPUT')
+  const sql = db()
+  const rows = await enterpriseWrite(scope, sql`
+    insert into weekly_review_response_targets(account_id,client_id,grant_revision,actor_id,version,hours)
+    select g.account_id,g.client_id,g.revision,${actor}::uuid,${expected+1},${hours}
+    from weekly_review_grants g join clients c on c.account_id=g.account_id and c.id=g.client_id
+    left join lateral (
+      select t.version,t.hours from weekly_review_response_targets t where t.account_id=g.account_id
+        and t.client_id=g.client_id and t.grant_revision=g.revision order by version desc limit 1
+    ) prior on true
+    where g.account_id=${accountId}::uuid and g.client_id=${clientId}::uuid and g.revision=${revision}
+      and c.domain=g.domain and c.status='active' and g.enabled and g.expires_at>clock_timestamp()
+      and enterprise_active_member_role(g.account_id,g.owner_id)='manager'
+      and enterprise_active_member_role(g.account_id,${actor}::uuid)='manager'
+      and coalesce(prior.version,0)=${expected} and coalesce(prior.hours,24)<>${hours}
+    on conflict do nothing returning version`)
+  if (!rows.length) conflict()
+}
+
 /** The selected brand authorizes the operation. Capacity belongs to the account member. */
 export async function setCapacity(scope: Actor, body: Record<string, unknown>) {
   const { accountId, clientId, actor } = scope

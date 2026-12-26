@@ -3,10 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowUpRight, RefreshCw } from 'lucide-react'
-import type { CustomerRow, Customers } from '@/lib/integrations/weekly-review/types'
+import type { CustomerRow, Customers, RecoveryGroup } from '@/lib/integrations/weekly-review/types'
 import { guidedActionsHref, guidedExecutiveReportHref } from '@/lib/operating-loop/links'
 
 const button = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-60'
+
+const planKey = (row: CustomerRow) => [row.clientId, row.revision, row.recovery?.version].join('/')
+const batchLimit = 10
 
 export function WeeklyCustomers() {
   const t = useTranslations('weeklyReview'), lang = useLocale()
@@ -15,51 +18,60 @@ export function WeeklyCustomers() {
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [captured, setCaptured] = useState<number>()
-  const [conflict, setConflict] = useState(false)
+  const [group, setGroup] = useState<RecoveryGroup>('all')
+  const [selected, select] = useState<string[]>([])
+  const [notice, setNotice] = useState('')
   const saving = useRef(false)
   const flight = useRef<AbortController | null>(null)
-  const refresh = useCallback(async (index: number) => {
+  const refresh = useCallback(async (index: number, filter: RecoveryGroup) => {
     if (saving.current) return
     flight.current?.abort()
     const controller = new AbortController()
     flight.current = controller
-    setConflict(false)
     setBusy(true)
     try {
-      const res = await fetch('/api/dashboard/weekly-reviews?page=' + index,
+      const res = await fetch('/api/dashboard/weekly-reviews?page=' + index + '&group=' + filter,
         { cache: 'no-store', redirect: 'error', signal: controller.signal })
       if (!res.ok) throw Error()
-      const result = await res.json()
+      const result: Customers = await res.json()
       if (controller.signal.aborted) return
       setPage(index)
+      setGroup(filter)
+      select(prev => prev.filter(key => result.rows.some(row => planKey(row) === key)))
       setData(result)
       setFailed(false)
     } catch {
       if (!controller.signal.aborted) { setData(undefined); setFailed(true) }
     } finally { if (!controller.signal.aborted) setBusy(false) }
   }, [])
-  async function recover(row: CustomerRow, start: boolean) {
-    if (saving.current || busy) return
+  function navigate(index: number, filter = group) {
+    select([])
+    setNotice('')
+    void refresh(index, filter)
+  }
+  async function recover(rows: CustomerRow[], start: boolean, batch = false) {
+    if (saving.current || busy || !rows.length || rows.length > batchLimit) return
     saving.current = true
     setBusy(true)
     setCaptured(undefined)
-    let stale = false
-    try {
-      const res = await fetch('/api/dashboard/clients/' + encodeURIComponent(row.clientId) + '/weekly-review', {
-        method: 'POST', cache: 'no-store', redirect: 'error', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ op: start ? 'startRecovery' : 'checkRecovery', revision: row.revision,
-          recoveryVersion: row.recovery?.version ?? 0 }),
-      })
-      stale = res.status === 409
-      if (!res.ok && !stale) throw Error()
-    } catch {
-      setData(undefined)
-      setFailed(true)
-      setBusy(false)
-      return
-    } finally { saving.current = false }
-    await refresh(page)
-    setConflict(stale)
+    setNotice('')
+    const counts = { saved: 0, stale: 0, failed: 0 }
+    for (const row of rows) {
+      try {
+        const res = await fetch('/api/dashboard/clients/' + encodeURIComponent(row.clientId) + '/weekly-review', {
+          method: 'POST', cache: 'no-store', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ op: start ? 'startRecovery' : 'checkRecovery', revision: row.revision,
+            recoveryVersion: row.recovery?.version ?? 0 }),
+        })
+        if (res.status === 409) counts.stale++
+        else if (res.ok) counts.saved++
+        else counts.failed++
+      } catch { counts.failed++ }
+    }
+    saving.current = false
+    select([])
+    setNotice(batch ? t('batchReport', counts) : counts.stale ? t('recoveryConflict') : counts.failed ? t('error') : '')
+    await refresh(page, group)
   }
   async function capture() {
     if (saving.current || busy) return
@@ -76,8 +88,8 @@ export function WeeklyCustomers() {
     finally { saving.current = false; setBusy(false) }
   }
   useEffect(() => {
-    const check = () => { if (!document.hidden) void refresh(page) }
-    const initial = setTimeout(check, 0)
+    const check = () => { if (!document.hidden) void refresh(page, group) }
+    const initial = !flight.current ? setTimeout(check, 0) : undefined
     const timer = setInterval(check, 60000)
     window.addEventListener('focus', check)
     return () => {
@@ -86,7 +98,7 @@ export function WeeklyCustomers() {
       window.removeEventListener('focus', check)
       flight.current?.abort()
     }
-  }, [page, refresh])
+  }, [page, group, refresh])
   const date = new Intl.DateTimeFormat(lang, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
   return <section data-print-hide data-testid="weekly-customers" id="weekly-customers"
     className="scroll-mt-20 space-y-4 rounded-2xl border border-border bg-card p-4 sm:p-6 print:hidden">
@@ -94,15 +106,31 @@ export function WeeklyCustomers() {
       <h2 className="text-lg font-bold">{t('portfolio')}</h2>
       <div className="flex flex-wrap gap-2">
         {data && <button className={button} disabled={busy} onClick={capture}>{t('healthSave')}</button>}
-        <button className={button} disabled={busy} onClick={() => refresh(page)}><RefreshCw size={15} aria-hidden />{t('refresh')}</button>
+        <button className={button} disabled={busy} onClick={() => navigate(page)}><RefreshCw size={15} aria-hidden />{t('refresh')}</button>
       </div>
     </header>
     {captured !== undefined && !failed && <p role="status" className="text-sm text-muted-foreground">
       {captured ? t('healthSaved', { count: captured }) : t('healthUnchanged')}
     </p>}
-    {conflict && !failed && <p role="status" className="text-sm text-tone-warning-fg">{t('recoveryConflict')}</p>}
+    {notice && <p role="status" className="text-sm font-medium">{notice}</p>}
     {failed ? <p role="alert">{t('error')}</p> : !data ? <p role="status">{t('loading')}</p> : <>
-      {!data.rows.length && <p>{t('emptyCustomers')}</p>}
+      <div className="flex flex-wrap gap-2">
+        {(['all','start','active','due','recovered'] as const).map(filter =>
+          <button key={filter} aria-pressed={group === filter} disabled={busy}
+            className={button + ' aria-pressed:bg-tone-info-soft aria-pressed:text-tone-info-fg aria-pressed:border-primary'}
+            onClick={() => navigate(0, filter)}>
+            {t('portfolioGroup.' + filter)} <span className="tabular-nums">{data.summary[filter]}</span>
+          </button>)}
+      </div>
+      {data.summary.episodes > 0 && <p className="text-sm text-muted-foreground">{t('episodeTotals', data.summary)}</p>}
+      {selected.length > 0 && <div className="flex flex-wrap gap-2">
+        <button disabled={busy} className={button + ' text-primary-accessible'}
+          onClick={() => recover(data.rows.filter(row => selected.includes(planKey(row))), false, true)}>
+          {t('checkSelected', { count: selected.length })}
+        </button>
+        <button disabled={busy} className={button} onClick={() => select([])}>{t('cancel')}</button>
+      </div>}
+      {!data.rows.length && <p>{t(group === 'all' ? 'emptyCustomers' : 'noMatches')}</p>}
       <ul className="divide-y divide-border border-y border-border">
         {data.rows.map(row => {
           const connected = row.state === 'active' || row.state === 'expiring'
@@ -190,16 +218,25 @@ export function WeeklyCustomers() {
                 </>}
                 {(ongoing || needsPlan) && <p className="text-xs text-muted-foreground">{t('recoveryNote')}</p>}
               </div>
-              {(ongoing || needsPlan) && <button disabled={busy} className={button + ' bg-card'}
-                onClick={() => recover(row, !ongoing)}>{t(ongoing ? 'checkRecovery' : 'startRecovery')}</button>}
+              <div className="flex flex-wrap items-center gap-3">
+                {ongoing && <label className="flex min-h-11 items-center gap-2">
+                  <input type="checkbox" className="size-4" aria-label={t('selectPlan', { name: row.name })}
+                    checked={selected.includes(planKey(row))}
+                    disabled={busy || (selected.length >= batchLimit && !selected.includes(planKey(row)))}
+                    onChange={e => select(e.target.checked ? [...selected, planKey(row)] : selected.filter(k => k !== planKey(row)))} />
+                  {t('selectBatch', { limit: batchLimit })}
+                </label>}
+                {(ongoing || needsPlan) && <button disabled={busy} className={button + ' bg-card'}
+                  onClick={() => recover([row], !ongoing)}>{t(ongoing ? 'checkRecovery' : 'startRecovery')}</button>}
+              </div>
             </section>}
           </li>
         })}
       </ul>
       {(page > 0 || data.more) && <div className="flex items-center justify-between gap-2 text-sm">
-        <button className={button} disabled={!page || busy} onClick={() => refresh(page-1)}>{t('previous')}</button>
+        <button className={button} disabled={!page || busy} onClick={() => navigate(page-1)}>{t('previous')}</button>
         <span>{t('pageNumber', { number: page + 1 })}</span>
-        <button className={button} disabled={!data.more || busy} onClick={() => refresh(page+1)}>{t('next')}</button>
+        <button className={button} disabled={!data.more || busy} onClick={() => navigate(page+1)}>{t('next')}</button>
       </div>}
     </>}
   </section>

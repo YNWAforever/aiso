@@ -44,12 +44,15 @@ export type ReviewPolicy = { version: number; autoMeasure: boolean; reminderDays
 export type Workload = { id: string; name: string; open: number; overdue: number; dueSoon: number; escalations: number
   limit: number | null; capacityVersion: number; forecast: import('./planning').Forecast }
 export type ReviewException = {
-  late: boolean
+  late: boolean; hours: number
   history: { kind: 'take' | 'release'; actor: string; at: string }[]
   artifactId: string; state: Status | 'measurement'; updated: string; owner: string | null; mine: boolean
   caseVersion: number; jobId: string; occurrence: string
 }
 export type ExceptionSummary = {
+  target: number; targetVersion: number; minutes: number | null; oldest: number | null
+  breakdown: { category: 'delayed' | 'reconcile' | 'blocked' | 'measurement'; open: number; overdue: number
+    timed: number; timely: number; minutes: number | null }[]
   open: number; unassigned: number; overdue: number; claimed: number; timed: number; timely: number
   verified: number; closed: number
 }
@@ -58,6 +61,7 @@ export type PlanChange = {
   previousOwner: string | null; previousDue: string | null; recordedAt: string
 }
 export type TrackedWork = {
+  scheduledAt: string | null
   id: string; version: number; revision: number; artifactId: string
   action: Proposal['action']; owner: string; due: string; overdue: boolean; stage: WorkStage
   created: string; started: string | null; completed: string | null; measured: string | null
@@ -66,6 +70,8 @@ export type TrackedWork = {
   unmeasured: boolean; held: boolean; reopened: boolean
 }
 export type Monitor = {
+  scheduleUntil: string | null
+  schedule: { ownerId: string; name: string; start: string; elapsed: boolean; workId: string | null }[]
   exceptions: ExceptionSummary | null
   ranking: import('./planning').Ranked[]
   effectiveness: import('./effectiveness').ActionSummary[]
@@ -75,6 +81,7 @@ export type Monitor = {
   attention: ReviewException[]
 }
 export type CustomerRow = {
+  group: RecoveryGroup
   recovery: RecoveryRecord | null; revision: number | null
   direction: 'unknown' | 'improving' | 'worsening' | 'stable'
   history: HealthPoint[]
@@ -93,4 +100,7 @@ export type HealthPoint = {
   week: string; health: 'attention' | 'watch' | 'clear' | 'quiet'; open: number; overdue: number; escalations: number
   exceptions: number; blocked: number; unmeasured: number
 }
-export type Customers = { rows: CustomerRow[]; more: boolean }
+export type RecoveryGroup = 'all' | 'start' | 'active' | 'due' | 'recovered'
+export type Customers = { rows: CustomerRow[]; more: boolean; summary: Record<RecoveryGroup,number> & {
+  episodes: number; resolved: number; repeats: number
+} }

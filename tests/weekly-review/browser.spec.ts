@@ -2,13 +2,13 @@ import { beforeAll, afterAll, beforeEach, afterEach, expect, it, vi } from 'vite
 import { chromium, type Browser } from '@playwright/test'
 import { build } from 'vite'
 import { resolve } from 'node:path'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { call, editor, pages, path, report, resetActor, route, scope, seed, session } from '../../__tests__/weekly-review/fixture'
 import { randomUUID } from 'node:crypto'
 import { POST as approve } from '@/app/api/clients/[clientId]/enterprise/[action]/route'
 import { GET as customers, POST as snapshotHealth } from '@/app/api/dashboard/weekly-reviews/route'
 import { template } from '@/lib/integrations/weekly-review/contract'
-import { exampleReplay } from '@/lib/integrations/weekly-review/replay'
+import { exampleReplay, exampleSuite, inspectSuite } from '@/lib/integrations/weekly-review/replay'
 import { readEnterpriseArtifact, saveEnterpriseArtifact, decideEnterpriseArtifact } from '@/lib/enterprise/store'
 import { offlineReview } from '@/lib/integrations/weekly-review/creative-max'
 import { ids } from '../../__tests__/enterprise/fixture'
@@ -16,7 +16,7 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s7'
+const output = 'artifacts/weekly-review-s8'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -127,6 +127,20 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.getByText(t.replayResult.matched).waitFor()
     expect(posted).toBe(beforeFile)
     await capture('replay')
+    await page.getByText(t.suiteTitle).click()
+    const inspect = (value: object) => page.getByLabel(t.suiteFile).setInputFiles({
+      name: 'scenarios.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(value)),
+    })
+    const bad = structuredClone(exampleSuite)
+    bad.cases[0].transcript.exchanges[0].response.id = 98
+    await inspect(bad)
+    await page.getByText(t.suiteFail).waitFor()
+    await inspect(exampleSuite)
+    await page.getByText(t.suitePass).waitFor()
+    const [download] = await Promise.all([page.waitForEvent('download'), button(t.suiteReceipt).click()])
+    expect(JSON.parse(readFileSync(await download.path(), 'utf8'))).toEqual(inspectSuite(JSON.stringify(exampleSuite)))
+    expect(posted).toBe(beforeFile)
+    await capture('suite', 'weekly-suite')
     await page.goto('http://localhost/report')
     await button(t.ready).click()
     await page.getByText(t.status.queued).waitFor()
@@ -209,6 +223,14 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.reload()
     await page.getByText(t.capacityUsed.replace('{open}', '0').replace('{limit}', '1')).waitFor()
     await capture('balance', 'weekly-monitor')
+    await page.getByLabel(t.responseTarget).selectOption('8')
+    await button(t.saveTarget).click()
+    await page.getByText(t.targetSaved).waitFor()
+    const raise = page.getByTestId('weekly-ranking').locator('li').last().getByRole('button', { name: t.vote.raise })
+    await raise.click()
+    await page.getByText(t.voteSaved).waitFor()
+    await page.reload()
+    expect(await raise.getAttribute('aria-pressed')).toBe('true')
     expect(await page.getByTestId('weekly-ranking').locator('li').first().innerText()).toContain(t.rankReason.classification)
     await capture('ranking', 'weekly-ranking')
     await page.getByText(t.forecastTitle, { exact: true }).click()
@@ -217,6 +239,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await capture('forecast', 'weekly-forecast')
     await page.setViewportSize({ width: 375, height: 812 })
     await capture('forecast-mobile', 'weekly-forecast')
+    await capture('ranking-mobile', 'weekly-ranking')
     await page.setViewportSize({ width: 1080, height: 920 })
     await page.getByText(t.forecastTitle, { exact: true }).click()
     await currentItem.getByRole('button', { name: t.reviewTransfer }).click()
@@ -236,6 +259,18 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     session.user = editor
     await page.reload()
     await button(t.myWork).click()
+    await button(t.addSlot).click()
+    await page.getByLabel(t.slotDate).fill(due)
+    await page.getByLabel(t.slotTime).selectOption('09:00')
+    await button(t.saveSlot).click()
+    await button(t.moveSlot).click()
+    expect(await page.getByLabel(t.slotTime).locator('option', { hasText: '09:00' }).getAttribute('disabled')).toBe('')
+    await page.getByLabel(t.slotTime).selectOption('09:30')
+    await button(t.saveSlot).click()
+    await currentItem.getByText(due + ' 09:30 UTC').waitFor()
+    await page.reload()
+    await page.getByTestId('weekly-schedule').getByText(due + ' 09:30 UTC').waitFor()
+    await capture('schedule', 'weekly-monitor')
     await button(t.escalateWork).click()
     await page.getByText(t.queueNotice.requested, { exact: true }).waitFor()
     expect(await button(t.acknowledgeWork).count()).toBe(0)
@@ -261,6 +296,14 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(await page.locator('details').innerText()).toContain(t.healthDirection.worsening)
     await button(t.startRecovery).click()
     await button(t.checkRecovery).waitFor()
+    await button(t.portfolioGroup.active + ' 1').click()
+    await page.getByText('Trail Essentials').waitFor({ state:'hidden' })
+    const selectPlan = page.getByLabel(t.selectPlan.replace('{name}', 'Harbour Bags'))
+    await selectPlan.check()
+    await capture('portfolio', 'weekly-customers')
+    const batch = button(t.checkSelected.replace('{count}', '1'))
+    await batch.click()
+    await page.getByText(t.batchReport.replace('{saved}','0').replace('{stale}','1').replace('{failed}','0')).waitFor()
     await capture('customers', 'weekly-customers')
     await page.setViewportSize({ width: 375, height: 812 })
     await capture('customers-mobile', 'weekly-customers')
@@ -275,9 +318,12 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await capture('queue', 'weekly-monitor')
     await button(t.completeWork).click()
     await button(t.measureWork).click()
+    expect(await page.getByTestId('weekly-schedule').count()).toBe(0)
     await page.getByText(t.notReady).waitFor()
     await page.getByRole('link', { name: t.viewCustomers }).click()
-    await button(t.checkRecovery).click()
+    await selectPlan.check()
+    await batch.click()
+    await page.getByText(t.batchReport.replace('{saved}','1').replace('{stale}','0').replace('{failed}','0')).waitFor()
     await page.getByText(t.recoveryDone.split('{date}')[0]).waitFor()
     await capture('recovered', 'weekly-customers')
     const past = await pastWork(grant.revision, true)
@@ -327,6 +373,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.goto('http://localhost/' + lang + '/dashboard/' + ids.client + '/actions')
     const openJob = page.getByRole('link', { name: t.openJob })
     await openJob.waitFor()
+    await page.getByText(t.caseTarget.replace('{hours}','8'), { exact:false }).waitFor()
     expect(await openJob.getAttribute('href')).toContain(artifactId)
     await button(t.takeException).click()
     await button(t.releaseException).waitFor()
@@ -346,6 +393,8 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.goto('http://localhost/' + lang + '/dashboard/' + ids.client + '/actions')
     const summary = page.getByTestId('weekly-response')
     await summary.waitFor()
+    expect(await page.getByLabel(t.responseTarget).inputValue()).toBe('8')
+    await summary.getByText(t.caseGroup.reconcile).waitFor()
     expect(await summary.getByText(t.responseVerified).locator('..').locator('dd').innerText()).toBe('1')
     await capture('response', 'weekly-response')
     await page.goto('http://localhost/connections')

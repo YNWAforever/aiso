@@ -79,6 +79,7 @@ export async function seed(options: { sprint3?: boolean } = {}) {
     await pg.exec(migration('135_weekly_review_automation'))
     await pg.exec(migration('136_weekly_review_management'))
     await pg.exec(migration('137_weekly_review_recovery'))
+    await pg.exec(migration('138_weekly_review_planning'))
   }
   await pg.query("insert into profiles(id,account_id,display_name) values($1,$2,'Alex Chan')", [editor, ids.account])
   await pg.query("select enterprise_set_role($1,$2,$3,'editor',0,$4,'Weekly editor')",
@@ -86,15 +87,21 @@ export async function seed(options: { sprint3?: boolean } = {}) {
   await pg.exec('alter table outcome_events add column page_url text')
   await pg.query('insert into clients(id,account_id) values ($1,$2)', [otherBrand, ids.account])
   await pg.query("insert into google_connections values ($1,$2,'active')", [ids.request, ids.account])
+  await seedEvidence(pg, ids.client)
+  await pg.exec('set role aeo_app')
+  return pg
+}
+
+export async function seedEvidence(pg: NonNullable<typeof session.pg>, clientId: string) {
   await pg.query(`insert into search_console_bindings values
-    ($1,$2,$3,'sc-domain:example.com','siteOwner','example.com',false,$4::date)`, [ids.account, ids.client, ids.request, period.start])
+    ($1,$2,$3,'sc-domain:example.com','siteOwner','example.com',false,$4::date)`, [ids.account, clientId, ids.request, period.start])
   await pg.query(`insert into search_console_daily
     select $1,$2,'property',$3::date+i,now(),case when i=0 then 0 else 80 end,
-    case when i=0 then 0 else 2000 end,3 from generate_series(0,6) i`, [ids.account, ids.client, period.start])
+    case when i=0 then 0 else 2000 end,3 from generate_series(0,6) i`, [ids.account, clientId, period.start])
   await pg.query(`insert into outcome_events
     select $1,$2,'HKD','analytics',$3::date+i,case when i=0 then 0 else 100 end,
       case when i=0 then 0 else 3 end,case when i=0 then 0 else 152500 end,page
-    from generate_series(0,6) i cross join unnest($4::text[]) page`, [ids.account, ids.client, period.start, pages])
+    from generate_series(0,6) i cross join unnest($4::text[]) page`, [ids.account, clientId, period.start, pages])
   await pg.query(`insert into ai_observations(id,account_id,client_id,finished_at,classification,classification_status,brand,
       platform,snapshot,raw_answer)
     select gen_random_uuid(),$1,$2,$3::date+i*interval '15 minutes',jsonb_build_object('brandMentioned',i<=18),
@@ -115,15 +122,14 @@ export async function seed(options: { sprint3?: boolean } = {}) {
           'A hidden pocket against the back panel keeps a passport close and out of sight.'
         ])[i%6+1]
         else 'There is not enough information to compare the available options.' end
-    from generate_series(1,32) i`, [ids.account, ids.client, period.end])
-  await pg.exec('set role aeo_app')
-  return pg
+    from generate_series(1,32) i`, [ids.account, clientId, period.end])
 }
 
-export async function report(decision: 'approved' | 'rejected' | null = 'approved'): Promise<Release> {
-  const artifact = await createExecutiveReport(scope, ids.manager, period, 'en')
+export async function report(decision: 'approved' | 'rejected' | null = 'approved', clientId = ids.client): Promise<Release> {
+  const brand = { ...scope, clientId }
+  const artifact = await createExecutiveReport(brand, ids.manager, period, 'en')
   const artifactId = String(artifact.id)
-  if (decision) await decideEnterpriseArtifact(scope, ids.admin, {
+  if (decision) await decideEnterpriseArtifact(brand, ids.admin, {
     artifactId, decision, reason: 'Checked weekly evidence', requestId: randomUUID(),
   })
   return { artifactId, hash: String(artifact.content_hash) }

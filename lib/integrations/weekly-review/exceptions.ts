@@ -35,15 +35,35 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
     ), live as (
       select x.* from weekly_open_exceptions(${accountId}::uuid,${clientId}::uuid,${actor}::uuid) x
       where x.grant_revision=${revision}
+    ), cases as (
+      select l.job_id is not null as active,l.claimed_by,o.recorded_at,o.opened_at,o.outcome,
+        case split_part(coalesce(o.occurrence,l.occurrence),':',1)
+          when 'measurement' then 'measurement' when 'reconcile' then 'reconcile'
+          when 'held' then 'blocked' when 'budget' then 'blocked' when 'failed' then 'blocked'
+          else 'delayed' end as category,
+        weekly_response_hours(${accountId}::uuid,${clientId}::uuid,${revision},coalesce(o.opened_at,l.changed_at)) as hours,
+        case when o.recorded_at is null then extract(epoch from now()-l.changed_at)/60 end as waiting,
+        extract(epoch from o.recorded_at-o.opened_at)/60 as elapsed
+      from live l full join outcomes o on o.job_id=l.job_id and o.occurrence=l.occurrence
+    ), breakdown as (
+      select category,count(*) filter(where active)::int as open,
+        count(*) filter(where waiting>hours*60)::int as overdue,
+        count(elapsed)::int as timed,count(*) filter(where elapsed<=hours*60)::int as timely,
+        round(avg(elapsed))::int as minutes
+      from cases group by category
     )
-    select (select count(*)::int from live) as open,
-      (select count(*)::int from live where claimed_by is null) as unassigned,
-      (select count(*)::int from live l where l.changed_at<now()-interval '24 hours'
-        and not exists(select 1 from claims c where c.job_id=l.job_id and c.occurrence=l.occurrence)) as overdue,
-      count(*)::int as claimed,count(opened_at)::int as timed,
-      count(*) filter(where recorded_at<=opened_at+interval '24 hours')::int as timely,
+    select count(*) filter(where active)::int as open,
+      count(*) filter(where active and claimed_by is null)::int as unassigned,
+      count(*) filter(where waiting>hours*60)::int as overdue,
+      count(recorded_at)::int as claimed,count(opened_at)::int as timed,
+      count(*) filter(where elapsed<=hours*60)::int as timely,
       count(*) filter(where outcome='verified')::int as verified,
-      count(*) filter(where outcome='closed')::int as closed
-    from outcomes`
+      count(*) filter(where outcome='closed')::int as closed,
+      round(avg(elapsed))::int as minutes,round(max(waiting))::int as oldest,
+      weekly_response_hours(${accountId}::uuid,${clientId}::uuid,${revision},clock_timestamp()) as target,
+      coalesce((select max(version) from weekly_review_response_targets where account_id=${accountId}::uuid
+        and client_id=${clientId}::uuid and grant_revision=${revision}),0) as "targetVersion",
+      coalesce((select jsonb_agg(b order by b.category) from breakdown b),'[]'::jsonb) as breakdown
+    from cases`
   return row as ExceptionSummary
 }

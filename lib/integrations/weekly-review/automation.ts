@@ -76,6 +76,10 @@ export async function collectOutcomes(target: Target, deadline = Date.now() + 45
           from weekly_review_policy p where p.account_id=${actor.accountId}::uuid and p.client_id=${actor.clientId}::uuid
             and p.grant_revision=${row.grant_revision} and p.version=${row.policy_version} and p.auto_measure
           on conflict(account_id,client_id,work_item_id) do update set report_id=excluded.report_id,
+            first_held_at=case when weekly_review_outcome_holds.report_id=excluded.report_id
+              and weekly_review_outcome_holds.grant_revision=excluded.grant_revision
+              and weekly_review_outcome_holds.policy_version=excluded.policy_version
+              then weekly_review_outcome_holds.first_held_at else excluded.first_held_at end,
             policy_version=excluded.policy_version,grant_revision=excluded.grant_revision,retry_at=excluded.retry_at`
       } catch { totals.failed++ }
     }

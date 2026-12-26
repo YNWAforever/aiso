@@ -1,19 +1,27 @@
 import type { Counts, Proposal } from './project'
 import type { ActionSummary } from './effectiveness'
 
+export type Vote = 'raise' | 'right' | 'lower'
+export type Feedback = { votes: number; net: number; mine: Vote | null; version: number }
+
 export type Candidate = {
+  jobId?: string; decisionVersion?: number
   id: string; action: Proposal['action']; stage: 'review' | 'accepted' | 'todo' | 'in_progress'
   date: string; overdue: boolean; escalated: boolean; counts: Counts
 }
 export type Ranked = ReturnType<typeof rankRecommendations>[number]
 
 /** Transparent ordering, never a predicted probability or automatic decision. */
-export function rankRecommendations(candidates: Candidate[], history: ActionSummary[]) {
+export function rankRecommendations(candidates: Candidate[], history: ActionSummary[], feedback = new Map<string,Feedback>()) {
   const byAction = new Map(history.map(row => [row.action, row]))
   return candidates.map(({ counts, ...row }) => {
     const past = byAction.get(row.action)
     const comparable = past ? past.higher + past.lower + past.unchanged : 0
     const trend = past && comparable >= 3 ? (past.higher - past.lower) / comparable : 0
+    const votes = feedback.get(row.jobId ?? row.id) ?? { votes: 0, net: 0, mine: null, version: 0 }
+    // Two neutral observations damp individual feedback. It can never cross urgency bands.
+    const adjustment = 0.25 * votes.net / (votes.votes + 2)
+    const calibrated = trend * comparable / (comparable + 3) + adjustment
     const reason = row.escalated ? 'escalation' : row.overdue ? 'overdue'
       : row.action === 'CHECK_CLASSIFICATION' ? 'classification' : row.action === 'CHECK_SAMPLE' ? 'sample'
       : row.action === 'REVIEW_UNMENTIONED_ANSWERS' ? 'omissions' : 'citations'
@@ -22,9 +30,9 @@ export function rankRecommendations(candidates: Candidate[], history: ActionSumm
     const coverage = counts.available ? counts.classified / counts.available : 0
     const gap = row.action === 'REVIEW_UNMENTIONED_ANSWERS' && counts.present !== null && counts.classified
       ? (counts.classified - counts.present) / counts.classified : 0
-    return { ...row, reason, priority, coverage, gap, trend, comparable,
+    return { ...row, reason, priority, coverage, gap, trend, comparable, votes, adjustment, calibrated,
       higher: past?.higher ?? 0, lower: past?.lower ?? 0, classified: counts.classified, available: counts.available }
-  }).sort((a,b) => a.priority - b.priority || b.trend - a.trend || b.coverage - a.coverage ||
+  }).sort((a,b) => a.priority - b.priority || b.calibrated - a.calibrated || b.coverage - a.coverage ||
     b.gap - a.gap || a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
 }
 

@@ -24,8 +24,11 @@ async function handle(request: Request) {
       return Response.json({ captured }, { headers: enterpriseHeaders })
     }
     const page = params.get('page') ?? '0'
-    if (params.size !== (params.has('page') ? 1 : 0) || !/^(0|[1-9]\d{0,4})$/.test(page)) throw new OutcomeError('INVALID_WEEKLY_INPUT')
-    return Response.json(await customerPage(profile.account_id, profile.id, Number(page)), { headers: enterpriseHeaders })
+    const group = params.get('group') ?? 'all'
+    if (params.size !== Number(params.has('page')) + Number(params.has('group')) ||
+      !/^(0|[1-9]\d{0,4})$/.test(page) || (group !== 'all' && group !== 'start' && group !== 'active' &&
+      group !== 'due' && group !== 'recovered')) throw new OutcomeError('INVALID_WEEKLY_INPUT')
+    return Response.json(await customerPage(profile.account_id, profile.id, Number(page), group), { headers: enterpriseHeaders })
   } catch (error) { return enterpriseErrorResponse(error) }
 }
 

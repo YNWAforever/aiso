@@ -23,7 +23,8 @@ export async function actionableDrafts(scope: Actor, revision: number): Promise<
     if (!job || view.revision !== revision || !view.proposal || view.workId || view.superseded) continue
     const decision = view.history[0]?.decision
     if (decision && decision !== 'accept') continue
-    candidates.push({ id: row.artifact_id, action: view.proposal.action, stage: decision ? 'accepted' : 'review',
+    candidates.push({ id: row.artifact_id, jobId: job.id, decisionVersion: job.version,
+      action: view.proposal.action, stage: decision ? 'accepted' : 'review',
       date: view.end, overdue: false, escalated: false, counts: view.facts.visibility })
   }
   return candidates

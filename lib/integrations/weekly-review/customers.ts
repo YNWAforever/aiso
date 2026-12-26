@@ -4,14 +4,19 @@ import { weeklyEnabled } from './policy'
 import { healthDirection } from './effectiveness'
 import { conflict, enterpriseWrite } from '@/lib/enterprise/store'
 import type { Actor } from './store'
-import type { CustomerRow, Customers } from './types'
+import type { CustomerRow, Customers, RecoveryGroup } from './types'
 
 /** One account-scoped query. Inactive grants disclose connection health only. */
-export async function customerPage(accountId: string, actorId: string, page: number): Promise<Customers> {
+export async function customerPage(accountId: string, actorId: string, page: number, group: RecoveryGroup = 'all'): Promise<Customers> {
   const sql = db()
-  const rows = await sql`
+  const result = await sql`
+    with portfolio as materialized (
     select o.*,history.points,(date_trunc('week',now() at time zone 'UTC')::date-7)::text previous_week,
-      recovery.record
+      recovery.record,case
+        when recovery.record->>'state' in ('started','checked') then
+          case when (recovery.record->>'due')::date <= (now() at time zone 'UTC')::date then 'due' else 'active' end
+        when o.state in ('active','expiring') and o.health in ('watch','attention') then 'start'
+        when recovery.record->>'state'='recovered' then 'recovered' else 'all' end as bucket
     from weekly_customer_health(${accountId}::uuid) o
     left join lateral (
       select jsonb_agg(jsonb_build_object('week',p.week_start,'health',p.health,'open',p.open_count,
@@ -39,14 +44,30 @@ export async function customerPage(accountId: string, actorId: string, page: num
       order by r.version desc limit 1
     ) recovery on true
     where enterprise_active_member_role(${accountId}::uuid,${actorId}::uuid)='manager'
-    order by coalesce(recovery.record->>'overdue'='true',false) desc,
+    ), selected as (
+    select * from portfolio o where ${group}::text='all' or o.bucket=${group}
+    order by (o.bucket='due') desc,coalesce(o.record->>'overdue'='true',false) desc,
       (o.health='attention') desc,o.escalations desc,o.exceptions desc,o.blocked desc,o.overdue desc,
       (o.health='watch') desc,o.awaiting desc,o.name,o.id
-    limit 51 offset ${page * 50}`
+    limit 51 offset ${page * 50}
+    ), episodes as (
+      select count(*) filter(where e.kind='started')::int as started,
+        count(*) filter(where e.kind='recovered')::int as resolved,
+        count(*) filter(where e.kind='started' and e.episode>1)::int as repeats
+      from weekly_review_recovery_events e join portfolio p on p.id=e.client_id and p.grant_revision=e.grant_revision
+      where e.account_id=${accountId}::uuid and p.state in ('active','expiring')
+    )
+    select (select coalesce(jsonb_agg(s),'[]'::jsonb) from selected s) as items,
+      jsonb_build_object('all',count(*),'start',count(*) filter(where bucket='start'),
+        'active',count(*) filter(where bucket='active'),'due',count(*) filter(where bucket='due'),
+        'recovered',count(*) filter(where bucket='recovered'),'episodes',(select started from episodes),
+        'resolved',(select resolved from episodes),'repeats',(select repeats from episodes)) as summary
+    from portfolio`
+  const rows = result[0].items as typeof result
   return {
-    more: rows.length > 50,
+    more: rows.length > 50, summary: result[0].summary,
     rows: rows.slice(0, 50).map((row): CustomerRow => ({
-      history: row.points ?? [], recovery: row.record ?? null, revision: row.grant_revision,
+      group: row.bucket, history: row.points ?? [], recovery: row.record ?? null, revision: row.grant_revision,
       direction: healthDirection({ health: row.health, history: row.points ?? [] }, row.previous_week),
       health: row.health, unmeasured: row.unmeasured, dueSoon: row.due_soon, blocked: row.blocked,
       automation: !!row.automated && ['active','expiring'].includes(row.state),

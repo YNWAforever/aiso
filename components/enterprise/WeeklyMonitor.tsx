@@ -10,6 +10,7 @@ import { WeeklyAssignment } from '@/components/enterprise/WeeklyAssignment'
 import { WeeklyTeam } from '@/components/enterprise/WeeklyTeam'
 import { WeeklyEffectiveness } from '@/components/enterprise/WeeklyEffectiveness'
 import { WeeklyRanking, WeeklyForecast, WeeklyResponse } from '@/components/enterprise/WeeklyPlanning'
+import { WeeklySchedule, ScheduleControl } from '@/components/enterprise/WeeklySchedule'
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60'
 const link = 'inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline underline-offset-4'
@@ -52,7 +53,8 @@ function Outcome({ before, after }: { before: WeeklySnapshot; after: WeeklySnaps
 
 function WorkCard({ item, clientId, data, busy, advance }: {
   item: TrackedWork; clientId: string; data: Monitor; busy: boolean
-  advance: (op: WorkAction | Coordination['op'], plan?: { ownerId: string; due: string }) => void
+  advance: (op: WorkAction | Coordination['op'] | 'scheduleWork' | 'unscheduleWork',
+    plan?: { ownerId: string; due: string } | { start: string }) => void
 }) {
   const t = useTranslations('weeklyReview'), lang = useLocale()
   const [selectedId, select] = useState('')
@@ -75,6 +77,8 @@ function WorkCard({ item, clientId, data, busy, advance }: {
         <li key={step}>{t(step, { date: date.format(new Date(item[step])) })}</li>)}
     </ol>
     <WeeklyAssignment key={item.revision} data={data} item={item} busy={busy} save={advance} />
+    {canAct && item.stage !== 'done' && <ScheduleControl key={'slot-' + item.revision} item={item} data={data}
+      busy={busy} save={start => start ? advance('scheduleWork', { start }) : advance('unscheduleWork')} />}
     {item.measurements.length > 1 && <div className="space-y-2">
       <h4 className="font-semibold">{t('weeks')}</h4>
       <p className="text-xs text-muted-foreground">{t('weekStart')} · {t('coverageLabel')} · {t('conversions')}</p>
@@ -118,10 +122,10 @@ function WorkCard({ item, clientId, data, busy, advance }: {
 export function WeeklyMonitor({ clientId }: { clientId: string }) {
   const t = useTranslations('weeklyReview'), lang = useLocale()
   const [data, setData] = useState<Monitor>()
-  const [error, setError] = useState<'notReady' | 'workConflict' | 'error' | 'capacityFull'>()
+  const [error, setError] = useState<'notReady' | 'workConflict' | 'error' | 'capacityFull' | 'slotConflict'>()
   const [busy, setBusy] = useState(false)
   const [mine, setMine] = useState(false)
-  const [saved, setSaved] = useState<'limitSaved' | 'policySaved'>()
+  const [saved, setSaved] = useState<'limitSaved' | 'policySaved' | 'targetSaved' | 'voteSaved'>()
   const active = useRef(false)
   const anchored = useRef(false)
   const load = useCallback(async (body?: { op: string; [field: string]: unknown }) => {
@@ -139,10 +143,12 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
         if (result.error === 'FOLLOWUP_NOT_READY') { setError('notReady'); return }
         if (result.error === 'WEEKLY_CAPACITY_REACHED') { setError('capacityFull'); return }
         setData(undefined)
-        setError(response.status === 409 ? 'workConflict' : 'error')
+        setError(response.status === 409 ? body?.op === 'scheduleWork' ? 'slotConflict' : 'workConflict' : 'error')
         return
       }
       setData(result)
+      if (body?.op === 'setTarget') setSaved('targetSaved')
+      if (body?.op === 'rankFeedback') setSaved('voteSaved')
       if (body?.op === 'setPolicy' || body?.op === 'setCapacity') setSaved(body.op === 'setPolicy' ? 'policySaved' : 'limitSaved')
       setError(undefined)
     } catch { setData(undefined); setError('error') }
@@ -181,15 +187,19 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
         </div>)}
       </dl>
       {data.counts.stuck > 0 && <p className="text-xs text-muted-foreground">{t('countsHelp')}</p>}
-      <WeeklyRanking data={data} clientId={clientId} showAll={() => setMine(false)} />
+      <WeeklyRanking data={data} clientId={clientId} showAll={() => setMine(false)} busy={busy}
+        rate={(item, vote) => load({ op: 'rankFeedback', revision: data.revision, jobId: item.jobId,
+          version: item.decisionVersion, voteVersion: item.votes.version, vote })} />
       {data.manager && data.active && <WeeklyTeam data={data} busy={busy}
         setLimit={(memberId, capacityVersion, limit) => load({ op: 'setCapacity', revision: data.revision, memberId, capacityVersion, limit })}
         save={policy => load({ op: 'setPolicy', revision: data.revision, policyVersion: policy.version,
           autoMeasure: policy.autoMeasure, reminderDays: policy.reminderDays })} />}
       {saved && <p role="status" className="text-sm text-tone-success-fg">{t(saved)}</p>}
       {data.manager && data.assignees.length > 0 && <WeeklyForecast members={data.assignees} />}
-      {data.exceptions && (data.exceptions.open > 0 || data.exceptions.claimed > 0) &&
-        <WeeklyResponse summary={data.exceptions} />}
+      <WeeklySchedule data={data} showAll={() => setMine(false)} />
+      {data.exceptions && <WeeklyResponse key={data.revision + '-' + data.exceptions.targetVersion}
+        summary={data.exceptions} busy={busy} save={hours => load({ op:'setTarget', revision:data.revision,
+          hours, targetVersion:data.exceptions?.targetVersion })} />}
       {data.attention.length > 0 && <div>
         <h3 className="font-semibold">{t('attention')}</h3>
         {data.manager && <p className="text-xs text-muted-foreground">{t('exceptionHelp')}</p>}
@@ -198,6 +208,7 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
           <div className="text-sm">
             <p>{t(job.state === 'measurement' ? 'measurementHeld' : ['queued','submitting','waiting','reading'].includes(job.state) ? 'delayed' : 'status.' + job.state)}</p>
             <time className="text-xs text-muted-foreground" dateTime={job.updated}>{new Date(job.updated).toLocaleString(lang)}</time>
+            {data.manager && <span className="text-xs"> · {t('caseTarget', { hours: job.hours })}</span>}
             {job.late && <p className="text-xs font-semibold text-tone-warning-fg">{t('responseLate')}</p>}
             <p className="my-1 font-medium">{job.owner ? t('exceptionOwner', { name: job.owner }) : t('exceptionOpen')}</p>
             {job.history.length > 0 && <details className="py-2">

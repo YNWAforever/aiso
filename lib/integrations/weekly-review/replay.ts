@@ -11,6 +11,26 @@ function exchange(id: number, operation: 0 | 1, args: object, result: object) {
   }
 }
 
+// A normalized export can be prepared by a future sandbox without exposing its
+// credentials, URLs, prompts or operational receipt identifiers to this app.
+export const suiteCases = [
+  { name: 'CHECK_CLASSIFICATION', counts: { present: null, classified: 0, unknown: 3, included: 3, available: 3 } },
+  { name: 'CHECK_SAMPLE', counts: { present: 2, classified: 4, unknown: 0, included: 4, available: 8 } },
+  { name: 'REVIEW_UNMENTIONED_ANSWERS', counts: example },
+  { name: 'REVIEW_CITATION_EVIDENCE', counts: { present: 4, classified: 4, unknown: 0, included: 4, available: 4 } },
+] as const
+
+export const exampleSuite = {
+  format: 'weekly-offline-suite.v1',
+  cases: suiteCases.map(({ name, counts }, i) => {
+    const reference = 'example-' + (i + 1)
+    return { name, transcript: { contract: template, exchanges: [
+      exchange(1, 0, counts, { status: 'accepted', reference }),
+      exchange(2, 1, { reference }, { status: 'done', reference, result: recommend(counts) }),
+    ] } }
+  }),
+}
+
 export const exampleReplay = {
   contract: template,
   exchanges: [
@@ -62,4 +82,37 @@ export function replayTranscript(text: string) {
     }
   }
   return 'matched'
+}
+
+export const suiteBytes = contractBytes * suiteCases.length
+
+/** Only fixed labels and verdicts cross the boundary into the downloadable receipt. */
+export function inspectSuite(text: string) {
+  if (new TextEncoder().encode(text).byteLength > suiteBytes) return null
+  let bundle: unknown
+  try { bundle = JSON.parse(text) } catch { return null }
+  if (!exact(bundle, ['format','cases']) || bundle.format !== exampleSuite.format ||
+      !Array.isArray(bundle.cases) || bundle.cases.length !== suiteCases.length) return null
+  const cases = bundle.cases
+  const refs = new Set<string>()
+  const checks = suiteCases.map(({ name }) => {
+    const selected = cases.filter(entry => exact(entry,['name','transcript']) && entry.name === name)
+    if (selected.length !== 1) return { name, verdict: 'invalid' } as const
+    const candidate = selected[0].transcript
+    let verdict: ReturnType<typeof replayTranscript>
+    try { verdict = replayTranscript(JSON.stringify(candidate)) } catch { verdict = 'invalid' }
+    if (verdict !== 'matched') return { name, verdict }
+    // The replay validator has checked the complete envelope and local proposal.
+    const first = candidate.exchanges[0]
+    const token = first.response.result.structuredContent.reference
+    if (refs.has(token)) return { name, verdict: 'reference' } as const
+    refs.add(token)
+    if (recommend(first.request.params.arguments).action !== name) return { name, verdict: 'proposal' } as const
+    return { name, verdict } as const
+  })
+  return {
+    format: 'weekly-offline-receipt.v1', protocol: template.protocol, mode: 'offline',
+    liveVerified: false, externalSpend: 0, checks,
+    passed: checks.every(check => check.verdict === 'matched'),
+  }
 }

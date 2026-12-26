@@ -3,11 +3,14 @@
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { guidedExecutiveReportHref } from '@/lib/operating-loop/links'
-import { projectLoad } from '@/lib/integrations/weekly-review/planning'
+import { projectLoad, type Ranked, type Vote } from '@/lib/integrations/weekly-review/planning'
 import type { ExceptionSummary, Monitor, Workload } from '@/lib/integrations/weekly-review/types'
 
-export function WeeklyRanking({ data, clientId, showAll }: { data: Monitor; clientId: string; showAll: () => void }) {
+export function WeeklyRanking({ data, clientId, showAll, busy, rate }: {
+  data: Monitor; clientId: string; showAll: () => void; busy: boolean; rate: (item: Ranked, vote: Vote) => void
+}) {
   const t = useTranslations('weeklyReview'), lang = useLocale()
+  const signed = new Intl.NumberFormat(lang, { signDisplay: 'exceptZero', maximumFractionDigits: 3 })
   if (!data.ranking.length) return null
   return <section className="space-y-2 rounded-xl border border-border p-4" data-testid="weekly-ranking">
     <h3 className="font-semibold">{t('rankTitle')}</h3>
@@ -33,6 +36,19 @@ export function WeeklyRanking({ data, clientId, showAll }: { data: Monitor; clie
             </p>
             <p className="text-xs text-muted-foreground">{item.comparable < 3 ? t('rankLimited') :
               t('rankHistory', { higher: item.higher, lower: item.lower, count: item.comparable })}</p>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="text-xs tabular-nums">{t('rankSignal', {
+                count: item.votes.votes, delta: signed.format(item.adjustment), score: signed.format(item.calibrated),
+              })}</span>
+              {data.canManage && item.jobId && <div role="group" aria-label={t('voteTitle')} className="flex gap-1">
+                {(['raise','right','lower'] as const).map(vote =>
+                  <button key={vote} aria-pressed={item.votes.mine === vote} disabled={busy || item.votes.mine === vote}
+                    onClick={() => rate(item, vote)}
+                    className="min-h-11 rounded-lg border border-border px-2 text-xs font-semibold enabled:hover:bg-muted aria-pressed:border-primary aria-pressed:bg-tone-info-soft aria-pressed:text-tone-info-fg">
+                    {t('vote.' + vote)}
+                  </button>)}
+              </div>}
+            </div>
           </div>
         </li>
       })}
@@ -78,11 +94,25 @@ export function WeeklyForecast({ members }: { members: Workload[] }) {
   </details>
 }
 
-export function WeeklyResponse({ summary }: { summary: ExceptionSummary }) {
+export function WeeklyResponse({ summary, busy, save }: {
+  summary: ExceptionSummary; busy: boolean; save: (hours: number) => void
+}) {
   const t = useTranslations('weeklyReview')
+  const [target, setTarget] = useState(summary.target)
   return <section data-testid="weekly-response" className="space-y-3 rounded-xl bg-muted/60 p-4">
-    <h3 className="font-semibold">{t('responseTitle')}</h3>
-    <p className="text-xs text-muted-foreground">{t('responseTarget')}</p>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="font-semibold">{t('responseTitle')}</h3>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <label className="flex flex-wrap items-center gap-2">{t('responseTarget')}
+          <select value={target} onChange={e => setTarget(Number(e.currentTarget.value))} disabled={busy}
+            className="min-h-11 rounded-lg border border-border bg-card px-2">
+            {[4,8,24,48].map(hours => <option key={hours} value={hours}>{t('responseHours', { hours })}</option>)}
+          </select>
+        </label>
+        <button disabled={busy || target === summary.target} onClick={() => save(target)}
+          className="min-h-11 rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60">{t('saveTarget')}</button>
+      </div>
+    </div>
     <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
       {(['open','unassigned','overdue','timely','verified','closed'] as const).map(key => {
         const labels = { open:'responseOpen',unassigned:'responseUnassigned',overdue:'responseOverdue',
@@ -93,5 +123,20 @@ export function WeeklyResponse({ summary }: { summary: ExceptionSummary }) {
         </div>
       })}
     </dl>
+    {(summary.minutes !== null || summary.oldest !== null) && <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+      {summary.minutes !== null && <span>{t('responseAverage', { minutes: summary.minutes })}</span>}
+      {summary.oldest !== null && <span>{t('responseWaiting', { minutes: summary.oldest })}</span>}
+    </div>}
+    {summary.breakdown.length > 0 && <ul className="divide-y divide-border rounded-lg bg-card px-3 text-sm">
+      {summary.breakdown.map(row => <li key={row.category} className="flex flex-wrap items-center justify-between gap-2 py-3">
+        <strong>{t('caseGroup.' + row.category)}</strong>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
+          <span>{t('responseOpen')} {row.open}</span>
+          <span className={row.overdue ? 'font-semibold text-tone-warning-fg' : ''}>{t('responseOverdue')} {row.overdue}</span>
+          {row.timed > 0 && <span>{t('responseTimely')} {row.timely} / {row.timed}</span>}
+          {row.minutes !== null && <span>{t('responseAverage', { minutes: row.minutes })}</span>}
+        </div>
+      </li>)}
+    </ul>}
   </section>
 }
