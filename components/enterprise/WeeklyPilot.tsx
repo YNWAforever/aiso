@@ -6,9 +6,10 @@ import {matches} from '@/lib/integrations/weekly-review/contract'
 import {aliasGroups,checkMappedSample,inspectProfile,mappedLimit,mappedSample,profileLimit,sampleProfile,
   type MappingProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
 import {pilotGates,pilotReport,type PilotContext,type PilotEvidence} from '@/lib/integrations/weekly-review/pilot'
-import {catalogueLimit,expectedCatalogue,validateCatalogue} from '@/lib/integrations/weekly-review/sandbox-catalogue'
+import {catalogueLimit,expectedCatalogue,verifyContract} from '@/lib/integrations/weekly-review/sandbox-catalogue'
 import {inspectInterop,interopLimit} from '@/lib/integrations/weekly-review/sandbox-interop'
 import {runLocalInterop} from '@/lib/integrations/weekly-review/sandbox-peer'
+import {controlNames,exerciseControls} from '@/lib/integrations/weekly-review/sandbox-playback'
 
 type Props={
   clientId:string;revision:number;diagnosticAt:string;binding:PilotContext['binding'];busy:boolean
@@ -27,11 +28,12 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   const [report,setReport]=useState<ReturnType<typeof pilotReport>>()
   const [evidence,setEvidence]=useState<PilotEvidence>({})
   const catalogue=useRef<string|null>(null)
+  const trace=useRef<string|null>(null)
   const [working,setWorking]=useState(false)
   const [stale,setStale]=useState(false)
   const turn=useRef(0)
   useEffect(()=>{
-    const invalidate=()=>{turn.current++}
+    const invalidate=()=>{turn.current++;catalogue.current=null;trace.current=null}
     const timer=setTimeout(()=>{invalidate();setStale(true)},Math.max(0,Date.parse(binding.validUntil)-Date.now()))
     return ()=>{clearTimeout(timer);invalidate()}
   },[binding.validUntil])
@@ -41,6 +43,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
     setProblem(issue)
     setTrial(undefined)
     catalogue.current=null
+    trace.current=null
     setEvidence({})
     setReport(null)
   }
@@ -56,7 +59,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
     finally {if(id===turn.current) setWorking(false)}
   }
 
-  async function prepare(action:'kit'|'compare'|'export'|'template'|'validate'|'run'|'replay',file?:File) {
+  async function prepare(action:'kit'|'compare'|'export'|'template'|'validate'|'run'|'replay'|'controls'|'verify'|'refresh',file?:File) {
     if (!profile || busy || working || stale) return
     const id=++turn.current
     setWorking(true)
@@ -67,7 +70,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
       if(action!=='validate') setTrial(undefined)
     } else if(action==='run') next={catalogue:evidence.catalogue}
     else if(action==='replay') next={catalogue:evidence.catalogue,local:evidence.local}
-    if(next!==evidence) {setEvidence(next);setReport(null)}
+    if(next!==evidence) {trace.current=null;setEvidence(next);setReport(null)}
     try {
       // A profile, a sandbox file and its results are never part of this request.
       const limit=action==='validate'?catalogueLimit:action==='replay'?interopLimit:mappedLimit
@@ -93,7 +96,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
         return
       }
       if(action==='validate' && verdict.passed) {
-        const check=validateCatalogue(text,profile)
+        const check=verifyContract(text,profile)
         next={catalogue:check}
         catalogue.current=check.passed?text:null
       }
@@ -103,12 +106,28 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
         next={...next,local:result.verdict}
         if(result.trace && Date.parse(binding.validUntil)>Date.now()) download(result.trace,'weekly-sandbox-exchange.json')
       }
-      if(action==='replay' && next.local?.passed) next={...next,replay:inspectInterop(text,binding,profile)}
+      if(action==='replay' && next.local?.passed) {
+        const replay=inspectInterop(text,binding,profile)
+        next={...next,replay}
+        trace.current=replay.passed?text:null
+      }
+      // Recheck the queue before each drill and invalidate the result if new work appears.
+      const ready=pilotReport(context,verdict,Date.now(),next)
+      if(!ready) throw Error('Invalid evidence')
+      if(!ready.controlledTest.permitted) next={...next,controls:undefined}
+      else if(action==='controls' && catalogue.current && trace.current) {
+        const controls=await exerciseControls(binding,profile,catalogue.current,trace.current)
+        if(id!==turn.current) return
+        next={...next,controls}
+      }
       const snapshot=pilotReport(context,verdict,Date.now(),next)
       if(!snapshot) throw Error('Invalid evidence')
       setTrial(verdict)
       setEvidence(next)
       setReport(snapshot)
+      if(action==='verify' && next.catalogue && 'findings' in next.catalogue) {
+        download(next.catalogue,'weekly-contract-verification.json')
+      }
       if(action==='export') download(snapshot,'weekly-pilot-readiness.json')
     } catch {
       if(id===turn.current) setStale(true)
@@ -179,6 +198,17 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
             {evidence.catalogue.issues.map(issue=><li key={issue}>{t('schemaIssue.'+issue)}</li>)}
           </ul>}
       </div>}
+      {evidence.catalogue && 'findings' in evidence.catalogue && <div className="space-y-2" data-testid="contract-findings">
+        <dl className="grid gap-2 text-xs sm:grid-cols-2">
+          {evidence.catalogue.boundaries.map(row=><div key={row.name} className="flex justify-between gap-2 rounded-lg border border-border p-2">
+            <dt>{t('boundaryName.'+row.name)}</dt><dd className="font-semibold">{t('boundaryState.'+row.status)}</dd>
+          </div>)}
+        </dl>
+        <ul className="text-xs">{evidence.catalogue.findings.map((item,i)=><li key={i} className="py-1">
+          {t('boundaryName.'+item.boundary)} · <code>{item.field}</code> · {t('contractRule.'+item.rule)}
+        </li>)}</ul>
+        <button className={button} type="button" disabled={disabled} onClick={()=>prepare('verify')}>{t('verificationExport')}</button>
+      </div>}
     </section>}
     {trial?.passed && evidence.catalogue?.passed && <section className="space-y-2 border-t border-border pt-3" data-testid="interop-review">
       <h6 className="font-semibold">{t('interopTitle')}</h6>
@@ -203,6 +233,23 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
         })}
       </div>
       <p className="text-xs text-muted-foreground">{t('interopLimit')}</p>
+    </section>}
+    {report && evidence.replay?.passed && <section data-testid="pilot-controls" className="space-y-2 border-t border-border pt-3">
+      <h6 className="font-semibold">{t('drillTitle')}</h6>
+      <p className="text-xs">{t('drillScope')}</p>
+      <button className={button} type="button" disabled={disabled || !report.controlledTest.permitted}
+        onClick={()=>prepare('controls')}>{t('drillRun')}</button>
+      {!report.controlledTest.permitted && <button className={button} type="button" disabled={disabled}
+        onClick={()=>prepare('refresh')}>{t('drillRefresh')}</button>}
+      <p role="status" className="text-xs font-semibold">{t('drillStatus.'+report.controlledTest.status)}</p>
+      {evidence.controls && <ul className="grid gap-2 text-xs sm:grid-cols-2">
+        {controlNames.map(name=><li key={name} className="flex justify-between gap-2 rounded-lg bg-muted/60 p-2">
+          <span>{t('drillCase.'+name)}</span>
+          <strong className={evidence.controls?.checks[name]?'text-tone-success-fg':'text-tone-warning-fg'}>
+            {t(evidence.controls?.checks[name]?'validationYes':'validationNo')}
+          </strong>
+        </li>)}
+      </ul>}
     </section>}
     <section data-testid="pilot-readiness" className="space-y-2 rounded-xl border border-border p-3">
       <h6 className="font-semibold text-tone-warning-fg">{t('pilotHold')}</h6>

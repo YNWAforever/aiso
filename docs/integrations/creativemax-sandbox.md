@@ -4,7 +4,7 @@
 
 **試行決定：暫緩。** 本次只測試本機合約。專案內沒有已核實的 CreativeMax 工具清單、沙盒連線或供應商驗證結果。所有別名均為測試範例，兩種語言仍待真人簽核。本次工作不會授權傳送資料、開支或實際連線。
 
-Sprint 22 adds [catalogue validation, two-session interoperability and the v2 readiness report](creativemax-interop.md). The mapping and acceptance prerequisites below remain in effect.
+After [catalogue validation and two-session interoperability](creativemax-interop.md), follow the [controlled rehearsal and v3 report guide](creativemax-controlled-pilot.md). The mapping and acceptance prerequisites below remain in effect.
 
 ## Prepare the mapping
 
@@ -78,4 +78,4 @@ node node_modules/vitest/vitest.mjs run __tests__/weekly-review --maxWorkers=2
 node node_modules/vitest/vitest.mjs run --config tests/weekly-review/vitest.config.ts --testTimeout=600000 --hookTimeout=180000
 ~~~
 
-The local output directory is `artifacts/weekly-review-s22/`. Profiles are reusable. Mapped examples and approvals in the tests belong to expiring, disposable sessions. A new validation needs a new packet. See also [human acceptance](weekly-review-uat-walkthrough.md) and [feature rollback](weekly-review-release.md).
+The local output directory is `artifacts/weekly-review-s23/`. Profiles are reusable. Mapped examples and approvals in the tests belong to expiring, disposable sessions. A new validation needs a new packet. See also [human acceptance](weekly-review-uat-walkthrough.md) and [feature rollback](weekly-review-release.md).

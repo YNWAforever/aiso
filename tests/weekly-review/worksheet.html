@@ -24,6 +24,7 @@ aside{background:#fff8eb;border-color:#eddbb2;color:#704410}aside ul{display:gri
 section[data-invalid=true]{border:2px solid #bc4c35}#rules{margin:8px 0 16px}footer{font-size:14px;color:#4b6176}
 #schema{margin:18px 0 4px;padding:18px;background:#fff;border:1px solid #ccd8e4;border-radius:12px}
 #verdict{display:block;margin-top:12px;color:#006359;font-weight:600}#verdict[data-invalid=true]{color:#9c351f}
+#report[hidden]{display:none}#report{margin-top:12px}#field-findings{padding-left:20px;font-size:14px;overflow-wrap:anywhere}#field-findings:empty{display:none}
 button:disabled,.file:has(:disabled){opacity:.6;cursor:default}
 @media(max-width:690px){section label,aside ul{grid-template-columns:1fr}.bar{position:static}button,.file{padding:8px 11px}header>div,main{padding:16px}}
 @media print{.bar,nav span{display:none}body{background:white}header{background:white;color:#112b44}header p{color:#345}}
@@ -49,6 +50,8 @@ button:disabled,.file:has(:disabled){opacity:.6;cursor:default}
   <div class="tools"><button id="generate" disabled></button>
   <label class="file"><span id="schema-pick"></span><input id="catalogue" type="file" accept=".json,application/json" disabled></label></div>
   <output id="verdict" aria-live="polite"></output>
+  <ul id="field-findings"></ul>
+  <button type="button" id="report" hidden></button>
 </div>
 <p id="rules"></p><div id="groups"></div>
 <footer data-en="In the private connections panel, complete the offline validation and conformance checks, then load the profile to rehearse it. This worksheet cannot validate vendor behaviour or grant live access." data-zh="在私人連接設定完成離線驗證與合規檢查後，載入對應檔進行演練。此工作表無法驗證供應商行為或授予實際連線權限。"></footer>

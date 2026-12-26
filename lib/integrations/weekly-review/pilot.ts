@@ -2,7 +2,8 @@ import { protocol } from './contract'
 import type { CompatibilityBinding } from './compatibility'
 import type { checkMappedSample } from './sandbox-mapping'
 import { currentEvidence,type InteropVerdict } from './sandbox-interop'
-import type { CatalogueVerdict } from './sandbox-catalogue'
+import type { CatalogueVerdict,verifyContract } from './sandbox-catalogue'
+import {controlNames,type ControlVerdict} from './sandbox-playback'
 
 export type PilotContext={
   binding:CompatibilityBinding
@@ -12,9 +13,10 @@ export type PilotContext={
 export const pilotGates=['vendorContract','sandboxAccess','dataScope','allowance','operations','humanSignoff'] as const
 
 export type PilotEvidence={
-  catalogue?:CatalogueVerdict
+  catalogue?:CatalogueVerdict|ReturnType<typeof verifyContract>
   local?:InteropVerdict
   replay?:InteropVerdict
+  controls?:ControlVerdict
 }
 
 function exchangeSummary(verdict?:InteropVerdict) {
@@ -38,16 +40,25 @@ export function pilotReport(context:PilotContext,trial:ReturnType<typeof checkMa
   const validated=!!evidence.catalogue?.passed && evidence.catalogue.issues.length===0
   const local=exchangeSummary(evidence.local)
   const replay=exchangeSummary(evidence.replay)
+  const allowed=checked && validated && local.passed && replay.passed && quiet
+  const controls=allowed ? evidence.controls : undefined
+  const passed=controlNames.filter(name=>controls?.checks[name]===true)
+  const verified=controls?.passed===true && passed.length===controlNames.length
   const localReview=!checked?'fixMapping':!validated?'checkContract':!local.passed?'runExchange':
-    !replay.passed?'compareTrace':!quiet?'reviewQueue':'complete'
+    !replay.passed?'compareTrace':!quiet?'reviewQueue':!verified?'runControls':'complete'
   return {
-    format:'weekly-pilot-readiness.v2',mode:'offline',protocol,observedAt:new Date(now).toISOString(),
+    format:'weekly-pilot-readiness.v3',mode:'offline',protocol,observedAt:new Date(now).toISOString(),
     validUntil:binding.validUntil,reviewVersion:binding.reviewVersion,runVersion:binding.runVersion,
     validationVersion:binding.validationVersion,queue,queueClear:quiet,
     mapping:{status:trial.status,passed:checked,actions:trial.actions,recovery:trial.recovery,
       connections:trial.connections,controls:trial.controls,extraHolds:trial.extraHolds},
     localReview,catalogue:{passed:validated,issues:evidence.catalogue?.issues ?? ['missing']},
     interoperability:{local,replay,fileOrigin:'unverified'},
+    controlledTest:{
+      permitted:allowed,mode:'local-playback',jobsPerTrial:1,submissionLimit:1,readLimit:2,spendLimit:0,
+      status:!allowed?'blocked':!controls?'pending':verified?'passed':'failed',
+      passed,missing:controlNames.filter(name=>!passed.includes(name)),
+    },
     pending:[...pilotGates],humanSignoff:'pending',vendorContractVerified:false,sandboxVerified:false,
     vendorConnected:false,liveVerified:false,liveRelease:'blocked',pilot:'hold',externalSpend:0,
   } as const

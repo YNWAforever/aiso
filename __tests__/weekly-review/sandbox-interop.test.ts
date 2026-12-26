@@ -157,7 +157,7 @@ it('distinguishes missing evidence, replay drift and queue blockers while always
     expect(pilotReport(busy,mapping,now,evidence)).toMatchObject({pilot:'hold',localReview:'reviewQueue',queueClear:false})
   }
   const result=pilotReport(context,mapping,now,evidence)
-  expect(result).toMatchObject({format:'weekly-pilot-readiness.v2',pilot:'hold',localReview:'complete',
+  expect(result).toMatchObject({format:'weekly-pilot-readiness.v3',pilot:'hold',localReview:'runControls',
     humanSignoff:'pending',vendorContractVerified:false,sandboxVerified:false,liveRelease:'blocked',
     interoperability:{fileOrigin:'unverified'}})
   expect(JSON.stringify(result)).not.toMatch(/test-only-binding|sample-a|rehearse_start|ack_ticket|accountId|clientId/)

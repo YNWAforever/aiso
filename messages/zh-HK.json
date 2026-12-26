@@ -1,5 +1,48 @@
 {
   "weeklyReview": {
+    "verificationExport": "下載合約核對結果",
+    "boundaryName": {
+      "submitInput": "提交要求",
+      "submitOutput": "提交收據",
+      "readInput": "讀取要求",
+      "readOutput": "讀取回應"
+    },
+    "boundaryState": {
+      "unchecked": "未檢查",
+      "mismatch": "不符",
+      "matched": "相符"
+    },
+    "contractRule": {
+      "shape": "結構不符",
+      "required": "必要欄位有變",
+      "closed": "必須禁止額外欄位",
+      "missing": "欠缺欄位",
+      "unexpected": "非預期的欄位或關鍵字",
+      "type": "類型或空值設定有變",
+      "bounds": "數字或長度限制有變",
+      "values": "允許值有變",
+      "variants": "完成或更新結構不符"
+    },
+    "drillTitle": "5. 測試試行控制措施",
+    "drillScope": "每次重播一項模擬工作。每輪只可提交一次，最多讀取兩次，開支為零。停止及到期測試使用獨立副本，不會派送工作。",
+    "drillRun": "測試本機控制措施",
+    "drillRefresh": "重新檢查佇列",
+    "drillStatus": {
+      "blocked": "請先處理佇列中的未完成事項。",
+      "pending": "等待本機測試",
+      "failed": "部分控制測試未通過，試行維持暫緩。",
+      "passed": "八項控制測試均在本機通過。試行維持暫緩。"
+    },
+    "drillCase": {
+      "projection": "只限五項數字",
+      "singleSubmit": "拒絕重複提交",
+      "completion": "只接納預期結果",
+      "readLimit": "執行讀取上限",
+      "reconciliation": "暫停後只可恢復一次",
+      "isolation": "收據不符即停止讀取",
+      "stop": "停止後維持停用",
+      "expiry": "依據過期即停止讀取"
+    },
     "catalogueTitle": "3. 驗證工具合約",
     "catalogueHelp": "按選取的對應檢查已移除敏感資料的工具清單，核對兩項輸入和兩項輸出結構。只限離線 JSON，上限 32 KiB。",
     "catalogueDownload": "下載預期工具清單",
@@ -94,6 +137,7 @@
       "humanSignoff": "兩種語言的真人簽核"
     },
     "pilotReview": {
+      "runControls": "通訊記錄已核對。請執行本機試行控制測試，再完成覆核。",
       "checkContract": "已對應範例通過。請繼續驗證工具清單。",
       "runExchange": "工具清單相符。請執行本機通訊演練。",
       "compareTrace": "本機通訊演練通過。請檢查本次驗證的記錄。",

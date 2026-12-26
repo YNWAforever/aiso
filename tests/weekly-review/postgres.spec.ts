@@ -143,6 +143,24 @@ it('installs 131–146 and serialises duplicate requests, worker claims, decisio
   expect((await call(undefined,release)).status).toBe(404)
   process.env.FEATURE_WEEKLY_REVIEW='1'
   expect(await (await call(undefined,release)).json()).toMatchObject({version:2,workId:work[0]})
+  // Two approved releases race to attach the same acknowledgement. Only its first owner may poll it.
+  const pair=[await report(),await report()]
+  const duplicate={...simulation,submit:vi.fn(async()=>({status:'accepted',reference:'local-collision'})),
+    read:vi.fn(simulation.read)}
+  const queued=await Promise.all(pair.map(r=>call({op:'request',...r,revision},undefined,ids.client,duplicate)))
+  expect(queued.every(r=>r.status===202)).toBe(true)
+  const claimed=await Promise.all(pair.map(r=>processJob({...key,...r},duplicate)))
+  expect(claimed.sort()).toEqual([false,true])
+  const collision=await pg.query(`select state,reference,attempt,polls,lease_token from weekly_reviews
+    where account_id=$1 and client_id=$2 and artifact_id in ($3,$4) order by state`,
+    [ids.account,ids.client,pair[0].artifactId,pair[1].artifactId])
+  expect(collision.rows).toEqual([
+    {state:'reconcile',reference:null,attempt:1,polls:0,lease_token:null},
+    {state:'waiting',reference:'local-collision',attempt:1,polls:0,lease_token:null},
+  ])
+  expect(duplicate.submit).toHaveBeenCalledTimes(2)
+  expect(duplicate.read).not.toHaveBeenCalled()
+  console.log('Receipt collision: one waiting owner, one quarantined job, no reads')
   expect((await call({op:'revoke',revision})).ok).toBe(true)
   expect(await (await call(undefined,release)).json()).toMatchObject({hold:'changed'})
   expect(peak).toBeGreaterThan(1)

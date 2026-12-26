@@ -21,7 +21,7 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s22'
+const output = 'artifacts/weekly-review-s23'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -437,9 +437,20 @@ async function exercise(lang:string,acceptance:boolean) {
       await pilot.getByText(t.schemaIssue.readOutput).waitFor()
       expect(await button(t.interopRun).count()).toBe(0)
       await capture('schema-drift','catalogue-review')
+      const driftReport=JSON.parse(await pilotFile(t.verificationExport))
+      expect(driftReport).toMatchObject({passed:false,findings:[
+        {boundary:'submitInput',field:'root',rule:'closed'},
+        {boundary:'readOutput',field:'complete.result.action',rule:'values'},
+      ]})
+      writeFileSync(output+'/contract-drift-'+lang+'.json',JSON.stringify(driftReport,null,2))
       await loadPilot(t.catalogueLoad,catalogue)
       await pilot.getByText(t.catalogueMatch).waitFor()
       await capture('schema-match','catalogue-review')
+      const verification=await pilotFile(t.verificationExport)
+      expect(JSON.parse(verification)).toMatchObject({format:'weekly-contract-verification.v1',passed:true,
+        pilot:'hold',humanSignoff:'pending',vendorContractVerified:false,origin:'unverified',findings:[]})
+      expect(verification).not.toMatch(/local_start|local_mention_count|ticket|packet|clientId|accountId|https?:/i)
+      writeFileSync(output+'/contract-verification-'+lang+'.json',verification)
       const exchange=await pilotFile(t.interopRun)
       writeFileSync(output+'/exchange-'+lang+'.json',exchange)
       expect(exchange).not.toMatch(/accountId|clientId|actorId|example\.com|https?:/i)
@@ -454,11 +465,20 @@ async function exercise(lang:string,acceptance:boolean) {
       expect(failedTrace).toMatchObject({localReview:'compareTrace',pilot:'hold',
         interoperability:{replay:{status:'isolation',passed:false}}})
       await loadPilot(t.interopLoad,exchange.replaceAll('sample-a','private-trace-id'))
+      await pilot.getByText(t.pilotReview.runControls).waitFor()
+      const pending=JSON.parse(await pilotFile(t.pilotExport))
+      expect(pending).toMatchObject({pilot:'hold',controlledTest:{status:'pending',passed:[]}})
+      await capture('controls-pending','pilot-controls')
+      await button(t.drillRun).click()
+      await pilot.getByText(t.drillStatus.passed).waitFor()
       await pilot.getByText(t.pilotReview.complete).waitFor()
+      await capture('controls-passed','pilot-controls')
       await capture('resumed-jobs','interop-review')
       const readiness=await pilotFile(t.pilotExport)
-      expect(JSON.parse(readiness)).toMatchObject({format:'weekly-pilot-readiness.v2',catalogue:{passed:true,issues:[]},
+      expect(JSON.parse(readiness)).toMatchObject({format:'weekly-pilot-readiness.v3',catalogue:{passed:true,issues:[]},
+        controlledTest:{status:'passed',mode:'local-playback',jobsPerTrial:1,submissionLimit:1,readLimit:2,spendLimit:0,missing:[]},
         interoperability:{fileOrigin:'unverified',local:{passed:true,submissions:2,reads:4},replay:{passed:true,connections:2}}})
+      expect(JSON.parse(readiness).controlledTest.passed).toHaveLength(8)
       expect(readiness).not.toMatch(/private-trace-id|sample-a|sample-b|exchangeId|ticket|sandbox-connection/i)
       expect(JSON.parse(readiness)).toMatchObject({pilot:'hold',humanSignoff:'pending',vendorContractVerified:false,
         sandboxVerified:false,vendorConnected:false,liveVerified:false,liveRelease:'blocked',externalSpend:0,
@@ -469,14 +489,16 @@ async function exercise(lang:string,acceptance:boolean) {
       await page.setViewportSize({width:375,height:812})
       await capture('pilot-mobile','weekly-pilot')
       await capture('resumed-mobile','interop-review')
+      await capture('controls-mobile','pilot-controls')
       await audit('pilot','[data-testid="weekly-pilot"]')
       await page.setViewportSize({width:1200,height:940})
       await loadPilot(t.catalogueLoad,catalogue)
       await pilot.getByText(t.pilotReview.runExchange).waitFor()
+      expect(await pilot.getByTestId('pilot-controls').count()).toBe(0)
       expect(await pilot.getByTestId('interop-review').getByText(t.interopStatus.missing).count()).toBe(2)
       await button(t.profileReset).click()
       expect(await button(t.pilotExport).count()).toBe(0)
-      expect(pilotBodies).toHaveLength(14)
+      expect(pilotBodies).toHaveLength(18)
       for(const value of pilotBodies) expect(Object.keys(JSON.parse(value)).sort()).toEqual(
         ['diagnosticAt','op','reviewVersion','revision','runVersion','validationVersion'])
     }

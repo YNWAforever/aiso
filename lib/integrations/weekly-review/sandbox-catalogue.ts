@@ -81,3 +81,74 @@ export function validateCatalogue(text:string|null,profile:MappingProfile):Catal
     return compareTools(tools,profile)
   } catch {return failure('format')}
 }
+
+// These are canonical field labels. Neither imported schema names nor values appear in diagnostics.
+export type SchemaFinding={
+  boundary:typeof schemaChecks[number]
+  field:string
+  rule:'shape'|'required'|'closed'|'missing'|'unexpected'|'type'|'bounds'|'values'|'variants'
+}
+
+function explainSchema(boundary:SchemaFinding['boundary'],expected:unknown,actual:unknown,profile:MappingProfile) {
+  const issues:SchemaFinding[]=[]
+  const add=(field:string,rule:SchemaFinding['rule'])=>issues.push({boundary,field,rule})
+  const a=profile.aliases
+  function compare(ref:unknown,value:unknown,field:string,group:'counts'|'lookup'|'reply'|'proposal'){
+    if(sameSchema(ref,value)) return
+    if(!record(ref) || !record(value)) { add(field,'shape');return }
+    const names:Record<string,string>=a[group]
+    if(Object.keys(value).some(k=>!Object.hasOwn(ref,k))) add(field,'unexpected')
+    for(const [key,expectedValue] of Object.entries(ref)){
+      const found=value[key]
+      if(sameSchema(expectedValue,found,key)) continue
+      if(key==='properties' && record(expectedValue) && record(found)){
+        if(Object.keys(found).some(k=>!Object.hasOwn(expectedValue,k))) add(field,'unexpected')
+        for(const [canonical,alias] of Object.entries(names)){
+          if(!Object.hasOwn(expectedValue,alias)) continue
+          const path=field+'.'+canonical
+          if(!Object.hasOwn(found,alias)) add(path,'missing')
+          else compare(expectedValue[alias],found[alias],path,canonical==='result'?'proposal':group)
+        }
+      } else if(key==='oneOf' && Array.isArray(expectedValue) && Array.isArray(found) && found.length===2){
+        // Match terminal and nonterminal shapes by the presence of the proposal, never by array index.
+        const complete=(branch:unknown)=>record(branch) && record(branch.properties) &&
+          Object.hasOwn(branch.properties,a.reply.result)
+        if(found.filter(complete).length!==1) { add(field,'variants');continue }
+        for(const branch of expectedValue){
+          const terminal=complete(branch)
+          compare(branch,found.find(b=>complete(b)===terminal),terminal?'complete':'update','reply')
+        }
+      } else {
+        add(field,key==='required'?'required':key==='additionalProperties'?'closed':
+          key==='type'||key==='anyOf'?'type':key==='enum'||key==='const'?'values':
+          key==='oneOf'?'variants':key==='properties'?'shape':'bounds')
+      }
+    }
+  }
+  compare(expected,actual,'root',boundary==='submitInput'?'counts':boundary==='readInput'?'lookup':'reply')
+  return issues.length?issues:[{boundary,field:'root',rule:'shape' as const}]
+}
+
+/** Explain a failed comparison using the same exact matcher. An invalid envelope verifies no boundaries. */
+export function verifyContract(text:string|null,profile:MappingProfile){
+  const verdict=validateCatalogue(text,profile)
+  const findings:SchemaFinding[]=[]
+  const inspected=verdict.issues.every(issue=>schemaChecks.some(check=>check===issue))
+  if(inspected && !verdict.passed && text){
+    // Structural validation already checked both names, the outer format and the byte limit.
+    const {tools}=parseStrictJson(text) as {tools:Record<string,unknown>[]}
+    const expected=expectedCatalogue(profile).tools
+    for(const boundary of schemaChecks){
+      if(!verdict.issues.includes(boundary)) continue
+      const tool=expected[boundary.startsWith('submit')?0:1]
+      const candidate=tools.find(t=>t.name===tool.name)!
+      const key=boundary.endsWith('Input')?'inputSchema':'outputSchema'
+      findings.push(...explainSchema(boundary,tool[key],candidate[key],profile))
+    }
+  }
+  return {
+    format:'weekly-contract-verification.v1',protocol,mode:'offline',...verdict,
+    boundaries:schemaChecks.map(name=>({name,status:!inspected?'unchecked':verdict.issues.includes(name)?'mismatch':'matched'})),
+    findings,vendorContractVerified:false,origin:'unverified',humanSignoff:'pending',pilot:'hold',externalSpend:0,
+  } as const
+}

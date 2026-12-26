@@ -8,7 +8,7 @@
 
 - **Integration owner** — Open `Mapping-worksheet.html` locally. The bilingual worksheet checks proposed labels and a separate sanitised tool catalogue. It needs no server or login and makes no requests. Use only public schema names and supplied examples. Never enter credentials, destinations, raw answers, domains, customer records or operational job references.
 - **Manager** — In the private weekly review permissions panel, complete the existing [local diagnostic, validation and conformance flow](creativemax-sandbox.md). The mapping panel appears only for a current manager with passing offline evidence. The existing UAT desks still use a null adapter. The browser test below exercises the management path with fixture identities.
-- **Pilot owner** — Read the version 2 readiness export. Six independent decisions remain outstanding even if the local review is complete. Keep human sign-off pending until the actual reviewers decide.
+- **Pilot owner** — Read the [version 3 readiness export](creativemax-controlled-pilot.md). Six independent decisions remain outstanding even if the local review is complete. Keep human sign-off pending until the actual reviewers decide.
 
 ## Try the standalone worksheet
 
@@ -59,13 +59,13 @@ The [trace verifier](../../lib/integrations/weekly-review/sandbox-interop.ts) ac
 1. Complete the [mapped packet](creativemax-sandbox.md) comparison. Check the catalogue separately in step 3. A changed catalogue clears both the local exercise and file replay.
 2. In step 4, choose **Run locally and download trace**. Check that the local card records two sessions, two submissions and four reads. A new run clears previously imported evidence.
 3. Choose **Check exchange trace**. Use a fresh file from this validation with the same mapping. A copied example is acceptable for local rehearsal. Its origin remains unverified. A file from another grant, run, review, validation or expired window cannot complete this step.
-4. Download the report. Every packet, catalogue, exchange, replay and readiness request rechecks manager access and matching versions through the existing `preparePilot` operation. Only the operation and five version/time fields reach the route. The raw files stay in browser memory. Changing the profile or repeating the mapping comparison clears downstream results.
+4. In step 5, choose **Test local controls** with an empty queue. Review all eight results and download the report. Every packet, catalogue, exchange, replay, control and readiness request rechecks manager access and matching versions through the existing `preparePilot` operation. Only the operation and five version/time fields reach the route. The raw files stay in browser memory. Changing the profile or repeating the mapping comparison clears downstream results.
 
-**管理員流程** — 完成本機診斷、兩次演練、測試證據確認、驗證及合規檢查，再完成對應套件比對。第三步核對獨立清單，第四步在本機執行及下載通訊記錄。核對兩次連線、兩次提交及四次讀取。載入同次驗證的記錄後下載準備報告。更換設定、清單或重新演練會清除相關舊結果。過期、錯配或重複提交均不能通過。檔案只在瀏覽器記憶體處理，來源維持未核實。
+**管理員流程** — 完成本機診斷、兩次演練、測試證據確認、驗證及合規檢查，再完成對應套件比對。第三步核對獨立清單，第四步在本機執行及下載通訊記錄。核對兩次連線、兩次提交及四次讀取。載入同次驗證的記錄，確認佇列已清空，然後在第五步測試八項本機控制措施並下載第三版準備報告。更換設定、清單或重新演練會清除相關舊結果。過期、錯配或重複提交均不能通過。檔案只在瀏覽器記憶體處理，來源維持未核實。
 
 ## Readiness export
 
-The [readiness assessment](../../lib/integrations/weekly-review/pilot.ts) now emits `weekly-pilot-readiness.v2`. Downstream consumers must check the format version. Older mapping-only reports cannot satisfy the new steps.
+The [readiness assessment](../../lib/integrations/weekly-review/pilot.ts) now emits `weekly-pilot-readiness.v3`. Downstream consumers must check the format version. Earlier reports lack the local playback checks.
 
 | localReview | Operator action |
 | --- | --- |
@@ -74,6 +74,7 @@ The [readiness assessment](../../lib/integrations/weekly-review/pilot.ts) now em
 | runExchange | Run a successful local two-session exchange. |
 | compareTrace | Check a trace tied to this validation. |
 | reviewQueue | Resolve outstanding work, interrupted receipts, blocked jobs or unreviewed drafts. |
+| runControls | Check the eight local controls with the current files and an empty queue. |
 | complete | Local evidence is complete at the observation time. Keep the connected pilot on hold. |
 
 The report includes only fixed statuses, counts and evidence times/versions. It omits names, tool aliases, catalogue contents, raw messages, packet IDs and job references. It always records unverified file origin, blocked live release, zero spend and pending human sign-off. A clean local queue is not permission to start a pilot.
@@ -89,4 +90,4 @@ node node_modules/vitest/vitest.mjs run __tests__/weekly-review/sandbox-interop.
 node node_modules/vitest/vitest.mjs run --config tests/weekly-review/vitest.config.ts --testTimeout=600000 --hookTimeout=180000
 ~~~
 
-The browser harness writes `artifacts/weekly-review-s22/`. Session-bound traces expire and must not be circulated as reusable vendor proof. The standalone catalogue examples do not require a session. On any unexpected data, stop and discard the file. Keep the feature off to hide the surface. Preserve existing reports and ledgers. No database rollback is needed.
+The browser harness writes `artifacts/weekly-review-s23/`. Session-bound traces expire and must not be circulated as reusable vendor proof. The standalone catalogue examples do not require a session. On any unexpected data, stop and discard the file. Keep the feature off to hide the surface. Preserve existing reports and ledgers. No database rollback is needed.

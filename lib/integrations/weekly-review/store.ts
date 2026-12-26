@@ -173,13 +173,21 @@ export async function transition(key: Key, change: Transition) {
   const state = finish?.state ?? (reading ? 'reading' : change.kind === 'submit' ? 'submitting'
     : change.kind === 'close' || change.kind === 'evidence_changed' ? 'held' : 'reconcile')
   const rows = await enterpriseWrite(key, sql`
-    with saved as (
-      update weekly_reviews j set state=${state}, updated_at=clock_timestamp(),
-        reference=coalesce(${finish?.reference ?? null},j.reference), action=${finish?.proposal?.action ?? null},
+    -- enterpriseWrite takes the account lock first. Match the unique receipt scope across all grants.
+    with acknowledgement as (
+      select exists(select 1 from weekly_reviews previous
+        where previous.account_id=${accountId}::uuid and previous.client_id=${clientId}::uuid
+          and previous.reference=${finish?.reference ?? null}::text) as reused
+    ), saved as (
+      update weekly_reviews j set state=case when ack.reused then 'reconcile' else ${state} end,
+        updated_at=clock_timestamp(),
+        reference=case when ack.reused then null else coalesce(${finish?.reference ?? null},j.reference) end,
+        action=${finish?.proposal?.action ?? null},
         polls=j.polls+${reading ? 1 : 0}::int, attempt=j.attempt+${change.kind === 'submit' ? 1 : 0}::int,
         lease_token=${leased ? lease : null}::uuid,
         lease_until=case when ${leased} then clock_timestamp()+interval '30 seconds' end,
-        next_read=case when ${state === 'waiting'} then clock_timestamp()+interval '1 second' end
+        next_read=case when not ack.reused and ${state === 'waiting'} then clock_timestamp()+interval '1 second' end
+      from acknowledgement ack
       where j.account_id=${accountId}::uuid and j.client_id=${clientId}::uuid and j.artifact_id=${artifactId}::uuid
         and j.content_hash=${hash} and j.grant_revision=${revision}
         and weekly_review_allowed(j.account_id,j.client_id,${actor}::uuid,j.artifact_id,j.content_hash,j.grant_revision)
@@ -196,11 +204,12 @@ export async function transition(key: Key, change: Transition) {
           when 'expire' then j.state in ('reading','submitting') and j.lease_until<=clock_timestamp()
           when 'finish' then j.state in ('reading','submitting') and j.lease_token=${finish?.token ?? null}::uuid
             and j.lease_until>clock_timestamp()
-        end returning j.*
+        end returning j.*,ack.reused
     )
     insert into weekly_review_events(account_id,client_id,job_id,actor_id,grant_revision,transition,reason)
-    select account_id,client_id,id,${actor}::uuid,grant_revision,state,${finish?.reason ?? change.kind} from saved returning id`)
-  return rows.length ? lease : null
+    select account_id,client_id,id,${actor}::uuid,grant_revision,state,
+      case when reused then 'duplicate_receipt' else ${finish?.reason ?? change.kind} end from saved returning transition`)
+  return rows[0]?.transition===state ? lease : null
 }
 
 export async function recordDecision(key: Key, version: number, decision: Decision) {

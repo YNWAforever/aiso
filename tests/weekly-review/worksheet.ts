@@ -1,8 +1,8 @@
 import {aliasGroups,inspectProfile,profileLimit,sampleProfile,type AliasGroup,type MappingProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
 import {pilotGates} from '@/lib/integrations/weekly-review/pilot'
-import {catalogueLimit,expectedCatalogue,validateCatalogue,type CatalogueVerdict} from '@/lib/integrations/weekly-review/sandbox-catalogue'
+import {catalogueLimit,expectedCatalogue,verifyContract} from '@/lib/integrations/weekly-review/sandbox-catalogue'
 type Copy=Pick<typeof import('@/messages/en.json')['weeklyReview'],'pilotTitle'|'pilotGate'|'aliasGroup'|'profileRules'|
-  'catalogueMatch'|'catalogueHelp'|'catalogueLoad'|'catalogueDownload'|'schemaIssue'>
+  'catalogueMatch'|'catalogueHelp'|'catalogueLoad'|'catalogueDownload'|'schemaIssue'|'boundaryName'|'contractRule'|'verificationExport'>
 declare const WORKSHEET_COPY:[Copy,Copy]
 
 // Local file only. No API, storage, credentials, customer data or recorded acceptance.
@@ -32,7 +32,9 @@ const feedback=byId('feedback')
 const generate=byId<HTMLButtonElement>('generate')
 const catalogue=byId<HTMLInputElement>('catalogue')
 const verdict=byId('verdict')
-let checked:CatalogueVerdict|null=null
+const details=byId('field-findings')
+const exportReport=byId<HTMLButtonElement>('report')
+let checked:ReturnType<typeof verifyContract>|null=null
 let lang:0|1=0
 let current:MappingProfile=structuredClone(sampleProfile)
 let loadError:string|null=null
@@ -48,6 +50,13 @@ function validate() {
   catalogue.disabled=!!problem
   verdict.textContent=!checked?'':checked.passed?copy().catalogueMatch:checked.issues.map(issue=>copy().schemaIssue[issue]).join(' ')
   verdict.dataset.invalid=String(!!checked && !checked.passed)
+  exportReport.hidden=!checked || !!problem
+  exportReport.textContent=copy().verificationExport
+  details.replaceChildren(...(checked?.findings??[]).map(item=>{
+    const row=document.createElement('li')
+    row.textContent=copy().boundaryName[item.boundary]+' · '+item.field+' · '+copy().contractRule[item.rule]
+    return row
+  }))
   feedback.dataset.invalid=String(!!problem)
   feedback.textContent=problem ? tr('Check mapping · ','請檢查對應 · ')+
     copy().aliasGroup[problem as keyof Copy['aliasGroup']]
@@ -165,11 +174,14 @@ catalogue.onchange=async()=>{
   try {
     const text=file.size<=catalogueLimit?await file.text():null
     if(id!==importId) return
-    checked=validateCatalogue(text,profile)
+    checked=verifyContract(text,profile)
   } catch {
     if(id!==importId) return
-    checked={passed:false,issues:['format']}
+    checked=verifyContract('',profile)
   }
   validate()
+}
+exportReport.onclick=()=>{
+  if(checked && !exportReport.hidden) download(checked,'weekly-contract-verification.json')
 }
 render()

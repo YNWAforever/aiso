@@ -12,8 +12,9 @@ import zh from '@/messages/zh-HK.json'
 /** Standalone preparatory worksheet. No approval binding, server, storage or mock pilot session. */
 export async function checkWorksheet(browser:Browser,output:string) {
   const labels=({pilotTitle,pilotGate,aliasGroup,profileRules,catalogueMatch,catalogueHelp,catalogueLoad,
-    catalogueDownload,schemaIssue}:typeof en.weeklyReview)=>({pilotTitle,pilotGate,aliasGroup,profileRules,
-    catalogueMatch,catalogueHelp,catalogueLoad,catalogueDownload,schemaIssue})
+    catalogueDownload,schemaIssue,boundaryName,contractRule,verificationExport}:typeof en.weeklyReview)=>({
+      pilotTitle,pilotGate,aliasGroup,profileRules,catalogueMatch,catalogueHelp,catalogueLoad,catalogueDownload,
+      schemaIssue,boundaryName,contractRule,verificationExport})
   const result=await build({
     configFile:false,logLevel:'error',resolve:{alias:{'@':resolve('.')}},
     define:{WORKSHEET_COPY:JSON.stringify([labels(en.weeklyReview),labels(zh.weeklyReview)])},
@@ -51,12 +52,18 @@ export async function checkWorksheet(browser:Browser,output:string) {
     drift.tools[0].outputSchema.additionalProperties=true
     await compare(JSON.stringify(drift))
     await page.getByText(en.weeklyReview.schemaIssue.submitOutput).waitFor()
+    const [diagnosis]=await Promise.all([page.waitForEvent('download'),page.locator('#report').click()])
+    const failed=JSON.parse(readFileSync(await diagnosis.path(),'utf8'))
+    expect(failed).toMatchObject({passed:false,vendorContractVerified:false,humanSignoff:'pending',
+      findings:[{boundary:'submitOutput',field:'root',rule:'closed'}]})
+    writeFileSync(output+'/worksheet-rejection.json',JSON.stringify(failed,null,2))
     await compare(catalogue)
     await page.getByText(en.weeklyReview.catalogueMatch).waitFor()
     await page.screenshot({path:output+'/worksheet-en.png'})
     const save=page.locator('#save')
     const submit=page.locator('#tools-submit')
     await submit.fill('sample_status')
+    expect(await page.locator('#report').isVisible()).toBe(false)
     expect(await page.locator('#verdict').textContent()).toBe('')
     expect(await page.locator('#generate').isDisabled()).toBe(true)
     expect(await save.isDisabled()).toBe(true)

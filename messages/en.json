@@ -1,5 +1,48 @@
 {
   "weeklyReview": {
+    "verificationExport": "Download contract findings",
+    "boundaryName": {
+      "submitInput": "Submit request",
+      "submitOutput": "Submit receipt",
+      "readInput": "Read request",
+      "readOutput": "Read response"
+    },
+    "boundaryState": {
+      "unchecked": "Not checked",
+      "mismatch": "Mismatch",
+      "matched": "Matched"
+    },
+    "contractRule": {
+      "shape": "Unexpected structure",
+      "required": "Required fields changed",
+      "closed": "Extra fields must be disallowed",
+      "missing": "Missing field",
+      "unexpected": "Unexpected field or keyword",
+      "type": "Type or nullability changed",
+      "bounds": "Number or length limit changed",
+      "values": "Allowed values changed",
+      "variants": "Completion and update shapes differ"
+    },
+    "drillTitle": "5. Test pilot controls",
+    "drillScope": "Replay one sample job at a time. Each trial permits one submission, at most two reads and zero spend. Stop and expiry tests use isolated copies. No job is dispatched.",
+    "drillRun": "Test local controls",
+    "drillRefresh": "Check queue again",
+    "drillStatus": {
+      "blocked": "Resolve the outstanding queue before testing controls.",
+      "pending": "Waiting for a local test",
+      "failed": "Some controls failed. Keep the pilot on hold.",
+      "passed": "All eight controls passed locally. The pilot stays on hold."
+    },
+    "drillCase": {
+      "projection": "Only five counts",
+      "singleSubmit": "Duplicate submission refused",
+      "completion": "Expected result only",
+      "readLimit": "Read limit enforced",
+      "reconciliation": "Pause and resume once",
+      "isolation": "Wrong receipt stops reads",
+      "stop": "Stop remains in effect",
+      "expiry": "Expired evidence stops reads"
+    },
     "catalogueTitle": "3. Validate the tool contract",
     "catalogueHelp": "Compare a sanitised catalogue with the selected mapping. Check the two input and two output schemas. Offline JSON only, up to 32 KiB.",
     "catalogueDownload": "Download expected catalogue",
@@ -94,6 +137,7 @@
       "humanSignoff": "Human sign-off in both languages"
     },
     "pilotReview": {
+      "runControls": "Exchange checked. Run the local pilot controls before completing the review.",
       "checkContract": "Mapped examples passed. Validate the catalogue to continue.",
       "runExchange": "Catalogue matched. Run the local exchange.",
       "compareTrace": "Local exchange passed. Check a trace from this validation.",
