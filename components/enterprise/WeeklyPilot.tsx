@@ -5,7 +5,10 @@ import {useTranslations} from 'next-intl'
 import {matches} from '@/lib/integrations/weekly-review/contract'
 import {aliasGroups,checkMappedSample,inspectProfile,mappedLimit,mappedSample,profileLimit,sampleProfile,
   type MappingProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
-import {pilotGates,pilotReport,type PilotContext} from '@/lib/integrations/weekly-review/pilot'
+import {pilotGates,pilotReport,type PilotContext,type PilotEvidence} from '@/lib/integrations/weekly-review/pilot'
+import {catalogueLimit,expectedCatalogue,validateCatalogue} from '@/lib/integrations/weekly-review/sandbox-catalogue'
+import {inspectInterop,interopLimit} from '@/lib/integrations/weekly-review/sandbox-interop'
+import {runLocalInterop} from '@/lib/integrations/weekly-review/sandbox-peer'
 
 type Props={
   clientId:string;revision:number;diagnosticAt:string;binding:PilotContext['binding'];busy:boolean
@@ -22,6 +25,8 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   const [problem,setProblem]=useState<string>()
   const [trial,setTrial]=useState<Comparison>()
   const [report,setReport]=useState<ReturnType<typeof pilotReport>>()
+  const [evidence,setEvidence]=useState<PilotEvidence>({})
+  const catalogue=useRef<string|null>(null)
   const [working,setWorking]=useState(false)
   const [stale,setStale]=useState(false)
   const turn=useRef(0)
@@ -35,6 +40,8 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
     setProfile(next)
     setProblem(issue)
     setTrial(undefined)
+    catalogue.current=null
+    setEvidence({})
     setReport(null)
   }
 
@@ -49,14 +56,22 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
     finally {if(id===turn.current) setWorking(false)}
   }
 
-  async function prepare(action:'kit'|'compare'|'export',file?:File) {
+  async function prepare(action:'kit'|'compare'|'export'|'template'|'validate'|'run'|'replay',file?:File) {
     if (!profile || busy || working || stale) return
     const id=++turn.current
     setWorking(true)
-    if(action!=='export') { setTrial(undefined);setReport(null) }
+    let next=evidence
+    if(action==='kit' || action==='compare' || action==='validate') {
+      next={}
+      catalogue.current=null
+      if(action!=='validate') setTrial(undefined)
+    } else if(action==='run') next={catalogue:evidence.catalogue}
+    else if(action==='replay') next={catalogue:evidence.catalogue,local:evidence.local}
+    if(next!==evidence) {setEvidence(next);setReport(null)}
     try {
       // A profile, a sandbox file and its results are never part of this request.
-      const text=file && file.size<=mappedLimit ? await file.text() : null
+      const limit=action==='validate'?catalogueLimit:action==='replay'?interopLimit:mappedLimit
+      const text=file && file.size<=limit ? await file.text() : null
       if (id!==turn.current) return
       const res=await fetch('/api/dashboard/clients/'+encodeURIComponent(clientId)+'/weekly-review',{
         method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},
@@ -73,9 +88,26 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
       }
       const verdict=action==='compare'?checkMappedSample(text,binding,profile):trial
       if(!verdict) return
-      const snapshot=pilotReport(context,verdict)
+      if(action==='template' && verdict.passed) {
+        download(expectedCatalogue(profile),'weekly-tool-catalogue.json')
+        return
+      }
+      if(action==='validate' && verdict.passed) {
+        const check=validateCatalogue(text,profile)
+        next={catalogue:check}
+        catalogue.current=check.passed?text:null
+      }
+      if(action==='run' && next.catalogue?.passed && catalogue.current) {
+        const result=await runLocalInterop(binding,profile,catalogue.current)
+        if(id!==turn.current) return
+        next={...next,local:result.verdict}
+        if(result.trace && Date.parse(binding.validUntil)>Date.now()) download(result.trace,'weekly-sandbox-exchange.json')
+      }
+      if(action==='replay' && next.local?.passed) next={...next,replay:inspectInterop(text,binding,profile)}
+      const snapshot=pilotReport(context,verdict,Date.now(),next)
       if(!snapshot) throw Error('Invalid evidence')
       setTrial(verdict)
+      setEvidence(next)
       setReport(snapshot)
       if(action==='export') download(snapshot,'weekly-pilot-readiness.json')
     } catch {
@@ -131,6 +163,47 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
           recovery:trial.recovery,controls:trial.controls,extraHolds:trial.extraHolds})}</p>}
       </div>}
     </div>
+    {trial?.passed && <section className="space-y-2 border-t border-border pt-3" data-testid="catalogue-review">
+      <h6 className="font-semibold">{t('catalogueTitle')}</h6>
+      <p className="text-xs">{t('catalogueHelp')}</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={disabled} className={button} onClick={()=>prepare('template')}>{t('catalogueDownload')}</button>
+        <label className={fileLabel}>{t('catalogueLoad')}
+          <input type="file" accept=".json,application/json" className={fileStyle} disabled={disabled}
+            onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file) void prepare('validate',file)}}/>
+        </label>
+      </div>
+      {evidence.catalogue && <div role="status" className="rounded-lg bg-muted/60 p-3 text-xs">
+        {evidence.catalogue.passed ? <strong className="text-tone-success-fg">{t('catalogueMatch')}</strong> :
+          <ul className="list-inside list-disc text-tone-warning-fg">
+            {evidence.catalogue.issues.map(issue=><li key={issue}>{t('schemaIssue.'+issue)}</li>)}
+          </ul>}
+      </div>}
+    </section>}
+    {trial?.passed && evidence.catalogue?.passed && <section className="space-y-2 border-t border-border pt-3" data-testid="interop-review">
+      <h6 className="font-semibold">{t('interopTitle')}</h6>
+      <p className="text-xs">{t('interopHelp')}</p>
+      <div className="flex flex-wrap gap-2">
+        <button className={button} type="button" disabled={disabled} onClick={()=>prepare('run')}>{t('interopRun')}</button>
+        {evidence.local?.passed && <label className={fileLabel}>{t('interopLoad')}
+          <input type="file" accept=".json,application/json" className={fileStyle} disabled={disabled}
+            onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file) void prepare('replay',file)}}/>
+        </label>}
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2" role="status">
+        {(['local','replay'] as const).map(key=>{
+          const result=evidence[key]
+          return <div className="space-y-1 rounded-lg bg-muted/60 p-3 text-xs" key={key}>
+            <p className="font-semibold">{t(key==='local'?'interopLocal':'interopFile')}</p>
+            {result?.passed ? <p className="text-tone-success-fg">{t('interopCounts',{
+              connections:result.connections,submissions:result.submissions,reads:result.reads,
+            })}</p> : <p className={result?'text-tone-warning-fg':'text-muted-foreground'}>
+              {t('interopStatus.'+(result?.status ?? 'missing'))}</p>}
+          </div>
+        })}
+      </div>
+      <p className="text-xs text-muted-foreground">{t('interopLimit')}</p>
+    </section>}
     <section data-testid="pilot-readiness" className="space-y-2 rounded-xl border border-border p-3">
       <h6 className="font-semibold text-tone-warning-fg">{t('pilotHold')}</h6>
       {report && <>

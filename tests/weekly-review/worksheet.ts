@@ -1,6 +1,8 @@
 import {aliasGroups,inspectProfile,profileLimit,sampleProfile,type AliasGroup,type MappingProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
 import {pilotGates} from '@/lib/integrations/weekly-review/pilot'
-type Copy=Pick<typeof import('@/messages/en.json')['weeklyReview'],'pilotTitle'|'pilotGate'|'aliasGroup'|'profileRules'>
+import {catalogueLimit,expectedCatalogue,validateCatalogue,type CatalogueVerdict} from '@/lib/integrations/weekly-review/sandbox-catalogue'
+type Copy=Pick<typeof import('@/messages/en.json')['weeklyReview'],'pilotTitle'|'pilotGate'|'aliasGroup'|'profileRules'|
+  'catalogueMatch'|'catalogueHelp'|'catalogueLoad'|'catalogueDownload'|'schemaIssue'>
 declare const WORKSHEET_COPY:[Copy,Copy]
 
 // Local file only. No API, storage, credentials, customer data or recorded acceptance.
@@ -27,6 +29,10 @@ const box=byId<HTMLDivElement>('groups')
 const save=byId<HTMLButtonElement>('save')
 const file=byId<HTMLInputElement>('file')
 const feedback=byId('feedback')
+const generate=byId<HTMLButtonElement>('generate')
+const catalogue=byId<HTMLInputElement>('catalogue')
+const verdict=byId('verdict')
+let checked:CatalogueVerdict|null=null
 let lang:0|1=0
 let current:MappingProfile=structuredClone(sampleProfile)
 let loadError:string|null=null
@@ -38,6 +44,10 @@ function validate() {
   const {issue,profile}=inspectProfile(JSON.stringify(current))
   const problem=loadError??issue
   save.disabled=!!problem
+  generate.disabled=!!problem
+  catalogue.disabled=!!problem
+  verdict.textContent=!checked?'':checked.passed?copy().catalogueMatch:checked.issues.map(issue=>copy().schemaIssue[issue]).join(' ')
+  verdict.dataset.invalid=String(!!checked && !checked.passed)
   feedback.dataset.invalid=String(!!problem)
   feedback.textContent=problem ? tr('Check mapping · ','請檢查對應 · ')+
     copy().aliasGroup[problem as keyof Copy['aliasGroup']]
@@ -60,6 +70,9 @@ function render(){
   byId('english').setAttribute('aria-pressed',String(!lang))
   byId('chinese').setAttribute('aria-pressed',String(!!lang))
   byId('rules').textContent=t.profileRules
+  byId('schema-help').textContent=t.catalogueHelp
+  byId('schema-pick').textContent=t.catalogueLoad
+  generate.textContent=t.catalogueDownload
   byId('blockers').replaceChildren(...pilotGates.map(gate=>{
     const item=document.createElement('li')
     item.textContent=t.pilotGate[gate]
@@ -88,6 +101,7 @@ function render(){
       input.spellcheck=false
       input.oninput=()=>{
         ++importId
+        checked=null
         loadError=null
         entries[key]=input.value
         validate()
@@ -103,6 +117,7 @@ byId('english').onclick=()=>{lang=0;render()}
 byId('chinese').onclick=()=>{lang=1;render()}
 byId('reset').onclick=()=>{
   ++importId
+  checked=null
   current=structuredClone(sampleProfile)
   loadError=null
   render()
@@ -112,8 +127,9 @@ file.onchange=async()=>{
   file.value=''
   if(!source) return
   const id=++importId
-  save.disabled=true
+  checked=null
   loadError='format'
+  validate()
   try {
     const result=inspectProfile(source.size>profileLimit ? null : await source.text())
     if(id!==importId) return
@@ -122,14 +138,38 @@ file.onchange=async()=>{
   } catch { if(id!==importId) return }
   render()
 }
-save.onclick=()=>{
-  const profile=validate()
-  if(!profile) return
-  const url=URL.createObjectURL(new Blob([JSON.stringify(profile,null,2)],{type:'application/json'}))
+function download(data:object,name:string) {
+  const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
   const link=document.createElement('a')
   link.href=url
-  link.download='weekly-mapping-profile.json'
+  link.download=name
   link.click()
   setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+save.onclick=()=>{
+  const profile=validate()
+  if(profile) download(profile,'weekly-mapping-profile.json')
+}
+generate.onclick=()=>{
+  const profile=validate()
+  if(profile) download(expectedCatalogue(profile),'weekly-tool-catalogue.json')
+}
+catalogue.onchange=async()=>{
+  const file=catalogue.files?.[0]
+  catalogue.value=''
+  const profile=validate()
+  if(!file || !profile) return
+  const id=++importId
+  checked=null
+  validate()
+  try {
+    const text=file.size<=catalogueLimit?await file.text():null
+    if(id!==importId) return
+    checked=validateCatalogue(text,profile)
+  } catch {
+    if(id!==importId) return
+    checked={passed:false,issues:['format']}
+  }
+  validate()
 }
 render()

@@ -21,7 +21,7 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s21'
+const output = 'artifacts/weekly-review-s22'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -426,7 +426,40 @@ async function exercise(lang:string,acceptance:boolean) {
       expect(rejected).toMatchObject({localReview:'fixMapping',pilot:'hold',mapping:{status:'reconnect',passed:false}})
       await loadPilot(t.pilotCompare,mappedText.replaceAll('sample-run-1','handoff-reference'))
       await pilot.getByText(t.mappingStatus.matched).waitFor()
+      expect(JSON.parse(await pilotFile(t.pilotExport))).toMatchObject({localReview:'checkContract',pilot:'hold'})
+      const catalogue=await pilotFile(t.catalogueDownload)
+      writeFileSync(output+'/catalogue-'+lang+'.json',catalogue)
+      const changed=JSON.parse(catalogue)
+      changed.tools[0].inputSchema.additionalProperties=true
+      changed.tools[1].outputSchema.oneOf[1].properties.proposal.properties.step.enum.pop()
+      await loadPilot(t.catalogueLoad,JSON.stringify(changed))
+      await pilot.getByText(t.schemaIssue.submitInput).waitFor()
+      await pilot.getByText(t.schemaIssue.readOutput).waitFor()
+      expect(await button(t.interopRun).count()).toBe(0)
+      await capture('schema-drift','catalogue-review')
+      await loadPilot(t.catalogueLoad,catalogue)
+      await pilot.getByText(t.catalogueMatch).waitFor()
+      await capture('schema-match','catalogue-review')
+      const exchange=await pilotFile(t.interopRun)
+      writeFileSync(output+'/exchange-'+lang+'.json',exchange)
+      expect(exchange).not.toMatch(/accountId|clientId|actorId|example\.com|https?:/i)
+      const swapped=JSON.parse(exchange)
+      expect(swapped.sessions.map((s:{calls:unknown[]})=>s.calls.length)).toEqual([4,2])
+      const [second,first]=swapped.sessions[1].calls
+      second.response.result.structuredContent.proposal=first.response.result.structuredContent.proposal
+      await loadPilot(t.interopLoad,JSON.stringify(swapped))
+      await pilot.getByText(t.interopStatus.isolation).waitFor()
+      await capture('crossed-jobs','interop-review')
+      const failedTrace=JSON.parse(await pilotFile(t.pilotExport))
+      expect(failedTrace).toMatchObject({localReview:'compareTrace',pilot:'hold',
+        interoperability:{replay:{status:'isolation',passed:false}}})
+      await loadPilot(t.interopLoad,exchange.replaceAll('sample-a','private-trace-id'))
+      await pilot.getByText(t.pilotReview.complete).waitFor()
+      await capture('resumed-jobs','interop-review')
       const readiness=await pilotFile(t.pilotExport)
+      expect(JSON.parse(readiness)).toMatchObject({format:'weekly-pilot-readiness.v2',catalogue:{passed:true,issues:[]},
+        interoperability:{fileOrigin:'unverified',local:{passed:true,submissions:2,reads:4},replay:{passed:true,connections:2}}})
+      expect(readiness).not.toMatch(/private-trace-id|sample-a|sample-b|exchangeId|ticket|sandbox-connection/i)
       expect(JSON.parse(readiness)).toMatchObject({pilot:'hold',humanSignoff:'pending',vendorContractVerified:false,
         sandboxVerified:false,vendorConnected:false,liveVerified:false,liveRelease:'blocked',externalSpend:0,
         mapping:{passed:true,actions:4,controls:8,extraHolds:3,recovery:8},queueClear:true,localReview:'complete'})
@@ -435,11 +468,15 @@ async function exercise(lang:string,acceptance:boolean) {
       await capture('pilot','weekly-pilot')
       await page.setViewportSize({width:375,height:812})
       await capture('pilot-mobile','weekly-pilot')
+      await capture('resumed-mobile','interop-review')
       await audit('pilot','[data-testid="weekly-pilot"]')
       await page.setViewportSize({width:1200,height:940})
+      await loadPilot(t.catalogueLoad,catalogue)
+      await pilot.getByText(t.pilotReview.runExchange).waitFor()
+      expect(await pilot.getByTestId('interop-review').getByText(t.interopStatus.missing).count()).toBe(2)
       await button(t.profileReset).click()
       expect(await button(t.pilotExport).count()).toBe(0)
-      expect(pilotBodies).toHaveLength(5)
+      expect(pilotBodies).toHaveLength(14)
       for(const value of pilotBodies) expect(Object.keys(JSON.parse(value)).sort()).toEqual(
         ['diagnosticAt','op','reviewVersion','revision','runVersion','validationVersion'])
     }

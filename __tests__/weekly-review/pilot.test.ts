@@ -114,11 +114,11 @@ it('binds comparisons to the exact validation and fails closed on malformed, exp
 
 it('keeps a clean synthetic run on hold, separates operational blockers and redacts reports',()=>{
   const pass=verify(text)
-  expect(pilotReport(context,pass,now)).toMatchObject({localReview:'complete',queueClear:true,pilot:'hold',
+  expect(pilotReport(context,pass,now)).toMatchObject({localReview:'checkContract',queueClear:true,pilot:'hold',
     liveRelease:'blocked',externalSpend:0,humanSignoff:'pending',vendorContractVerified:false,sandboxVerified:false})
   for (const key of Object.keys(context.activity)){
     const result=pilotReport({...context,activity:{...context.activity,[key]:1}},pass,now)
-    expect(result).toMatchObject({queueClear:false,localReview:'reviewQueue',pilot:'hold'})
+    expect(result).toMatchObject({queueClear:false,localReview:'checkContract',pilot:'hold'})
   }
   expect(pilotReport(context,verify('invalid'),now)?.localReview).toBe('fixMapping')
   expect(pilotReport(context,pass,Date.parse(binding.validUntil))).toBeNull()

@@ -34,7 +34,7 @@ function hasKeys(value:unknown,keys:string[]):value is Record<string,unknown> {
   return record(value) && Object.keys(value).length===keys.length && keys.every(key=>Object.hasOwn(value,key))
 }
 
-function profileIssue(value:unknown) {
+export function profileIssue(value:unknown) {
   if (!record(value)) return 'format'
   const {aliases,...header}=value
   const {aliases:expected,...fixed}=sampleProfile
@@ -71,7 +71,7 @@ const holdStates=['account-paused','window-full','limit-reached'] as const
 const mappingFormat='weekly-mapped-sandbox.v1'
 
 /** Construct fresh schema objects. Never reinterpret schema keywords or opaque reference values as aliases. */
-function mappedTools({aliases:a}:MappingProfile) {
+export function mappedTools({aliases:a}:MappingProfile) {
   const [submit,read]=template.tools
   return [
     {name:a.tools.submit,inputSchema:{...submit.inputSchema,

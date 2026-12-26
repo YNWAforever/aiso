@@ -11,8 +11,9 @@ import zh from '@/messages/zh-HK.json'
 
 /** Standalone preparatory worksheet. No approval binding, server, storage or mock pilot session. */
 export async function checkWorksheet(browser:Browser,output:string) {
-  const labels=({pilotTitle,pilotGate,aliasGroup,profileRules}:typeof en.weeklyReview)=>
-    ({pilotTitle,pilotGate,aliasGroup,profileRules})
+  const labels=({pilotTitle,pilotGate,aliasGroup,profileRules,catalogueMatch,catalogueHelp,catalogueLoad,
+    catalogueDownload,schemaIssue}:typeof en.weeklyReview)=>({pilotTitle,pilotGate,aliasGroup,profileRules,
+    catalogueMatch,catalogueHelp,catalogueLoad,catalogueDownload,schemaIssue})
   const result=await build({
     configFile:false,logLevel:'error',resolve:{alias:{'@':resolve('.')}},
     define:{WORKSHEET_COPY:JSON.stringify([labels(en.weeklyReview),labels(zh.weeklyReview)])},
@@ -37,14 +38,37 @@ export async function checkWorksheet(browser:Browser,output:string) {
     await page.goto(pathToFileURL(filename).href)
     expect(await page.locator('section input').count()).toBe(27)
     expect(await page.locator('#blockers li').count()).toBe(6)
+    const exportTools=async()=>{
+      const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#generate').click()])
+      return readFileSync(await download.path(),'utf8')
+    }
+    const compare=(text:string)=>page.locator('#catalogue').setInputFiles({
+      name:'catalogue.json',mimeType:'application/json',buffer:Buffer.from(text),
+    })
+    const catalogue=await exportTools()
+    writeFileSync(output+'/weekly-tool-catalogue.json',catalogue)
+    const drift=JSON.parse(catalogue)
+    drift.tools[0].outputSchema.additionalProperties=true
+    await compare(JSON.stringify(drift))
+    await page.getByText(en.weeklyReview.schemaIssue.submitOutput).waitFor()
+    await compare(catalogue)
+    await page.getByText(en.weeklyReview.catalogueMatch).waitFor()
     await page.screenshot({path:output+'/worksheet-en.png'})
     const save=page.locator('#save')
     const submit=page.locator('#tools-submit')
     await submit.fill('sample_status')
+    expect(await page.locator('#verdict').textContent()).toBe('')
+    expect(await page.locator('#generate').isDisabled()).toBe(true)
     expect(await save.isDisabled()).toBe(true)
     await submit.fill('local_start')
     await page.locator('#counts-present').fill('local_mention_count')
     await page.locator('#chinese').click()
+    await compare(catalogue)
+    await page.getByText(zh.weeklyReview.schemaIssue.tools).waitFor()
+    const revised=await exportTools()
+    writeFileSync(output+'/example-edited-catalogue.json',revised)
+    await compare(revised)
+    await page.getByText(zh.weeklyReview.catalogueMatch).waitFor()
     expect(await submit.inputValue()).toBe('local_start')
     expect(await save.isEnabled()).toBe(true)
     await page.screenshot({path:output+'/worksheet-zh-HK.png'})
@@ -61,6 +85,8 @@ export async function checkWorksheet(browser:Browser,output:string) {
     expect(await page.locator('body').innerText()).not.toContain('private-address')
     await load(edited)
     await page.locator('#feedback[data-invalid="false"]').waitFor()
+    await compare(revised)
+    await page.getByText(zh.weeklyReview.catalogueMatch).waitFor()
     expect(await submit.inputValue()).toBe('local_start')
     await page.addScriptTag({content:axe.source})
     for(const [id,lang] of [['english','en'],['chinese','zh-HK']]){
