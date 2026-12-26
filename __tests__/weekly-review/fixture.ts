@@ -60,8 +60,19 @@ export function resetActor() {
 export async function seed() {
   resetActor()
   const pg = session.pg = await enterpriseFixture()
+  const migration = (name: string) => readFileSync('supabase/migrations/' + name + '.sql', 'utf8')
+  await pg.exec(migration('041_evidence_work_items'))
+  // The enterprise fixture already owns approver state. Use only the version schema from 042.
+  await pg.exec(migration('042_change_set_approvals').split('create table public.account_approver_events')[0])
+  await pg.exec(migration('051_work_item_sources'))
+  await pg.exec(migration('069_grouped_work_operations'))
+  const visibility = migration('075_visibility_revalidation_sources')
+  await pg.exec(visibility.slice(visibility.indexOf('create table public.visibility_completion_events'),
+    visibility.indexOf('alter table public.visibility_revalidations')))
+  await pg.exec('grant select,insert on visibility_completion_events to aeo_app')
   await pg.exec(readFileSync('supabase/migrations/131_weekly_reviews.sql', 'utf8'))
   await pg.exec(readFileSync('supabase/migrations/132_weekly_review_processing.sql', 'utf8'))
+  await pg.exec(migration('133_weekly_review_work'))
   await pg.exec('alter table outcome_events add column page_url text')
   await pg.query('insert into clients(id,account_id) values ($1,$2)', [otherBrand, ids.account])
   await pg.query("insert into google_connections values ($1,$2,'active')", [ids.request, ids.account])

@@ -4,6 +4,7 @@ import { getTranslations } from 'next-intl/server'
 import { GuidedActions, type GuidedScanRow } from '@/components/operating/GuidedActions'
 import { OutcomeWorkspace } from '@/components/integrations/OutcomeWorkspace'
 import { VisibilityWorkspace } from '@/components/integrations/VisibilityWorkspace'
+import { WeeklyMonitor } from '@/components/enterprise/WeeklyMonitor'
 import { requireAuth } from '@/lib/auth'
 import { isFeatureEnabled } from '@/lib/flags'
 import { loadOwnedDraftClient } from '@/lib/work-items/store'
@@ -153,6 +154,8 @@ export default async function ActionsPage({
           <p className="mt-2 text-xs text-muted-foreground">{t('actions.scanContext', { id: scanId })}</p>
         )}
       </header>
+      {view === 'queue' && owned && isFeatureEnabled('weekly_review') && isFeatureEnabled('enterprise_os') &&
+        entitlement.features.enterprise_workflows && <WeeklyMonitor key={clientId} clientId={clientId} />}
       <GuidedActions
         key={`${view}:${status}`}
         lang={lang}

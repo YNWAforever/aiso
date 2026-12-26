@@ -56,6 +56,8 @@ export async function inspect(scope: Actor, release: Release) {
     updatedAt: job ? new Date(job.updated_at).toISOString() : null,
     recovery: grant.manager && job?.state === 'reconcile' ? job.reference && job.polls < 6 ? 'check' : 'close' : null,
     hasSample: !!proposal && result.sampled && isFeatureEnabled('closed_loop_visibility'),
+    workId: job && job.accepted_version === job.version ? job.work_id : null,
+    superseded: !!job?.work_id && job.accepted_version !== job.version,
   }
   return { key, view, job }
 }

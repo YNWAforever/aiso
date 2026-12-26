@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowDown, Check, LockKeyhole, RefreshCw, RotateCcw, X } from 'lucide-react'
-import { guidedAssistantConnectionsHref, guidedExecutiveReportHref } from '@/lib/operating-loop/links'
+import { guidedActionsHref, guidedAssistantConnectionsHref, guidedExecutiveReportHref } from '@/lib/operating-loop/links'
 import { decisions, type Connection, type Release, type Review } from '@/lib/integrations/weekly-review/types'
 import { WeeklyAnswers } from '@/components/enterprise/WeeklyAnswers'
 
@@ -91,6 +91,17 @@ export function WeeklyConnection({ clientId }: { clientId: string }) {
         <p className="text-sm text-muted-foreground">{data.domain}
           {data.active && data.expires && <> · {t('granted', { owner: data.owner ?? '', date: stamp(data.expires, lang) })}</>}
         </p>
+        {data.preflight && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border px-4 py-3">
+          <div role="status">
+            <p className="font-semibold">{t('preflight')}</p>
+            <p className={data.preflight === 'ready' ? 'text-sm text-tone-success-fg' : 'text-sm text-tone-warning-fg'}>
+              {t('checks.' + data.preflight)}
+            </p>
+          </div>
+          <button className={button} disabled={busy} onClick={() => request()}>
+            <RefreshCw aria-hidden size={16} />{t('checkAgain')}
+          </button>
+        </div>}
         <form key={data.revision} className="space-y-4" onSubmit={event => {
           event.preventDefault()
           const values = new FormData(event.currentTarget)
@@ -212,6 +223,17 @@ export function WeeklyReview({ clientId, release, permissionsHref }: {
             </div>}
             <p className="text-sm text-muted-foreground">{t(data.canDecide ? 'human' : 'reviewer')}</p>
           </div>}
+          {data.superseded ? <p role="status" className="text-sm text-muted-foreground">{t('superseded')}</p> :
+            data.workId ? <a className={link} href={guidedActionsHref(lang, clientId) + '#weekly-' + data.workId}>
+              {t('openWork')}
+            </a> :
+            data.history[0]?.decision === 'accept' && <div className="flex flex-wrap items-center gap-3">
+              {data.canRequest && <button className={primary} disabled={busy}
+                onClick={() => request({ op: 'createWork', revision: data.revision, version: data.version })}>
+                {t('createWork')}
+              </button>}
+              <p className="max-w-xl text-sm text-muted-foreground">{t(data.canRequest ? 'workHelp' : 'workPending')}</p>
+            </div>}
           {data.hasSample && <WeeklyAnswers clientId={clientId} release={release} review={data} />}
           {data.history.length > 0 && <div aria-live="polite">
             <h3 className="font-semibold">{t('history')}</h3>

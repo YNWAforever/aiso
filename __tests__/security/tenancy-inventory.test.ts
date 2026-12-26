@@ -46,6 +46,7 @@ const TENANT_TABLES: Record<string, string> = {
   weekly_reviews: 'account_id + client_id + approved artifact version (131)',
   weekly_review_events: 'account_id + client_id + job (131)',
   weekly_review_samples: 'account_id + client_id + executive artifact version (132)',
+  weekly_review_work_events: 'account_id + client_id + private work item (133)',
   // Direct `account_id` column.
   outcome_integration_settings: 'account_id + client_id (071/072)',
   site_edit_jobs: 'account_id + client_id, composite FK onto the approved version (089)',

@@ -43,7 +43,7 @@ beforeAll(async () => {
       total_queries int, brand_mentions int, sov_score numeric(5,2), created_at timestamptz default now());
     create table search_console_bindings(account_id uuid, client_id uuid, bound_at timestamptz);
     create table search_console_daily(account_id uuid, client_id uuid, date date, scope text, clicks int, impressions int, synced_at timestamptz);
-    create table evidence_work_items(id uuid primary key, account_id uuid, client_id uuid, title text, created_at timestamptz);
+    create table evidence_work_items(id uuid primary key, account_id uuid, client_id uuid, title text, created_at timestamptz, source_kind text default 'scan-check');
     create table visibility_completion_events(account_id uuid, client_id uuid, work_item_id uuid, completed_at timestamptz);
     create table site_edit_jobs(id uuid primary key, account_id uuid, client_id uuid);
     create table site_edit_job_events(job_id uuid, account_id uuid, kind text, created_at timestamptz);

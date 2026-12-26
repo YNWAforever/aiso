@@ -25,6 +25,7 @@ export async function reportDatabase(cap: 65536 | 262144 = 262144): Promise<PGli
     create table scans(id uuid primary key default gen_random_uuid(), account_id uuid, client_id uuid,
       domain text, score numeric, created_at timestamptz default now());
     create table evidence_work_items(id uuid primary key default gen_random_uuid(), account_id uuid, client_id uuid,
+      source_kind text default 'scan-check',
       title text, operation_status text default 'todo', created_at timestamptz default now(), updated_at timestamptz default now());
     create table visibility_completion_events(account_id uuid, client_id uuid, work_item_id uuid, completed_at timestamptz);
     create table site_edit_jobs(id uuid primary key, account_id uuid, client_id uuid);

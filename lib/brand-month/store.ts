@@ -86,6 +86,7 @@ export async function readActivity(accountId: string, clientId: string, period: 
   const [counts, deliveries] = await Promise.all([
     sql`select
         (select count(*) from evidence_work_items w where w.account_id = ${accountId}::uuid and w.client_id = ${clientId}::uuid
+          and w.source_kind <> 'agent-recommendation'
           and w.created_at >= ${start}::timestamptz and w.created_at < ${end}::timestamptz)::int as opened,
         (select count(distinct v.work_item_id) from visibility_completion_events v where v.account_id = ${accountId}::uuid
           and v.client_id = ${clientId}::uuid and v.completed_at >= ${start}::timestamptz and v.completed_at < ${end}::timestamptz)::int as done,

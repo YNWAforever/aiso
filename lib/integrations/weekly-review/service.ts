@@ -9,6 +9,9 @@ import { recommend } from './project'
 import { decisions, type GrantInput } from './types'
 import { readiness, type ReviewAdapter } from './adapter'
 import { processJob } from './worker'
+import { createWork, advanceWork } from './work'
+import { monitor } from './monitor'
+import { preflight } from './creative-max'
 import { readAnswers } from './evidence'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 
@@ -35,7 +38,16 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
     if (client.status !== 'active') return missing()
     const actor: Actor = { ...scope, actor: profile.id, domain: client.domain ?? '' }
     const params = new URL(request.url).searchParams
-    if (request.method === 'GET' && !params.size) return json(await connection(actor))
+    const editor = role === 'editor' || role === 'manager'
+    if (request.method === 'GET' && params.size === 1 && params.get('monitor') === '1') {
+      return json(await monitor(actor, editor))
+    }
+    const connectionView = async () => {
+      const status = readiness(adapter)
+      return json({ ...await connection(actor), preflight: status === 'ready' ? await preflight()
+        : status === 'budget' ? 'allowance' : 'unavailable' })
+    }
+    if (request.method === 'GET' && !params.size) return await connectionView()
     let input: Record<string, unknown>
     if (request.method === 'GET') {
       if (!params.has('artifactId') || !params.has('hash')) invalid()
@@ -46,16 +58,23 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
     } else {
       if (params.size || request.headers.get('content-type')?.split(';')[0] !== 'application/json') invalid()
       const raw = await readOutcomeJson(request)
-      const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls'])
+      const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls','workId','expectedRevision'])
+      if (op === 'startWork' || op === 'completeWork' || op === 'measureWork') {
+        if (!editor) throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
+        const body = object(raw, ['op','workId','revision','version','expectedRevision'])
+        await advanceWork(actor, { op, workId: uuid(body.workId), revision: revision(body.revision),
+          version: revision(body.version), expectedRevision: revision(body.expectedRevision) })
+        return json(await monitor(actor, editor))
+      }
       if (op === 'grant' || op === 'revoke') {
         if (role !== 'manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
         const data = object(raw, op === 'grant' ? ['op','settings','revision'] : ['op','revision'])
         await changeGrant(actor, revision(data.revision), op === 'grant' ? parseSettings(data.settings, actor.domain) : null)
-        return json(await connection(actor))
+        return await connectionView()
       }
-      if (op !== 'decide' && op !== 'request' && op !== 'advance' && op !== 'check' && op !== 'close') invalid()
+      if (op !== 'decide' && op !== 'request' && op !== 'advance' && op !== 'check' && op !== 'close' && op !== 'createWork') invalid()
       input = object(raw, ['op','artifactId','hash','revision', ...(op === 'decide' ? ['decision','version']
-        : op === 'check' || op === 'close' ? ['polls'] : [])])
+        : op === 'check' || op === 'close' ? ['polls'] : op === 'createWork' ? ['version'] : [])])
     }
     if (typeof input.hash !== 'string' || !/^[a-f0-9]{64}$/.test(input.hash)) invalid()
     const release = { artifactId: uuid(input.artifactId), hash: input.hash }
@@ -76,7 +95,11 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
       return json(view)
     }
     if (!key || key.revision !== revision(input.revision)) return conflict()
-    if (input.op === 'decide') {
+    if (input.op === 'createWork') {
+      if (!editor) throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
+      if (!job) return conflict()
+      await createWork(key, job, view, revision(input.version))
+    } else if (input.op === 'decide') {
       if (!view.canDecide) throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
       if (!view.proposal) return conflict()
       const decision = decisions.find(d => d === input.decision)

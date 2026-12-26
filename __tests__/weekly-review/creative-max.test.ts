@@ -1,10 +1,41 @@
 import { expect, it, vi, afterEach } from 'vitest'
 import { checkCreativeMaxMapping, creativeMaxPreview, decodeStructuredResult, offlineMapping } from '@/lib/integrations/weekly-review/creative-max'
 import { simulation } from '@/lib/integrations/weekly-review/adapter'
+import { fixtureExchange, preflight, type OfflineExchange } from '@/lib/integrations/weekly-review/creative-max'
 
 vi.mock('server-only', () => ({}))
 afterEach(() => { vi.restoreAllMocks() })
 const valid = { present: 18, classified: 30, unknown: 2, included: 32, available: 32 }
+
+it('negotiates and pins tools before each fixture call, with no private report fields', async () => {
+  const exchange = vi.fn(fixtureExchange)
+  const preview = creativeMaxPreview([offlineMapping], exchange)!
+  const ack = await preview.submit(valid) as { reference: string }
+  await preview.read(ack.reference)
+  const messages = exchange.mock.calls.map(([message]) => message)
+  const methods = ['initialize','notifications/initialized','tools/list','tools/call']
+  expect(messages.map(m => m.method)).toEqual([...methods, ...methods])
+  expect(messages[3]).toMatchObject({ params: { name: 'offline_weekly_submit', arguments: valid } })
+  expect(messages[7]).toMatchObject({ params: { name: 'offline_weekly_read', arguments: { reference: ack.reference } } })
+  expect(JSON.stringify(messages)).not.toMatch(/clientId|account|artifact|sessions|conversions|prompt|pageUrl/)
+})
+
+it('refuses a foreign RPC ID, partial tool lists, incompatible initialization and transport failure', async () => {
+  for (const [method, result, reason] of [
+    ['initialize', { protocolVersion: 'unknown' }, 'protocol'],
+    ['tools/list', { tools: offlineMapping.tools, nextCursor: 'more' }, 'catalogue'],
+    ['tools/list', { tools: [...offlineMapping.tools, offlineMapping.tools[0]] }, 'catalogue'],
+  ] as const) {
+    const exchange: OfflineExchange = async m => m.method === method
+      ? { jsonrpc: '2.0', id: m.id, result } : fixtureExchange(m)
+    expect(await preflight(exchange)).toBe(reason)
+    await expect(creativeMaxPreview([offlineMapping], exchange)!.submit(valid)).rejects.toThrow()
+  }
+  const wrongId: OfflineExchange = async m => m.method === 'tools/call'
+    ? { jsonrpc: '2.0', id: 'not-the-request', result: { structuredContent: { status: 'accepted' } } } : fixtureExchange(m)
+  expect(await creativeMaxPreview([offlineMapping], wrongId)!.submit(valid)).toBeNull()
+  expect(await preflight(async () => { throw Error('unavailable') })).toBe('unavailable')
+})
 
 it('exercises the offline port without a provider, target or tool selection', async () => {
   const preview = creativeMaxPreview([structuredClone(offlineMapping)])!

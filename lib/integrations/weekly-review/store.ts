@@ -96,6 +96,7 @@ export async function sourceControls(key: Key, start: string, end: string, bound
 }
 
 export type Job = {
+  id: string; locale: 'en' | 'zh-HK'; work_id: string | null; accepted_version: number | null
   state: Status; polls: number; version: number; reference: string | null; action: string | null
   expired: boolean; due: boolean; history: History[]; updated_at: string; requested_by: string
   lease_token: string | null; manager: boolean
@@ -105,6 +106,8 @@ export async function readJob(key: Key) {
   const sql = db()
   const [row] = await sql`
     select weekly_review_approver(a.account_id,${actor}::uuid) as approver,
+      j.id,a.payload->>'locale' as locale,created.work_item_id as work_id,
+      case when weekly_review_approver(a.account_id,j.reviewer_id) then created.decision_version end as accepted_version,
       enterprise_active_member_role(a.account_id,${actor}::uuid) in ('editor','manager') as editor,
       exists(select 1 from weekly_reviews old where old.account_id=a.account_id and old.client_id=a.client_id
         and old.artifact_id=a.id and old.content_hash=a.content_hash and old.grant_revision<>${revision}) as replaced,
@@ -120,6 +123,8 @@ export async function readJob(key: Key) {
           and e.grant_revision=${revision} and e.version is not null),'[]'::jsonb) as history
     from enterprise_artifacts a left join weekly_reviews j on j.account_id=a.account_id and j.client_id=a.client_id
       and j.artifact_id=a.id and j.content_hash=a.content_hash and j.grant_revision=${revision}
+    left join weekly_review_work_events created on created.account_id=j.account_id and created.client_id=j.client_id
+      and created.job_id=j.id and created.kind='created'
     where a.account_id=${accountId}::uuid and a.client_id=${clientId}::uuid and a.id=${artifactId}::uuid
       and a.content_hash=${hash} and weekly_review_allowed(a.account_id,a.client_id,${actor}::uuid,a.id,a.content_hash,${revision})`
   if (!row || row.replaced) return null

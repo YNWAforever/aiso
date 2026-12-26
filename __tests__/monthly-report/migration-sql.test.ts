@@ -55,6 +55,7 @@ beforeAll(async () => {
       executive_summary text not null, snapshot_schema_version integer not null check (snapshot_schema_version = 1),
       snapshot jsonb not null, created_by uuid, created_at timestamptz not null default now(), unique (report_id, version_number));
     create table evidence_work_items(id uuid primary key default gen_random_uuid(), account_id uuid, client_id uuid, title text,
+      source_kind text default 'scan-check',
       operation_status text, updated_at timestamptz);
   `)
   await state.pg.exec(readFileSync('supabase/migrations/098_monthly_client_reports.sql', 'utf8'))
@@ -127,6 +128,8 @@ describe('monthly report RPCs through the store', () => {
   })
 
   it('lists only open work items of this brand for next month', async () => {
+    await q(`insert into evidence_work_items (account_id,client_id,title,operation_status,source_kind)
+      values ($1,$2,'Private review','todo','agent-recommendation')`, [account, client])
     await q(`insert into evidence_work_items (account_id, client_id, title, operation_status, updated_at) values
       ($1, $2, 'Add FAQ', 'todo', '2026-11-03'), ($1, $2, 'Shipped', 'done', '2026-11-04'), ($3, $2, 'Foreign', 'todo', '2026-11-05')`, [account, client, other])
     expect(await loadOpenWorkItems(account, client)).toEqual([{ title: 'Add FAQ' }])
