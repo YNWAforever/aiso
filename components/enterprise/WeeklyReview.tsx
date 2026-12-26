@@ -6,7 +6,7 @@ import { ArrowDown, Check, LockKeyhole, RefreshCw, RotateCcw, X } from 'lucide-r
 import { guidedActionsHref, guidedAssistantConnectionsHref, guidedExecutiveReportHref } from '@/lib/operating-loop/links'
 import { decisions, type Connection, type Release, type Review } from '@/lib/integrations/weekly-review/types'
 import { WeeklyAnswers } from '@/components/enterprise/WeeklyAnswers'
-import { WeeklyContract } from '@/components/enterprise/WeeklyContract'
+import { WeeklyContract, ReadinessReceipt } from '@/components/enterprise/WeeklyContract'
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60'
 const primary = button + ' border-transparent bg-primary text-primary-foreground hover:bg-primary/90'
@@ -113,10 +113,14 @@ export function WeeklyConnection({ clientId }: { clientId: string }) {
                 {data.diagnostic.matches && <>
                   <p className="font-semibold">{t('testCases', { passed: data.diagnostic.passed, total: data.diagnostic.total, protocol: data.diagnostic.protocol })}</p>
                   <p>{t('guards', { passed: data.diagnostic.guards })}</p>
+                  {data.diagnostic.recoveryPassed !== null && <p>{t('rehearsal', {
+                    passed:data.diagnostic.recoveryPassed, total:data.diagnostic.recoveryTotal,
+                  })}</p>}
                 </>}
                 <p className="text-xs text-muted-foreground">{t('lastCheck', { date: stamp(data.diagnostic.checkedAt, lang) })}</p>
                 {!data.diagnostic.matches && <p className="text-tone-warning-fg">{t('contractChanged')}</p>}
                 {data.diagnostic.status !== 'ready' && <p className="text-tone-warning-fg">{t('diagnosticError')}</p>}
+                <ReadinessReceipt check={data.diagnostic} />
               </div>}
             </div>
             <button className={button} disabled={busy} onClick={() => request({ op: 'diagnose' })}>{t('diagnose')}</button>

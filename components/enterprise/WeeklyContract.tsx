@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
+import type { Connection } from '@/lib/integrations/weekly-review/types'
 import { contractBytes, inspectContract, template } from '@/lib/integrations/weekly-review/contract'
 import { exampleReplay, exampleSuite, inspectSuite, replayTranscript, suiteBytes } from '@/lib/integrations/weekly-review/replay'
 
@@ -12,6 +13,19 @@ function downloadJson(value: object, name: string) {
   link.download = name
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export function ReadinessReceipt({ check }: { check: NonNullable<Connection['diagnostic']> }) {
+  const t = useTranslations('weeklyReview')
+  if (!check.matches || check.recoveryPassed === null) return null
+  const receipt = {
+    format:'weekly-readiness.v1', mode:'offline', liveVerified:false, externalSpend:0,
+    protocol:check.protocol, checkedAt:check.checkedAt, status:check.status,
+    actions:{ passed:check.passed, total:check.total }, guards:{ passed:check.guards,total:3 },
+    recovery:{ passed:check.recoveryPassed,total:check.recoveryTotal },
+  }
+  return <button type="button" className="min-h-11 text-sm font-semibold text-primary-accessible underline"
+    onClick={() => downloadJson(receipt,'weekly-readiness.json')}>{t('readinessReceipt')}</button>
 }
 
 function OfflineSuite() {

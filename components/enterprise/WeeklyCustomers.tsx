@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowUpRight, RefreshCw } from 'lucide-react'
+import { RecoveryOutcomes, RecoverySignals } from '@/components/enterprise/WeeklyInsights'
 import type { CustomerRow, Customers, RecoveryGroup } from '@/lib/integrations/weekly-review/types'
 import { guidedActionsHref, guidedExecutiveReportHref } from '@/lib/operating-loop/links'
 
@@ -122,7 +123,7 @@ export function WeeklyCustomers() {
             {t('portfolioGroup.' + filter)} <span className="tabular-nums">{data.summary[filter]}</span>
           </button>)}
       </div>
-      {data.summary.episodes > 0 && <p className="text-sm text-muted-foreground">{t('episodeTotals', data.summary)}</p>}
+      <RecoveryOutcomes summary={data.summary} />
       {selected.length > 0 && <div className="flex flex-wrap gap-2">
         <button disabled={busy} className={button + ' text-primary-accessible'}
           onClick={() => recover(data.rows.filter(row => selected.includes(planKey(row))), false, true)}>
@@ -209,6 +210,7 @@ export function WeeklyCustomers() {
                 <h4 className="font-semibold">{t('recoveryTitle')}</h4>
                 {plan && <>
                   <p>{t('recoveryOwner', { owner: plan.owner, date: date.format(new Date(plan.started)) })}</p>
+                  <RecoverySignals plan={plan} />
                   {plan.initial !== plan.lastHealth && <p>{t('recoveryChange', {
                     before: t('health.' + plan.initial), now: t('health.' + plan.lastHealth),
                   })}</p>}

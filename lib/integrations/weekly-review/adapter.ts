@@ -48,6 +48,11 @@ export function receipt(raw: unknown) {
   return reference
 }
 
+export function readDecision(raw: unknown, reference: string | null, expected: Proposal, polls: number) {
+  return raw === null || !reference ? { state:'reconcile', reason:'timeout' } as const :
+    observe(raw, reference, expected, polls)
+}
+
 export function observe(raw: unknown, reference: string, expected: Proposal, polls: number) {
   const reply = raw as { status?: unknown; reference?: unknown; result?: unknown } | null
   if (!reply || reply.reference !== reference) return { state: 'held', reason: 'wrong_reference' } as const

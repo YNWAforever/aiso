@@ -10,7 +10,8 @@ import { WeeklyAssignment } from '@/components/enterprise/WeeklyAssignment'
 import { WeeklyTeam } from '@/components/enterprise/WeeklyTeam'
 import { WeeklyEffectiveness } from '@/components/enterprise/WeeklyEffectiveness'
 import { WeeklyRanking, WeeklyForecast, WeeklyResponse } from '@/components/enterprise/WeeklyPlanning'
-import { WeeklySchedule, ScheduleControl } from '@/components/enterprise/WeeklySchedule'
+import { WeeklySchedule, ScheduleControl, SlotSuggestions } from '@/components/enterprise/WeeklySchedule'
+import { WeeklyAccuracy } from '@/components/enterprise/WeeklyInsights'
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60'
 const link = 'inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline underline-offset-4'
@@ -190,6 +191,7 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
       <WeeklyRanking data={data} clientId={clientId} showAll={() => setMine(false)} busy={busy}
         rate={(item, vote) => load({ op: 'rankFeedback', revision: data.revision, jobId: item.jobId,
           version: item.decisionVersion, voteVersion: item.votes.version, vote })} />
+      <WeeklyAccuracy stats={data.accuracy} />
       {data.manager && data.active && <WeeklyTeam data={data} busy={busy}
         setLimit={(memberId, capacityVersion, limit) => load({ op: 'setCapacity', revision: data.revision, memberId, capacityVersion, limit })}
         save={policy => load({ op: 'setPolicy', revision: data.revision, policyVersion: policy.version,
@@ -197,6 +199,8 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
       {saved && <p role="status" className="text-sm text-tone-success-fg">{t(saved)}</p>}
       {data.manager && data.assignees.length > 0 && <WeeklyForecast members={data.assignees} />}
       <WeeklySchedule data={data} showAll={() => setMine(false)} />
+      <SlotSuggestions data={data} busy={busy} book={(item,start) => load({ op:'scheduleWork',
+        workId:item.id, revision:data.revision, version:item.version, expectedRevision:item.revision, start })} />
       {data.exceptions && <WeeklyResponse key={data.revision + '-' + data.exceptions.targetVersion}
         summary={data.exceptions} busy={busy} save={hours => load({ op:'setTarget', revision:data.revision,
           hours, targetVersion:data.exceptions?.targetVersion })} />}

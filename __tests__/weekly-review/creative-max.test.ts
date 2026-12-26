@@ -1,6 +1,7 @@
 import { expect, it, vi, afterEach } from 'vitest'
 import { checkCreativeMaxMapping, creativeMaxPreview, decodeStructuredResult, offlineMapping } from '@/lib/integrations/weekly-review/creative-max'
 import { simulation } from '@/lib/integrations/weekly-review/adapter'
+import { rehearseRecovery } from '@/lib/integrations/weekly-review/rehearsal'
 import { diagnoseFixture, fixtureExchange, preflight, type OfflineExchange } from '@/lib/integrations/weekly-review/creative-max'
 
 vi.mock('server-only', () => ({}))
@@ -15,6 +16,34 @@ it('checks all four actions with a bounded in-process diagnostic and omits recei
   expect(await diagnoseFixture(corrupt)).toMatchObject({ status: 'proposal', passed: 0 })
   const wrongEnvelope: OfflineExchange = async message => ({ ...await fixtureExchange(message) as object, extra: true })
   expect(await diagnoseFixture(wrongEnvelope)).toMatchObject({ status: 'protocol', passed: 0 })
+})
+
+it('accepts only the pinned negotiation and tool envelope, even with a valid result alongside extra fields', async () => {
+  for (const method of ['initialize','tools/call']) {
+    const exchange: OfflineExchange = async message => {
+      const response = await fixtureExchange(message) as { result: Record<string,unknown> }
+      if (message.method === method) response.result.extra = 'unrecognized'
+      return response
+    }
+    if (method === 'initialize') expect(await preflight(exchange)).toBe('protocol')
+    else expect(await creativeMaxPreview([offlineMapping], exchange)!.submit(valid)).toBeNull()
+  }
+})
+
+it('rehearses bounded failure and recovery paths without resubmission, networking or receipt disclosure', async () => {
+  const fetch = vi.spyOn(globalThis,'fetch').mockRejectedValue(Error('Unexpected network'))
+  const submit = vi.spyOn(simulation,'submit')
+  const result = await rehearseRecovery()
+  expect(result.passed).toBe(8)
+  expect(result.checks.every(check => check.passed)).toBe(true)
+  expect(submit).toHaveBeenCalledTimes(8)
+  expect(fetch).not.toHaveBeenCalled()
+  expect(JSON.stringify(result)).not.toContain('structuredContent')
+  expect(Object.keys(result.checks[0])).toEqual(['scenario','passed'])
+  submit.mockRejectedValueOnce(Error('private message'))
+  const failed = await rehearseRecovery()
+  expect(failed.passed).toBe(7)
+  expect(JSON.stringify(failed)).not.toContain('private message')
 })
 
 it('times out an unresponsive transport before any submission', async () => {

@@ -11,6 +11,7 @@ import { readiness, type ReviewAdapter } from './adapter'
 import { processJob } from './worker'
 import { createWork, advanceWork } from './work'
 import { monitor } from './monitor'
+import { freezeRank } from './accuracy'
 import { savePolicy } from './automation'
 import { coordinate, parsePlan } from './coordination'
 import { setCapacity, setTarget, triage } from './management'
@@ -133,8 +134,10 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
       if (op === 'startWork' || op === 'completeWork' || op === 'measureWork') {
         if (!editor) throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
         const body = object(raw, ['op','workId','revision','version','expectedRevision'])
-        await advanceWork(actor, { op, workId: uuid(body.workId), revision: revision(body.revision),
-          version: revision(body.version), expectedRevision: revision(body.expectedRevision) })
+        const command = { op, workId: uuid(body.workId), revision: revision(body.revision),
+          version: revision(body.version), expectedRevision: revision(body.expectedRevision) } as const
+        const rank = op === 'startWork' ? freezeRank((await monitor(actor, editor)).ranking, command.workId) : null
+        await advanceWork(actor, command, undefined, rank)
         return json(await monitor(actor, editor))
       }
       if (op === 'grant' || op === 'revoke') {

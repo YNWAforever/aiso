@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { Monitor, TrackedWork } from '@/lib/integrations/weekly-review/types'
+import { planSlots } from '@/lib/integrations/weekly-review/optimizer'
 
 const control = 'min-h-11 rounded-lg border border-border bg-card px-3 text-sm font-medium disabled:opacity-60'
 const times = Array.from({ length: 48 }, (_, i) =>
@@ -31,6 +32,51 @@ export function WeeklySchedule({ data, showAll }: { data: Monitor; showAll: () =
       })}
     </ul>
   </section>
+}
+
+export function SlotSuggestions({ data, busy, book }: {
+  data: Monitor; busy: boolean; book: (item: TrackedWork, start: string) => void
+}) {
+  const t = useTranslations('weeklyReview')
+  const [hours, setHours] = useState({ start:1, end:10, weekends:false })
+  const suggestions = planSlots(data,hours)
+  const work = new Map(data.items.map(item => [item.id,item]))
+  if (!suggestions.length) return null
+  return <details data-testid="weekly-suggestions" className="rounded-xl border border-border px-4 py-1 text-sm">
+    <summary className="cursor-pointer py-3 font-semibold">{t('slotSuggestions')}</summary>
+    <p className="text-xs text-muted-foreground">{t('suggestionRule')}</p>
+    <div className="flex flex-wrap items-end gap-3 py-3">
+      {(['start','end'] as const).map(key => <label className="grid gap-1" key={key}>
+        {t(key === 'start' ? 'windowFrom' : 'windowUntil')}
+        <select className={control} value={hours[key]} disabled={busy}
+          onChange={e => setHours({ ...hours, [key]:Number(e.target.value) })}>
+          {Array.from({ length:25 },(_,i) => i).filter(i => key === 'start' ? i < hours.end : i > hours.start)
+            .map(i => <option key={i} value={i}>{String(i).padStart(2,'0')}:00</option>)}
+        </select>
+      </label>)}
+      <label className="flex min-h-11 items-center gap-2">
+        <input type="checkbox" className="size-4" checked={hours.weekends} disabled={busy}
+          onChange={e => setHours({ ...hours, weekends:e.target.checked })} />{t('weekends')}
+      </label>
+    </div>
+    <ul className="max-h-96 divide-y divide-border overflow-auto">
+      {suggestions.map(suggestion => {
+        const item = work.get(suggestion.id)!
+        const { start } = suggestion
+        return <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+          <div className="space-y-1">
+            <h4 className="font-semibold">{t('workAction.' + item.action)}</h4>
+            <p className="text-xs text-muted-foreground">{item.owner} · {t('due',{ date:item.due })} · {t('rankRef',{ id:item.id.slice(0,8) })}</p>
+          </div>
+          {start ? <div className="flex flex-wrap items-center gap-3">
+            <time className="tabular-nums" dateTime={start}>{display(start)}</time>
+            <button className={control + ' text-primary-accessible'} disabled={busy}
+              onClick={() => book(item,start)}>{t('useSuggestion')}</button>
+          </div> : <p className="text-xs text-tone-warning-fg">{t('noSuggestion.' + suggestion.reason)}</p>}
+        </li>
+      })}
+    </ul>
+  </details>
 }
 
 export function ScheduleControl({ item, data, busy, save }: {

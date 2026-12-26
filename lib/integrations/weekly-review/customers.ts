@@ -32,6 +32,13 @@ export async function customerPage(accountId: string, actorId: string, page: num
       select jsonb_build_object('version',r.version,'episode',r.episode,'state',r.kind,'lastCheck',r.recorded_at,
         'owner',coalesce(nullif(p.display_name,''),left(p.id::text,8)),'initial',first.health,'started',first.recorded_at,
         'lastHealth',r.health,
+        'checks',r.version-r.episode,
+        'elapsedMinutes',floor(extract(epoch from coalesce(case when r.kind='recovered' then r.recorded_at end,now())
+          -first.recorded_at)/60)::int,
+        'signals',jsonb_build_object('overdue',jsonb_build_array(first.overdue,r.overdue),
+          'escalations',jsonb_build_array(first.escalations,r.escalations),'exceptions',jsonb_build_array(first.exceptions,r.exceptions),
+          'blocked',jsonb_build_array(first.blocked,r.blocked),'unmeasured',jsonb_build_array(first.unmeasured,r.unmeasured),
+          'awaiting',jsonb_build_array(first.awaiting,r.awaiting),'dueSoon',jsonb_build_array(first.due_soon,r.due_soon)),
         'due',least((r.recorded_at at time zone 'UTC')::date+7,(o.expires_at at time zone 'UTC')::date),
         'overdue',r.kind<>'recovered' and (r.recorded_at at time zone 'UTC')::date+7<(now() at time zone 'UTC')::date)
         as record
@@ -50,18 +57,41 @@ export async function customerPage(accountId: string, actorId: string, page: num
       (o.health='attention') desc,o.escalations desc,o.exceptions desc,o.blocked desc,o.overdue desc,
       (o.health='watch') desc,o.awaiting desc,o.name,o.id
     limit 51 offset ${page * 50}
-    ), episodes as (
-      select count(*) filter(where e.kind='started')::int as started,
-        count(*) filter(where e.kind='recovered')::int as resolved,
-        count(*) filter(where e.kind='started' and e.episode>1)::int as repeats
+    ), periods as (
+      select e.client_id,e.grant_revision,e.episode,
+        min(e.recorded_at) filter(where e.kind='started') as opened,
+        min(e.recorded_at) filter(where e.kind='recovered') as verified,
+        lead(min(e.recorded_at)) over(partition by e.client_id,e.grant_revision order by e.episode) as next_start
       from weekly_review_recovery_events e join portfolio p on p.id=e.client_id and p.grant_revision=e.grant_revision
       where e.account_id=${accountId}::uuid and p.state in ('active','expiring')
+      group by e.client_id,e.grant_revision,e.episode
+    ), outcomes as (
+      select p.*,case when p.verified is null then null
+        when p.next_start<=coalesce(f.captured_at,least(now(),p.verified+interval '336 hours'))
+          or exists(select 1 from weekly_review_health_history h
+            where h.account_id=${accountId}::uuid and h.client_id=p.client_id and h.grant_revision=p.grant_revision
+              and h.captured_at>p.verified and h.captured_at<=coalesce(f.captured_at,least(now(),p.verified+interval '336 hours'))
+              and h.health in ('attention','watch')) then 'relapsed'
+        when f.health='clear' then 'sustained' else 'unobserved' end as outcome
+      from periods p left join lateral (
+        select h.captured_at,h.health from weekly_review_health_history h
+        where h.account_id=${accountId}::uuid and h.client_id=p.client_id and h.grant_revision=p.grant_revision
+          and h.captured_at>=p.verified+interval '168 hours' and h.captured_at<p.verified+interval '336 hours'
+          and h.captured_at<=now() order by h.captured_at,h.week_start limit 1
+      ) f on true where p.opened is not null
+    ), episodes as (
+      select jsonb_build_object('episodes',count(*),'resolved',count(verified),
+        'repeats',count(*) filter(where episode>1),
+        'withinWeek',count(*) filter(where verified-opened<=interval '168 hours'),
+        'meanMinutes',round(avg(extract(epoch from verified-opened)/60))::int,
+        'sustained',count(*) filter(where outcome='sustained'),
+        'relapsed',count(*) filter(where outcome='relapsed'),
+        'unobserved',count(*) filter(where outcome='unobserved')) as totals from outcomes
     )
     select (select coalesce(jsonb_agg(s),'[]'::jsonb) from selected s) as items,
       jsonb_build_object('all',count(*),'start',count(*) filter(where bucket='start'),
         'active',count(*) filter(where bucket='active'),'due',count(*) filter(where bucket='due'),
-        'recovered',count(*) filter(where bucket='recovered'),'episodes',(select started from episodes),
-        'resolved',(select resolved from episodes),'repeats',(select repeats from episodes)) as summary
+        'recovered',count(*) filter(where bucket='recovered')) || (select totals from episodes) as summary
     from portfolio`
   const rows = result[0].items as typeof result
   return {

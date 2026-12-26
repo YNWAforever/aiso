@@ -129,6 +129,39 @@ it('resets draft feedback on approval and retains it across handoff at the same 
   expect((await read()).ranking[0]).toMatchObject({ stage:'todo', votes:{ mine:'lower', votes:1 } })
 })
 
+it('freezes server order on start, uses only first outcomes and drops inaccessible comparisons',async () => {
+  await create()
+  await create()
+  const [a,b] = (await read()).ranking
+  await call({ op:'rankFeedback',revision,jobId:a.jobId,version:2,voteVersion:0,vote:'raise' })
+  const begin = { op:'startWork',workId:b.id,revision,version:2,expectedRevision:1 }
+  expect((await call({ ...begin,rank_at_start:{ position:1 } })).status).toBe(400)
+  expect((await call(begin)).status).toBe(200)
+  expect((await read()).accuracy).toMatchObject({ tracked:1,pending:1,awaiting:1 })
+  await call({ op:'rankFeedback',revision,jobId:a.jobId,version:2,voteVersion:1,vote:'lower' })
+  expect((await read()).ranking[0].id).toBe(b.id)
+  await call({ ...begin,workId:a.id })
+  const pg = session.pg!
+  for (const row of [a,b]) {
+    await call({ ...begin,op:'completeWork',workId:row.id,expectedRevision:2 })
+    for (const week of [1,2]) {
+      const later = await report()
+      const present = (row.id===a.id)===(week===1) ? 24 : 10
+      await pg.query(`insert into weekly_review_work_events(account_id,client_id,job_id,work_item_id,grant_revision,
+        decision_version,actor_id,kind,report_id,report_hash,facts)
+        select account_id,client_id,job_id,work_item_id,grant_revision,decision_version,actor_id,'measured',
+          $4,$5,jsonb_set(jsonb_set(facts,'{visibility,present}',to_jsonb($6::int)),'{start}',to_jsonb($7::text))
+        from weekly_review_work_events where account_id=$1 and client_id=$2 and work_item_id=$3 and kind='created'`,
+        [ids.account,ids.client,row.id,later.artifactId,later.hash,present, nextDay(7*week)])
+    }
+  }
+  const after = await read()
+  expect(after.accuracy).toMatchObject({ tracked:2,correct:1,reversed:0,tied:0,pending:0,awaiting:0 })
+  expect(after.effectiveness[0]).toMatchObject({ completed:2,higher:1,lower:1 })
+  await call({op:'revoke',revision})
+  expect((await read()).accuracy.tracked).toBe(0)
+})
+
 it('applies a changed first-response target prospectively and separates exception categories',async () => {
   const make = async (state:string) => {
     const release = await report()
@@ -151,6 +184,17 @@ it('applies a changed first-response target prospectively and separates exceptio
   const first = data.attention[0]
   await call({ op:'takeException',revision,caseVersion:0,jobId:first.jobId,occurrence:first.occurrence })
   expect((await read()).exceptions).toMatchObject({open:2,claimed:1,timed:1,timely:1,target:4,minutes:0})
+  const triage = { revision,jobId:first.jobId,occurrence:first.occurrence }
+  await call({ ...triage, op:'releaseException',caseVersion:1 })
+  await call({ ...triage, op:'takeException',caseVersion:2 })
+  const trend = (await read()).exceptions!.trend
+  expect(trend.map(w=>w.coverage)).toEqual(['none','none','none','partial'])
+  expect(trend[3]).toMatchObject({ claims:1,timed:1,timely:1,minutes:0 })
+  session.user=editor
+  expect((await read()).exceptions).toBeNull()
+  resetActor()
+  await call({op:'revoke',revision})
+  expect((await read()).exceptions).toBeNull()
 })
 
 it('counts verified recovery episodes and filters the portfolio without admitting another account', async () => {
@@ -168,10 +212,37 @@ it('counts verified recovery episodes and filters the portfolio without admittin
   expect((await get('start')).rows).toEqual([])
   await call({ ...base,op:'acknowledgeWork',expectedRevision:2 })
   await call({op:'checkRecovery',revision,recoveryVersion:1})
-  expect((await get('recovered')).summary).toMatchObject({resolved:1,recovered:1,episodes:1})
+  const result = await get('recovered')
+  expect(result.summary).toMatchObject({resolved:1,recovered:1,episodes:1,withinWeek:1,unobserved:1,sustained:0,relapsed:0})
+  expect(result.rows[0].recovery).toMatchObject({checks:1,signals:{escalations:[1,0]}})
   expect((await portfolio(new Request('http://localhost/customers?group=other'))).status).toBe(400)
   await call({op:'revoke',revision})
   expect((await get('all')).summary.episodes).toBe(0)
+})
+
+it('separates sustained, quiet and relapsed plans and counts unresolved episodes only in the denominator', async () => {
+  const pg=session.pg!
+  const portfolioSummary = async () => (await (await portfolio(new Request('http://localhost/customers'))).json()).summary
+  await pg.query(`insert into weekly_review_recovery_events(account_id,client_id,grant_revision,actor_id,
+      version,episode,kind,health,recorded_at,overdue,escalations,exceptions,blocked,unmeasured,awaiting,due_soon)
+    select $1,$2,$3,$4,v,1,case v when 1 then 'started' else 'recovered' end,
+      case v when 1 then 'watch' else 'clear' end,now()-case v when 1 then interval '20 days' else interval '10 days' end,
+      0,0,0,0,0,0,0 from generate_series(1,2) v`, [ids.account,ids.client,revision,ids.manager])
+  expect(await portfolioSummary()).toMatchObject({withinWeek:0,meanMinutes:14400,sustained:0,unobserved:1})
+  await pg.query(`insert into weekly_review_health_history(account_id,client_id,grant_revision,actor_id,week_start,
+    captured_at,health,open_count,overdue,escalations,exceptions,unmeasured,blocked,automatic)
+    values($1,$2,$3,$4,date_trunc('week',(now()-interval '2 days') at time zone 'UTC')::date,
+      now()-interval '2 days','quiet',0,0,0,0,0,0,true)`,[ids.account,ids.client,revision,ids.manager])
+  expect(await portfolioSummary()).toMatchObject({sustained:0,unobserved:1})
+  await pg.exec('reset role')
+  await pg.query("update weekly_review_health_history set health='clear' where account_id=$1 and client_id=$2 and grant_revision=$3",
+    [ids.account,ids.client,revision])
+  await pg.exec('set role aeo_app')
+  expect(await portfolioSummary()).toMatchObject({sustained:1,unobserved:0})
+  await pg.query(`insert into weekly_review_recovery_events(account_id,client_id,grant_revision,actor_id,version,episode,
+    kind,health,recorded_at,overdue,escalations,exceptions,blocked,unmeasured,awaiting,due_soon)
+    values($1,$2,$3,$4,3,3,'started','watch',now()-interval '5 days',0,0,0,0,1,0,0)`,[ids.account,ids.client,revision,ids.manager])
+  expect(await portfolioSummary()).toMatchObject({episodes:2,resolved:1,repeats:1,sustained:0,relapsed:1,unobserved:0})
 })
 
 it('blocks an occupied time across brands, hides the other work and frees it on revocation', async () => {

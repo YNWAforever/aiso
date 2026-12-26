@@ -1,6 +1,6 @@
 import 'server-only'
 import { conflict } from '@/lib/enterprise/store'
-import { approvedInput, observe, readiness, receipt, type ReviewAdapter } from './adapter'
+import { approvedInput, readDecision, readiness, receipt, type ReviewAdapter } from './adapter'
 import { recommend } from './project'
 import { inspect } from './policy'
 import { transition, type Key } from './store'
@@ -67,8 +67,7 @@ export async function processJob(key: Key, adapter: ReviewAdapter | null, manual
       : { kind: 'finish', token, state: 'reconcile', reason: 'unknown_receipt' })
     return !!(saved && ack)
   }
-  const decision = raw === null || !reference ? { state: 'reconcile', reason: 'timeout' } as const :
-    observe(raw, reference, recommend(checked.view.facts.visibility), polls)
+  const decision = readDecision(raw, reference, recommend(checked.view.facts.visibility), polls)
   const result = manual && decision.state === 'waiting'
     ? { state: 'reconcile', reason: 'still_pending' } as const : decision
   const saved = await transition(key, { kind: 'finish', token, manual, ...result })

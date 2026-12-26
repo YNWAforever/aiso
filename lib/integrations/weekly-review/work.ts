@@ -8,6 +8,7 @@ import zh from '@/messages/zh-HK.json'
 import { inspect, weeklyEnabled } from './policy'
 import type { Actor, Job, Key } from './store'
 import type { Review, WeeklySnapshot, WorkCommand } from './types'
+import type { StartRank } from './accuracy'
 
 type Ready = Extract<Review, { hold: null }>
 const snapshot = (view: Ready): WeeklySnapshot => ({ start: view.start, end: view.end, ...view.facts })
@@ -78,7 +79,8 @@ async function followup(scope: Actor, cmd: WorkCommand) {
   return { ...release, facts: snapshot(result.view) }
 }
 
-export async function advanceWork(scope: Actor, cmd: WorkCommand, automation?: { version: number; reportId: string }) {
+export async function advanceWork(scope: Actor, cmd: WorkCommand, automation?: { version: number; reportId: string },
+  rank: StartRank | null = null) {
   const { accountId, clientId, actor } = scope
   const { op, workId, expectedRevision, revision, version } = cmd
   const measured = op === 'measureWork' ? await followup(scope, cmd) : null
@@ -110,9 +112,10 @@ export async function advanceWork(scope: Actor, cmd: WorkCommand, automation?: {
       returning w.*
     )
     insert into weekly_review_work_events(account_id,client_id,job_id,work_item_id,grant_revision,decision_version,
-      actor_id,kind,work_revision,report_id,report_hash,facts,automation_version)
+      actor_id,kind,work_revision,report_id,report_hash,facts,automation_version,rank_at_start)
     select account_id,client_id,source_id,id,${revision},${version},updated_by,${event},revision,
       ${measured?.artifactId ?? null}::uuid,${measured?.hash ?? null},
-      ${measured ? JSON.stringify(measured.facts) : null}::jsonb,${automation?.version ?? null}::int from updated returning work_item_id`)
+      ${measured ? JSON.stringify(measured.facts) : null}::jsonb,${automation?.version ?? null}::int,
+      ${rank ? JSON.stringify(rank) : null}::jsonb from updated returning work_item_id`)
   if (!rows.length) conflict()
 }

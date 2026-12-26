@@ -6,9 +6,10 @@ import { diagnoseFixture, creativeMaxPreview, fixtureExchange, offlineMapping, p
 import { connection, type Actor } from './store'
 import { weeklyEnabled } from './policy'
 import type { Connection } from './types'
+import { rehearseRecovery, rehearsalSize } from './rehearsal'
 
 // Version the approved, local contract, never a customer request or receipt.
-const contract = createHash('sha256').update(JSON.stringify([offlineMapping, protocol, 'guards.v1'])).digest('hex')
+const contract = createHash('sha256').update(JSON.stringify([offlineMapping, protocol, 'guards.v2',rehearsalSize])).digest('hex')
 
 /** Negative cases run only against the built-in simulator. No request-selectable transport. */
 export async function checkGuards() {
@@ -36,13 +37,14 @@ export async function diagnosticView(scope: Actor, current: Connection) {
   if (!current.manager) return
   const sql = db()
   const [row] = await sql`
-    select status,passed,guards,checked_at,contract_version=${contract} as matches
+    select status,passed,guards,recovery_passed,checked_at,contract_version=${contract} as matches
     from weekly_review_diagnostics d
     where d.account_id=${scope.accountId}::uuid and d.client_id=${scope.clientId}::uuid
       and d.grant_revision=${current.revision} and enterprise_active_member_role(d.account_id,${scope.actor}::uuid)='manager'
     order by checked_at desc,id desc limit 1`
   if (!row) return
   return { status: row.status, passed: row.passed, total: 4, guards: row.guards, matches: row.matches,
+    recoveryPassed: row.recovery_passed, recoveryTotal: rehearsalSize,
     checkedAt: new Date(row.checked_at).toISOString(), protocol }
 }
 
@@ -51,12 +53,13 @@ export async function recordDiagnostic(scope: Actor) {
   if (!manager) return conflict()
   const result = await diagnoseFixture()
   const guards = await checkGuards()
-  const status = result.status === 'ready' && guards !== 3 ? 'guard' : result.status
+  const recovery = await rehearseRecovery()
+  const status = result.status === 'ready' && (guards !== 3 || recovery.passed !== rehearsalSize) ? 'guard' : result.status
   if (!weeklyEnabled()) return conflict()
   const sql = db()
   const rows = await enterpriseWrite(scope, sql`
-    insert into weekly_review_diagnostics(account_id,client_id,actor_id,grant_revision,contract_version,status,passed,guards)
-    select c.account_id,c.id,${scope.actor}::uuid,${revision},${contract},${status},${result.passed},${guards}
+    insert into weekly_review_diagnostics(account_id,client_id,actor_id,grant_revision,contract_version,status,passed,guards,recovery_passed)
+    select c.account_id,c.id,${scope.actor}::uuid,${revision},${contract},${status},${result.passed},${guards},${recovery.passed}
     from clients c left join weekly_review_grants g on g.account_id=c.account_id and g.client_id=c.id
     where c.account_id=${scope.accountId}::uuid and c.id=${scope.clientId}::uuid and c.status='active'
       and coalesce(g.revision,0)=${revision} and enterprise_active_member_role(c.account_id,${scope.actor}::uuid)='manager'

@@ -2,7 +2,7 @@ import { beforeAll, afterAll, beforeEach, afterEach, expect, it, vi } from 'vite
 import { chromium, type Browser } from '@playwright/test'
 import { build } from 'vite'
 import { resolve } from 'node:path'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { call, editor, pages, path, report, resetActor, route, scope, seed, session } from '../../__tests__/weekly-review/fixture'
 import { randomUUID } from 'node:crypto'
 import { POST as approve } from '@/app/api/clients/[clientId]/enterprise/[action]/route'
@@ -16,7 +16,7 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s8'
+const output = 'artifacts/weekly-review-s9'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -103,6 +103,15 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.getByText(/MCP 2025-06-18/).waitFor()
     await page.reload()
     await page.getByText(t.guards.replace('{passed}', '3')).waitFor()
+    await page.getByText(t.rehearsal.replace('{passed}','8').replace('{total}','8')).waitFor()
+    const beforeReceipt = posted
+    const [file] = await Promise.all([page.waitForEvent('download'),button(t.readinessReceipt).click()])
+    const receipt = JSON.parse(readFileSync(await file.path(),'utf8'))
+    expect(receipt).toEqual({ format:'weekly-readiness.v1',mode:'offline',liveVerified:false,externalSpend:0,
+      protocol:'2025-06-18',checkedAt:expect.any(String),status:'ready',actions:{passed:4,total:4},
+      guards:{passed:3,total:3},recovery:{passed:8,total:8} })
+    expect(posted).toBe(beforeReceipt)
+    writeFileSync(output + '/readiness-' + lang + '.json',JSON.stringify(receipt,null,2))
     await capture('permissions')
     await page.getByText(t.contractReview).click()
     const beforeFile = posted
@@ -233,6 +242,13 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(await raise.getAttribute('aria-pressed')).toBe('true')
     expect(await page.getByTestId('weekly-ranking').locator('li').first().innerText()).toContain(t.rankReason.classification)
     await capture('ranking', 'weekly-ranking')
+    await page.getByText(t.slotSuggestions).click()
+    await page.getByLabel(t.windowFrom).selectOption('2')
+    await page.getByLabel(t.windowUntil).selectOption('6')
+    await page.getByLabel(t.weekends).check()
+    expect(await button(t.useSuggestion).count()).toBe(2)
+    await capture('suggestions', 'weekly-suggestions')
+    await page.getByText(t.slotSuggestions).click()
     await page.getByText(t.forecastTitle, { exact: true }).click()
     await page.getByLabel(t.forecastExtra).selectOption('1')
     await page.getByText(t.forecastExcess.replace('{count}','3'), { exact: true }).first().waitFor()
@@ -259,6 +275,19 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     session.user = editor
     await page.reload()
     await button(t.myWork).click()
+    const requestsBefore = posted
+    await page.getByText(t.slotSuggestions).click()
+    await page.getByLabel(t.weekends).check()
+    await page.setViewportSize({ width:375, height:812 })
+    await capture('suggestions-mobile','weekly-suggestions')
+    await page.setViewportSize({ width:1080, height:920 })
+    const proposed = await page.getByTestId('weekly-suggestions').locator('time').innerText()
+    expect(posted).toBe(requestsBefore)
+    await button(t.useSuggestion).click()
+    await page.getByTestId('weekly-schedule').getByText(proposed).waitFor()
+    await page.reload()
+    await page.getByTestId('weekly-schedule').getByText(proposed).waitFor()
+    await button(t.releaseSlot).click()
     await button(t.addSlot).click()
     await page.getByLabel(t.slotDate).fill(due)
     await page.getByLabel(t.slotTime).selectOption('09:00')
@@ -325,6 +354,9 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await batch.click()
     await page.getByText(t.batchReport.replace('{saved}','1').replace('{stale}','0').replace('{failed}','0')).waitFor()
     await page.getByText(t.recoveryDone.split('{date}')[0]).waitFor()
+    await page.getByText(t.recoveryMeasure.unobserved).waitFor()
+    expect(await page.getByTestId('customer-recovery').innerText()).toContain('1 → 0')
+    await capture('recovery-outcomes','recovery-outcomes')
     await capture('recovered', 'weekly-customers')
     const past = await pastWork(grant.revision, true)
     await page.goto('about:blank')
@@ -397,6 +429,18 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await summary.getByText(t.caseGroup.reconcile).waitFor()
     expect(await summary.getByText(t.responseVerified).locator('..').locator('dd').innerText()).toBe('1')
     await capture('response', 'weekly-response')
+    await seedHistory(grant.revision,past)
+    await page.reload()
+    const trend = page.getByTestId('weekly-trend')
+    await trend.getByText(t.claimTrend).waitFor()
+    expect(await trend.locator('li').count()).toBe(4)
+    expect(await trend.innerText()).toContain('1 / 3')
+    expect(await page.getByTestId('weekly-accuracy').innerText()).toContain('1 / 1')
+    await capture('trend','weekly-response')
+    await capture('accuracy','weekly-accuracy')
+    await page.setViewportSize({ width:1080, height:920 })
+    await capture('trend-desktop','weekly-response')
+    await capture('accuracy-desktop','weekly-accuracy')
     await page.goto('http://localhost/connections')
     await button(t.revoke).click()
     await button(t.save).waitFor()
@@ -409,3 +453,34 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     throw error
   } finally { vi.restoreAllMocks(); await page.close() }
 })
+
+/** Historical test data only. The browser checks timing across weeks and first vs latest outcomes. */
+async function seedHistory(revision: number, higher: string) {
+  const pg = session.pg!
+  const lower = await pastWork(revision)
+  await pg.exec('reset role')
+  await pg.query("update weekly_review_grants set updated_at=now()-interval '26 days' where account_id=$1 and client_id=$2",
+    [ids.account,ids.client])
+  await pg.query(`update weekly_review_work_events set rank_at_start=case when work_item_id=$3 then $5::jsonb else $6::jsonb end
+    where account_id=$1 and client_id=$2 and work_item_id in ($3,$4) and kind='started'`,
+    [ids.account,ids.client,higher,lower,JSON.stringify({position:1,priority:3,score:0.1,peers:[{ id:lower,position:2,reversedByVotes:false }]}),
+      JSON.stringify({position:2,priority:3,score:0,peers:[]})])
+  await pg.exec('set role aeo_app')
+  await pg.query(`insert into weekly_review_work_events(account_id,client_id,job_id,work_item_id,grant_revision,
+    decision_version,actor_id,kind,report_id,report_hash,facts)
+    select e.account_id,e.client_id,e.job_id,e.work_item_id,e.grant_revision,e.decision_version,e.actor_id,
+      'measured',m.report_id,m.report_hash,jsonb_set(m.facts,'{visibility,present}','12'::jsonb)
+    from weekly_review_work_events e join weekly_review_work_events m on e.account_id=m.account_id and e.client_id=m.client_id
+    where e.account_id=$1 and e.client_id=$2 and e.work_item_id=$3 and e.kind='created'
+      and m.work_item_id=$4 and m.kind='measured' order by m.recorded_at desc limit 1`,
+    [ids.account,ids.client,lower,higher])
+  await pg.query(`insert into weekly_review_exception_events(account_id,client_id,job_id,grant_revision,
+      occurrence,version,actor_id,kind,recorded_at,opened_at)
+    select e.account_id,e.client_id,e.job_id,e.grant_revision,'queued:'||i||'-'||j,1,e.actor_id,'take',at_time,
+      at_time-case when j<=4-i then interval '30 minutes' else interval '25 hours' end
+    from weekly_review_work_events e cross join generate_series(1,3) i cross join generate_series(1,3) j
+      cross join lateral (select (date_trunc('week',now() at time zone 'UTC')-i*interval '7 days'+interval '3 days')
+        at time zone 'UTC' as at_time) dt
+    where e.account_id=$1 and e.client_id=$2 and e.kind='started' and e.work_item_id=$3`,
+    [ids.account,ids.client,higher])
+}

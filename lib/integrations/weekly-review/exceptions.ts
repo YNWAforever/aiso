@@ -9,7 +9,35 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
   const { accountId, clientId, actor } = scope
   const sql = db()
   const [row] = await sql`
-    with claims as (
+    with weeks as (
+      select date_trunc('week',now() at time zone 'UTC')::date-7*i as week
+      from generate_series(0,3) i
+    ), permission as (
+      select g.updated_at from weekly_review_grants g
+      join clients c on c.account_id=g.account_id and c.id=g.client_id and c.domain=g.domain and c.status='active'
+      where g.account_id=${accountId}::uuid and g.client_id=${clientId}::uuid and g.revision=${revision}
+        and g.enabled and g.expires_at>now() and enterprise_active_member_role(g.account_id,g.owner_id)='manager'
+        and enterprise_active_member_role(g.account_id,${actor}::uuid)='manager'
+    ), first_claims as (
+      -- Historical timing aggregates use the claim ledger, never expired report contents.
+      select distinct on (e.job_id,e.occurrence) e.recorded_at,
+        extract(epoch from e.recorded_at-e.opened_at)/60 as minutes,
+        weekly_response_hours(e.account_id,e.client_id,e.grant_revision,e.opened_at) as target
+      from weekly_review_exception_events e cross join permission p
+      where e.account_id=${accountId}::uuid and e.client_id=${clientId}::uuid and e.grant_revision=${revision}
+        and e.kind='take' and e.recorded_at>=p.updated_at and e.recorded_at<=now()
+      order by e.job_id,e.occurrence,e.version
+    ), trend as (
+      select w.week,
+        case when p.updated_at >= ((w.week+7)::timestamp at time zone 'UTC') then 'none'
+          when p.updated_at > (w.week::timestamp at time zone 'UTC') or w.week+7>(now() at time zone 'UTC')::date
+          then 'partial' else 'full' end as coverage,
+        count(f.recorded_at)::int as claims,count(f.minutes)::int as timed,
+        count(*) filter(where f.minutes<=60*f.target)::int as timely,round(avg(f.minutes))::int as minutes
+      from weeks w cross join permission p left join first_claims f
+        on date_trunc('week',f.recorded_at at time zone 'UTC')::date=w.week
+      group by w.week,p.updated_at
+    ), claims as (
       select distinct on (e.job_id,e.occurrence) e.job_id,e.occurrence,e.recorded_at,e.opened_at,
         e.account_id,e.client_id,e.grant_revision
       from weekly_review_exception_events e
@@ -60,6 +88,7 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
       count(*) filter(where outcome='verified')::int as verified,
       count(*) filter(where outcome='closed')::int as closed,
       round(avg(elapsed))::int as minutes,round(max(waiting))::int as oldest,
+      coalesce((select jsonb_agg(t order by t.week) from trend t),'[]'::jsonb) as trend,
       weekly_response_hours(${accountId}::uuid,${clientId}::uuid,${revision},clock_timestamp()) as target,
       coalesce((select max(version) from weekly_review_response_targets where account_id=${accountId}::uuid
         and client_id=${clientId}::uuid and grant_revision=${revision}),0) as "targetVersion",

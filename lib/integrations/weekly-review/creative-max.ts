@@ -60,9 +60,8 @@ async function negotiate(exchange: OfflineExchange, entries: unknown): Promise<P
     const handshake = resultOf(await exchange({ jsonrpc: '2.0', id: hello, method: 'initialize', params: {
       protocolVersion: protocol, capabilities: {}, clientInfo: { name: 'weekly-review', version: '1' },
     } }), hello)
-    if (handshake?.protocolVersion !== protocol ||
-      !isDeepStrictEqual(handshake.capabilities, { tools: { listChanged: false } }) ||
-      !isDeepStrictEqual(handshake.serverInfo, { name: 'weekly-offline', version: '1' })) return 'protocol'
+    if (!isDeepStrictEqual(handshake, { protocolVersion:protocol,
+      capabilities:{ tools:{ listChanged:false } }, serverInfo:{ name:'weekly-offline',version:'1' } })) return 'protocol'
     await exchange({ jsonrpc: '2.0', method: 'notifications/initialized' })
     const list = randomUUID()
     const catalogue = resultOf(await exchange({ jsonrpc: '2.0', id: list, method: 'tools/list', params: {} }), list)
@@ -98,7 +97,9 @@ export function creativeMaxPreview(entries: unknown, exchange: OfflineExchange =
     if (await preflight(exchange, entries) !== 'ready' || !available()) throw Error('OFFLINE_MAPPING_UNAVAILABLE')
     const id = randomUUID()
     const reply = await exchange({ jsonrpc: '2.0', id, method: 'tools/call', params })
-    return decodeStructuredResult(resultOf(reply, id))
+    const result = resultOf(reply,id)
+    if (!result || !isDeepStrictEqual(result, { structuredContent:result.structuredContent, content:[], isError:false })) return null
+    return decodeStructuredResult(result)
   }
   return {
     ...simulation,

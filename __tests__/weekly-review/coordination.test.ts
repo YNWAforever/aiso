@@ -83,7 +83,7 @@ it('allows only managers to run fixed diagnostic cases without creating any revi
   expect((await call({ op: 'diagnose', workId })).status).toBe(400)
   expect((await (await call({ op: 'diagnose' })).json()).diagnostic).toMatchObject({ passed: 4, status: 'ready' })
   const saved = (await (await call()).json()).diagnostic
-  expect(saved).toMatchObject({ guards: 3, matches: true, checkedAt: expect.any(String) })
+  expect(saved).toMatchObject({ guards: 3, recoveryPassed:8, recoveryTotal:8, matches:true, checkedAt:expect.any(String) })
   await pg.exec("reset role; update weekly_review_diagnostics set contract_version='older'; set role aeo_app")
   expect((await (await call()).json()).diagnostic.matches).toBe(false)
   await expect(pg.exec('delete from weekly_review_diagnostics')).rejects.toThrow(/permission denied/)

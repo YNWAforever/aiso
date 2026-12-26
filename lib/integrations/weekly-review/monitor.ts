@@ -5,6 +5,7 @@ import { summarizeRecommendations } from './effectiveness'
 import { actionableDrafts } from './recommendations'
 import { exceptionSummary } from './exceptions'
 import { currentFeedback } from './calibration'
+import { rankingAccuracy } from './accuracy'
 import { rankRecommendations, type Candidate } from './planning'
 import type { Measurement, Monitor } from './types'
 
@@ -13,13 +14,14 @@ const iso = (v: string | Date | null) => v ? new Date(v).toISOString() : null
 export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor> {
   const { accountId, clientId, actor } = scope
   const { revision, active, manager, expires, policy } = await connection(scope)
-  const today = new Date().toISOString().slice(0, 10)
+  const asOf = new Date().toISOString(), today = asOf.slice(0, 10)
   const lastDue = expires?.slice(0, 10) ?? today
   const empty = { pending: 0, stuck: 0, reconcile: 0, blocked: 0, drafts: 0 }
   if (!active) return { revision, active, canManage: false, manager, policy, today, lastDue, assignees: [], items: [], more: false,
-    counts: empty, attention: [], effectiveness: [], ranking: [], exceptions: null, schedule: [], scheduleUntil: null }
+    counts: empty, attention: [], effectiveness: [], ranking: [], exceptions: null, schedule: [], scheduleUntil: null,
+    asOf, accuracy: rankingAccuracy([]) }
   const sql = db()
-  const [jobs, work, members, completed, drafts, exceptions, feedback, slots] = await Promise.all([
+  const [jobs, work, members, observations, drafts, exceptions, feedback, slots] = await Promise.all([
     sql`
       with visible as (
         select j.artifact_id,j.state,j.updated_at,j.disposition,
@@ -106,22 +108,30 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
         and enterprise_active_member_role(p.account_id,p.id) in ('editor','manager')
       order by load.open_count,load.overdue,load.escalations,load.due_soon,name,p.id` : [],
     sql`
-      select j.action,e.facts->'visibility' as baseline,m.facts->'visibility' as latest
+      select j.action,w.id,started.rank_at_start,done.job_id is not null as completed,
+        e.facts->'visibility' as baseline,m.first_result,m.latest
       from weekly_review_work_events e
       join weekly_reviews j on j.account_id=e.account_id and j.client_id=e.client_id and j.id=e.job_id
         and j.artifact_id=e.report_id and j.content_hash=e.report_hash
       join evidence_work_items w on w.account_id=e.account_id and w.client_id=e.client_id and w.id=e.work_item_id
-        and w.source_id=j.id and w.source_kind='agent-recommendation' and w.operation_status='done'
-      join weekly_review_work_events done on done.account_id=e.account_id and done.client_id=e.client_id
+        and w.source_id=j.id and w.source_kind='agent-recommendation'
+      left join weekly_review_work_events started on started.account_id=e.account_id and started.client_id=e.client_id
+        and started.job_id=j.id and started.work_item_id=w.id and started.kind='started'
+        and started.grant_revision=e.grant_revision and started.decision_version=e.decision_version
+      left join weekly_review_work_events done on done.account_id=e.account_id and done.client_id=e.client_id
         and done.job_id=j.id and done.work_item_id=w.id and done.kind='completed'
+        and done.grant_revision=e.grant_revision and done.decision_version=e.decision_version and w.operation_status='done'
       left join lateral (
-        select f.facts from weekly_review_work_events f where f.account_id=e.account_id and f.client_id=e.client_id
+        select (array_agg(f.facts->'visibility' order by f.recorded_at,f.id))[1] as first_result,
+          (array_agg(f.facts->'visibility' order by f.facts->>'start' desc))[1] as latest
+        from weekly_review_work_events f where f.account_id=e.account_id and f.client_id=e.client_id
           and f.job_id=e.job_id and f.work_item_id=e.work_item_id and f.kind='measured'
           and f.grant_revision=e.grant_revision and f.decision_version=e.decision_version
-        order by f.facts->>'start' desc limit 1
+          and done.job_id is not null and f.recorded_at>=done.recorded_at
       ) m on true
       where e.account_id=${accountId}::uuid and e.client_id=${clientId}::uuid and e.grant_revision=${revision}
-        and e.kind='created' and weekly_work_allowed(e.account_id,e.client_id,${actor}::uuid,e.job_id,e.grant_revision,e.decision_version)`,
+        and e.kind='created' and weekly_work_allowed(e.account_id,e.client_id,${actor}::uuid,e.job_id,e.grant_revision,e.decision_version)
+      order by started.recorded_at,w.id`,
     actionableDrafts(scope, revision),
     manager ? exceptionSummary(scope, revision) : null,
     currentFeedback(scope, revision),
@@ -136,7 +146,10 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
       order by s.starts_at,s.owner_id`,
   ])
   const { attention, ...counts } = jobs[0]
-  const effectiveness = summarizeRecommendations(completed.map(row => ({
+  const accuracy = rankingAccuracy(observations.map(row => ({
+    id: row.id, action: row.action, rank: row.rank_at_start, baseline: row.baseline, latest: row.first_result,
+  })))
+  const effectiveness = summarizeRecommendations(observations.filter(row => row.completed).map(row => ({
     action: row.action, baseline: row.baseline, latest: row.latest,
   })))
   const open: Candidate[] = work.slice(0, 50).filter(row => row.operation_status !== 'done').map(row => ({
@@ -148,7 +161,7 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
     ownerId: row.owner_id, name: row.name, workId: row.work_id, start: iso(row.starts_at)!, elapsed: row.elapsed,
   }))
   return {
-    schedule, scheduleUntil: expires, effectiveness, exceptions,
+    asOf, schedule, scheduleUntil: expires, accuracy, effectiveness, exceptions,
     ranking: rankRecommendations([...drafts, ...open], effectiveness, feedback).slice(0, 5),
     revision, active, canManage, manager, policy, today, lastDue, assignees: members.map(row => ({
       id: row.id, name: row.name, open: row.open_count, overdue: row.overdue, dueSoon: row.due_soon, escalations: row.escalations,

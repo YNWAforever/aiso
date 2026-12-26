@@ -7,7 +7,8 @@ export type Connection = {
   policy: ReviewPolicy
   preflight?: import('./creative-max').Preflight
   diagnostic?: { status: import('./creative-max').Diagnostic['status'] | 'guard'; protocol: string
-    passed: number; total: number; guards: number; matches: boolean; checkedAt: string }
+    passed: number; total: number; guards: number; matches: boolean; checkedAt: string
+    recoveryPassed: number | null; recoveryTotal: number }
   revision: number; active: boolean; enabled: boolean; manager: boolean; domain: string
   settings: GrantInput | null; expires: string | null; owner: string | null
 }
@@ -50,6 +51,8 @@ export type ReviewException = {
   caseVersion: number; jobId: string; occurrence: string
 }
 export type ExceptionSummary = {
+  trend: { week: string; coverage: 'none' | 'partial' | 'full'; claims: number
+    timed: number; timely: number; minutes: number | null }[]
   target: number; targetVersion: number; minutes: number | null; oldest: number | null
   breakdown: { category: 'delayed' | 'reconcile' | 'blocked' | 'measurement'; open: number; overdue: number
     timed: number; timely: number; minutes: number | null }[]
@@ -70,6 +73,8 @@ export type TrackedWork = {
   unmeasured: boolean; held: boolean; reopened: boolean
 }
 export type Monitor = {
+  asOf: string
+  accuracy: import('./accuracy').Accuracy
   scheduleUntil: string | null
   schedule: { ownerId: string; name: string; start: string; elapsed: boolean; workId: string | null }[]
   exceptions: ExceptionSummary | null
@@ -92,6 +97,8 @@ export type CustomerRow = {
   awaiting: number; measured: number; lastMeasurement: string | null
 }
 export type RecoveryRecord = {
+  checks: number; elapsedMinutes: number
+  signals: Record<'overdue' | 'escalations' | 'exceptions' | 'blocked' | 'unmeasured' | 'awaiting' | 'dueSoon', [number,number]>
   version: number; episode: number; owner: string; started: string; lastCheck: string; due: string
   state: 'started' | 'checked' | 'recovered'; initial: 'watch' | 'attention'; overdue: boolean
   lastHealth: 'watch' | 'attention' | 'quiet' | 'clear'
@@ -103,4 +110,5 @@ export type HealthPoint = {
 export type RecoveryGroup = 'all' | 'start' | 'active' | 'due' | 'recovered'
 export type Customers = { rows: CustomerRow[]; more: boolean; summary: Record<RecoveryGroup,number> & {
   episodes: number; resolved: number; repeats: number
+  withinWeek: number; meanMinutes: number | null; sustained: number; relapsed: number; unobserved: number
 } }

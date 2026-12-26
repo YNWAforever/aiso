@@ -11,6 +11,12 @@ export type Candidate = {
 }
 export type Ranked = ReturnType<typeof rankRecommendations>[number]
 
+type Signals = { calibrated: number; historyScore: number; coverage: number; gap: number }
+export function compareSignals(a: Signals, b: Signals, includeVotes = true) {
+  return (includeVotes ? b.calibrated - a.calibrated : b.historyScore - a.historyScore)
+    || b.coverage - a.coverage || b.gap - a.gap
+}
+
 /** Transparent ordering, never a predicted probability or automatic decision. */
 export function rankRecommendations(candidates: Candidate[], history: ActionSummary[], feedback = new Map<string,Feedback>()) {
   const byAction = new Map(history.map(row => [row.action, row]))
@@ -21,7 +27,8 @@ export function rankRecommendations(candidates: Candidate[], history: ActionSumm
     const votes = feedback.get(row.jobId ?? row.id) ?? { votes: 0, net: 0, mine: null, version: 0 }
     // Two neutral observations damp individual feedback. It can never cross urgency bands.
     const adjustment = 0.25 * votes.net / (votes.votes + 2)
-    const calibrated = trend * comparable / (comparable + 3) + adjustment
+    const historyScore = trend * comparable / (comparable + 3)
+    const calibrated = historyScore + adjustment
     const reason = row.escalated ? 'escalation' : row.overdue ? 'overdue'
       : row.action === 'CHECK_CLASSIFICATION' ? 'classification' : row.action === 'CHECK_SAMPLE' ? 'sample'
       : row.action === 'REVIEW_UNMENTIONED_ANSWERS' ? 'omissions' : 'citations'
@@ -30,10 +37,10 @@ export function rankRecommendations(candidates: Candidate[], history: ActionSumm
     const coverage = counts.available ? counts.classified / counts.available : 0
     const gap = row.action === 'REVIEW_UNMENTIONED_ANSWERS' && counts.present !== null && counts.classified
       ? (counts.classified - counts.present) / counts.classified : 0
-    return { ...row, reason, priority, coverage, gap, trend, comparable, votes, adjustment, calibrated,
+    return { ...row, reason, priority, coverage, gap, trend, comparable, votes, adjustment, historyScore, calibrated,
       higher: past?.higher ?? 0, lower: past?.lower ?? 0, classified: counts.classified, available: counts.available }
-  }).sort((a,b) => a.priority - b.priority || b.calibrated - a.calibrated || b.coverage - a.coverage ||
-    b.gap - a.gap || a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
+  }).sort((a,b) => a.priority - b.priority || compareSignals(a,b) ||
+    a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
 }
 
 export type Forecast = { weeks: number; arrivals: number; finishes: number[] }

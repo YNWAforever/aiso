@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { guidedExecutiveReportHref } from '@/lib/operating-loop/links'
 import { projectLoad, type Ranked, type Vote } from '@/lib/integrations/weekly-review/planning'
 import type { ExceptionSummary, Monitor, Workload } from '@/lib/integrations/weekly-review/types'
+import { WeeklyTrend } from '@/components/enterprise/WeeklyInsights'
 
 export function WeeklyRanking({ data, clientId, showAll, busy, rate }: {
   data: Monitor; clientId: string; showAll: () => void; busy: boolean; rate: (item: Ranked, vote: Vote) => void
@@ -138,5 +139,6 @@ export function WeeklyResponse({ summary, busy, save }: {
         </div>
       </li>)}
     </ul>}
+    <WeeklyTrend rows={summary.trend} />
   </section>
 }
