@@ -37,6 +37,90 @@ const nextDay = (days: number) => new Date(Date.now() + days * 86400000).toISOSt
 const book = (workId: string, expectedRevision = 1, start = nextDay(1) + 'T09:00Z') =>
   call({ op: 'scheduleWork', revision, version: 2, workId, expectedRevision, start })
 
+it('supports a scheduled policy review with a versioned keep or restoration and no timer-driven change',async()=>{
+  const trial={op:'setRankPolicy',revision,profile:'reduced',days:7,rankVersion:0}
+  expect((await call({...trial,days:6})).status).toBe(400)
+  expect((await call(trial)).status).toBe(200)
+  const started=(await read()).rankHistory[0]
+  expect(started).toMatchObject({kind:'trial',profile:'reduced',previous:'standard',version:1})
+  expect(Date.parse(started.reviewAt!)-Date.now()).toBeGreaterThan(6*86400000)
+  const finish={op:'finishRankTrial',revision,decision:'restore',rankVersion:1}
+  expect((await call({...finish,profile:'evidence'})).status).toBe(400)
+  expect((await call(finish,undefined,otherBrand)).status).toBe(409)
+  session.user=editor
+  expect((await call(finish)).status).toBe(403)
+  resetActor()
+  const pg=session.pg!
+  await pg.exec('reset role')
+  await pg.query(`update weekly_review_rank_policies set recorded_at=now()-interval '8 days',review_at=now()-interval '1 day'
+    where account_id=$1 and client_id=$2 and grant_revision=$3`,[ids.account,ids.client,revision])
+  await pg.exec('set role aeo_app')
+  expect((await read()).rankPolicy.profile).toBe('reduced')
+  const results=await Promise.all([call(finish),call(finish)])
+  expect(results.map(r=>r.status).sort()).toEqual([200,409])
+  expect((await read()).rankHistory[0]).toMatchObject({profile:'standard',kind:'restore',version:2})
+  expect((await call({...trial,rankVersion:2,days:14})).status).toBe(200)
+  expect((await call({...finish,rankVersion:3,decision:'keep'})).status).toBe(200)
+  expect((await read()).rankHistory[0]).toMatchObject({profile:'reduced',kind:'keep',version:4})
+  expect((await call({...finish,rankVersion:4})).status).toBe(409)
+  await call({op:'revoke',revision})
+  expect((await read()).rankHistory).toEqual([])
+})
+
+it('tracks a recommendation through a changed signal without turning completion into verified recovery',async()=>{
+  const workId=await create()
+  const view=async(group='actions')=> (await (await portfolio(new Request('http://localhost/customers?group='+group))).json())
+  const cmd={op:'trackRecovery',step:'escalations',kind:'begin',actionVersion:0,revision,recoveryVersion:0}
+  expect((await call(cmd)).status).toBe(409)
+  await call({op:'escalateWork',workId,revision,version:2,expectedRevision:1})
+  expect((await call({...cmd,step:'blocked'})).status).toBe(409)
+  expect((await call({...cmd,health:'clear'})).status).toBe(400)
+  expect((await call(cmd,undefined,otherBrand)).status).toBe(409)
+  session.user=editor
+  expect((await call(cmd)).status).toBe(403)
+  resetActor()
+  expect((await Promise.all([call(cmd),call(cmd)])).map(r=>r.status).sort()).toEqual([200,409])
+  const initial=await view()
+  expect(initial.summary.actions).toBe(1)
+  expect(initial.rows[0].actions[0]).toMatchObject({kind:'begin',canClose:true,initial:1,count:1,version:1})
+  expect((await call({...cmd,actionVersion:1})).status).toBe(409)
+  await call({op:'startRecovery',revision,recoveryVersion:0})
+  await call({op:'acknowledgeWork',workId,revision,version:2,expectedRevision:2})
+  const done={...cmd,kind:'complete',actionVersion:1}
+  expect((await call(done)).status).toBe(409)
+  expect((await call({...done,recoveryVersion:1})).status).toBe(200)
+  expect((await view()).rows).toEqual([])
+  const after=await view('active')
+  expect(after.summary).toMatchObject({resolved:0,active:1,actions:0})
+  expect(after.rows[0].actions[0]).toMatchObject({step:'escalations',kind:'complete',initial:1,count:0})
+  const again={...cmd,step:'recheck',recoveryVersion:1,actionVersion:2}
+  expect((await call(again)).status).toBe(200)
+  expect((await call({...again,kind:'cancel',actionVersion:3})).status).toBe(200)
+  await expect(session.pg!.exec('delete from weekly_review_recovery_actions')).rejects.toThrow(/permission denied/)
+  await call({op:'revoke',revision})
+  expect((await view()).summary.actions).toBe(0)
+  expect((await call(again)).status).toBe(409)
+})
+
+it('does not allow another active manager to close an action until the original owner loses access',async()=>{
+  const id=await create(), manager=randomUUID(),pg=session.pg!
+  await call({op:'escalateWork',workId:id,revision,version:2,expectedRevision:1})
+  await pg.exec('reset role')
+  await pg.query("insert into profiles(id,account_id,display_name) values($1,$2,'Recovery manager')",[manager,ids.account])
+  await pg.query("select enterprise_set_role($1,$2,$3,'manager',0,$4,'Second manager')",
+    [ids.account,ids.manager,manager,randomUUID()])
+  await pg.exec('set role aeo_app')
+  const cmd={op:'trackRecovery',revision,recoveryVersion:0,step:'escalations'}
+  session.user=manager
+  expect((await call({...cmd,actionVersion:0,kind:'begin'})).status).toBe(200)
+  resetActor()
+  const close={...cmd,actionVersion:1,kind:'cancel'}
+  expect((await call(close)).status).toBe(409)
+  await pg.query("select enterprise_set_role($1,$2,$3,'viewer',1,$4,'Change role')",
+    [ids.account,ids.manager,manager,randomUUID()])
+  expect((await call(close)).status).toBe(200)
+})
+
 it('allocates the exact group once, balancing open counts without collisions or partial histories',async()=>{
   for (let i=0;i<4;i++) await create()
   const window={start:1,end:10,weekends:true,compact:true}

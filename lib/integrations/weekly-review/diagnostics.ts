@@ -46,6 +46,7 @@ export async function diagnosticView(scope: Actor, current: Connection) {
         order by r.version desc limit 5) s) as runs,
       (select coalesce(jsonb_agg(x order by version desc),'[]'::jsonb) from (
         select v.version,v.run_version as "runVersion",v.decision,v.recorded_at as "recordedAt",
+          case when v.decision='accept' then v.packet_id end as "packetId",
           coalesce(nullif(p.display_name,''),left(v.actor_id::text,8)) as reviewer,
           coalesce(enterprise_active_member_role(v.account_id,v.actor_id)='manager' and
             d.checked_at>clock_timestamp()-interval '24 hours' and d.checked_at<=clock_timestamp(),false) as eligible

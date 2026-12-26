@@ -1,11 +1,12 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { Connection, SandboxDecision, SandboxRun, SandboxVerdict } from '@/lib/integrations/weekly-review/types'
 import { contractBytes, inspectContract, template } from '@/lib/integrations/weekly-review/contract'
 import { acceptanceBytes, acceptanceExample, inspectAcceptance } from '@/lib/integrations/weekly-review/acceptance'
 import { exampleReplay, exampleSuite, exampleSession, inspectSession, inspectSuite, replayTranscript, suiteBytes } from '@/lib/integrations/weekly-review/replay'
+import { onboardingPacket, verifyOnboarding, onboardingBytes, type PacketBinding } from '@/lib/integrations/weekly-review/onboarding'
 
 function downloadJson(value: object, name: string) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }))
@@ -14,6 +15,63 @@ function downloadJson(value: object, name: string) {
   link.download = name
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Connection;busy:boolean}) {
+  const t=useTranslations('weeklyReview')
+  const [working,setWorking]=useState(false)
+  const [stale,setStale]=useState(false)
+  const [result,setResult]=useState<ReturnType<typeof verifyOnboarding>>()
+  const sequence=useRef(0)
+  useEffect(()=>()=>{sequence.current++},[])
+  const decision=data.diagnostic?.decisions?.[0]
+  const runs=data.diagnostic?.runs ?? []
+  if (!data.active || !data.manager || !data.diagnostic?.matches || !decision?.eligible ||
+    decision.decision!=='accept' || decision.runVersion!==runs[0]?.version || !runs[0]?.passed || !runs[1]?.passed) return null
+  const bindingRequest={op:'prepareOnboarding',revision:data.revision,diagnosticAt:data.diagnostic.checkedAt,
+    reviewVersion:decision.version,runVersion:decision.runVersion}
+  async function prepare(file?:File) {
+    const current=++sequence.current
+    setStale(false)
+    setWorking(true)
+    setResult(undefined)
+    try {
+      // Only version metadata goes to the local route. File content never enters a request.
+      const response=await fetch('/api/dashboard/clients/'+encodeURIComponent(clientId)+'/weekly-review',{
+        method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(bindingRequest),
+      })
+      if (!response.ok) throw Error()
+      const binding:PacketBinding=await response.json()
+      if (sequence.current!==current || !(Date.parse(binding.validUntil)>Date.now())) throw Error()
+      if (!file) downloadJson(onboardingPacket(binding),'weekly-onboarding.json')
+      else {
+        const text=file.size>onboardingBytes ? null : await file.text()
+        if (sequence.current===current) setResult(verifyOnboarding(text,binding))
+      }
+    } catch { if (sequence.current===current) setStale(true) }
+    finally { if (sequence.current===current) setWorking(false) }
+  }
+  const button='min-h-11 rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60'
+  return <section data-testid="sandbox-onboarding" className="w-full space-y-3 rounded-xl border border-border p-4 text-sm">
+    <h5 className="font-semibold">{t('onboardTitle')}</h5>
+    <p className="text-xs text-muted-foreground">{t('onboardHelp')}</p>
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" disabled={working || busy} className={button} onClick={()=>prepare()}>{t('onboardDownload')}</button>
+      <label className={button+' relative inline-flex cursor-pointer items-center focus-within:ring-2'}>
+        {t('onboardCheck')}
+        <input type="file" accept="application/json,.json" disabled={working || busy} className="absolute inset-0 w-full cursor-pointer opacity-0"
+          onChange={e=>{const file=e.target.files?.[0];e.target.value='';if (file) void prepare(file)}} />
+      </label>
+    </div>
+    {stale && <p role="alert" className="text-tone-warning-fg">{t('onboardStale')}</p>}
+    {result && <div className="space-y-1 rounded-lg bg-muted/60 p-3">
+      <p role="status" className={result.passed?'text-tone-success-fg':'text-tone-warning-fg'}>{t('onboardStatus.'+result.status)}</p>
+      <button type="button" className="min-h-11 font-semibold text-primary-accessible underline"
+        onClick={()=>downloadJson(result,'weekly-onboarding-result.json')}>{t('onboardSave')}</button>
+    </div>}
+    <p className="text-xs font-medium text-tone-warning-fg">{t('onboardBlocked')}</p>
+  </section>
 }
 
 export function ReadinessReceipt({ check }: { check: NonNullable<Connection['diagnostic']> }) {

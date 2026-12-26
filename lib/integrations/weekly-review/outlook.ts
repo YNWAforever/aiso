@@ -1,5 +1,6 @@
 import type { ClaimForecast, ExceptionSummary, Monitor, RecordedForecast } from './types'
 import type { Booking, WorkingHours } from './optimizer'
+import { confidenceRange } from './accuracy'
 
 const day = 86400000, halfHour = 1800000
 
@@ -138,6 +139,16 @@ export function forecastReliability(forecasts:RecordedForecast[]) {
     improved:errors.filter(row=>row.forecast<row.baseline).length,worse:errors.filter(row=>row.forecast>row.baseline).length,
     lower,higher,dates:sampled.map(row=>row.startsOn),
   }
+}
+
+/** Confidence in the range for the method being proposed, separate from the pooled forecast summary. */
+export function forecastConfidence(choice:ClaimForecast, history:RecordedForecast[]) {
+  const sample=forecastReliability(history.filter(row=>row.method===choice.method && row.radius!==null))
+  const interval=confidenceRange(sample.covered,sample.ranged)
+  const state=choice.radius===null ? 'noRange' : !sample.ranged ? 'unverified' :
+    sample.higher>0 ? 'exceeded' : sample.lower>0 ? 'below' : sample.ranged<3 ? 'limited' : 'within'
+  const upper=choice.radius===null ? null : choice.predicted+choice.radius
+  return {state,interval,upper,covered:sample.covered,ranged:sample.ranged,above:sample.higher,below:sample.lower}
 }
 
 /** Estimate first-claim demand only. Partial coverage is never interpreted as zero. */

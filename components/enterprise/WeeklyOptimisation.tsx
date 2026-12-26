@@ -2,25 +2,49 @@
 
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { calibratedForecast, forecastReliability, observedCalibration } from '@/lib/integrations/weekly-review/outlook'
+import { calibratedForecast, forecastConfidence, forecastReliability, observedCalibration } from '@/lib/integrations/weekly-review/outlook'
 import type { RankProfile } from '@/lib/integrations/weekly-review/planning'
 import type { ClaimForecast, Customers, ExceptionSummary, Monitor } from '@/lib/integrations/weekly-review/types'
 
 const control='min-h-11 rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60'
 
-export function RankingPolicy({data,busy,save}:{
-  data:Monitor; busy:boolean; save:(profile:RankProfile)=>void
+export function RankingPolicy({data,busy,save,finish}:{
+  data:Monitor; busy:boolean; save:(profile:RankProfile,days:number)=>void
+  finish:(decision:'keep'|'restore')=>void
 }) {
   const t=useTranslations('weeklyReview')
   const [selected,select]=useState(data.rankPolicy.profile)
   const [confirming,confirm]=useState('')
+  const [days,setDays]=useState(0)
+  const [decision,choose]=useState<'keep'|'restore'>()
   const preview=data.rankOptions.find(option=>option.profile===selected)
   if (!preview || !data.manager) return null
-  const signature=JSON.stringify([data.revision,data.rankPolicy.version,preview])
+  const current=data.rankHistory[0]
+  const trial=current?.kind==='trial' ? current : null
+  const due=trial?.reviewAt && trial.reviewAt<=data.asOf
+  const periods=[7,14,21].filter(n=>data.scheduleUntil && Date.parse(data.scheduleUntil)>Date.parse(data.asOf)+n*86400000)
+  const signature=JSON.stringify([data.revision,data.rankPolicy.version,preview,days])
   const reviewing=signature===confirming
   const evidence=data.accuracy.optimisation
   return <details data-testid="rank-policy" className="rounded-lg border border-border px-3 text-sm">
-    <summary className="cursor-pointer py-3 font-semibold">{t('optimiseTitle')} · {t('profile.'+data.rankPolicy.profile)}</summary>
+    <summary className="cursor-pointer py-3 font-semibold">{t('optimiseTitle')} · {t('profile.'+data.rankPolicy.profile)}
+      {trial && <span className={due?'text-tone-warning-fg':'text-muted-foreground'}> · {t(due?'trialDue':'trialRunning')}</span>}
+    </summary>
+    {trial?.reviewAt && trial.previous && <section className="mb-3 space-y-2 rounded-xl bg-tone-info-soft p-3" data-testid="policy-trial">
+      <h4 className="font-semibold">{t('trialDate',{date:trial.reviewAt.slice(0,16).replace('T',' ')})}</h4>
+      <p>{t('trialChange',{from:t('profile.'+trial.previous),to:t('profile.'+trial.profile)})}</p>
+      <p className="text-xs">{t('trialHelp')}</p>
+      <div className="flex flex-wrap gap-2">
+        {decision ? <>
+          <p className="w-full font-semibold">{t('trialDecision',{profile:t('profile.'+(decision==='keep'?trial.profile:trial.previous))})}</p>
+          <button className={control} disabled={busy} onClick={()=>choose(undefined)}>{t('cancel')}</button>
+          <button className={control} disabled={busy} onClick={()=>finish(decision)}>{t('trialConfirm')}</button>
+        </> : <>
+          {(['keep','restore'] as const).map(option=><button key={option} className={control} disabled={busy}
+            onClick={()=>{choose(option);confirm('')}}>{t(option==='keep'?'trialKeep':'trialRestore')}</button>)}
+        </>}
+      </div>
+    </section>}
     <p className="text-xs text-muted-foreground">{t('optimiseHelp')}</p>
     <section data-testid="policy-history" className="my-3 space-y-2 rounded-lg bg-muted/60 p-3">
       <h4 className="font-semibold">{t('policyVersions')}</h4>
@@ -32,6 +56,7 @@ export function RankingPolicy({data,busy,save}:{
           return <li key={entry.version} className="flex flex-wrap items-center justify-between gap-2 py-3">
             <div className="space-y-1">
               <p className="font-semibold">{t('policyNumber',{version:entry.version})} · {t('profile.'+entry.profile)}
+                {entry.kind!=='manual' && ' · '+t('policyEvent.'+entry.kind)}
                 {active && <span className="text-primary-accessible"> · {t('policyActive')}</span>}</p>
               {entry.recordedAt && <p className="text-xs text-muted-foreground">{entry.manager} · <time dateTime={entry.recordedAt}>
                 {t('policyDate',{date:entry.recordedAt.slice(0,16).replace('T',' ')})}</time></p>}
@@ -71,12 +96,19 @@ export function RankingPolicy({data,busy,save}:{
       </div>)}
     </dl>
     {selected!==data.rankPolicy.profile && <div className="flex flex-wrap items-center gap-2 py-3">
+      <label className="flex w-full flex-wrap items-center gap-2">{t('trialLabel')}
+        <select className={control} value={days} disabled={busy} onChange={e=>{setDays(Number(e.target.value));confirm('')}}>
+          <option value={0}>{t('trialOff')}</option>
+          {periods.map(n=><option key={n} value={n}>{t('trialDays',{n})}</option>)}
+        </select>
+      </label>
+      {days>0 && <p className="text-xs">{t('trialHelp')}</p>}
       {reviewing && <p className="w-full text-xs">{t('optimiseConfirmHelp')}</p>}
       {reviewing && <button disabled={busy} className={control} onClick={()=>confirm('')}>{t('cancel')}</button>}
-      <button disabled={busy} className={control+' text-primary-accessible'} onClick={()=>{
+      <button disabled={busy || !!decision || (days>0 && !periods.includes(days))} className={control+' text-primary-accessible'} onClick={()=>{
         if (!reviewing) return confirm(signature)
         confirm('')
-        save(selected)
+        save(selected,days)
       }}>{t(reviewing?'optimiseConfirm':'optimiseReview')}</button>
     </div>}
   </details>
@@ -163,6 +195,8 @@ export function ForecastCalibration({summary,busy,save}:{
   const t=useTranslations('weeklyReview')
   const format=new Intl.NumberFormat(useLocale(),{maximumFractionDigits:2})
   const choice=calibratedForecast(summary)
+  const confidence=choice && forecastConfidence(choice,summary.forecasts)
+  const percent=new Intl.NumberFormat(useLocale(),{style:'percent',maximumFractionDigits:1})
   const result=observedCalibration(summary.forecasts)
   const reliability=forecastReliability(summary.forecasts)
   const saved=summary.forecasts.some(row=>row.startsOn===summary.tomorrow)
@@ -176,6 +210,15 @@ export function ForecastCalibration({summary,busy,save}:{
         <p className="font-semibold">{t('calibrationBand',{range:limits(choice),n:choice.samples})}</p>
         <p className="text-xs text-muted-foreground">{t('calibrationHelp')}</p>
       </> : <p className="text-xs">{t('forecastNotReady')}</p>}
+      {confidence && <section data-testid="forecast-confidence" className="space-y-2 rounded-lg bg-card p-3">
+        <h5 className="font-semibold">{t('confidenceFor',{method:t('method.'+choice.method)})}</h5>
+        <p className={confidence.above ? 'text-tone-warning-fg':''}>{t('rangeState.'+confidence.state)}</p>
+        {confidence.interval && <>
+          <p className="text-xs tabular-nums">{t('reliableRanges',{covered:confidence.covered,ranged:confidence.ranged,high:confidence.above,low:confidence.below})}</p>
+          <p className="text-xs">{t('coverageInterval',{low:percent.format(confidence.interval.lower),high:percent.format(confidence.interval.upper)})}</p>
+        </>}
+        <p className="text-xs text-muted-foreground">{t('confidenceMethod')}</p>
+      </section>}
       {saved ? <p className="text-tone-success-fg">{t('calibrationRecorded')}</p> : !summary.canRecord ?
         <p className="text-tone-warning-fg">{t('calibrationExpiry')}</p> :
         <button className={control+' text-primary-accessible'} disabled={busy} onClick={()=>save(choice)}>{t('calibrationSave')}</button>}

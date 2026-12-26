@@ -114,6 +114,9 @@ it('records a human sandbox decision once for the exact latest pair of runs and 
   await call({op:'diagnose'})
   const first=(await (await call(run)).json()).diagnostic
   const decide={op:'decideSandbox',revision,runVersion:1,reviewVersion:0,diagnosticAt:first.checkedAt,decision:'accept'}
+  const prepare={op:'prepareOnboarding',revision,runVersion:2,reviewVersion:2,diagnosticAt:first.checkedAt}
+  expect((await call(prepare)).status).toBe(409)
+  expect((await call({...prepare,endpoint:'unapproved'})).status).toBe(400)
   expect((await call(decide)).status).toBe(409)
   expect((await call({...decide,decision:'release'})).status).toBe(400)
   expect((await call({...decide,endpoint:'remote'})).status).toBe(400)
@@ -130,12 +133,21 @@ it('records a human sandbox decision once for the exact latest pair of runs and 
   const result=await Promise.all([call(accept),call(accept)])
   expect(result.map(row=>row.status).sort()).toEqual([200,409])
   const saved=await result.find(row=>row.ok)!.json()
+  const binding=await (await call(prepare)).json()
+  expect(binding).toEqual({packet:expect.any(String),acceptedAt:expect.any(String),validUntil:expect.any(String),
+    reviewVersion:2,runVersion:2})
+  expect(await (await call(prepare)).json()).toEqual(binding)
+  expect((await call(prepare,undefined,otherBrand)).status).toBe(409)
+  session.user=editor
+  expect((await call(prepare)).status).toBe(403)
+  resetActor()
   expect(saved.releaseReview).toMatchObject({liveRelease:'blocked',liveVerified:false,externalSpend:0})
   expect(saved.diagnostic.decisions).toMatchObject([{version:2,runVersion:2,decision:'accept',eligible:true},{decision:'return'}])
   expect((await call({...accept,reviewVersion:2})).status).toBe(409)
   expect((await (await call()).json()).diagnostic.decisions).toEqual(saved.diagnostic.decisions)
   await expect(pg.exec('delete from weekly_review_sandbox_decisions')).rejects.toThrow(/permission denied/)
   await call({...run,runVersion:2,diagnosticAt:first.checkedAt})
+  expect((await call(prepare)).status).toBe(409)
   expect((await call({...accept,reviewVersion:2,decision:'return'})).status).toBe(409)
   await call({op:'diagnose'})
   expect((await (await call()).json()).diagnostic.decisions).toEqual([])

@@ -105,6 +105,7 @@ export type Monitor = {
   attention: ReviewException[]
 }
 export type CustomerRow = {
+  actions:RecoveryActionEvent[]
   followup: { version:number; owner:string|null; mine:boolean; hours:number|null } | null
   watch: 'returned' | 'quiet' | 'due' | 'soon' | 'nextWeek' | 'expiry' | 'gap' | 'setback' | null
   durability: DurabilityPoint[]
@@ -129,7 +130,12 @@ export type HealthPoint = {
   week: string; health: 'attention' | 'watch' | 'clear' | 'quiet'; open: number; overdue: number; escalations: number
   exceptions: number; blocked: number; unmeasured: number
 }
-export type RecoveryGroup = 'all' | 'start' | 'active' | 'due' | 'recovered' | 'watch' | 'mine'
+export type RecoveryActionEvent = {
+  version:number; startVersion:number; kind:'begin'|'complete'|'cancel'
+  step:import('./recovery-advice').Step; at:string; actor:string; canClose:boolean
+  health:HealthPoint['health']; count:number|null; initial:number|null
+}
+export type RecoveryGroup = 'all' | 'start' | 'active' | 'due' | 'recovered' | 'watch' | 'mine' | 'actions'
 export type DurabilityState = 'sustained' | 'relapsed' | 'pending' | 'unknown'
 export type DurabilityPoint = { days: number; state: DurabilityState; opens: string; closes: string }
 export type DurabilityTotals = Record<DurabilityState,number> & { days: number }

@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { adaptiveOutlook, utilisation } from '@/lib/integrations/weekly-review/outlook'
+import { adaptiveOutlook, calibratedForecast, utilisation } from '@/lib/integrations/weekly-review/outlook'
 import type { Booking, WorkingHours } from '@/lib/integrations/weekly-review/optimizer'
 import type { ClaimForecast, ExceptionSummary, Monitor } from '@/lib/integrations/weekly-review/types'
 import { ForecastCalibration } from './WeeklyOptimisation'
@@ -58,6 +58,7 @@ export function ExceptionForecast({ summary,busy,record }: { summary:ExceptionSu
   const {validation}=summary
   const [capacity,setCapacity]=useState('')
   const demand=adaptiveOutlook(summary)
+  const forecast=calibratedForecast(summary)
   const active=summary.deadlines.at(-1)?.due || summary.overdue
   if (!demand && !active && !summary.trend.some(row=>row.claims)) return null
   const gap=demand && /^\d{1,5}$/.test(capacity) ? Math.max(0,demand.estimate-Number(capacity)) : null
@@ -85,6 +86,9 @@ export function ExceptionForecast({ summary,busy,record }: { summary:ExceptionSu
       </div>
       {gap!==null && <p role="status" className={'font-medium '+(gap?'text-tone-warning-fg':'text-tone-success-fg')}>
         {gap ? t('demandShortfall',{n:gap}) : t('demandCovered')}
+      </p>}
+      {gap!==null && forecast && forecast.radius!==null && <p className="text-xs text-muted-foreground">
+        {t('rangeStress',{upper:forecast.predicted+forecast.radius,shortfall:Math.max(0,forecast.predicted+forecast.radius-Number(capacity))})}
       </p>}
       <section className="space-y-2 rounded-lg bg-muted/60 p-3" data-testid="adaptive-forecast">
         <h5 className="font-semibold">{t('adaptiveTitle',{method:t('method.'+demand.method)})}</h5>

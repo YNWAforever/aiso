@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowUpRight, RefreshCw } from 'lucide-react'
 import { RecoveryOutcomes, RecoverySignals } from '@/components/enterprise/WeeklyInsights'
-import type { CustomerRow, Customers, RecoveryGroup } from '@/lib/integrations/weekly-review/types'
+import type { CustomerRow, Customers, RecoveryGroup, RecoveryActionEvent } from '@/lib/integrations/weekly-review/types'
+import type { Step } from '@/lib/integrations/weekly-review/recovery-advice'
 import { guidedActionsHref, guidedExecutiveReportHref, guidedAssistantConnectionsHref } from '@/lib/operating-loop/links'
 import { prioritiseRecovery } from '@/lib/integrations/weekly-review/recovery-advice'
 
@@ -13,6 +14,7 @@ const button = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border
 const planKey = (row: CustomerRow) => [row.clientId, row.revision, row.recovery?.version].join('/')
 const batchLimit = 10
 type RecoveryAction = { op:'startRecovery' } | { op:'checkRecovery'; batch?:boolean } |
+  { op:'trackRecovery'; kind:RecoveryActionEvent['kind']; step:Step } |
   { op:'captureCheckpoint'; days:number } | { op:'setFollowup'; hours:number|null }
 
 function FollowupControl({ followup,busy,save }:{
@@ -40,7 +42,7 @@ function FollowupControl({ followup,busy,save }:{
   </div>
 }
 
-function RecoveryAdvice({rows}:{rows:CustomerRow[]}) {
+function RecoveryAdvice({rows,busy,begin}:{rows:CustomerRow[];busy:boolean;begin:(row:CustomerRow,step:Step)=>void}) {
   const t=useTranslations('weeklyReview'),lang=useLocale()
   const recommendations=prioritiseRecovery(rows)
   if (!recommendations.length) return null
@@ -67,6 +69,8 @@ function RecoveryAdvice({rows}:{rows:CustomerRow[]}) {
             </div>
           </div>
           <div className="flex flex-wrap gap-x-3">
+            {row.actions[0]?.kind!=='begin' && <button type="button" className={button} disabled={busy}
+              onClick={()=>begin(row,a.step)}>{t('actionBegin')}</button>}
             {href!==plan && <a href={href} className="inline-flex min-h-11 items-center gap-1 font-semibold text-primary-accessible underline">
               {t('adviceInspect')}<ArrowUpRight size={15} aria-hidden />
             </a>}
@@ -76,6 +80,42 @@ function RecoveryAdvice({rows}:{rows:CustomerRow[]}) {
           </div>
         </li>
       })}
+    </ol>
+  </section>
+}
+
+function ActionHistory({row,busy,close}:{row:CustomerRow;busy:boolean;close:(kind:'complete'|'cancel')=>void}) {
+  const t=useTranslations('weeklyReview')
+  const [choice,select]=useState<'complete'|'cancel'>()
+  const current=row.actions[0]
+  if (!current) return null
+  return <section className="space-y-2 rounded-xl border border-border p-3 text-sm lg:col-span-3" data-testid="recovery-actions">
+    <h4 className="font-semibold">{t('actionHistory')}</h4>
+    {current.kind==='begin' && <>
+      <p>{t('adviceStep.'+current.step)}</p>
+      <p className="text-xs text-muted-foreground">{t('actionHelp')}</p>
+      {current.canClose && <div className="flex flex-wrap gap-2">
+        {choice ? <>
+          <p className="w-full">{t('actionConfirm.'+choice)}</p>
+          <button disabled={busy} className={button} onClick={()=>select(undefined)}>{t('cancel')}</button>
+          <button disabled={busy} className={button} onClick={()=>{select(undefined);close(choice)}}>{t('actionSave')}</button>
+        </> : <>
+          <button disabled={busy} className={button} onClick={()=>select('complete')}>{t('actionComplete')}</button>
+          <button disabled={busy} className={button} onClick={()=>select('cancel')}>{t('actionCancel')}</button>
+        </>}
+      </div>}
+    </>}
+    <ol className="max-h-60 divide-y divide-border overflow-auto text-xs">
+      {row.actions.map(event=><li key={event.version} className="space-y-1 py-2">
+        <div className="flex flex-wrap justify-between gap-1">
+          <strong>{t('actionState.'+event.kind)} · {event.actor}</strong>
+          <time dateTime={event.at}>{t('policyDate',{date:new Date(event.at).toISOString().slice(0,16).replace('T',' ')})}</time>
+        </div>
+        {event.kind!=='begin' && <p>{t('adviceStep.'+event.step)}</p>}
+        <p>{t('actionNumber',{n:event.startVersion})} · {t('health.'+event.health)}
+          {event.initial!==null && event.count!==null && ' · '+(event.kind==='begin'
+            ? t('adviceCount',{n:event.initial}) : t('actionSignal',{initial:event.initial,now:event.count}))}</p>
+      </li>)}
     </ol>
   </section>
 }
@@ -130,6 +170,7 @@ export function WeeklyCustomers() {
         const res = await fetch('/api/dashboard/clients/' + encodeURIComponent(row.clientId) + '/weekly-review', {
           method: 'POST', cache: 'no-store', redirect: 'error', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ op:action.op, revision:row.revision,recoveryVersion:row.recovery?.version ?? 0,
+            ...(action.op==='trackRecovery' && {kind:action.kind,step:action.step,actionVersion:row.actions[0]?.version ?? 0}),
             ...(action.op==='captureCheckpoint' && {days:action.days}),
             ...(action.op==='setFollowup' && {hours:action.hours,followupVersion:row.followup?.version}) }),
         })
@@ -142,6 +183,7 @@ export function WeeklyCustomers() {
     select([])
     if (action.op==='checkRecovery' && action.batch) setNotice(t('batchReport',counts))
     else if (counts.failed) setNotice(t('error'))
+    else if (action.op==='trackRecovery') setNotice(t(counts.stale?'actionConflict':'actionSaved'))
     else if (action.op==='setFollowup') setNotice(t(counts.stale?'followupConflict':'followupSaved'))
     else if (action.op==='captureCheckpoint') setNotice(t(counts.stale?'checkpointConflict':'checkpointSaved'))
     else if (counts.stale) setNotice(t('recoveryConflict'))
@@ -191,14 +233,14 @@ export function WeeklyCustomers() {
     {notice && <p role="status" className="text-sm font-medium">{notice}</p>}
     {failed ? <p role="alert">{t('error')}</p> : !data ? <p role="status">{t('loading')}</p> : <>
       <div className="flex flex-wrap gap-2">
-        {(['all','start','active','due','recovered','watch','mine'] as const).map(filter =>
+        {(['all','start','active','due','recovered','watch','mine','actions'] as const).map(filter =>
           <button key={filter} aria-pressed={group === filter} disabled={busy}
             className={button + ' aria-pressed:bg-tone-info-soft aria-pressed:text-tone-info-fg aria-pressed:border-primary'}
             onClick={() => navigate(0, filter)}>
-            {t(filter==='mine'?'myFollowups':filter==='watch' ? 'watchTitle' : 'portfolioGroup.' + filter)} <span className="tabular-nums">{data.summary[filter]}</span>
+            {t(filter==='actions'?'trackedActions':filter==='mine'?'myFollowups':filter==='watch' ? 'watchTitle' : 'portfolioGroup.' + filter)} <span className="tabular-nums">{data.summary[filter]}</span>
           </button>)}
       </div>
-      <RecoveryAdvice rows={data.rows} />
+      <RecoveryAdvice rows={data.rows} busy={busy} begin={(row,step)=>recover([row],{op:'trackRecovery',kind:'begin',step})} />
       <RecoveryOutcomes summary={data.summary} />
       {selected.length > 0 && <div className="flex flex-wrap gap-2">
         <button disabled={busy} className={button + ' text-primary-accessible'}
@@ -282,6 +324,8 @@ export function WeeklyCustomers() {
               href={connected ? guidedActionsHref(lang, row.clientId) + '#weekly-monitor' : guidedExecutiveReportHref(lang, row.clientId)}>
               {t(connected ? 'openQueue' : 'manage')}<ArrowUpRight aria-hidden size={16} />
             </a>
+            {connected && row.actions.length>0 && <ActionHistory row={row} busy={busy} key={row.actions[0].version}
+              close={kind=>recover([row],{op:'trackRecovery',kind,step:row.actions[0].step})} />}
             {connected && (plan || needsPlan) && <section data-testid="customer-recovery"
               className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/60 p-4 text-sm lg:col-span-3">
               <div className="max-w-2xl space-y-1">

@@ -4,29 +4,36 @@ import { conflict, enterpriseWrite } from '@/lib/enterprise/store'
 import type { Actor } from './store'
 import type { Feedback, Vote, RankPolicy, RankProfile } from './planning'
 
-export type PolicyRecord = RankPolicy & { recordedAt:string|null; manager:string|null }
+export type PolicyRecord = RankPolicy & { recordedAt:string|null; manager:string|null
+  kind:'manual'|'trial'|'keep'|'restore'; previous:RankProfile|null; reviewAt:string|null }
 export async function rankPolicy(scope:Actor,revision:number) {
   const sql=db()
   const rows=await sql`
-    select p.profile,p.version,p.recorded_at,coalesce(nullif(m.display_name,''),left(m.id::text,8)) as manager
+    select p.profile,p.version,p.recorded_at,p.change_kind,p.previous_profile,p.review_at,
+      coalesce(nullif(m.display_name,''),left(m.id::text,8)) as manager
     from weekly_review_rank_policies p left join profiles m on m.account_id=p.account_id and m.id=p.actor_id
       and enterprise_active_member_role(p.account_id,${scope.actor}::uuid)='manager'
     where p.account_id=${scope.accountId}::uuid and p.client_id=${scope.clientId}::uuid and p.grant_revision=${revision}
       and enterprise_active_member_role(p.account_id,${scope.actor}::uuid) is not null
     order by p.version desc limit 10`
   const history:PolicyRecord[]=rows.map(r=>({profile:r.profile,version:r.version,
-    recordedAt:new Date(r.recorded_at).toISOString(),manager:r.manager}))
-  if (history.length<10) history.push({profile:'standard',version:0,recordedAt:null,manager:null})
+    recordedAt:new Date(r.recorded_at).toISOString(),manager:r.manager,kind:r.change_kind,
+    previous:r.previous_profile,reviewAt:r.review_at ? new Date(r.review_at).toISOString() : null}))
+  if (history.length<10) history.push({profile:'standard',version:0,recordedAt:null,manager:null,
+    kind:'manual',previous:null,reviewAt:null})
   const {profile,version}=history[0]
   return {current:{profile,version},history}
 }
 
-export async function setRankPolicy(scope:Actor,revision:number,version:number,profile:RankProfile) {
+export async function setRankPolicy(scope:Actor,revision:number,version:number,profile:RankProfile,days=0) {
   const {accountId,clientId,actor}=scope
   const sql=db()
   const rows=await enterpriseWrite(scope,sql`
-    insert into weekly_review_rank_policies(account_id,client_id,grant_revision,version,actor_id,profile)
-    select g.account_id,g.client_id,g.revision,${version+1},${actor}::uuid,${profile}
+    insert into weekly_review_rank_policies(account_id,client_id,grant_revision,version,actor_id,profile,
+      change_kind,previous_profile,review_at)
+    select g.account_id,g.client_id,g.revision,${version+1},${actor}::uuid,${profile},
+      ${days?'trial':'manual'},case when ${days>0} then coalesce(prior.profile,'standard') end,
+      case when ${days>0} then statement_timestamp()+${days}*interval '24 hours' end
     from weekly_review_grants g left join lateral (
       select profile,version from weekly_review_rank_policies p where p.account_id=g.account_id
         and p.client_id=g.client_id and p.grant_revision=g.revision order by version desc limit 1
@@ -34,6 +41,22 @@ export async function setRankPolicy(scope:Actor,revision:number,version:number,p
     where g.account_id=${accountId}::uuid and g.client_id=${clientId}::uuid and g.revision=${revision}
       and weekly_manager_allowed(g.account_id,g.client_id,${actor}::uuid,g.revision)
       and coalesce(prior.version,0)=${version} and coalesce(prior.profile,'standard')<>${profile}
+      and g.expires_at>statement_timestamp()+${days}*interval '24 hours'
+    on conflict do nothing returning version`)
+  if (!rows.length) conflict()
+}
+
+export async function finishRankTrial(scope:Actor,revision:number,version:number,decision:'keep'|'restore') {
+  const {accountId,clientId,actor}=scope
+  const sql=db()
+  const rows=await enterpriseWrite(scope,sql`
+    insert into weekly_review_rank_policies(account_id,client_id,grant_revision,version,actor_id,profile,change_kind)
+    select p.account_id,p.client_id,p.grant_revision,p.version+1,${actor}::uuid,
+      case when ${decision==='keep'} then p.profile else p.previous_profile end,${decision}
+    from (select * from weekly_review_rank_policies where account_id=${accountId}::uuid and client_id=${clientId}::uuid
+      and grant_revision=${revision} order by version desc limit 1) p
+    where p.change_kind='trial' and p.version=${version}
+      and weekly_manager_allowed(p.account_id,p.client_id,${actor}::uuid,p.grant_revision)
     on conflict do nothing returning version`)
   if (!rows.length) conflict()
 }

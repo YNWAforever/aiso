@@ -4,20 +4,38 @@ import { weeklyEnabled } from './policy'
 import { healthDirection } from './effectiveness'
 import { conflict, enterpriseWrite } from '@/lib/enterprise/store'
 import type { Actor } from './store'
-import type { CustomerRow, Customers, RecoveryGroup } from './types'
+import type { CustomerRow, Customers, RecoveryGroup, RecoveryActionEvent } from './types'
+import { recommendRecovery } from './recovery-advice'
 
 /** One account-scoped query. Inactive grants disclose connection health only. */
-export async function customerPage(accountId: string, actorId: string, page: number, group: RecoveryGroup = 'all'): Promise<Customers> {
+export async function customerPage(accountId: string, actorId: string, page: number, group: RecoveryGroup = 'all',
+  onlyClient:string|null=null): Promise<Customers> {
   const sql = db()
   const result = await sql`
     with portfolio as materialized (
-    select o.*,history.points,(date_trunc('week',now() at time zone 'UTC')::date-7)::text previous_week,
+    select o.*,history.points,actions.events,(date_trunc('week',now() at time zone 'UTC')::date-7)::text previous_week,
       recovery.record,case
         when recovery.record->>'state' in ('started','checked') then
           case when (recovery.record->>'due')::date <= (now() at time zone 'UTC')::date then 'due' else 'active' end
         when o.state in ('active','expiring') and o.health in ('watch','attention') then 'start'
         when recovery.record->>'state'='recovered' then 'recovered' else 'all' end as bucket
     from weekly_customer_health(${accountId}::uuid) o
+    left join lateral (
+      select jsonb_agg(x order by x.version desc) as events from (
+        select a.version,a.start_version as "startVersion",a.kind,a.step,a.recorded_at as at,
+          a.health,a.signal_count as count,b.signal_count as initial,
+          coalesce(nullif(p.display_name,''),left(p.id::text,8)) as actor,
+          (a.actor_id=${actorId}::uuid or enterprise_active_member_role(a.account_id,a.actor_id)
+            is distinct from 'manager') as "canClose"
+        from weekly_review_recovery_actions a join weekly_review_recovery_actions b
+          on b.account_id=a.account_id and b.client_id=a.client_id and b.grant_revision=a.grant_revision
+            and b.version=a.start_version and b.kind='begin'
+        join profiles p on p.account_id=a.account_id and p.id=a.actor_id
+        where a.account_id=${accountId}::uuid and a.client_id=o.id and a.grant_revision=o.grant_revision
+          and o.state in ('active','expiring')
+        order by a.version desc limit 10
+      ) x
+    ) actions on true
     left join lateral (
       select jsonb_agg(jsonb_build_object('week',p.week_start,'health',p.health,'open',p.open_count,
         'overdue',p.overdue,'escalations',p.escalations,'exceptions',p.exceptions,
@@ -51,6 +69,7 @@ export async function customerPage(accountId: string, actorId: string, page: num
       order by r.version desc limit 1
     ) recovery on true
     where enterprise_active_member_role(${accountId}::uuid,${actorId}::uuid)='manager'
+      and (${onlyClient}::uuid is null or o.id=${onlyClient}::uuid)
     ), periods as (
       select e.client_id,e.grant_revision,e.episode,
         min(e.version) filter(where e.kind='recovered') as recovery_version,
@@ -134,6 +153,7 @@ export async function customerPage(accountId: string, actorId: string, page: num
       select * from reviewed o where ${group}::text='all' or o.bucket=${group}
         or (${group}::text='watch' and o.watch is not null)
         or (${group}::text='mine' and o.followup->>'mine'='true')
+        or (${group}::text='actions' and o.events->0->>'kind'='begin')
       order by (o.bucket='due') desc,coalesce(o.record->>'overdue'='true',false) desc,
         case o.watch when 'returned' then 0 when 'due' then 1 else 2 end,
         (o.health='attention') desc,o.escalations desc,o.exceptions desc,o.blocked desc,o.overdue desc,
@@ -196,13 +216,14 @@ export async function customerPage(accountId: string, actorId: string, page: num
       jsonb_build_object('all',count(*),'start',count(*) filter(where bucket='start'),
         'active',count(*) filter(where bucket='active'),'due',count(*) filter(where bucket='due'),
         'watch',count(*) filter(where watch is not null),'mine',count(*) filter(where followup->>'mine'='true'),
+        'actions',count(*) filter(where events->0->>'kind'='begin'),
         'recovered',count(*) filter(where bucket='recovered')) || (select totals from episodes) as summary
     from reviewed`
   const rows = result[0].items as typeof result
   return {
     more: rows.length > 50, summary: result[0].summary,
     rows: rows.slice(0, 50).map((row): CustomerRow => ({
-      group: row.bucket, watch: row.watch, followup:row.followup,
+      group: row.bucket, watch: row.watch, followup:row.followup,actions:row.events ?? [],
       durability: row.durability, history: row.points ?? [], recovery: row.record ?? null, revision: row.grant_revision,
       direction: healthDirection({ health: row.health, history: row.points ?? [] }, row.previous_week),
       health: row.health, unmeasured: row.unmeasured, dueSoon: row.due_soon, blocked: row.blocked,
@@ -213,6 +234,45 @@ export async function customerPage(accountId: string, actorId: string, page: num
       lastMeasurement: row.last_measurement ? new Date(row.last_measurement).toISOString() : null,
     })),
   }
+}
+
+/** Track the recommended step independently of any recovery plan. Never credit an action as a recovery. */
+export async function trackRecovery(scope:Actor,revision:number,version:number,recoveryVersion:number,
+  kind:RecoveryActionEvent['kind'],step:string) {
+  const {accountId,clientId,actor}=scope
+  const [row]=(await customerPage(accountId,actor,0,'all',clientId)).rows
+  if (!row || row.revision!==revision || (row.recovery?.version ?? 0)!==recoveryVersion) return conflict()
+  const last=row.actions[0]
+  const expected=kind==='begin' ? recommendRecovery(row)?.step : last?.step
+  if (!expected || expected!==step || (last?.version ?? 0)!==version) return conflict()
+  const sql=db()
+  const rows=await enterpriseWrite(scope,sql`
+    insert into weekly_review_recovery_actions(account_id,client_id,grant_revision,version,start_version,
+      actor_id,kind,step,health,signal_count,recovery_version)
+    select ${accountId}::uuid,o.id,o.grant_revision,${version+1},${kind==='begin'?version+1:version},
+      ${actor}::uuid,${kind},${expected},o.health,
+      case ${expected}::text when 'blocked' then o.blocked when 'exceptions' then o.exceptions
+        when 'escalations' then o.escalations when 'overdue' then o.overdue when 'unmeasured' then o.unmeasured
+        when 'awaiting' then o.awaiting when 'dueSoon' then o.due_soon end,${recoveryVersion}
+    from weekly_customer_health(${accountId}::uuid) o left join lateral (
+      select a.version,a.actor_id,a.step,a.kind from weekly_review_recovery_actions a
+      where a.account_id=${accountId}::uuid and a.client_id=o.id and a.grant_revision=o.grant_revision
+      order by a.version desc limit 1
+    ) prior on true
+    where o.id=${clientId}::uuid and o.grant_revision=${revision} and o.state in ('active','expiring')
+      and weekly_manager_allowed(${accountId}::uuid,o.id,${actor}::uuid,o.grant_revision)
+      and coalesce(prior.version,0)=${version}
+      and coalesce((select max(r.version) from weekly_review_recovery_events r where r.account_id=${accountId}::uuid
+        and r.client_id=o.id and r.grant_revision=o.grant_revision),0)=${recoveryVersion}
+      and case when ${kind==='begin'} then prior.kind is distinct from 'begin'
+        and (o.health,o.state,o.overdue,o.escalations,o.exceptions,o.blocked,o.unmeasured,o.awaiting,o.due_soon)
+          is not distinct from (${row.health}::text,${row.state}::text,${row.overdue}::int,${row.escalations}::int,
+            ${row.exceptions}::int,${row.blocked}::int,${row.unmeasured}::int,${row.awaiting}::int,${row.dueSoon}::int)
+        else prior.kind='begin' and prior.step=${expected} and (prior.actor_id=${actor}::uuid
+          or enterprise_active_member_role(${accountId}::uuid,prior.actor_id) is distinct from 'manager') end
+    on conflict do nothing returning version`)
+  if (!rows.length) conflict()
+  return {version:rows[0].version}
 }
 
 /** Manager checks are observations. The client cannot supply a health label or declare success. */

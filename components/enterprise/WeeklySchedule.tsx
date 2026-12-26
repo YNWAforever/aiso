@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { Monitor, TrackedWork } from '@/lib/integrations/weekly-review/types'
-import { bookingLimit, previewBookings, proposeAllocation, type Booking, type WorkingHours, type Transfer } from '@/lib/integrations/weekly-review/optimizer'
+import { bookingLimit, previewBookings, proposeAllocation, transferOptions, transferAdvice, type Booking, type WorkingHours, type Transfer } from '@/lib/integrations/weekly-review/optimizer'
 import { WeeklyUtilisation } from './WeeklyOutlook'
 
 const control = 'min-h-11 rounded-lg border border-border bg-card px-3 text-sm font-medium disabled:opacity-60'
@@ -43,10 +43,13 @@ export function SlotSuggestions({ data, busy, book, batch, transfer }: {
   const t = useTranslations('weeklyReview')
   const [hours, setHours] = useState({ start:1, end:10, weekends:false, compact:false })
   const [reviewed, review] = useState('')
+  const [preferred,prefer]=useState('')
   const preview = previewBookings(data,hours)
   const { suggestions,slots,blocks } = preview
   const allocation=proposeAllocation(data,hours,preview)
-  const choice=allocation[0]
+  const options=allocation.length ? transferOptions(data,hours,preview) : []
+  const choice=options.find(row=>row.ownerId===preferred) ?? options[0]
+  const advice=choice && transferAdvice(data,choice)
   const groupId=JSON.stringify([data.revision,hours,allocation])
   const allocating=allocation.length>1 && reviewed===groupId
   const loads=data.assignees.map(member=>{
@@ -117,8 +120,24 @@ export function SlotSuggestions({ data, busy, book, batch, transfer }: {
     </section>}
     {choice && !confirming && !allocating && <div data-testid="capacity-move" className="mb-3 space-y-2 rounded-lg border border-border p-3">
       <h4 className="font-semibold">{t('moveHeading')}</h4>
+      {options.length>1 && <label className="flex flex-wrap items-center gap-2">
+        {t('moveCompare')}
+        <select className={control} value={choice.ownerId} disabled={busy || moving}
+          onChange={e=>{review('');prefer(e.target.value)}}>
+          {options.map(option=><option key={option.ownerId} value={option.ownerId}>
+            {data.assignees.find(m=>m.id===option.ownerId)?.name} · {display(option.start)}
+          </option>)}
+        </select>
+      </label>}
       <p className="text-xs text-muted-foreground">{t('moveWhy.'+choice.reason)}</p>
       <p>{t('workAction.'+work.get(choice.workId)!.action)} · {t('due',{date:choice.due})}</p>
+      {advice && <section data-testid="allocation-advice" className="space-y-1 rounded-lg bg-muted/60 p-3 text-xs">
+        <p className="font-semibold">{t('allocationHint.'+advice.warning)}</p>
+        <p>{t('moveSpare',{hours:Math.floor(advice.spareMinutes/60),minutes:advice.spareMinutes%60})}
+          {' · '}{advice.remaining===null?t('moveUnlimited'):t('moveRemaining',{n:advice.remaining})}</p>
+        <p>{advice.completed ? t('moveTrack',{met:advice.onTime,n:advice.completed}) : t('moveNoHistory')}</p>
+        {options.length>1 && <p>{t('moveOptionsHelp')}</p>}
+      </section>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="font-semibold">{work.get(choice.workId)!.owner} → {data.assignees.find(m=>m.id===choice.ownerId)?.name}</p>

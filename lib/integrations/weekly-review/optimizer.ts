@@ -91,7 +91,8 @@ export type Transfer = Booking & {
 export const transferLimit = 5
 
 /** Prefer unplaceable work, then deadline and priority. A recipient cannot also donate in this plan. */
-export function proposeAllocation(data:Monitor,hours:WorkingHours,preview=previewBookings(data,hours),limit=transferLimit) {
+export function proposeAllocation(data:Monitor,hours:WorkingHours,preview=previewBookings(data,hours),limit=transferLimit,
+  mode:'group'|'alternatives'='group') {
   const choices:Transfer[]=[]
   if (!data.manager || !data.active || !data.canManage) return choices
   const members=new Map(data.assignees.map(member=>[member.id,member]))
@@ -121,15 +122,36 @@ export function proposeAllocation(data:Monitor,hours:WorkingHours,preview=previe
         sourceOpen:source?.open ?? null,sourceVersion:source?.capacityVersion ?? null,
         targetOpen:target.open,targetVersion:target.capacityVersion,
         reason:blocked?'unavailable':over?'capacity':!row.start?'window':'balance' })
+      if (mode==='alternatives') {
+        if (choices.length>=limit) return choices
+        continue
+      }
       schedule.push({ownerId:target.id,start:proposal.start})
       change.set(item.ownerId,delta(item.ownerId)-1)
       change.set(target.id,delta(target.id)+1)
       break
     }
-    if (choices.length>=limit) break
+    if (choices.length>=limit || (mode==='alternatives' && choices.length>0)) break
   }
   return choices
 }
 export function proposeTransfer(data:Monitor,hours:WorkingHours,preview=previewBookings(data,hours)) {
   return proposeAllocation(data,hours,preview,1)[0] ?? null
+}
+
+/** Compare feasible destinations for the same first review. Never reserve the alternatives together. */
+export function transferOptions(data:Monitor,hours:WorkingHours,preview=previewBookings(data,hours)) {
+  return proposeAllocation(data,hours,preview,3,'alternatives')
+}
+
+export function transferAdvice(data:Monitor,choice:Transfer) {
+  const target=data.assignees.find(m=>m.id===choice.ownerId)
+  const results=data.allocationResults?.owners.find(owner=>owner.id===choice.ownerId)
+  const end=Math.min(Date.parse(choice.due+'T00:00:00Z')+day,Date.parse(data.scheduleUntil!))
+  const spareMinutes=Math.max(0,Math.floor((end-Date.parse(choice.start)-slot)/60000))
+  const remaining=target?.limit==null ? null : Math.max(0,target.limit-choice.targetOpen-1)
+  const completed=results ? results.onTime+results.late : 0
+  const warning=spareMinutes<60 ? 'deadline' : remaining===0 ? 'full' :
+    target?.overdue ? 'overdue' : 'available'
+  return {spareMinutes,remaining,completed,onTime:results?.onTime ?? 0,warning}
 }

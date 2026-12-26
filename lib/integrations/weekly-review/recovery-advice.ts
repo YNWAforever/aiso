@@ -2,7 +2,7 @@ import type { CustomerRow, HealthPoint } from './types'
 
 const signals = ['blocked','exceptions','escalations','overdue','unmeasured','awaiting','dueSoon'] as const
 type Signal = typeof signals[number]
-type Step = Signal | 'checkpoint' | 'access' | 'recheck' | 'evidence' | 'owner'
+export type Step = Signal | 'checkpoint' | 'access' | 'recheck' | 'evidence' | 'owner'
 type Advice = {
   step:Step; priority:number; count:number|null; recurring:number; observations:number
   lastCheck:number|null; returned:boolean

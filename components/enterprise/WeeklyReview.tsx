@@ -6,7 +6,7 @@ import { ArrowDown, Check, LockKeyhole, RefreshCw, RotateCcw, X } from 'lucide-r
 import { guidedActionsHref, guidedAssistantConnectionsHref, guidedExecutiveReportHref } from '@/lib/operating-loop/links'
 import { decisions, type Connection, type Release, type Review } from '@/lib/integrations/weekly-review/types'
 import { WeeklyAnswers } from '@/components/enterprise/WeeklyAnswers'
-import { WeeklyContract, ReadinessReceipt, ReleaseReview } from '@/components/enterprise/WeeklyContract'
+import { WeeklyContract, ReadinessReceipt, ReleaseReview, SandboxOnboarding } from '@/components/enterprise/WeeklyContract'
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60'
 const primary = button + ' border-transparent bg-primary text-primary-foreground hover:bg-primary/90'
@@ -134,6 +134,8 @@ export function WeeklyConnection({ clientId }: { clientId: string }) {
             rehearse={()=>request({op:'rehearseSandbox',revision:data.revision,
               runVersion:data.diagnostic?.runs?.[0]?.version ?? 0,diagnosticAt:data.diagnostic?.checkedAt})}
             run={()=>request({op:'reviewRelease',revision:data.revision})} />}
+          {data.manager && <SandboxOnboarding key={[data.revision,data.diagnostic?.checkedAt,data.diagnostic?.decisions?.[0]?.version].join('/')}
+            clientId={clientId} data={data} busy={busy} />}
           {data.manager && <WeeklyContract />}
         </div>}
         <form key={data.revision} className="space-y-4" onSubmit={event => {

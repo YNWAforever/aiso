@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest'
 import { prioritiseRecovery, recommendRecovery } from '@/lib/integrations/weekly-review/recovery-advice'
-import { forecastReliability } from '@/lib/integrations/weekly-review/outlook'
+import { forecastConfidence, forecastReliability } from '@/lib/integrations/weekly-review/outlook'
+import { transferAdvice, transferOptions } from '@/lib/integrations/weekly-review/optimizer'
 import { rankingAccuracy } from '@/lib/integrations/weekly-review/accuracy'
-import type { CustomerRow, RecordedForecast } from '@/lib/integrations/weekly-review/types'
+import type { CustomerRow, Monitor, RecordedForecast } from '@/lib/integrations/weekly-review/types'
 
 const customer = (fields:Partial<CustomerRow>) => ({
   clientId:'one',name:'A',revision:2,state:'active',health:'clear',watch:null,
@@ -40,6 +41,32 @@ it('samples full disjoint windows first, preserving zero actuals and excluding l
     worse:1,covered:1,ranged:2,lower:1,higher:0,dates:['2026-12-01','2026-12-08','2026-12-15']})
   expect(forecastReliability(rows.reverse())).toEqual(result)
   expect(forecastReliability([forecast(1,0,null,0,0)])).toMatchObject({completed:0,paired:0,mae:null,baselineError:null})
+})
+
+it('assesses only ranged periods for the proposed method and surfaces upper misses separately',()=>{
+  const choice=forecast(22,4,null,5,2)
+  const rows=[forecast(1,3,7,4,1),forecast(2,4,4,4,1),{...forecast(8,3,3,4,1),method:'mean' as const},
+    forecast(15,5,5,5,1),choice]
+  expect(forecastConfidence(choice,rows)).toMatchObject({state:'exceeded',covered:1,ranged:2,above:1,below:0,upper:6})
+  expect(forecastConfidence(choice,rows).interval?.lower).toBeCloseTo(0.09453,4)
+  expect(forecastConfidence(choice,[]).state).toBe('unverified')
+  expect(forecastConfidence({...choice,radius:null},rows)).toMatchObject({state:'noRange',upper:null})
+  expect(forecastConfidence(choice,[rows[1]]).state).toBe('limited')
+})
+
+it('offers distinct feasible owners for one job while respecting capacity and occupied time',()=>{
+  const data={active:true,manager:true,canManage:true,asOf:'2026-12-07T00:30Z',scheduleUntil:'2026-12-08T00:00Z',
+    items:[{id:'work',stage:'todo',ownerId:'current',due:'2026-12-07',revision:1,version:2}],
+    assignees:['current','a','b','c','d','e'].map(id=>({id,open:id==='current'?5:0,limit:id==='b'?0:4,
+      capacityVersion:0,overdue:0,dueSoon:0})),ranking:[],
+    schedule:[{ownerId:'a',start:'2026-12-07T01:00Z'}],
+  } as unknown as Monitor
+  const options=transferOptions(data,{start:1,end:2,weekends:false})
+  expect(options.map(row=>row.ownerId)).toEqual(['a','c','d'])
+  expect(options[0].start).toBe('2026-12-07T01:30Z')
+  expect(options.every(row=>row.workId==='work')).toBe(true)
+  expect(transferAdvice(data,options[0])).toMatchObject({remaining:3,warning:'available',completed:0})
+  expect(transferOptions({...data,manager:false},{start:1,end:2,weekends:false})).toEqual([])
 })
 
 it('separates different activations of the same profile and never borrows losses for a restored policy',()=>{

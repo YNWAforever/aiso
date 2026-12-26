@@ -17,7 +17,7 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s15'
+const output = 'artifacts/weekly-review-s16'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -62,6 +62,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
   page.setDefaultTimeout(12000)
   const errors: string[] = []
   let posted = 0
+  const onboardingBodies:string[]=[]
   let failSnapshot = false
   page.on('pageerror', err => errors.push(err.message))
   await page.route('**/*', async intercept => {
@@ -72,6 +73,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     }
     if (url.pathname === path || url.pathname === '/api/dashboard/weekly-reviews') {
       if (req.method() === 'POST') posted++
+      if (req.method()==='POST' && req.postDataJSON()?.op==='prepareOnboarding') onboardingBodies.push(req.postData()!)
       if (failSnapshot && url.pathname==='/api/dashboard/weekly-reviews' && req.method()==='POST') {
         failSnapshot=false
         return intercept.fulfill({ status:500,contentType:'application/json',body:'{}' })
@@ -159,6 +161,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await button(t.saveVerdict).click()
     await decisionPanel.getByText(t.localVerdict.return,{exact:true}).waitFor()
     await capture('sandbox-returned','local-acceptance')
+    expect(await button(t.onboardDownload).count()).toBe(0)
     await button(t.sandboxRun).click()
     await page.getByText(t.runsRepeated).waitFor()
     await page.getByText(t.verdictStale).waitFor()
@@ -196,6 +199,27 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.setViewportSize({width:375,height:812})
     await capture('accepted-mobile','local-acceptance')
     await page.setViewportSize({width:1200,height:940})
+    const [kitDownload]=await Promise.all([page.waitForEvent('download'),button(t.onboardDownload).click()])
+    const kitText=readFileSync(await kitDownload.path(),'utf8')
+    expect(JSON.parse(kitText)).toMatchObject({mode:'offline',liveRelease:'blocked',vendorConnected:false,externalSpend:0})
+    expect(kitText).not.toContain(ids.client)
+    writeFileSync(output+'/onboarding-'+lang+'.json',kitText)
+    const verifyKit=(value:string)=>page.getByLabel(t.onboardCheck).setInputFiles({
+      name:'offline-onboarding.json',mimeType:'application/json',buffer:Buffer.from(value),
+    })
+    await verifyKit(kitText.replace('budget-exceeded','private-onboarding-test'))
+    await page.getByText(t.onboardStatus.recovery).waitFor()
+    await capture('onboarding-rejected','sandbox-onboarding')
+    await verifyKit(kitText)
+    await page.getByText(t.onboardStatus.matched).waitFor()
+    const [kitResult]=await Promise.all([page.waitForEvent('download'),button(t.onboardSave).click()])
+    const result=readFileSync(await kitResult.path(),'utf8')
+    writeFileSync(output+'/onboarding-result-'+lang+'.json',result)
+    expect(JSON.parse(result)).toMatchObject({passed:true,status:'matched',liveRelease:'blocked',externalSpend:0})
+    expect(onboardingBodies).toHaveLength(3)
+    for (const body of onboardingBodies) expect(Object.keys(JSON.parse(body)).sort()).toEqual(
+      ['diagnosticAt','op','reviewVersion','revision','runVersion'])
+    await capture('onboarding','sandbox-onboarding')
     await page.getByText(t.contractReview).click()
     const beforeFile = posted
     const compare = async (value: object) => page.getByLabel(t.contractPick).setInputFiles({
@@ -367,6 +391,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     const beforePolicy=posted
     await profile.locator('summary').click()
     await page.getByLabel(t.optimiseLabel).selectOption('reduced')
+    await page.getByLabel(t.trialLabel).selectOption('7')
     await button(t.optimiseReview).click()
     await capture('policy-preview','rank-policy')
     expect(posted).toBe(beforePolicy)
@@ -376,10 +401,14 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await profile.locator('summary').click()
     expect(await page.getByLabel(t.optimiseLabel).inputValue()).toBe('reduced')
     await capture('policy-versions','policy-history')
+    await capture('trial-active','rank-policy')
     await button(t.policyReuse.replace('{n}','0')).click()
     expect(await page.getByLabel(t.optimiseLabel).inputValue()).toBe('standard')
-    await button(t.optimiseReview).click()
-    await button(t.optimiseConfirm).click()
+    const beforeTrial=posted
+    await button(t.trialRestore).click()
+    await capture('trial-restore','policy-trial')
+    expect(posted).toBe(beforeTrial)
+    await button(t.trialConfirm).click()
     await page.getByText(t.optimiseSaved).waitFor()
     await page.reload()
     await profile.locator('summary').click()
@@ -498,6 +527,13 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await advice.getByText(t.adviceStep.escalations).waitFor()
     expect(await advice.getByRole('link',{name:t.adviceInspect}).getAttribute('href')).toContain('#weekly-monitor')
     await capture('advice','recovery-advice')
+    await button(t.actionBegin).click()
+    await button(t.trackedActions+' 1').click()
+    await page.getByText('Trail Essentials').waitFor({state:'hidden'})
+    await button(t.actionComplete).waitFor()
+    await capture('action-open','weekly-customers')
+    await page.reload()
+    await button(t.actionComplete).waitFor()
     await advice.getByRole('link',{name:t.adviceCustomer}).click()
     expect(page.url()).toContain('#recovery-'+ids.client)
     failSnapshot=true
@@ -537,6 +573,16 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(await page.getByTestId('weekly-schedule').count()).toBe(0)
     await page.getByText(t.notReady).waitFor()
     await page.getByRole('link', { name: t.viewCustomers }).click()
+    const beforeClose=posted
+    await button(t.actionComplete).click()
+    await capture('action-review','recovery-actions')
+    expect(posted).toBe(beforeClose)
+    await button(t.actionSave).click()
+    await button(t.trackedActions+' 0').waitFor()
+    await page.reload()
+    await page.getByTestId('recovery-actions').getByText(t.actionSignal.replace('{initial}','1').replace('{now}','0'),{exact:false}).waitFor()
+    await capture('action-history','recovery-actions')
+    await button(t.checkRecovery).waitFor()
     await selectPlan.check()
     await batch.click()
     await page.getByText(t.batchReport.replace('{saved}','1').replace('{stale}','0').replace('{failed}','0')).waitFor()
@@ -736,6 +782,8 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.getByLabel(t.demandCapacity).fill('12')
     await page.getByText(t.demandCovered).waitFor()
     await page.getByText(t.calibrationTitle).click()
+    await page.getByTestId('forecast-confidence').waitFor()
+    await capture('confidence','forecast-confidence')
     await capture('forecast-preview','forecast-calibration')
     await button(t.calibrationSave).click()
     await page.getByText(t.calibrationRecorded).waitFor()
@@ -764,10 +812,23 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
       expect((await call({...next,op:'createWork',version:2})).status).toBe(200)
     }
     for (let i=0;i<2;i++) await addWork()
+    const alternate='00000000-0000-4000-8000-000000000005'
+    await db.exec('reset role')
+    await db.query("insert into profiles(id,account_id,display_name) values($1,$2,'Jamie Lee')",[alternate,ids.account])
+    await db.query("select enterprise_set_role($1,$2,$3,'editor',0,$4,'Alternative reviewer')",
+      [ids.account,ids.manager,alternate,randomUUID()])
+    await db.exec('set role aeo_app')
     await page.goto('http://localhost/' + lang + '/dashboard/' + ids.client + '/actions')
     await page.getByText(t.slotSuggestions).click()
     const beforeMove=posted
+    const compareOwners=page.getByLabel(t.moveCompare)
+    expect(await compareOwners.locator('option').count()).toBe(2)
+    await compareOwners.selectOption(alternate)
+    await page.getByTestId('allocation-advice').getByText(t.allocationHint.available).waitFor()
+    await compareOwners.selectOption(editor)
+    await page.getByTestId('allocation-advice').getByText(t.allocationHint.full).waitFor()
     await button(t.moveReview).click()
+    await capture('owner-advice','capacity-move')
     expect(await usage.locator('summary').filter({hasText:'Alex Chan'}).innerText()).toContain(t.utilPreview+' 1')
     expect(await usage.locator('summary').filter({hasText:'Manager'}).innerText()).toContain(t.utilPreview+' 0')
     const proposedTime=await page.getByTestId('capacity-move').locator('time').innerText()
@@ -782,6 +843,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(await booked.innerText()).toContain('Alex Chan')
     await capture('move-booked','weekly-schedule')
     await page.goto('about:blank')
+    expect((await call({op:'setCapacity',revision:grant.revision,memberId:alternate,capacityVersion:0,limit:0})).status).toBe(200)
     expect((await call({op:'setCapacity',revision:grant.revision,memberId:editor,capacityVersion:1,limit:4})).status).toBe(200)
     for (let i=0;i<4;i++) await addWork()
     await page.goto('http://localhost/' + lang + '/dashboard/' + ids.client + '/actions')
@@ -846,7 +908,7 @@ async function seedHistory(revision: number, higher: string) {
   await pg.query(`insert into weekly_review_forecasts(account_id,client_id,grant_revision,actor_id,
     recorded_at,starts_on,method,predicted,samples,radius,standard_prediction)
     select $1,$2,$3,$4,now()-(i+1)*interval '24 hours',(now() at time zone 'UTC')::date-i,
-      'weighted',case when i=7 then 2 else 4 end,4,2,3 from (values (7),(10),(14)) periods(i)`,
+      'mean',case when i=7 then 2 else 4 end,4,2,case when i=7 then 2 else 4 end from (values (7),(10),(14)) periods(i)`,
     [ids.account,ids.client,revision,ids.manager])
   await pg.query(`insert into weekly_review_work_events(account_id,client_id,job_id,work_item_id,grant_revision,
     decision_version,actor_id,kind,report_id,report_hash,facts)

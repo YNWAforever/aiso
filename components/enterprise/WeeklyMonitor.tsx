@@ -154,7 +154,7 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
       if (body?.op === 'transferAndBook') setSaved('moveSaved')
       if (body?.op === 'allocateTeam') setSaved('allocationSaved')
       if (body?.op === 'setTarget') setSaved('targetSaved')
-      if (body?.op === 'setRankPolicy') setSaved('optimiseSaved')
+      if (body?.op === 'setRankPolicy' || body?.op === 'finishRankTrial') setSaved('optimiseSaved')
       if (body?.op === 'rankFeedback') setSaved('voteSaved')
       if (body?.op === 'setPolicy' || body?.op === 'setCapacity') setSaved(body.op === 'setPolicy' ? 'policySaved' : 'limitSaved')
       setError(undefined)
@@ -201,7 +201,8 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
       <WeeklyAccuracy stats={data.accuracy} />
       {data.manager && data.active && <RankingPolicy data={data} busy={busy}
         key={data.revision+'-'+data.rankPolicy.version}
-        save={profile=>load({op:'setRankPolicy',revision:data.revision,rankVersion:data.rankPolicy.version,profile})} />}
+        save={(profile,days)=>load({op:'setRankPolicy',revision:data.revision,rankVersion:data.rankPolicy.version,profile,days})}
+        finish={decision=>load({op:'finishRankTrial',revision:data.revision,rankVersion:data.rankPolicy.version,decision})} />}
       {data.manager && data.active && <WeeklyTeam data={data} busy={busy}
         setLimit={(memberId, capacityVersion, limit) => load({ op: 'setCapacity', revision: data.revision, memberId, capacityVersion, limit })}
         save={policy => load({ op: 'setPolicy', revision: data.revision, policyVersion: policy.version,
