@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { calibratedForecast, observedCalibration } from '@/lib/integrations/weekly-review/outlook'
+import { calibratedForecast, forecastReliability, observedCalibration } from '@/lib/integrations/weekly-review/outlook'
 import type { RankProfile } from '@/lib/integrations/weekly-review/planning'
 import type { ClaimForecast, Customers, ExceptionSummary, Monitor } from '@/lib/integrations/weekly-review/types'
 
@@ -22,6 +22,30 @@ export function RankingPolicy({data,busy,save}:{
   return <details data-testid="rank-policy" className="rounded-lg border border-border px-3 text-sm">
     <summary className="cursor-pointer py-3 font-semibold">{t('optimiseTitle')} · {t('profile.'+data.rankPolicy.profile)}</summary>
     <p className="text-xs text-muted-foreground">{t('optimiseHelp')}</p>
+    <section data-testid="policy-history" className="my-3 space-y-2 rounded-lg bg-muted/60 p-3">
+      <h4 className="font-semibold">{t('policyVersions')}</h4>
+      <p className="text-xs text-muted-foreground">{t('policyVersionsHelp')}</p>
+      <ol className="max-h-80 divide-y divide-border overflow-auto">
+        {data.rankHistory.map(entry=>{
+          const score=data.accuracy.scores.find(row=>row.version===entry.version)
+          const active=entry.version===data.rankPolicy.version
+          return <li key={entry.version} className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <div className="space-y-1">
+              <p className="font-semibold">{t('policyNumber',{version:entry.version})} · {t('profile.'+entry.profile)}
+                {active && <span className="text-primary-accessible"> · {t('policyActive')}</span>}</p>
+              {entry.recordedAt && <p className="text-xs text-muted-foreground">{entry.manager} · <time dateTime={entry.recordedAt}>
+                {t('policyDate',{date:entry.recordedAt.slice(0,16).replace('T',' ')})}</time></p>}
+              <p className="text-xs">{t('policySample',{started:score?.started ?? 0,matched:score?.matched ?? 0})}</p>
+              {!!score?.matched && <p className="text-xs tabular-nums">{t('policyScore',{...score})}</p>}
+            </div>
+            {!active && entry.profile!==data.rankPolicy.profile &&
+              <button type="button" disabled={busy} className={control} onClick={()=>{select(entry.profile);confirm('')}}>
+                {t('policyReuse',{n:entry.version})}
+              </button>}
+          </li>
+        })}
+      </ol>
+    </section>
     {data.rankPolicy.profile!=='evidence' && <div className="mt-2 rounded-lg bg-muted/60 p-3">
       <p className="text-xs">{t('profileEvidence',{gains:evidence.gains,losses:evidence.losses,weeks:evidence.weeks})}</p>
       {evidence.suggestion ? <>
@@ -83,6 +107,7 @@ export function RecoveryCauses({rows}:{rows:Customers['summary']['causes']}) {
 
 export function AllocationEfficiency({results:r}:{results:Monitor['allocationResults']}) {
   const t=useTranslations('weeklyReview')
+  const number=new Intl.NumberFormat(useLocale(),{maximumFractionDigits:1})
   if (!r?.total) return null
   return <details data-testid="allocation-efficiency" className="rounded-xl border border-border px-4 text-sm">
     <summary className="cursor-pointer py-3 font-semibold">{t('allocationEfficiency',{n:r.total})}</summary>
@@ -103,6 +128,28 @@ export function AllocationEfficiency({results:r}:{results:Monitor['allocationRes
       </div>)}
     </dl>
     <p className="pb-3 text-xs text-muted-foreground">{t('efficiencyHelp')}</p>
+    <section className="space-y-2 border-t border-border py-3" data-testid="owner-performance">
+      <h5 className="font-semibold">{t('ownerPerformance')}</h5>
+      <p className="text-xs text-muted-foreground">{t('ownerPerformanceHelp')}</p>
+      <ul className="max-h-96 divide-y divide-border overflow-auto">
+        {r.owners.map(owner=><li key={owner.id} className="space-y-2 py-2">
+          <p className="font-semibold">{owner.name} · {t('ownerTransfers',{n:owner.total})}</p>
+          <dl className="grid grid-cols-2 gap-2 text-xs tabular-nums md:grid-cols-4">
+            <div><dt className="text-muted-foreground">{t('ownerTimely')}</dt>
+              <dd>{owner.onTime+owner.late ? owner.onTime+' / '+(owner.onTime+owner.late) : t('notComparable')}</dd></div>
+            <div><dt className="text-muted-foreground">{t('ownerStart')}</dt>
+              <dd>{owner.elapsed ? owner.started+' / '+owner.elapsed : t('notComparable')}</dd></div>
+            <div><dt className="text-muted-foreground">{t('ownerMedian')}</dt>
+              <dd>{owner.turnaroundMinutes===null ? t('notComparable') : owner.turnaroundMinutes<60 ?
+                t('minutesShort',{n:owner.turnaroundMinutes}) :
+                t('ownerHours',{n:number.format(owner.turnaroundMinutes/60)})}</dd></div>
+            <div><dt className="text-muted-foreground">{t('ownerOpen')}</dt>
+              <dd className={owner.overdue?'font-semibold text-tone-warning-fg':''}>{owner.pending+owner.overdue} / {owner.overdue}</dd></div>
+          </dl>
+          <p className="text-xs text-muted-foreground">{t('ownerChanges',{n:owner.reassigned,m:owner.replanned})}</p>
+        </li>)}
+      </ul>
+    </section>
   </details>
 }
 
@@ -117,6 +164,7 @@ export function ForecastCalibration({summary,busy,save}:{
   const format=new Intl.NumberFormat(useLocale(),{maximumFractionDigits:2})
   const choice=calibratedForecast(summary)
   const result=observedCalibration(summary.forecasts)
+  const reliability=forecastReliability(summary.forecasts)
   const saved=summary.forecasts.some(row=>row.startsOn===summary.tomorrow)
   if (!choice && !summary.forecasts.length) return null
   return <details className="border-t border-border" data-testid="forecast-calibration">
@@ -136,11 +184,30 @@ export function ForecastCalibration({summary,busy,save}:{
       <p>{t('calibrationScore',{n:result.completed,mae:format.format(result.mae!),bias:format.format(result.bias!)})}</p>
       {result.ranged>0 && <p>{t('calibrationCoverage',{n:result.covered,total:result.ranged})}</p>}
     </div>}
+    {summary.forecasts.length>0 && <section data-testid="forecast-reliability" className="my-3 space-y-2 rounded-lg border border-border p-3">
+      <h5 className="font-semibold">{t('reliabilityTitle')}</h5>
+      <p className="text-xs text-muted-foreground">{t('reliabilityBasis',{used:reliability.completed,skipped:reliability.overlap})}</p>
+      {reliability.paired>0 ? <>
+        <dl className="grid grid-cols-2 gap-2">
+          {(['forecastError','baselineError'] as const).map(key=><div key={key} className="rounded-lg bg-muted/60 p-2">
+            <dt className="text-xs">{t(key)}</dt>
+            <dd className="font-semibold tabular-nums">{format.format(reliability[key]!)}</dd>
+          </div>)}
+        </dl>
+        <p className="text-xs">{t('reliabilityWins',{n:reliability.paired,better:reliability.improved,worse:reliability.worse,
+          same:reliability.paired-reliability.improved-reliability.worse})}</p>
+      </> : <p className="text-xs">{t('noBaseline')}</p>}
+      {reliability.ranged>0 && <p className="text-xs">{t('reliableRanges',{covered:reliability.covered,
+        ranged:reliability.ranged,low:reliability.lower,high:reliability.higher})}</p>}
+      {reliability.completed<3 && <p className="text-xs text-tone-warning-fg">{t('reliabilityLimited')}</p>}
+    </section>}
     <dl className="max-h-60 divide-y divide-border overflow-auto text-xs tabular-nums">
       {summary.forecasts.map(row=><div key={row.startsOn} className="flex flex-wrap justify-between gap-1 py-3">
-        <dt>{row.startsOn} · {t('method.'+row.method)}</dt>
+        <dt>{row.startsOn} · {t('method.'+row.method)}
+          {reliability.dates.includes(row.startsOn) && <span className="text-primary-accessible"> · {t('reliabilityUsed')}</span>}</dt>
         <dd>{t('calibrationPoint',{n:row.predicted})}{row.radius!==null && ' ('+limits(row)+')'} · {row.actual===null
-          ? t('calibrationPending') : t('calibrationActual',{n:row.actual})}</dd>
+          ? t('calibrationPending') : t('calibrationActual',{n:row.actual})}
+          {row.standard!==null && ' · '+t('weeklyBenchmark',{n:row.standard})}</dd>
       </div>)}
     </dl>
   </details>

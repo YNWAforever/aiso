@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
-import type { Connection, SandboxRun } from '@/lib/integrations/weekly-review/types'
+import type { Connection, SandboxDecision, SandboxRun, SandboxVerdict } from '@/lib/integrations/weekly-review/types'
 import { contractBytes, inspectContract, template } from '@/lib/integrations/weekly-review/contract'
 import { acceptanceBytes, acceptanceExample, inspectAcceptance } from '@/lib/integrations/weekly-review/acceptance'
 import { exampleReplay, exampleSuite, exampleSession, inspectSession, inspectSuite, replayTranscript, suiteBytes } from '@/lib/integrations/weekly-review/replay'
@@ -29,9 +29,60 @@ export function ReadinessReceipt({ check }: { check: NonNullable<Connection['dia
     onClick={() => downloadJson(receipt,'weekly-readiness.json')}>{t('readinessReceipt')}</button>
 }
 
-export function ReleaseReview({ report,busy,run,sandbox,rehearse,runs }:{
+function SandboxAcceptance({ report,runs,history,busy,decide }:{
+  report:Connection['releaseReview']; runs:SandboxRun[]; history:SandboxDecision[]; busy:boolean
+  decide:(decision:SandboxVerdict)=>void
+}) {
+  const t=useTranslations('weeklyReview')
+  const [pending,setPending]=useState<SandboxVerdict>()
+  const latest=history[0]
+  const repeated=runs.length>=2 && runs.slice(0,2).every(r=>r.passed)
+  const active=latest?.eligible && latest.runVersion===runs[0].version &&
+    (latest.decision==='return' || repeated) ? latest : null
+  const download=()=>{
+    if (!active || !report?.offlinePassed) return
+    downloadJson({format:'weekly-local-acceptance.v1',protocol:report.protocol,mode:'in-process',
+      decision:active.decision,version:active.version,recordedAt:active.recordedAt,runVersion:active.runVersion,
+      validUntil:report.validUntil,checks:report.checks,runs:runs.slice(0,2),
+      externalSpend:0,vendorConnected:false,liveVerified:false,liveRelease:'blocked'},'weekly-local-acceptance.json')
+  }
+  const button='min-h-11 rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60'
+  return <section data-testid="local-acceptance" className="space-y-3 rounded-xl border border-border p-4">
+    <h5 className="font-semibold">{t('acceptanceDecisionTitle')}</h5>
+    <p className="text-xs text-muted-foreground">{t('acceptanceScope')}</p>
+    <p role="status" className="font-medium">{active ? t('localVerdict.'+active.decision)
+      : latest ? t('verdictStale') : t('verdictPending')}</p>
+    {report?.offlinePassed && <div className="flex flex-wrap items-center gap-2">
+      {pending ? <>
+        <p className="w-full">{t('confirmVerdict.'+pending,{n:runs[0].version})}</p>
+        <button type="button" className={button} onClick={()=>setPending(undefined)} disabled={busy}>{t('cancel')}</button>
+        <button type="button" className={button+' text-primary-accessible'} disabled={busy}
+          onClick={()=>{setPending(undefined);decide(pending)}}>{t('saveVerdict')}</button>
+      </> : <>
+        {active?.decision!=='accept' && <button type="button" className={button} disabled={busy || !repeated}
+          onClick={()=>setPending('accept')}>{t('acceptLocal')}</button>}
+        {active?.decision!=='return' && <button type="button" className={button} disabled={busy}
+          onClick={()=>setPending('return')}>{t('returnLocal')}</button>}
+        {active && <button className="min-h-11 font-semibold text-primary-accessible underline" type="button"
+          onClick={download}>{t('downloadVerdict')}</button>}
+      </>}
+    </div>}
+    {!report?.offlinePassed && <p className="text-xs">{t('verdictRecheck')}</p>}
+    {history.length>0 && <ol className="max-h-56 divide-y divide-border overflow-auto text-xs">
+      {history.map(event=><li key={event.version} className="flex flex-wrap justify-between gap-2 py-2">
+        <span>{t('verdictItem',{version:event.version,name:event.reviewer,run:event.runVersion})}</span>
+        <span>{t('localVerdict.'+event.decision)} · {t('policyDate',{
+          date:new Date(event.recordedAt).toISOString().slice(0,19).replace('T',' '),
+        })}</span>
+      </li>)}
+    </ol>}
+  </section>
+}
+
+export function ReleaseReview({ report,busy,run,sandbox,rehearse,runs,history,decide }:{
   report:Connection['releaseReview']; busy:boolean; run:()=>void
   sandbox:Connection['sandbox']; rehearse:()=>void; runs:SandboxRun[]
+  history:SandboxDecision[]; decide:(decision:SandboxVerdict)=>void
 }) {
   const t=useTranslations('weeklyReview')
   const repeated=runs.length>=2 && runs[0].passed && runs[1].passed
@@ -95,6 +146,8 @@ export function ReleaseReview({ report,busy,run,sandbox,rehearse,runs }:{
         {t('runsDownload')}
       </button>}
     </section>}
+    {runs.length>0 && <SandboxAcceptance key={[runs[0].recordedAt,history[0]?.version,report?.reviewedAt].join('/')}
+      report={report} runs={runs} busy={busy} history={history} decide={decide} />}
     <p className="text-xs font-semibold text-tone-warning-fg">{t('releaseBlocked')}</p>
   </section>
 }

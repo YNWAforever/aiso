@@ -4,6 +4,9 @@ export const decisions = ['accept', 'return', 'dismiss'] as const
 export type Decision = typeof decisions[number]
 export type GrantInput = { pages: string[]; currency: string; simulate: boolean }
 export type SandboxRun = {version:number; recordedAt:string; passed:boolean; submissions:number; reads:number; negotiations:number}
+export type SandboxVerdict = 'accept'|'return'
+export type SandboxDecision = {version:number; runVersion:number; decision:SandboxVerdict
+  recordedAt:string; reviewer:string; eligible:boolean}
 export type Connection = {
   sandbox?: Awaited<ReturnType<typeof import('./sandbox').rehearseSandbox>>
   releaseReview?: ReturnType<typeof import('./release').reviewRelease>
@@ -11,7 +14,7 @@ export type Connection = {
   preflight?: import('./creative-max').Preflight
   diagnostic?: { status: import('./creative-max').Diagnostic['status'] | 'guard'; protocol: string
     passed: number; total: number; guards: number; matches: boolean; checkedAt: string
-    recoveryPassed: number | null; recoveryTotal: number; runs?:SandboxRun[] }
+    recoveryPassed: number | null; recoveryTotal: number; runs?:SandboxRun[]; decisions?:SandboxDecision[] }
   revision: number; active: boolean; enabled: boolean; manager: boolean; domain: string
   settings: GrantInput | null; expires: string | null; owner: string | null
 }
@@ -53,7 +56,7 @@ export type ReviewException = {
   artifactId: string; state: Status | 'measurement'; updated: string; owner: string | null; mine: boolean
   caseVersion: number; jobId: string; occurrence: string
 }
-export type ClaimForecast = { startsOn:string; method:'mean'|'weighted'|'recent'; predicted:number; samples:number; radius:number|null }
+export type ClaimForecast = { startsOn:string; method:'mean'|'weighted'|'recent'; predicted:number; samples:number; radius:number|null; standard:number|null }
 export type RecordedForecast = ClaimForecast & { actual:number|null }
 export type ExceptionSummary = {
   tomorrow:string
@@ -85,6 +88,7 @@ export type TrackedWork = {
   unmeasured: boolean; held: boolean; reopened: boolean
 }
 export type Monitor = {
+  rankHistory:import('./calibration').PolicyRecord[]
   allocationResults:import('./allocation-results').AllocationResults|null
   rankPolicy:import('./planning').RankPolicy
   rankOptions:ReturnType<typeof import('./planning').rankOptions>

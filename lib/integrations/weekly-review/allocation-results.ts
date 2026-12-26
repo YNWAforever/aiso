@@ -2,10 +2,12 @@ import 'server-only'
 import { db } from '@/lib/db'
 import type { Actor } from './store'
 
-export type AllocationResults = {
+type TransferStats = {
   total:number; onTime:number; late:number; overdue:number; pending:number; reassigned:number
   elapsed:number; started:number; replanned:number
+  turnaroundMinutes:number|null
 }
+export type AllocationResults = TransferStats & { owners:(TransferStats & {id:string;name:string})[] }
 
 /** Only simultaneous owner changes and time reservations count. Ordinary bookings are not transfers. */
 export async function allocationResults(scope:Actor,revision:number):Promise<AllocationResults> {
@@ -13,7 +15,8 @@ export async function allocationResults(scope:Actor,revision:number):Promise<All
   const sql=db()
   const [row]=await sql`
     with moves as (
-      select a.due_at,s.starts_at+interval '30 minutes' as ends,
+      select a.owner_id,a.due_at,s.starts_at+interval '30 minutes' as ends,
+        extract(epoch from m.finished-a.recorded_at)/60 as minutes,
         (m.finished at time zone 'UTC')::date as completed,m.started,m.reassigned,
         least(m.reassigned,(
           select min(b.recorded_at) from weekly_review_schedule_events b
@@ -38,8 +41,8 @@ export async function allocationResults(scope:Actor,revision:number):Promise<All
         and a.kind='assigned' and a.owner_id<>a.previous_owner_id and s.starts_at is not null
         and weekly_manager_allowed(a.account_id,a.client_id,${actor}::uuid,a.grant_revision)
         and weekly_work_allowed(a.account_id,a.client_id,${actor}::uuid,a.job_id,a.grant_revision,a.decision_version)
-    )
-    select count(*)::int as total,
+    ), stats as (
+    select owner_id,count(*)::int as total,
       count(*) filter(where reassigned is null and completed<=due_at)::int as "onTime",
       count(*) filter(where reassigned is null and completed>due_at)::int as late,
       count(*) filter(where reassigned is null and completed is null and due_at<(now() at time zone 'UTC')::date)::int as overdue,
@@ -47,7 +50,17 @@ export async function allocationResults(scope:Actor,revision:number):Promise<All
       count(reassigned)::int as reassigned,
       count(*) filter(where ends<=now() and (changed is null or changed>=ends))::int as elapsed,
       count(*) filter(where ends<=now() and (changed is null or changed>=ends) and started<=ends)::int as started,
-      count(*) filter(where changed<ends)::int as replanned
-    from moves`
-  return row as AllocationResults
+      count(*) filter(where changed<ends)::int as replanned,
+      round(percentile_cont(0.5) within group(order by minutes)
+        filter(where reassigned is null and minutes>=0))::int as "turnaroundMinutes"
+    from moves group by grouping sets ((),(owner_id))
+    )
+    select t.*,(select coalesce(jsonb_agg(
+      (to_jsonb(s)-'owner_id') || jsonb_build_object('id',s.owner_id,'name',coalesce(nullif(p.display_name,''),left(p.id::text,8)))
+      order by s.overdue desc,s.late desc,s.total desc,s.owner_id),'[]'::jsonb)
+      from stats s join profiles p on p.id=s.owner_id and p.account_id=${accountId}::uuid
+      where s.owner_id is not null) as owners
+    from stats t where t.owner_id is null`
+  const {owner_id: _ownerId,...results}=row
+  return results as AllocationResults
 }

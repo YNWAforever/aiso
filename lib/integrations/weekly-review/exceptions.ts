@@ -45,7 +45,7 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
         and e.kind='take' and e.recorded_at>=p.updated_at and e.recorded_at<=now()
       order by e.job_id,e.occurrence,e.version
     ), forecasts as (
-      select s.starts_on as "startsOn",s.method,s.predicted,s.samples,s.radius,
+      select s.starts_on as "startsOn",s.method,s.predicted,s.samples,s.radius,s.standard_prediction as standard,
         case when s.starts_on+7<=(now() at time zone 'UTC')::date then (
           select count(*)::int from first_claims f where (f.recorded_at at time zone 'UTC')::date>=s.starts_on
             and (f.recorded_at at time zone 'UTC')::date<s.starts_on+7) end as actual
@@ -144,9 +144,9 @@ export async function recordForecast(scope:Actor,revision:number,forecast:ClaimF
   const {accountId,clientId,actor}=scope
   const sql=db()
   const rows=await enterpriseWrite(scope,sql`
-    insert into weekly_review_forecasts(account_id,client_id,grant_revision,actor_id,starts_on,method,predicted,samples,radius)
+    insert into weekly_review_forecasts(account_id,client_id,grant_revision,actor_id,starts_on,method,predicted,samples,radius,standard_prediction)
     select g.account_id,g.client_id,g.revision,${actor}::uuid,${forecast.startsOn}::date,
-      ${forecast.method},${forecast.predicted},${forecast.samples},${forecast.radius}::int
+      ${forecast.method},${forecast.predicted},${forecast.samples},${forecast.radius}::int,${forecast.standard}::int
     from weekly_review_grants g where g.account_id=${accountId}::uuid and g.client_id=${clientId}::uuid
       and g.revision=${revision} and weekly_manager_allowed(g.account_id,g.client_id,${actor}::uuid,g.revision)
       and ${forecast.startsOn}::date=(statement_timestamp() at time zone 'UTC')::date+1

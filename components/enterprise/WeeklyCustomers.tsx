@@ -5,7 +5,8 @@ import { useLocale, useTranslations } from 'next-intl'
 import { ArrowUpRight, RefreshCw } from 'lucide-react'
 import { RecoveryOutcomes, RecoverySignals } from '@/components/enterprise/WeeklyInsights'
 import type { CustomerRow, Customers, RecoveryGroup } from '@/lib/integrations/weekly-review/types'
-import { guidedActionsHref, guidedExecutiveReportHref } from '@/lib/operating-loop/links'
+import { guidedActionsHref, guidedExecutiveReportHref, guidedAssistantConnectionsHref } from '@/lib/operating-loop/links'
+import { prioritiseRecovery } from '@/lib/integrations/weekly-review/recovery-advice'
 
 const button = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-60'
 
@@ -37,6 +38,46 @@ function FollowupControl({ followup,busy,save }:{
       <p className="text-xs text-muted-foreground">{t('followupHelp')}</p>
     </>}
   </div>
+}
+
+function RecoveryAdvice({rows}:{rows:CustomerRow[]}) {
+  const t=useTranslations('weeklyReview'),lang=useLocale()
+  const recommendations=prioritiseRecovery(rows)
+  if (!recommendations.length) return null
+  return <section data-testid="recovery-advice" className="space-y-2 rounded-xl border border-border p-4">
+    <h3 className="font-semibold">{t('adviceTitle')}</h3>
+    <p className="text-xs text-muted-foreground">{t('adviceHelp')}</p>
+    <ol className="max-h-96 divide-y divide-border overflow-auto">
+      {recommendations.map(({row,advice:a})=>{
+        const plan='#recovery-'+row.clientId
+        const href=a.step==='access' ? guidedAssistantConnectionsHref(lang,row.clientId)
+          : a.step==='awaiting' ? guidedExecutiveReportHref(lang,row.clientId)
+          : a.count===null ? plan : guidedActionsHref(lang,row.clientId)+(a.step==='exceptions'?'#weekly-exceptions':'#weekly-monitor')
+        return <li key={row.clientId} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 text-sm">
+          <div className="max-w-2xl space-y-1">
+            <h4 className="font-semibold">{row.name} · <span className={a.priority===0?'text-tone-warning-fg':'text-primary-accessible'}>
+              {t(a.returned?'adviceAgain':'advicePriority.'+a.priority)}
+            </span></h4>
+            <p>{t('adviceStep.'+a.step)}</p>
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              {a.count!==null && <span>{t('adviceCount',{n:a.count})}</span>}
+              {a.lastCheck!==null && <span>{t('adviceLast',{n:a.lastCheck})}</span>}
+              {a.observations>0 && <span>{t('adviceHistory',{n:a.recurring,total:a.observations})}</span>}
+              {a.step==='access' && row.expiry && <span>{t('expiryDate',{date:row.expiry.slice(0,10)})}</span>}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-x-3">
+            {href!==plan && <a href={href} className="inline-flex min-h-11 items-center gap-1 font-semibold text-primary-accessible underline">
+              {t('adviceInspect')}<ArrowUpRight size={15} aria-hidden />
+            </a>}
+            <a href={plan} className="inline-flex min-h-11 items-center font-semibold text-primary-accessible underline">
+              {t('adviceCustomer')}
+            </a>
+          </div>
+        </li>
+      })}
+    </ol>
+  </section>
 }
 
 export function WeeklyCustomers() {
@@ -157,6 +198,7 @@ export function WeeklyCustomers() {
             {t(filter==='mine'?'myFollowups':filter==='watch' ? 'watchTitle' : 'portfolioGroup.' + filter)} <span className="tabular-nums">{data.summary[filter]}</span>
           </button>)}
       </div>
+      <RecoveryAdvice rows={data.rows} />
       <RecoveryOutcomes summary={data.summary} />
       {selected.length > 0 && <div className="flex flex-wrap gap-2">
         <button disabled={busy} className={button + ' text-primary-accessible'}
@@ -173,7 +215,8 @@ export function WeeklyCustomers() {
           const ongoing = plan && plan.state !== 'recovered'
           const needsPlan = row.health === 'attention' || row.health === 'watch'
           const due = row.watch==='due' ? row.durability.find(point=>point.state==='pending') : undefined
-          return <li key={row.clientId} className="grid items-center gap-3 py-4 lg:grid-cols-[1.2fr_3fr_auto]">
+          return <li key={row.clientId} id={'recovery-'+row.clientId}
+            className="grid scroll-mt-20 items-center gap-3 py-4 target:bg-muted/40 lg:grid-cols-[1.2fr_3fr_auto]">
             <div>
               <h3 className="mb-1 font-semibold">{row.name}</h3>
               <span className={'inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ' +

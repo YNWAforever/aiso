@@ -62,6 +62,7 @@ const TENANT_TABLES: Record<string, string> = {
   weekly_review_rank_policies: 'account_id + client_id + grant revision + version (141)',
   weekly_review_forecasts: 'account_id + client_id + grant revision + forecast date (141)',
   weekly_review_sandbox_runs: 'account_id + client_id + grant revision + diagnostic (141)',
+  weekly_review_sandbox_decisions: 'account_id + client_id + grant revision + local rehearsal and decision (142)',
   // Direct `account_id` column.
   outcome_integration_settings: 'account_id + client_id (071/072)',
   site_edit_jobs: 'account_id + client_id, composite FK onto the approved version (089)',

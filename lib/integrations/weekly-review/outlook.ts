@@ -101,7 +101,7 @@ export function calibratedForecast(summary:Pick<ExceptionSummary,'trend'|'valida
     const predicted=demand.method==='mean' ? w.predicted : demand.method==='recent' ? w.baseline : w.weighted
     return Math.abs(predicted-w.actual)
   }).sort((a,b)=>a-b)
-  return {startsOn:summary.tomorrow,method:demand.method,predicted:demand.estimate,samples:errors.length,
+  return {startsOn:summary.tomorrow,method:demand.method,predicted:demand.estimate,standard:demand.standard,samples:errors.length,
     radius:errors.length ? errors[Math.ceil(errors.length*0.8)-1] : null}
 }
 
@@ -113,6 +113,31 @@ export function observedCalibration(forecasts:RecordedForecast[]) {
   return {completed:completed.length,covered,ranged:ranged.length,
     mae:errors.length ? errors.reduce((n,e)=>n+Math.abs(e),0)/errors.length : null,
     bias:errors.length ? errors.reduce((n,e)=>n+e,0)/errors.length : null}
+}
+
+/** Sample the earliest completed window, then advance at least seven days. Selection never uses results. */
+export function forecastReliability(forecasts:RecordedForecast[]) {
+  const completed=forecasts.filter((row):row is RecordedForecast & {actual:number}=>row.actual!==null)
+    .sort((a,b)=>a.startsOn.localeCompare(b.startsOn))
+  const sampled:typeof completed=[]
+  let next=-Infinity
+  for (const row of completed) {
+    const start=Date.parse(row.startsOn)
+    if (!Number.isFinite(start) || start<next) continue
+    sampled.push(row)
+    next=start+7*day
+  }
+  const paired=sampled.filter((row):row is typeof row & {standard:number}=>Number.isInteger(row.standard))
+  const errors=paired.map(row=>({forecast:Math.abs(row.predicted-row.actual),baseline:Math.abs(row.standard-row.actual)}))
+  const average=(key:'forecast'|'baseline')=>errors.length ? errors.reduce((sum,row)=>sum+row[key],0)/errors.length : null
+  const lower=sampled.filter(row=>row.radius!==null && row.actual<row.predicted-row.radius).length
+  const higher=sampled.filter(row=>row.radius!==null && row.actual>row.predicted+row.radius).length
+  return {
+    ...observedCalibration(sampled),overlap:completed.length-sampled.length,paired:paired.length,
+    forecastError:average('forecast'),baselineError:average('baseline'),
+    improved:errors.filter(row=>row.forecast<row.baseline).length,worse:errors.filter(row=>row.forecast>row.baseline).length,
+    lower,higher,dates:sampled.map(row=>row.startsOn),
+  }
 }
 
 /** Estimate first-claim demand only. Partial coverage is never interpreted as zero. */

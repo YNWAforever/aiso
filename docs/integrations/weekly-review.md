@@ -1,10 +1,10 @@
 # Private weekly reviews
 
-Sprint 14 adds manager-controlled ranking settings, recovery analysis by warning sign, transfer outcomes, saved forecasts and a durable history of offline CreativeMax rehearsals. The workflow remains private. No operation publishes, sends messages, activates a provider or starts a paid retest.
+Sprint 15 tracks ranking results by saved policy version, suggests evidence-backed recovery actions, measures transfer outcomes by receiving owner and compares non-overlapping forecasts with their saved weekly benchmark. Managers can accept or return local CreativeMax rehearsal evidence. No action grants vendor access, enables a provider, sends an external message or publishes a report.
 
 ## Access and setup
 
-- `FEATURE_ENTERPRISE_OS=1` and `FEATURE_WEEKLY_REVIEW=1` are both required. The weekly flag defaults off. The database dependencies are the existing enterprise, work-item and visibility schemas followed by migrations 131 through 141 in sequence. Migration `141_weekly_review_optimisation.sql` adds append-only tables for vote weights, saved forecasts and local rehearsal results. All use account, brand and permission scope. Rehearsals also reference the exact diagnostic. The application role can read and append records. The migration was exercised only against disposable local databases.
+- `FEATURE_ENTERPRISE_OS=1` and `FEATURE_WEEKLY_REVIEW=1` are both required. The weekly flag defaults off. The database dependencies are the existing enterprise, work-item and visibility schemas followed by migrations 131 through 142 in sequence. Migration `142_weekly_review_acceptance.sql` adds a nullable weekly-average forecast benchmark and an append-only ledger of local sandbox decisions. A composite foreign key binds each decision to its exact rehearsal under the same account, brand, permission revision and diagnostic. The app role can select and insert decisions. Tests use disposable local databases only.
 - An enterprise manager opens Assistant → Connections for an owned brand. When Assistant is unavailable, Executive reports exposes the same control. The manager specifies canonical daily analytics URLs and a single currency. A grant lasts 30 days. The five-count offline simulation needs a separate opt-in.
 - An editor or manager selects **Use last full week (UTC)** to fill the existing date fields. The report must pass its existing approval workflow. The review checks the owned artifact, stored hash, active approval, expected domain, preceding complete Monday–Sunday period at generation time, and 72-hour freshness limit.
 - Search Console must still be bound to the brand with seven property days. Analytics must reconcile against all approved business totals with one midnight UTC record per agreed page and day, including explicit zeroes. Missing, duplicated, shifted, changed or mixed-currency evidence holds the release.
@@ -85,7 +85,13 @@ A manager can preview the top five at standard weight (0.25), half weight (0.125
 
 The setting changes only the influence of existing and new votes within urgency groups. Work at start records its policy and version with its ranking snapshot. A concurrent policy change prevents recording a stale snapshot. Earlier eligible votes predate the profile setting and are counted under standard weight. Historical approvals, outcomes and positions remain unchanged.
 
-The dashboard suggests reducing the weight one step only after at least five disjoint comparisons changed order across two or more reporting weeks at the active weight. The upper 95% Wilson bound for the share that helped must be below 50%. At least two later decisive comparisons must be available with losses outnumbering gains. This is a conservative prompt to review the preview. It never changes the shared setting automatically.
+The dashboard suggests reducing the weight one step only after at least five disjoint comparisons changed order across two or more reporting weeks under the active policy version. The upper 95% Wilson bound for the share that helped must be below 50%. At least two later decisive comparisons must be available with losses outnumbering gains. This is a conservative prompt to review the preview. It never changes the shared setting automatically.
+
+### Policy history
+
+Managers see up to ten recent settings in the ranking panel, with their version, author, UTC time and results. Version zero is the initial standard policy. Use **Preview version** to load a past weight into the existing review and confirmation flow. Confirmation appends a new version. Even when a weight is reused, the optimiser starts a separate evidence sample for that version.
+
+Started work counts under the frozen version. Each eligible pair contributes to the policy that recorded its first comparison. The panel shows matched pairs, correct rankings, the stored order without votes, gains and losses. Earlier comparable snapshots without policy metadata belong to version zero. The comparison rules, urgency bands and original scores stay unchanged.
 
 ## Automatic measurement
 
@@ -155,6 +161,10 @@ The group preview reports the projected gap between the largest and smallest ope
 
 Completion is judged against the original UTC deadline. Work transferred again is separated from completed and still-open reviews. The start measure counts reviews started by the end of their original half hour. Its denominator includes elapsed reservations only, excluding those moved, cancelled, shortened or transferred before the slot ended. Replanned counts can overlap with completion categories. These measures describe work events and cannot establish staff attendance.
 
+### Receiving-owner performance
+
+Expand **Transfer outcomes** to see the receiving owners for this brand and grant. Each owner's row reports transfers, completed work meeting the original deadline, starts by the end of unchanged elapsed bookings, median hours or minutes to completion, open and overdue counts, and subsequent changes. Median turnaround uses finished transfers that kept their receiving owner. Reassigned work is separate, while a changed booking can overlap with the other measures. The display orders overdue work first. It does not alter assignments, evaluate attendance or grant access to another brand.
+
 ## Monitoring
 
 **Actions → Weekly review activity** refreshes on focus, every minute in visible tabs and on demand. It counts processing jobs, delayed jobs, uncertain receipts, stopped jobs and drafts awaiting decisions within the release window. The delayed count is a subset of processing. A lease expiry or a queued or waiting state unchanged for two minutes marks a job delayed. Up to ten recent exceptions link to their original reports. The queue prioritises escalations and open work, then recent changes. **My work** filters the displayed set of up to 50 items.
@@ -186,6 +196,12 @@ Only a live **On track** result records a verified recovery. Quiet or missing da
 Filters cover all customers (`all`), customers needing a plan (`start`), plans in progress (`active`), plans due today or earlier in UTC (`due`) and verified recoveries (`recovered`). A new warning after recovery moves a customer back to the group needing a plan. In-progress counts exclude due plans. Totals cover the whole authorized portfolio before pagination. The history summary counts plans started, verified recoveries and repeat starts for current grants.
 
 Select up to ten visible ongoing plans and choose **Recheck selected**. The browser sends one versioned `checkRecovery` request per selected brand in sequence. The result separates saved checks, unchanged or stale checks and failures. Successful checks persist independently. Changing pages or filters clears the selection. Only a single-brand action can start a new plan.
+
+### Recommended recovery actions
+
+The manager portfolio displays one suggested action per eligible customer on the current page. It checks current blockers, exceptions, escalations and overdue work first. Where several are active it favours the signal that appeared in more of the latest four recorded past snapshots. Quiet weeks are excluded. Next come due checkpoints, expiring access, remaining measurement and review tasks, opportunities to verify a clear plan, missing evidence and unassigned follow-ups. Within an urgency level, returning warnings get priority.
+
+The panel shows current counts, the previous plan check and recent recurrence where available. Links open the relevant private queue, report or permission settings, or jump to the customer's controls. Recommendations are calculated from authorized data in the current view. They do not start plans, claim exceptions, renew access or confirm health automatically. Missing history does not imply a zero recurrence rate.
 
 ### Recovery outcomes
 
@@ -268,6 +284,12 @@ The range extends the point estimate by the nearest-rank 80th percentile of the 
 
 A saved forecast stays pending through all seven days. Completed periods use first claims in the original UTC window, including true zeroes. Summary measures are mean absolute error, signed mean error (prediction minus observed) and the number of observations inside their saved range. Coverage excludes point-only forecasts. Grant expiry or replacement hides old observations.
 
+### Forecast reliability
+
+New saved estimates also freeze the weekly-average prediction available at issue time. The server checks both values. Legacy forecasts keep a missing benchmark and cannot contribute to the paired method comparison. The original calibration summary still includes all completed windows.
+
+The reliability panel orders completed forecasts by start date, takes the earliest and then takes only windows beginning at least seven days after the last selected start. It counts excluded overlaps and marks selected dates. This deterministic rule never examines accuracy to choose a window. The comparison reports the selected method's mean absolute error and the benchmark's mean absolute error over the same paired periods, with better, worse and tied counts. Ranges are evaluated only when saved, with separate counts for observations below or above them. A zero actual is counted. Unfinished periods remain pending. Fewer than three non-overlapping periods receive an early-evidence warning.
+
 ## Background execution and recovery
 
 The private dashboard endpoint is `/api/dashboard/clients/[clientId]/weekly-review`. GET reads the connection or exact review. POST accepts `grant`, `revoke`, `request`, `decide`, `check` and `close`. The legacy `advance` operation can wake the same worker. The dashboard uses read-only polling. Every write requires the current permission revision. Decisions also require the current version. Managers must supply the observed poll count to reconcile.
@@ -343,6 +365,14 @@ A completed local rehearsal appends the verdict, operation counts, actor, diagno
 
 A fresh, passing release review allows download of the `weekly-sandbox-history.v1` summary. It omits identities and payloads and retains the blocked live release state. A new diagnostic starts a separate history. Revoked permissions and mismatched contracts cannot expose previous runs.
 
+### Human acceptance of local sandbox evidence
+
+An active manager can review a current offline release report and return a run for another rehearsal. Acceptance requires the latest two consecutive local runs to have passed. The manager explicitly confirms the decision against the displayed run. The `decideSandbox` request includes the current grant revision, diagnostic timestamp, run version, decision version and a fixed verdict of `accept` or `return`. The server rechecks offline readiness and the latest diagnostic and runs under the account lock. Repeated or stale decisions conflict. Corrections append a new decision, leaving prior entries intact.
+
+The panel shows up to ten decisions for the current diagnostic. A newer run, a replaced diagnostic, expiry, revoked access or loss of the reviewer's manager role invalidates a previous decision. A new review can then be recorded against eligible evidence. Download requires a fresh passing offline review. The `weekly-local-acceptance.v1` export contains the confirmed verdict, timing, versions, gate booleans and the two most recent local run summaries where available. It omits reviewer and customer identities, request data and receipt references.
+
+Local acceptance is a record of human review only. Vendor connectivity, vendor acceptance and production activation remain unverified and disabled.
+
 ## Local verification
 
 Use Node 24.x and the locked dependencies. Set `CI=1` for the network guard. The [handover reference checks](../handovers/assistant-integration-v2/README.md) are independent of these application tests.
@@ -356,8 +386,8 @@ npm run audit:text
 npm run test:unit -- --maxWorkers=4
 ```
 
-Install Playwright Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to a local executable. The browser harness bundles the application panels and report body, routes browser requests to the real handlers, and executes captured post-response callbacks with test sessions and in-memory PostgreSQL. It writes screenshots to `artifacts/weekly-review-s14/`. Each locale checks the ranking preview and saved setting, forecast persistence, transfer completion, signal analysis, rehearsal history, the sandbox rehearsal, rank gains, grouped allocations, recovery comparisons, adaptive estimates, offline release readiness before and after diagnostics, follow-up ownership, confirmed transfers, forecast validation, ranked pairs, recovery acceptance, relapse watch and checkpoint persistence, booking utilisation, ranking sensitivity, repeated comparisons, claim capacity previews, reconnect drift, the readiness download, compact scheduling, batch confirmation and persistence, ranking confidence, recovery checkpoints, early warnings, first-claim trends, local contract and transcript comparison, four-scenario replay and receipt download, feedback persistence, capacity scenarios, workload transfer, UTC booking and rescheduling, escalation, health snapshots, recovery filters and batch results, response targets and work completion. Prior health observations, ranked starts, measurements and historical claims use synthetic fixtures. The browser harness includes a separate fixture step for illustrating historical comparisons. The harness does not establish hosted sign-in, multi-connection PostgreSQL contention, a deployed scheduler or live provider compatibility.
+Install Playwright Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to a local executable. The browser harness bundles the application panels and report body, routes browser requests to the real handlers, and executes captured post-response callbacks with test sessions and in-memory PostgreSQL. It writes screenshots to `artifacts/weekly-review-s15/`. Each locale checks the sandbox return and acceptance decisions, ranking history and reuse, recovery advice, owner outcomes, forecast reliability, the ranking preview and saved setting, forecast persistence, transfer completion, signal analysis, rehearsal history, the sandbox rehearsal, rank gains, grouped allocations, recovery comparisons, adaptive estimates, offline release readiness before and after diagnostics, follow-up ownership, confirmed transfers, forecast validation, ranked pairs, recovery acceptance, relapse watch and checkpoint persistence, booking utilisation, ranking sensitivity, repeated comparisons, claim capacity previews, reconnect drift, the readiness download, compact scheduling, batch confirmation and persistence, ranking confidence, recovery checkpoints, early warnings, first-claim trends, local contract and transcript comparison, four-scenario replay and receipt download, feedback persistence, capacity scenarios, workload transfer, UTC booking and rescheduling, escalation, health snapshots, recovery filters and batch results, response targets and work completion. Prior health observations, ranked starts, measurements and historical claims use synthetic fixtures. The browser harness includes a separate fixture step for illustrating historical comparisons. The harness does not establish hosted sign-in, multi-connection PostgreSQL contention, a deployed scheduler or live provider compatibility.
 
 ## Rollback
 
-Set `FEATURE_WEEKLY_REVIEW=0` to hide the panels and stop new review work. Clear the recovery allowlist and stop any separately configured invocations. Retain migrations and private records. Keep migration 141 and its audit tables when returning to Sprint 13. The prior version ignores saved weight settings, forecasts and rehearsal history and ranks at the standard weight. Grouped transfers remain ordinary assignment and schedule events. Saved checkpoints remain ordinary private health history on rollback. Revoke relevant grants first if old work must stay blocked after re-enabling. Leave the feature off for earlier application versions that assume one measurement per item.
+Set `FEATURE_WEEKLY_REVIEW=0` to hide the panels and stop new review work. Clear the recovery allowlist and stop any separately configured invocations. Retain migrations and private records. Keep migration 142, its benchmark column and local decision ledger when returning to Sprint 14. The previous version ignores the extra evidence. Grouped transfers remain ordinary assignment and schedule events. Saved checkpoints remain ordinary private health history on rollback. Revoke relevant grants first if old work must stay blocked after re-enabling. Leave the feature off for earlier application versions that assume one measurement per item.

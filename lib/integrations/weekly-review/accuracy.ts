@@ -50,7 +50,8 @@ export function confidenceRange(successes: number, n: number) {
 }
 
 /** Each input includes only its first measured result. Keep ties and missing evidence out of the denominator. */
-export function rankingAccuracy(observations: Observation[],active:RankProfile='standard') {
+export function rankingAccuracy(observations: Observation[],active:RankProfile='standard',activeVersion=0) {
+  const scores=new Map<number,{version:number;started:number;matched:number;correct:number;baseline:number;gained:number;lost:number}>()
   const results = new Map(observations.map(item => [item.id, evaluateRecommendation(item)]))
   const byId = new Map(observations.map(item => [item.id,item]))
   const later = { consistent:0,changed:0,tied:0,inconclusive:0,waiting:0 }
@@ -69,6 +70,10 @@ export function rankingAccuracy(observations: Observation[],active:RankProfile='
   // Observations arrive in start order. Simultaneous starts may see each other.
   for (const { id, rank } of observations) {
     if (!rank) continue
+    const version=rank.policy?.version ?? 0
+    const score=scores.get(version) ?? {version,started:0,matched:0,correct:0,baseline:0,gained:0,lost:0}
+    score.started++
+    scores.set(version,score)
     tracked++
     const current = results.get(id)!
     if (current === 'pending') awaiting++
@@ -102,6 +107,9 @@ export function rankingAccuracy(observations: Observation[],active:RankProfile='
           validated.add(id)
           validated.add(peer.id)
           validation.matched++
+          score.matched++
+          if (correct) score.correct++
+          if (correct!==peer.reversedByVotes) score.baseline++
           if (correct) validation.ranked++
           if (correct!==peer.reversedByVotes) validation.baseline++
           const cohort = cohorts.get(week) ?? {week,matched:0,gained:0,lost:0}
@@ -109,12 +117,13 @@ export function rankingAccuracy(observations: Observation[],active:RankProfile='
           if (peer.reversedByVotes) {
             const outcome = correct ? 'gained':'lost'
             validation[outcome]++
+            score[outcome]++
             cohort[outcome]++
             if (next==='consistent' || next==='changed') {
               retested[correct===(next==='consistent') ? 'gained':'lost']++
             } else retested[next]++
             // Before profiles were introduced, all comparable orders used the standard weight.
-            if ((rank.policy?.profile ?? 'standard')===active) {
+            if (version===activeVersion && (rank.policy?.profile ?? 'standard')===active) {
               profileWeeks.add(week)
               impact[correct?'gains':'losses']++
               if (next==='consistent' || next==='changed') {
@@ -147,5 +156,6 @@ export function rankingAccuracy(observations: Observation[],active:RankProfile='
     impact.laterGains+impact.laterLosses>=2 && impact.laterLosses>impact.laterGains
   const suggestion:RankProfile|null=reduce && active!=='evidence' ? active==='standard'?'reduced':'evidence' : null
   const optimisation={...impact,weeks:profileWeeks.size,suggestion}
-  return { tracked, awaiting, inconclusive, bands, ...stats, later, validation, gains,optimisation,confidence:{ sample,wins,range,signal } }
+  return { tracked, awaiting, inconclusive, bands, ...stats, later, validation, gains,optimisation,
+    scores:[...scores.values()].sort((a,b)=>b.version-a.version),confidence:{ sample,wins,range,signal } }
 }

@@ -5,7 +5,7 @@ import { conflict, enterpriseWrite } from '@/lib/enterprise/store'
 import { diagnoseFixture, creativeMaxPreview, fixtureExchange, offlineMapping, preflight, protocol, type OfflineExchange } from './creative-max'
 import { connection, type Actor } from './store'
 import { weeklyEnabled } from './policy'
-import type { Connection } from './types'
+import type { Connection, SandboxVerdict } from './types'
 import { rehearseRecovery, rehearsalSize } from './rehearsal'
 
 // Version the approved, local contract, never a customer request or receipt.
@@ -43,7 +43,17 @@ export async function diagnosticView(scope: Actor, current: Connection) {
         from weekly_review_sandbox_runs r where r.account_id=d.account_id and r.client_id=d.client_id
           and r.grant_revision=d.grant_revision and r.diagnostic_id=d.id and d.contract_version=${contract}
           and weekly_manager_allowed(d.account_id,d.client_id,${scope.actor}::uuid,d.grant_revision)
-        order by r.version desc limit 5) s) as runs
+        order by r.version desc limit 5) s) as runs,
+      (select coalesce(jsonb_agg(x order by version desc),'[]'::jsonb) from (
+        select v.version,v.run_version as "runVersion",v.decision,v.recorded_at as "recordedAt",
+          coalesce(nullif(p.display_name,''),left(v.actor_id::text,8)) as reviewer,
+          coalesce(enterprise_active_member_role(v.account_id,v.actor_id)='manager' and
+            d.checked_at>clock_timestamp()-interval '24 hours' and d.checked_at<=clock_timestamp(),false) as eligible
+        from weekly_review_sandbox_decisions v join profiles p on p.id=v.actor_id and p.account_id=v.account_id
+        where v.account_id=d.account_id and v.client_id=d.client_id and v.grant_revision=d.grant_revision
+          and v.diagnostic_id=d.id and d.contract_version=${contract}
+          and weekly_manager_allowed(d.account_id,d.client_id,${scope.actor}::uuid,d.grant_revision)
+        order by v.version desc limit 10) x) as decisions
     from weekly_review_diagnostics d
     where d.account_id=${scope.accountId}::uuid and d.client_id=${scope.clientId}::uuid
       and d.grant_revision=${current.revision} and enterprise_active_member_role(d.account_id,${scope.actor}::uuid)='manager'
@@ -51,7 +61,43 @@ export async function diagnosticView(scope: Actor, current: Connection) {
   if (!row) return
   return { status: row.status, passed: row.passed, total: 4, guards: row.guards, matches: row.matches,
     recoveryPassed: row.recovery_passed, recoveryTotal: rehearsalSize,
-    checkedAt: new Date(row.checked_at).toISOString(), runs:row.runs, protocol }
+    checkedAt: new Date(row.checked_at).toISOString(), runs:row.runs, decisions:row.decisions, protocol }
+}
+
+export type SandboxReview = { checkedAt:string; run:number; version:number; decision:SandboxVerdict }
+
+/** Append a local acknowledgement against the exact latest run, never a vendor authorization. */
+export async function decideSandbox(scope:Actor,revision:number,review:SandboxReview) {
+  const {accountId,clientId,actor}=scope
+  const sql=db()
+  const rows=await enterpriseWrite(scope,sql`
+    with latest as (
+      select * from weekly_review_diagnostics where account_id=${accountId}::uuid and client_id=${clientId}::uuid
+        and grant_revision=${revision} order by checked_at desc,id desc limit 1
+    )
+    insert into weekly_review_sandbox_decisions(account_id,client_id,grant_revision,diagnostic_id,
+      run_version,version,actor_id,decision)
+    select d.account_id,d.client_id,d.grant_revision,d.id,r.last_run,${review.version+1},${actor}::uuid,${review.decision}
+    from latest d cross join lateral (
+      select max(s.version) as last_run,count(*)=2 and bool_and(s.passed) as repeated
+      from (select b.version,b.passed from weekly_review_sandbox_runs b
+        where b.account_id=d.account_id and b.client_id=d.client_id and b.grant_revision=d.grant_revision
+          and b.diagnostic_id=d.id order by b.version desc limit 2) s
+    ) r left join lateral (
+      select version,decision,run_version,actor_id from weekly_review_sandbox_decisions v
+      where v.account_id=d.account_id and v.client_id=d.client_id and v.grant_revision=d.grant_revision
+        and v.diagnostic_id=d.id order by version desc limit 1
+    ) prior on true
+    where weekly_manager_allowed(d.account_id,d.client_id,${actor}::uuid,d.grant_revision)
+      and d.status='ready' and d.contract_version=${contract} and d.passed=4 and d.guards=3
+      and d.recovery_passed=${rehearsalSize} and date_trunc('milliseconds',d.checked_at)=${review.checkedAt}::timestamptz
+      and d.checked_at>clock_timestamp()-interval '24 hours' and d.checked_at<=clock_timestamp()
+      and r.last_run=${review.run} and (${review.decision}::text='return' or r.repeated)
+      and coalesce(prior.version,0)=${review.version}
+      and (prior.run_version is distinct from r.last_run or prior.decision is distinct from ${review.decision}
+        or enterprise_active_member_role(d.account_id,prior.actor_id) is distinct from 'manager')
+    on conflict do nothing returning version`)
+  if (!rows.length) conflict()
 }
 
 /** Serialize the counter with grant and diagnostic changes. Only bounded aggregate fields are persisted. */

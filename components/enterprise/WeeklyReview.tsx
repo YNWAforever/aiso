@@ -127,6 +127,10 @@ export function WeeklyConnection({ clientId }: { clientId: string }) {
           </div>}
           {data.manager && <ReleaseReview report={data.releaseReview} busy={busy}
             sandbox={data.sandbox} runs={data.diagnostic?.runs ?? []}
+            history={data.diagnostic?.decisions ?? []}
+            decide={decision=>request({op:'decideSandbox',revision:data.revision,decision,
+              runVersion:data.diagnostic?.runs?.[0]?.version,diagnosticAt:data.diagnostic?.checkedAt,
+              reviewVersion:data.diagnostic?.decisions?.[0]?.version ?? 0})}
             rehearse={()=>request({op:'rehearseSandbox',revision:data.revision,
               runVersion:data.diagnostic?.runs?.[0]?.version ?? 0,diagnosticAt:data.diagnostic?.checkedAt})}
             run={()=>request({op:'reviewRelease',revision:data.revision})} />}

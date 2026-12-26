@@ -21,7 +21,7 @@ import { recordFeedback, setRankPolicy } from './calibration'
 import { scheduleReview, parseStart } from './scheduling'
 import { bookingLimit, previewBookings, proposeAllocation, proposeTransfer } from './optimizer'
 import { preflight } from './creative-max'
-import { diagnosticView, recordDiagnostic, recordSandbox } from './diagnostics'
+import { decideSandbox, diagnosticView, recordDiagnostic, recordSandbox, type SandboxReview } from './diagnostics'
 import { reviewRelease } from './release'
 import { calibratedForecast } from './outlook'
 import { exceptionSummary, recordForecast } from './exceptions'
@@ -56,7 +56,7 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
     if (request.method === 'GET' && params.size === 1 && params.get('monitor') === '1') {
       return json(await monitor(actor, editor))
     }
-    const connectionView = async (reviewRevision?:number, sandbox?:{version:number;checkedAt?:unknown}) => {
+    const connectionView = async (reviewRevision?:number, sandbox?:{version:number;checkedAt?:unknown},review?:SandboxReview) => {
       const status = readiness(adapter)
       const current = await connection(actor)
       const view = { ...current, diagnostic: await diagnosticView(actor, current), preflight: status === 'ready' ? await preflight()
@@ -64,6 +64,14 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
       if (reviewRevision===undefined) return json(view)
       if (!current.manager || reviewRevision!==current.revision) return conflict()
       const releaseReview=reviewRelease(view)
+      if (review) {
+        if (!releaseReview.offlinePassed || !view.diagnostic || view.diagnostic.checkedAt!==review.checkedAt ||
+          view.diagnostic.runs[0]?.version!==review.run || !weeklyEnabled()) return conflict()
+        await decideSandbox(actor,reviewRevision,review)
+        const diagnostic=await diagnosticView(actor,current)
+        if (!diagnostic?.matches || diagnostic.checkedAt!==review.checkedAt) return conflict()
+        return json({ ...view,releaseReview,diagnostic })
+      }
       if (!sandbox || !releaseReview.offlinePassed) return json({ ...view,releaseReview })
       if (!view.diagnostic || (view.diagnostic.runs[0]?.version ?? 0)!==sandbox.version ||
         (sandbox.checkedAt!==undefined && sandbox.checkedAt!==view.diagnostic.checkedAt)) return conflict()
@@ -89,7 +97,14 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
       const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls','workId','expectedRevision','ownerId','due',
         'autoMeasure','reminderDays','policyVersion','memberId','limit','capacityVersion','jobId','occurrence','caseVersion','recoveryVersion',
         'start','vote','voteVersion','hours','targetVersion','slots','window','days','followupVersion','choice','profile','rankVersion',
-        'runVersion','diagnosticAt'])
+        'runVersion','diagnosticAt','reviewVersion'])
+      if (op==='decideSandbox') {
+        if (role!=='manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
+        const body=object(raw,['op','revision','runVersion','reviewVersion','decision','diagnosticAt'])
+        if ((body.decision!=='accept' && body.decision!=='return') || typeof body.diagnosticAt!=='string') invalid()
+        return await connectionView(revision(body.revision),undefined,{checkedAt:body.diagnosticAt,
+          run:revision(body.runVersion),version:revision(body.reviewVersion),decision:body.decision})
+      }
       if (op==='recordForecast') {
         if (role!=='manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
         const body=object(raw,['op','revision','choice'])

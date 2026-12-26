@@ -20,9 +20,9 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
   const empty = { pending: 0, stuck: 0, reconcile: 0, blocked: 0, drafts: 0 }
   if (!active) return { revision, active, canManage: false, manager, policy, today, lastDue, assignees: [], items: [], more: false,
     counts: empty, attention: [], effectiveness: [], ranking: [], exceptions: null, schedule: [], scheduleUntil: null,
-    asOf, accuracy: rankingAccuracy([]),rankPolicy:{profile:'standard',version:0},rankOptions:[],allocationResults:null }
+    asOf, accuracy: rankingAccuracy([]),rankPolicy:{profile:'standard',version:0},rankHistory:[],rankOptions:[],allocationResults:null }
   const sql = db()
-  const [jobs, work, members, observations, drafts, exceptions, feedback, rankingPolicy, results, slots] = await Promise.all([
+  const [jobs, work, members, observations, drafts, exceptions, feedback, policyRecords, results, slots] = await Promise.all([
     sql`
       with visible as (
         select j.artifact_id,j.state,j.updated_at,j.disposition,
@@ -153,10 +153,11 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
       order by s.starts_at,s.owner_id`,
   ])
   const { attention, ...counts } = jobs[0]
+  const rankingPolicy=policyRecords.current
   const accuracy = rankingAccuracy(observations.map(row => ({
     id: row.id, action: row.action, rank: row.rank_at_start, baseline: row.baseline, latest: row.first_result,
     firstWeek:row.first_week, weeks:row.weeks,
-  })),rankingPolicy.profile)
+  })),rankingPolicy.profile,rankingPolicy.version)
   const effectiveness = summarizeRecommendations(observations.filter(row => row.completed).map(row => ({
     action: row.action, baseline: row.baseline, latest: row.latest,
   })))
@@ -170,7 +171,8 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
   }))
   return {
     asOf, schedule, scheduleUntil: expires, accuracy, effectiveness, exceptions,allocationResults:results,
-    rankPolicy:rankingPolicy,rankOptions:manager ? rankOptions([...drafts,...open],effectiveness,feedback,rankingPolicy.profile) : [],
+    rankPolicy:rankingPolicy,rankHistory:manager ? policyRecords.history : [],
+    rankOptions:manager ? rankOptions([...drafts,...open],effectiveness,feedback,rankingPolicy.profile) : [],
     ranking: assessOrder([...drafts, ...open], effectiveness, feedback,rankingPolicy.profile),
     revision, active, canManage, manager, policy, today, lastDue, assignees: members.map(row => ({
       id: row.id, name: row.name, open: row.open_count, overdue: row.overdue, dueSoon: row.due_soon, escalations: row.escalations,

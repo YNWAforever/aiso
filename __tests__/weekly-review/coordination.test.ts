@@ -108,6 +108,60 @@ it('requires fresh gated evidence for an isolated two-job rehearsal and accepts 
   expect((await call(run)).status).toBe(409)
 })
 
+it('records a human sandbox decision once for the exact latest pair of runs and never promotes a provider',async()=>{
+  const pg=session.pg!
+  const run={op:'rehearseSandbox',revision}
+  await call({op:'diagnose'})
+  const first=(await (await call(run)).json()).diagnostic
+  const decide={op:'decideSandbox',revision,runVersion:1,reviewVersion:0,diagnosticAt:first.checkedAt,decision:'accept'}
+  expect((await call(decide)).status).toBe(409)
+  expect((await call({...decide,decision:'release'})).status).toBe(400)
+  expect((await call({...decide,endpoint:'remote'})).status).toBe(400)
+  const returned=await (await call({...decide,decision:'return'})).json()
+  expect(returned.diagnostic.decisions[0]).toMatchObject({version:1,decision:'return',runVersion:1})
+  await call({...run,runVersion:1,diagnosticAt:first.checkedAt})
+  const accept={...decide,runVersion:2,reviewVersion:1}
+  session.user=editor
+  expect((await call(accept)).status).toBe(403)
+  expect((await (await call()).json()).diagnostic).toBeUndefined()
+  resetActor()
+  expect((await call(accept,undefined,otherBrand)).status).toBe(409)
+  expect((await call({...accept,runVersion:1})).status).toBe(409)
+  const result=await Promise.all([call(accept),call(accept)])
+  expect(result.map(row=>row.status).sort()).toEqual([200,409])
+  const saved=await result.find(row=>row.ok)!.json()
+  expect(saved.releaseReview).toMatchObject({liveRelease:'blocked',liveVerified:false,externalSpend:0})
+  expect(saved.diagnostic.decisions).toMatchObject([{version:2,runVersion:2,decision:'accept',eligible:true},{decision:'return'}])
+  expect((await call({...accept,reviewVersion:2})).status).toBe(409)
+  expect((await (await call()).json()).diagnostic.decisions).toEqual(saved.diagnostic.decisions)
+  await expect(pg.exec('delete from weekly_review_sandbox_decisions')).rejects.toThrow(/permission denied/)
+  await call({...run,runVersion:2,diagnosticAt:first.checkedAt})
+  expect((await call({...accept,reviewVersion:2,decision:'return'})).status).toBe(409)
+  await call({op:'diagnose'})
+  expect((await (await call()).json()).diagnostic.decisions).toEqual([])
+  expect((await call(accept)).status).toBe(409)
+})
+
+it('invalidates acceptance on a failed recheck, stale diagnostic or loss of permission',async()=>{
+  const pg=session.pg!
+  await call({op:'diagnose'})
+  const first=(await (await call({op:'rehearseSandbox',revision})).json()).diagnostic
+  const diagnosticAt=first.checkedAt
+  await call({op:'rehearseSandbox',revision,diagnosticAt,runVersion:1})
+  const decision={op:'decideSandbox',revision,runVersion:2,diagnosticAt,reviewVersion:0,decision:'accept'}
+  await pg.exec('reset role')
+  await pg.query('update weekly_review_sandbox_runs set passed=false where account_id=$1 and client_id=$2 and grant_revision=$3 and version=1',
+    [ids.account,ids.client,revision])
+  await pg.exec('set role aeo_app')
+  expect((await call(decision)).status).toBe(409)
+  expect((await call({...decision,decision:'return'})).status).toBe(200)
+  await pg.exec("reset role; update weekly_review_diagnostics set checked_at=now()-interval '25 hours'; set role aeo_app")
+  expect((await (await call()).json()).diagnostic.decisions[0].eligible).toBe(false)
+  expect((await call({...decision,reviewVersion:1})).status).toBe(409)
+  await call({op:'revoke',revision})
+  expect((await call(decision)).status).toBe(409)
+})
+
 it('reviews the latest local evidence and never authorizes live release',async()=>{
   const review={op:'reviewRelease',revision}
   const assess=async()=> (await (await call(review)).json()).releaseReview

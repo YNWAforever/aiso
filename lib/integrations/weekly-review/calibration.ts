@@ -4,14 +4,21 @@ import { conflict, enterpriseWrite } from '@/lib/enterprise/store'
 import type { Actor } from './store'
 import type { Feedback, Vote, RankPolicy, RankProfile } from './planning'
 
-export async function rankPolicy(scope:Actor,revision:number): Promise<RankPolicy> {
+export type PolicyRecord = RankPolicy & { recordedAt:string|null; manager:string|null }
+export async function rankPolicy(scope:Actor,revision:number) {
   const sql=db()
-  const [row]=await sql`
-    select profile,version from weekly_review_rank_policies
-    where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and grant_revision=${revision}
-      and enterprise_active_member_role(account_id,${scope.actor}::uuid) is not null
-    order by version desc limit 1`
-  return {profile:row?.profile ?? 'standard',version:row?.version ?? 0}
+  const rows=await sql`
+    select p.profile,p.version,p.recorded_at,coalesce(nullif(m.display_name,''),left(m.id::text,8)) as manager
+    from weekly_review_rank_policies p left join profiles m on m.account_id=p.account_id and m.id=p.actor_id
+      and enterprise_active_member_role(p.account_id,${scope.actor}::uuid)='manager'
+    where p.account_id=${scope.accountId}::uuid and p.client_id=${scope.clientId}::uuid and p.grant_revision=${revision}
+      and enterprise_active_member_role(p.account_id,${scope.actor}::uuid) is not null
+    order by p.version desc limit 10`
+  const history:PolicyRecord[]=rows.map(r=>({profile:r.profile,version:r.version,
+    recordedAt:new Date(r.recorded_at).toISOString(),manager:r.manager}))
+  if (history.length<10) history.push({profile:'standard',version:0,recordedAt:null,manager:null})
+  const {profile,version}=history[0]
+  return {current:{profile,version},history}
 }
 
 export async function setRankPolicy(scope:Actor,revision:number,version:number,profile:RankProfile) {

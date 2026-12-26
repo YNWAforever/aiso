@@ -64,12 +64,14 @@ it('allocates the exact group once, balancing open counts without collisions or 
   expect(after.items.filter(w=>w.ownerId===editor && w.revision===2 && w.changes.length===1)).toHaveLength(2)
   expect(proposeAllocation(after,window)).toEqual([])
   expect(after.allocationResults).toMatchObject({total:2,pending:2,replanned:0,elapsed:0})
+  expect(after.allocationResults?.owners).toMatchObject([{id:editor,name:'Alex Chan',pending:2,turnaroundMinutes:null}])
   const [a,b]=choice
   const first={revision,workId:a.workId,version:a.version}
   await call({...first,op:'startWork',expectedRevision:2})
   await call({...first,op:'completeWork',expectedRevision:3})
   await call({op:'assignWork',workId:b.workId,version:b.version,expectedRevision:2,revision,ownerId:ids.manager,due:b.due})
   expect((await read()).allocationResults).toMatchObject({total:2,onTime:1,reassigned:1,replanned:1,pending:0})
+  expect((await read()).allocationResults?.owners[0]).toMatchObject({onTime:1,reassigned:1,replanned:1,turnaroundMinutes:0})
   session.user=editor
   expect((await read()).allocationResults).toBeNull()
 })
@@ -111,6 +113,7 @@ it('keeps rankings at their original policy and protects changes by active grant
   session.user=editor
   expect((await call(cmd)).status).toBe(403)
   expect((await read()).rankOptions).toEqual([])
+  expect((await read()).rankHistory).toEqual([])
   resetActor()
   expect((await call({...cmd,profile:'custom'})).status).toBe(400)
   expect((await call(cmd,undefined,otherBrand)).status).toBe(409)
@@ -124,6 +127,11 @@ it('keeps rankings at their original policy and protects changes by active grant
     "select rank_at_start from weekly_review_work_events where work_item_id=$1 and kind='started'",[a.id])).rows
   expect(event.rank_at_start.policy).toEqual({profile:'evidence',version:1})
   expect((await read()).ranking.find(row=>row.id===b.id)!.adjustment).toBeCloseTo(0.125/3)
+  expect((await read()).rankHistory.map(r=>r.profile)).toEqual(['reduced','evidence','standard'])
+  expect((await call({...cmd,rankVersion:2,profile:'standard'})).status).toBe(200)
+  const restored=await read()
+  expect(restored.rankHistory.map(r=>r.version)).toEqual([3,2,1,0])
+  expect(restored.accuracy.scores).toMatchObject([{version:1,started:1,matched:0}])
   await expect(session.pg!.exec('delete from weekly_review_rank_policies')).rejects.toThrow(/permission denied/)
   await call({op:'revoke',revision})
   expect((await call({...cmd,rankVersion:2})).status).toBe(409)
@@ -140,6 +148,8 @@ it('records prospective first claims once per UTC day and scores only fully elap
   await pg.exec('set role aeo_app')
   const choice=calibratedForecast((await read()).exceptions!)!
   expect(choice).toMatchObject({predicted:0,radius:0,startsOn:nextDay(1)})
+  expect(choice.standard).toBe(0)
+  expect((await call({...base,choice:{...choice,standard:10}})).status).toBe(409)
   session.user=editor
   expect((await call({...base,choice})).status).toBe(403)
   resetActor()
