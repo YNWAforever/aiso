@@ -45,6 +45,12 @@ export async function diagnosticView(scope: Actor, current: Connection) {
           and weekly_manager_allowed(d.account_id,d.client_id,${scope.actor}::uuid,d.grant_revision)
         order by r.version desc limit 5) s) as runs,
       (select coalesce(jsonb_agg(x order by version desc),'[]'::jsonb) from (
+        select h.version,h.decision_version as decision,h.recorded_at as "recordedAt",h.passed,h.checks
+        from weekly_review_sandbox_validations h where h.account_id=d.account_id and h.client_id=d.client_id
+          and h.grant_revision=d.grant_revision and h.diagnostic_id=d.id and d.contract_version=${contract}
+          and weekly_manager_allowed(d.account_id,d.client_id,${scope.actor}::uuid,d.grant_revision)
+        order by h.decision_version desc,h.version desc limit 5) x) as validations,
+      (select coalesce(jsonb_agg(x order by version desc),'[]'::jsonb) from (
         select v.version,v.run_version as "runVersion",v.decision,v.recorded_at as "recordedAt",
           case when v.decision='accept' then v.packet_id end as "packetId",
           coalesce(nullif(p.display_name,''),left(v.actor_id::text,8)) as reviewer,
@@ -60,7 +66,11 @@ export async function diagnosticView(scope: Actor, current: Connection) {
       and d.grant_revision=${current.revision} and enterprise_active_member_role(d.account_id,${scope.actor}::uuid)='manager'
     order by checked_at desc,id desc limit 1`
   if (!row) return
+  const latest=row.decisions[0]
+  const validations=latest?.eligible && latest.decision==='accept' && latest.runVersion===row.runs[0]?.version
+    ? row.validations.filter((entry:{decision:number})=>entry.decision===latest.version) : []
   return { status: row.status, passed: row.passed, total: 4, guards: row.guards, matches: row.matches,
+    validations,
     recoveryPassed: row.recovery_passed, recoveryTotal: rehearsalSize,
     checkedAt: new Date(row.checked_at).toISOString(), runs:row.runs, decisions:row.decisions, protocol }
 }
@@ -121,6 +131,41 @@ export async function recordSandbox(scope:Actor,revision:number,checkedAt:string
       and weekly_manager_allowed(d.account_id,d.client_id,${actor}::uuid,d.grant_revision)
       and coalesce((select max(r.version) from weekly_review_sandbox_runs r where r.account_id=d.account_id
         and r.client_id=d.client_id and r.grant_revision=d.grant_revision and r.diagnostic_id=d.id),0)=${version}
+    on conflict do nothing returning version`)
+  if (!rows.length) conflict()
+}
+
+/** Recheck the accepted packet, its reviewer, the latest run and the validation counter under the account lock. */
+export async function recordValidation(scope:Actor,revision:number,checkedAt:string,
+  binding:import('./onboarding').PacketBinding,version:number,
+  result:Awaited<ReturnType<typeof import('./validation').validateSandbox>>) {
+  const {accountId,clientId,actor}=scope
+  const sql=db()
+  const rows=await enterpriseWrite(scope,sql`
+    with latest as (
+      select * from weekly_review_diagnostics where account_id=${accountId}::uuid and client_id=${clientId}::uuid
+        and grant_revision=${revision} order by checked_at desc,id desc limit 1
+    )
+    insert into weekly_review_sandbox_validations(account_id,client_id,grant_revision,diagnostic_id,
+      decision_version,version,actor_id,passed,checks)
+    select d.account_id,d.client_id,d.grant_revision,d.id,v.version,${version+1},${actor}::uuid,
+      ${result.passed},${JSON.stringify(result.checks)}::jsonb
+    from latest d cross join lateral (
+      select * from weekly_review_sandbox_decisions a where a.account_id=d.account_id and a.client_id=d.client_id
+        and a.grant_revision=d.grant_revision and a.diagnostic_id=d.id order by a.version desc limit 1
+    ) v
+    where weekly_manager_allowed(d.account_id,d.client_id,${actor}::uuid,d.grant_revision)
+      and d.status='ready' and d.contract_version=${contract} and d.passed=4 and d.guards=3
+      and d.recovery_passed=${rehearsalSize} and date_trunc('milliseconds',d.checked_at)=${checkedAt}::timestamptz
+      and d.checked_at<=clock_timestamp() and clock_timestamp()<${binding.validUntil}::timestamptz
+      and enterprise_active_member_role(d.account_id,v.actor_id)='manager'
+      and v.decision='accept' and v.version=${binding.reviewVersion} and v.packet_id=${binding.packet}::uuid
+      and v.run_version=${binding.runVersion} and v.run_version=(
+        select max(r.version) from weekly_review_sandbox_runs r where r.account_id=d.account_id
+          and r.client_id=d.client_id and r.grant_revision=d.grant_revision and r.diagnostic_id=d.id)
+      and coalesce((select max(h.version) from weekly_review_sandbox_validations h where h.account_id=d.account_id
+        and h.client_id=d.client_id and h.grant_revision=d.grant_revision and h.diagnostic_id=d.id
+        and h.decision_version=v.version),0)=${version}
     on conflict do nothing returning version`)
   if (!rows.length) conflict()
 }

@@ -141,6 +141,20 @@ export function forecastReliability(forecasts:RecordedForecast[]) {
   }
 }
 
+/** Select dates globally before splitting by method, so changing methods cannot double-count a week. */
+export function methodAccuracy(history:RecordedForecast[],dates=forecastReliability(history).dates) {
+  const used=new Set(dates)
+  const completed=history.filter((row):row is RecordedForecast & {actual:number}=>row.actual!==null && used.has(row.startsOn))
+  return (['mean','recent','weighted'] as const).flatMap(method=>{
+    const rows=completed.filter(row=>row.method===method)
+    if (!rows.length) return []
+    const sample=forecastReliability(rows)
+    const under=rows.filter(row=>row.actual>row.predicted).length
+    const over=rows.filter(row=>row.actual<row.predicted).length
+    return [{method,...sample,under,over,exact:rows.length-under-over}]
+  })
+}
+
 /** Confidence in the range for the method being proposed, separate from the pooled forecast summary. */
 export function forecastConfidence(choice:ClaimForecast, history:RecordedForecast[]) {
   const sample=forecastReliability(history.filter(row=>row.method===choice.method && row.radius!==null))

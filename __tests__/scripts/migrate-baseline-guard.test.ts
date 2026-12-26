@@ -195,6 +195,7 @@ function allRelations() {
     'weekly_review_rank_policies', 'weekly_review_forecasts', 'weekly_review_sandbox_runs',
     'weekly_review_sandbox_decisions',
     'weekly_review_recovery_actions',
+    'weekly_review_sandbox_validations',
     ...listMigrationFiles().flatMap(f => migrationCreatedIndexes(sqlFor(f))),
   ])
 }

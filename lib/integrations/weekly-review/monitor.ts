@@ -171,6 +171,7 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
   }))
   return {
     asOf, schedule, scheduleUntil: expires, accuracy, effectiveness, exceptions,allocationResults:results,
+    trialPrevious:policyRecords.history[0]?.kind==='trial' ? policyRecords.history[0].previous : null,
     rankPolicy:rankingPolicy,rankHistory:manager ? policyRecords.history : [],
     rankOptions:manager ? rankOptions([...drafts,...open],effectiveness,feedback,rankingPolicy.profile) : [],
     ranking: assessOrder([...drafts, ...open], effectiveness, feedback,rankingPolicy.profile),

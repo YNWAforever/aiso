@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { Monitor, TrackedWork } from '@/lib/integrations/weekly-review/types'
-import { bookingLimit, previewBookings, proposeAllocation, transferOptions, transferAdvice, type Booking, type WorkingHours, type Transfer } from '@/lib/integrations/weekly-review/optimizer'
+import { bookingLimit, compareSchedules, previewBookings, proposeAllocation, transferOptions, transferAdvice, type Booking, type WorkingHours, type Transfer } from '@/lib/integrations/weekly-review/optimizer'
 import { WeeklyUtilisation } from './WeeklyOutlook'
 
 const control = 'min-h-11 rounded-lg border border-border bg-card px-3 text-sm font-medium disabled:opacity-60'
@@ -41,7 +41,9 @@ export function SlotSuggestions({ data, busy, book, batch, transfer }: {
   transfer:(hours:WorkingHours,choice:Transfer|Transfer[])=>void
 }) {
   const t = useTranslations('weeklyReview')
-  const [hours, setHours] = useState({ start:1, end:10, weekends:false, compact:false })
+  const [hours, setHours] = useState({ start:1, end:10, weekends:false, compact:false, earliest:false })
+  const strategy=hours.earliest?'earliest':hours.compact?'compact':'spread'
+  const changeStrategy=(next:string)=>setHours({...hours,compact:next==='compact',earliest:next==='earliest'})
   const [reviewed, review] = useState('')
   const [preferred,prefer]=useState('')
   const preview = previewBookings(data,hours)
@@ -66,13 +68,13 @@ export function SlotSuggestions({ data, busy, book, batch, transfer }: {
   if (!data.canManage || (!suggestions.length && !data.schedule.length && !data.assignees.length)) return null
   return <details data-testid="weekly-suggestions" className="rounded-xl border border-border px-4 py-1 text-sm">
     <summary className="cursor-pointer py-3 font-semibold">{t(suggestions.length ? 'slotSuggestions' : 'utilTitle')}</summary>
-    {suggestions.length>0 && <p className="text-xs text-muted-foreground">{t(hours.compact ? 'compactRule' : 'suggestionRule')}</p>}
+    {suggestions.length>0 && <p className="text-xs text-muted-foreground">{t(hours.earliest?'earliestRule':hours.compact ? 'compactRule' : 'suggestionRule')}</p>}
     <div className="flex flex-wrap items-end gap-3 py-3">
       {suggestions.length>0 && <label className="grid gap-1">{t('slotStrategy')}
-        <select className={control} value={hours.compact ? 'compact' : 'spread'} disabled={busy}
-          onChange={e => setHours({ ...hours,compact:e.target.value === 'compact' })}>
+        <select className={control} value={strategy} disabled={busy} onChange={e => changeStrategy(e.target.value)}>
           <option value="spread">{t('spread')}</option>
           <option value="compact">{t('compact')}</option>
+          <option value="earliest">{t('earliest')}</option>
         </select>
       </label>}
       {(['start','end'] as const).map(key => <label className="grid gap-1" key={key}>
@@ -88,6 +90,19 @@ export function SlotSuggestions({ data, busy, book, batch, transfer }: {
           onChange={e => setHours({ ...hours, weekends:e.target.checked })} />{t('weekends')}
       </label>
     </div>
+    {!moving && !allocating && !confirming && slots.length>0 && <section className="my-3 space-y-2" data-testid="compare-schedules">
+      <h5 className="font-semibold">{t('scheduleCompare')}</h5>
+      <p className="text-xs text-muted-foreground">{t('scheduleBasis')}</p>
+      <div className="grid gap-2 sm:grid-cols-3">
+        {compareSchedules(data,hours).map(row=><button key={row.strategy} disabled={busy} type="button"
+          aria-pressed={strategy===row.strategy} onClick={()=>changeStrategy(row.strategy)}
+          className="space-y-1 rounded-lg border border-border p-3 text-left text-xs tabular-nums aria-pressed:border-primary aria-pressed:bg-muted">
+          <strong className="block text-sm">{t(row.strategy)}</strong>
+          <span className="block">{t('scheduleNumbers',{placed:row.placed,tight:row.tight,blocks:row.blocks})}</span>
+          {row.minimum!==null && <span className="block">{t('scheduleBuffer',{hours:Math.floor(row.minimum/60),minutes:row.minimum%60})}</span>}
+        </button>)}
+      </div>
+    </section>}
     <WeeklyUtilisation data={data} hours={hours} slots={allocating ? allocation : moving ? [choice] : confirming ? bundle : slots} showTitle={suggestions.length>0} />
     {allocating && <section data-testid="allocation" className="space-y-3 rounded-xl border border-border p-4">
       <h4 className="font-semibold">{t('allocationTitle',{n:allocation.length})}</h4>

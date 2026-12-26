@@ -1,20 +1,23 @@
 import { evaluateRecommendation, type Evaluation, type Result } from './effectiveness'
-import { compareSignals, type Ranked, type RankPolicy, type RankProfile } from './planning'
+import { voteWeights, compareSignals, type Ranked, type RankPolicy, type RankProfile } from './planning'
 
 export type StartRank = {
   policy?:RankPolicy
   position: number; priority: number; score: number
-  peers: { id: string; position: number; reversedByVotes: boolean; baselineTied?: boolean }[]
+  peers: { id: string; position: number; reversedByVotes: boolean; baselineTied?: boolean; trialOrder?: number }[]
 }
 
 /** Only compare work that had not started when the order was observed. */
-export function freezeRank(ranking: Ranked[], id: string,policy?:RankPolicy): StartRank | null {
+export function freezeRank(ranking: Ranked[], id: string,policy?:RankPolicy,previous?:RankProfile|null): StartRank | null {
   const pos = ranking.findIndex(item => item.id === id && item.stage === 'todo')
   if (pos < 0) return null
   const item = ranking[pos]
+  const prior = (row:Ranked) => ({...row,calibrated:row.historyScore +
+    voteWeights[previous!] * row.votes.net / (row.votes.votes+2)})
   const peers = ranking.flatMap((other, i) =>
     other.stage === 'todo' && other.priority === item.priority && other.id !== id && compareSignals(item,other) !== 0
       ? [{ id:other.id,position:i+1,baselineTied:compareSignals(item,other,false)===0,
+          ...(previous && {trialOrder:Math.sign(compareSignals(item,other)*compareSignals(prior(item),prior(other)))}),
           reversedByVotes:compareSignals(item,other)*compareSignals(item,other,false)<0 }] : [])
   return { position:pos+1, priority:item.priority, score:item.calibrated, peers, ...(policy && {policy}) }
 }
@@ -51,6 +54,9 @@ export function confidenceRange(successes: number, n: number) {
 
 /** Each input includes only its first measured result. Keep ties and missing evidence out of the denominator. */
 export function rankingAccuracy(observations: Observation[],active:RankProfile='standard',activeVersion=0) {
+  const trial={version:activeVersion,started:0,matched:0,trialCorrect:0,priorCorrect:0,gained:0,lost:0,
+    missing:0,pending:0,tied:0,otherWeek:0,overlap:0}
+  const paired=new Set<string>()
   const scores=new Map<number,{version:number;started:number;matched:number;correct:number;baseline:number;gained:number;lost:number}>()
   const results = new Map(observations.map(item => [item.id, evaluateRecommendation(item)]))
   const byId = new Map(observations.map(item => [item.id,item]))
@@ -73,6 +79,7 @@ export function rankingAccuracy(observations: Observation[],active:RankProfile='
     const version=rank.policy?.version ?? 0
     const score=scores.get(version) ?? {version,started:0,matched:0,correct:0,baseline:0,gained:0,lost:0}
     score.started++
+    if (version===activeVersion) trial.started++
     scores.set(version,score)
     tracked++
     const current = results.get(id)!
@@ -86,7 +93,26 @@ export function rankingAccuracy(observations: Observation[],active:RankProfile='
     for (const peer of rank.peers) {
       const key = [id,peer.id].sort().join('/')
       const other = results.get(peer.id)
-      if (!other || pairs.has(key)) continue
+      if (pairs.has(key)) continue
+      // Compare the two orders frozen together at start. The vote-free baseline is a separate test.
+      if (version===activeVersion) {
+        const week=byId.get(id)?.firstWeek
+        if (peer.trialOrder===undefined || current==='insufficient' || other==='insufficient') trial.missing++
+        else if (!other || !comparable(current) || !comparable(other)) trial.pending++
+        else if (!peer.trialOrder || current===other) trial.tied++
+        else if (!week || week!==byId.get(peer.id)?.firstWeek) trial.otherWeek++
+        else if (paired.has(id) || paired.has(peer.id)) trial.overlap++
+        else {
+          const win=(rank.position<peer.position)===(direction[current]>direction[other])
+          paired.add(id)
+          paired.add(peer.id)
+          trial.matched++
+          if (win) trial.trialCorrect++
+          if (win===(peer.trialOrder>0)) trial.priorCorrect++
+          if (peer.trialOrder<0) trial[win?'gained':'lost']++
+        }
+      }
+      if (!other) continue
       pairs.add(key)
       if (current === 'insufficient' || other === 'insufficient') stats.insufficient++
       else if (!comparable(current) || !comparable(other)) stats.pending++
@@ -156,6 +182,6 @@ export function rankingAccuracy(observations: Observation[],active:RankProfile='
     impact.laterGains+impact.laterLosses>=2 && impact.laterLosses>impact.laterGains
   const suggestion:RankProfile|null=reduce && active!=='evidence' ? active==='standard'?'reduced':'evidence' : null
   const optimisation={...impact,weeks:profileWeeks.size,suggestion}
-  return { tracked, awaiting, inconclusive, bands, ...stats, later, validation, gains,optimisation,
+  return { trial, tracked, awaiting, inconclusive, bands, ...stats, later, validation, gains,optimisation,
     scores:[...scores.values()].sort((a,b)=>b.version-a.version),confidence:{ sample,wins,range,signal } }
 }

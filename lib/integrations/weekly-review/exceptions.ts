@@ -51,6 +51,10 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
             and (f.recorded_at at time zone 'UTC')::date<s.starts_on+7) end as actual
       from weekly_review_forecasts s cross join permission p
       where s.account_id=${accountId}::uuid and s.client_id=${clientId}::uuid and s.grant_revision=${revision}
+    ), progress as (
+      select s."startsOn",(now() at time zone 'UTC')::date-s."startsOn"+1 as day,
+        (select count(*)::int from first_claims f where (f.recorded_at at time zone 'UTC')::date>=s."startsOn") as observed
+      from forecasts s where s.actual is null and s."startsOn"<=(now() at time zone 'UTC')::date
     ), daily as (
       select d.date,count(f.recorded_at)::int as claims
       from permission p cross join lateral (
@@ -114,6 +118,7 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
       ((now() at time zone 'UTC')::date+1)::text as tomorrow,
       exists(select 1 from permission where expires_at>((now() at time zone 'UTC')::date+8)::timestamp at time zone 'UTC') as "canRecord",
       coalesce((select jsonb_agg(s order by s."startsOn" desc) from forecasts s),'[]'::jsonb) as forecasts,
+      coalesce((select jsonb_agg(s order by s."startsOn" desc) from progress s),'[]'::jsonb) as progress,
       coalesce((select jsonb_agg(d order by d.date) from daily d),'[]'::jsonb) as daily,
       (select jsonb_agg(b order by b.hours) from (
         select horizon.hours,count(*) filter(where c.waiting<=c.hours*60 and

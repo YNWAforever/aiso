@@ -67,6 +67,28 @@ it('supports a scheduled policy review with a versioned keep or restoration and 
   expect((await read()).rankHistory).toEqual([])
 })
 
+it('only credits lower counts after an elapsed follow-up with comparable evidence and no repeated intervention',async()=>{
+  const pg=session.pg!
+  const args=[ids.account,ids.client,revision,ids.manager]
+  const summary=async()=> (await (await portfolio(new Request('http://localhost/customers?group=actions'))).json()).summary
+  await pg.query(`insert into weekly_review_recovery_actions(account_id,client_id,grant_revision,actor_id,
+    version,start_version,recorded_at,kind,step,health,signal_count,recovery_version)
+    select $1,$2,$3,$4,v,v-(v+1)%2,now()-interval '16 days'+v*interval '30 minutes',
+      case when v%2=0 then 'complete' else 'begin' end,
+      case when v<=2 then 'overdue' when v<=4 then 'exceptions' else 'blocked' end,
+      'attention',case when v%2=0 then 1 else 2 end,0 from generate_series(1,7) v`,args)
+  const missing=await summary()
+  expect(missing.actionOutcomes).toHaveLength(3)
+  for (const row of missing.actionOutcomes) expect(row).toMatchObject({reduced:1,median:30,unknown:1,held:0,pending:0})
+  await pg.query(`insert into weekly_review_health_history(account_id,client_id,grant_revision,actor_id,
+    health,open_count,overdue,escalations,exceptions,unmeasured,blocked,automatic,captured_at,week_start)
+    values($1,$2,$3,$4,'attention',2,1,0,2,0,1,false,now()-interval '7 days',
+      date_trunc('week',(now()-interval '7 days') at time zone 'UTC')::date)`,args)
+  expect((await summary()).actionOutcomes).toMatchObject([
+    {step:'blocked',open:1,unknown:1,held:0},{step:'exceptions',returned:1,held:0},{step:'overdue',held:1,unknown:0},
+  ])
+})
+
 it('tracks a recommendation through a changed signal without turning completion into verified recovery',async()=>{
   const workId=await create()
   const view=async(group='actions')=> (await (await portfolio(new Request('http://localhost/customers?group='+group))).json())
@@ -82,6 +104,7 @@ it('tracks a recommendation through a changed signal without turning completion 
   expect((await Promise.all([call(cmd),call(cmd)])).map(r=>r.status).sort()).toEqual([200,409])
   const initial=await view()
   expect(initial.summary.actions).toBe(1)
+  expect(initial.summary.actionOutcomes).toMatchObject([{step:'escalations',started:1,open:1,completed:0}])
   expect(initial.rows[0].actions[0]).toMatchObject({kind:'begin',canClose:true,initial:1,count:1,version:1})
   expect((await call({...cmd,actionVersion:1})).status).toBe(409)
   await call({op:'startRecovery',revision,recoveryVersion:0})
@@ -92,13 +115,17 @@ it('tracks a recommendation through a changed signal without turning completion 
   expect((await view()).rows).toEqual([])
   const after=await view('active')
   expect(after.summary).toMatchObject({resolved:0,active:1,actions:0})
+  expect(after.summary.actionOutcomes).toMatchObject([{step:'escalations',completed:1,cleared:1,pending:1,held:0}])
+  expect((await view()).summary.actionOutcomes).toEqual(after.summary.actionOutcomes)
   expect(after.rows[0].actions[0]).toMatchObject({step:'escalations',kind:'complete',initial:1,count:0})
   const again={...cmd,step:'recheck',recoveryVersion:1,actionVersion:2}
   expect((await call(again)).status).toBe(200)
   expect((await call({...again,kind:'cancel',actionVersion:3})).status).toBe(200)
+  expect((await view()).summary.actionOutcomes[1]).toMatchObject({step:'recheck',cancelled:1,completed:0,unscored:0})
   await expect(session.pg!.exec('delete from weekly_review_recovery_actions')).rejects.toThrow(/permission denied/)
   await call({op:'revoke',revision})
   expect((await view()).summary.actions).toBe(0)
+  expect((await view()).summary.actionOutcomes).toEqual([])
   expect((await call(again)).status).toBe(409)
 })
 
@@ -242,13 +269,21 @@ it('records prospective first claims once per UTC day and scores only fully elap
   const writes=await Promise.all([call({...base,choice}),call({...base,choice})])
   expect(writes.map(r=>r.status).sort()).toEqual([200,409])
   expect((await read()).exceptions!.forecasts).toEqual([{...choice,actual:null}])
+  expect((await read()).exceptions!.progress).toEqual([])
   await expect(pg.exec('delete from weekly_review_forecasts')).rejects.toThrow(/permission denied/)
+  await pg.exec('reset role')
+  await pg.query(`update weekly_review_forecasts set starts_on=(now() at time zone 'UTC')::date-6,
+    recorded_at=now()-interval '7 days' where account_id=$1 and client_id=$2 and grant_revision=$3`,
+    [ids.account,ids.client,revision])
+  await pg.exec('set role aeo_app')
+  expect((await read()).exceptions).toMatchObject({forecasts:[{actual:null}],progress:[{day:7,observed:0}]})
   await pg.exec('reset role')
   await pg.query(`update weekly_review_forecasts set starts_on=(now() at time zone 'UTC')::date-7,
     recorded_at=now()-interval '8 days', predicted=2,radius=1 where account_id=$1 and client_id=$2 and grant_revision=$3`,
     [ids.account,ids.client,revision])
   await pg.exec('set role aeo_app')
   expect(observedCalibration((await read()).exceptions!.forecasts)).toEqual({completed:1,mae:2,bias:2,covered:0,ranged:1})
+  expect((await read()).exceptions!.progress).toEqual([])
   await call({op:'revoke',revision})
   expect((await call({...base,choice})).status).toBe(409)
 })
@@ -315,6 +350,8 @@ it('commits the exact booking preview once, refusing stale, edited, repeated or 
   expect(slots).toHaveLength(2)
   expect(blocks).toBeLessThanOrEqual(2)
   const command = { op:'bookSlots',slots,window,revision }
+  expect((await call({...command,window:{...window,earliest:true}})).status).toBe(400)
+  expect((await call({...command,window:{...window,earliest:'yes'}})).status).toBe(400)
   expect((await call({ ...command,slots:[slots[0],slots[0]] })).status).toBe(400)
   expect((await call({ ...command,slots:[slots[0],{...slots[1],expectedRevision:42}] })).status).toBe(409)
   expect((await call({ ...command,window:{...window,weekends:'true'} })).status).toBe(400)
@@ -442,6 +479,7 @@ it('resets draft feedback on approval and retains it across handoff at the same 
 })
 
 it('freezes server order on start, uses only first outcomes and drops inaccessible comparisons',async () => {
+  expect((await call({op:'setRankPolicy',revision,profile:'reduced',days:7,rankVersion:0})).status).toBe(200)
   await create()
   await create()
   const [a,b] = (await read()).ranking
@@ -470,6 +508,11 @@ it('freezes server order on start, uses only first outcomes and drops inaccessib
   const after = await read()
   expect(after.accuracy).toMatchObject({ tracked:2,correct:1,reversed:0,tied:0,pending:0,awaiting:0 })
   expect(after.accuracy.later).toMatchObject({changed:1,consistent:0,waiting:0})
+  expect(after.accuracy.trial).toMatchObject({version:1,started:2,matched:1,trialCorrect:1,priorCorrect:1})
+  const finish={op:'finishRankTrial',revision,decision:'keep',rankVersion:1}
+  expect((await call({...finish,result:after.accuracy.trial})).status).toBe(400)
+  expect((await call(finish)).status).toBe(200)
+  expect((await read()).rankHistory[0].result).toEqual(after.accuracy.trial)
   expect(after.effectiveness[0]).toMatchObject({ completed:2,higher:1,lower:1 })
   await call({op:'revoke',revision})
   expect((await read()).accuracy.tracked).toBe(0)

@@ -21,7 +21,8 @@ import { finishRankTrial, recordFeedback, setRankPolicy } from './calibration'
 import { scheduleReview, parseStart } from './scheduling'
 import { bookingLimit, previewBookings, proposeAllocation, transferOptions } from './optimizer'
 import { preflight } from './creative-max'
-import { decideSandbox, diagnosticView, recordDiagnostic, recordSandbox, type SandboxReview } from './diagnostics'
+import { decideSandbox, diagnosticView, recordDiagnostic, recordSandbox, recordValidation, type SandboxReview } from './diagnostics'
+import { validateSandbox } from './validation'
 import { reviewRelease } from './release'
 import { calibratedForecast } from './outlook'
 import { exceptionSummary, recordForecast } from './exceptions'
@@ -97,7 +98,7 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
       const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls','workId','expectedRevision','ownerId','due',
         'autoMeasure','reminderDays','policyVersion','memberId','limit','capacityVersion','jobId','occurrence','caseVersion','recoveryVersion',
         'start','vote','voteVersion','hours','targetVersion','slots','window','days','followupVersion','choice','profile','rankVersion',
-        'runVersion','diagnosticAt','reviewVersion','actionVersion','kind','step'])
+        'runVersion','diagnosticAt','reviewVersion','validationVersion','actionVersion','kind','step'])
       if (op==='trackRecovery') {
         if (role!=='manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
         const body=object(raw,['op','revision','actionVersion','recoveryVersion','kind','step'])
@@ -105,9 +106,10 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
         return json(await trackRecovery(actor,revision(body.revision),revision(body.actionVersion),
           revision(body.recoveryVersion),body.kind,body.step))
       }
-      if (op==='prepareOnboarding') {
+      if (op==='prepareOnboarding' || op==='validateSandbox') {
         if (role!=='manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
-        const body=object(raw,['op','revision','reviewVersion','runVersion','diagnosticAt'])
+        const body=object(raw,['op','revision','reviewVersion','runVersion','diagnosticAt',
+          ...(op==='validateSandbox'?['validationVersion']:[])])
         const grant=revision(body.revision),review=revision(body.reviewVersion),run=revision(body.runVersion)
         if (typeof body.diagnosticAt!=='string') invalid()
         if (readiness(adapter)!=='ready' || await preflight()!=='ready') return conflict()
@@ -120,8 +122,17 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
           !decision?.eligible || decision.decision!=='accept' || !decision.packetId || decision.version!==review ||
           decision.runVersion!==run || diagnostic.runs[0]?.version!==run ||
           !diagnostic.runs[0]?.passed || !diagnostic.runs[1]?.passed || !weeklyEnabled()) return conflict()
-        return json({packet:decision.packetId,acceptedAt:decision.recordedAt,validUntil:release.validUntil,
-          reviewVersion:review,runVersion:run})
+        const binding={packet:decision.packetId,acceptedAt:decision.recordedAt,validUntil:release.validUntil,
+          reviewVersion:review,runVersion:run}
+        if (op==='prepareOnboarding') return json(binding)
+        const version=revision(body.validationVersion)
+        if ((diagnostic.validations[0]?.version ?? 0)!==version) return conflict()
+        const result=await validateSandbox(binding,release)
+        if (!weeklyEnabled()) return conflict()
+        await recordValidation(actor,grant,diagnostic.checkedAt,binding,version,result)
+        const after=await diagnosticView(actor,current)
+        if (after?.decisions[0]?.packetId!==binding.packet || !after?.validations.length) return conflict()
+        return json({validations:after.validations,validUntil:binding.validUntil})
       }
       if (op==='decideSandbox') {
         if (role!=='manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
@@ -144,7 +155,10 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
         if (role!=='manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
         const body=object(raw,['op','revision','rankVersion','decision'])
         if (body.decision!=='keep' && body.decision!=='restore') invalid()
-        await finishRankTrial(actor,revision(body.revision),revision(body.rankVersion),body.decision)
+        const grant=revision(body.revision), version=revision(body.rankVersion)
+        const data=await monitor(actor,editor)
+        if (data.revision!==grant || !data.trialPrevious || data.rankPolicy.version!==version) return conflict()
+        await finishRankTrial(actor,grant,version,body.decision,data.accuracy.trial)
         return json(await monitor(actor,editor))
       }
       if (op==='setRankPolicy') {
@@ -160,10 +174,11 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
         if (!editor || (op!=='bookSlots' && role!=='manager')) throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
         const body = object(raw,['op','revision',op==='bookSlots'?'slots':'choice','window'])
         const grant = revision(body.revision)
-        const hours = object(body.window,['start','end','weekends','compact'])
+        const hours = object(body.window,['start','end','weekends','compact','earliest'])
         const start = revision(hours.start), end = revision(hours.end)
         if (start >= end || end > 24 || typeof hours.weekends !== 'boolean' || typeof hours.compact !== 'boolean') invalid()
-        const window={start,end,weekends:hours.weekends,compact:hours.compact}
+        if ((hours.earliest!==undefined && typeof hours.earliest!=='boolean') || (hours.compact && hours.earliest)) invalid()
+        const window={start,end,weekends:hours.weekends,compact:hours.compact,earliest:hours.earliest===true}
         if (op!=='bookSlots') {
           const data=await monitor(actor,editor)
           const choice=op==='allocateTeam' ? proposeAllocation(data,window) :
@@ -278,7 +293,7 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
         const command = { op, workId: uuid(body.workId), revision: revision(body.revision),
           version: revision(body.version), expectedRevision: revision(body.expectedRevision) } as const
         const current = op === 'startWork' ? await monitor(actor,editor) : null
-        const rank = current ? freezeRank(current.ranking,command.workId,current.rankPolicy) : null
+        const rank = current ? freezeRank(current.ranking,command.workId,current.rankPolicy,current.trialPrevious) : null
         await advanceWork(actor, command, undefined, rank)
         return json(await monitor(actor, editor))
       }

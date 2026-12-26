@@ -4,12 +4,13 @@ import { conflict, enterpriseWrite } from '@/lib/enterprise/store'
 import type { Actor } from './store'
 import type { Feedback, Vote, RankPolicy, RankProfile } from './planning'
 
+type TrialResult=import('./accuracy').Accuracy['trial']
 export type PolicyRecord = RankPolicy & { recordedAt:string|null; manager:string|null
-  kind:'manual'|'trial'|'keep'|'restore'; previous:RankProfile|null; reviewAt:string|null }
+  result?:TrialResult; kind:'manual'|'trial'|'keep'|'restore'; previous:RankProfile|null; reviewAt:string|null }
 export async function rankPolicy(scope:Actor,revision:number) {
   const sql=db()
   const rows=await sql`
-    select p.profile,p.version,p.recorded_at,p.change_kind,p.previous_profile,p.review_at,
+    select p.profile,p.version,p.recorded_at,p.change_kind,p.previous_profile,p.review_at,p.trial_result,
       coalesce(nullif(m.display_name,''),left(m.id::text,8)) as manager
     from weekly_review_rank_policies p left join profiles m on m.account_id=p.account_id and m.id=p.actor_id
       and enterprise_active_member_role(p.account_id,${scope.actor}::uuid)='manager'
@@ -18,7 +19,7 @@ export async function rankPolicy(scope:Actor,revision:number) {
     order by p.version desc limit 10`
   const history:PolicyRecord[]=rows.map(r=>({profile:r.profile,version:r.version,
     recordedAt:new Date(r.recorded_at).toISOString(),manager:r.manager,kind:r.change_kind,
-    previous:r.previous_profile,reviewAt:r.review_at ? new Date(r.review_at).toISOString() : null}))
+    ...(r.trial_result && {result:r.trial_result}),previous:r.previous_profile,reviewAt:r.review_at ? new Date(r.review_at).toISOString() : null}))
   if (history.length<10) history.push({profile:'standard',version:0,recordedAt:null,manager:null,
     kind:'manual',previous:null,reviewAt:null})
   const {profile,version}=history[0]
@@ -46,13 +47,13 @@ export async function setRankPolicy(scope:Actor,revision:number,version:number,p
   if (!rows.length) conflict()
 }
 
-export async function finishRankTrial(scope:Actor,revision:number,version:number,decision:'keep'|'restore') {
+export async function finishRankTrial(scope:Actor,revision:number,version:number,decision:'keep'|'restore',result:TrialResult) {
   const {accountId,clientId,actor}=scope
   const sql=db()
   const rows=await enterpriseWrite(scope,sql`
-    insert into weekly_review_rank_policies(account_id,client_id,grant_revision,version,actor_id,profile,change_kind)
+    insert into weekly_review_rank_policies(account_id,client_id,grant_revision,version,actor_id,profile,change_kind,trial_result)
     select p.account_id,p.client_id,p.grant_revision,p.version+1,${actor}::uuid,
-      case when ${decision==='keep'} then p.profile else p.previous_profile end,${decision}
+      case when ${decision==='keep'} then p.profile else p.previous_profile end,${decision},${JSON.stringify(result)}::jsonb
     from (select * from weekly_review_rank_policies where account_id=${accountId}::uuid and client_id=${clientId}::uuid
       and grant_revision=${revision} order by version desc limit 1) p
     where p.change_kind='trial' and p.version=${version}

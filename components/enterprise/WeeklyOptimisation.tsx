@@ -2,11 +2,23 @@
 
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { calibratedForecast, forecastConfidence, forecastReliability, observedCalibration } from '@/lib/integrations/weekly-review/outlook'
+import { calibratedForecast, forecastConfidence, forecastReliability, methodAccuracy, observedCalibration } from '@/lib/integrations/weekly-review/outlook'
 import type { RankProfile } from '@/lib/integrations/weekly-review/planning'
 import type { ClaimForecast, Customers, ExceptionSummary, Monitor } from '@/lib/integrations/weekly-review/types'
 
 const control='min-h-11 rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60'
+
+function TrialResults({score}:{score:Monitor['accuracy']['trial']}) {
+  const t=useTranslations('weeklyReview')
+  const changed=score.gained+score.lost
+  const signal=changed<3?'limited':score.gained===score.lost?'even':score.gained>score.lost?'ahead':'behind'
+  return <div className="space-y-1 rounded-lg bg-card p-3 text-xs" data-testid="trial-results">
+    <p className="font-semibold">{t('trialSignal.'+signal)} · {t('trialSample',{...score})}</p>
+    <p className="tabular-nums">{t('trialCompared',{...score})}</p>
+    <p className="text-muted-foreground">{t('trialExcluded',{...score})}</p>
+    <p className="text-muted-foreground">{t('trialCriteria')}</p>
+  </div>
+}
 
 export function RankingPolicy({data,busy,save,finish}:{
   data:Monitor; busy:boolean; save:(profile:RankProfile,days:number)=>void
@@ -34,6 +46,7 @@ export function RankingPolicy({data,busy,save,finish}:{
       <h4 className="font-semibold">{t('trialDate',{date:trial.reviewAt.slice(0,16).replace('T',' ')})}</h4>
       <p>{t('trialChange',{from:t('profile.'+trial.previous),to:t('profile.'+trial.profile)})}</p>
       <p className="text-xs">{t('trialHelp')}</p>
+      <TrialResults score={data.accuracy.trial}/>
       <div className="flex flex-wrap gap-2">
         {decision ? <>
           <p className="w-full font-semibold">{t('trialDecision',{profile:t('profile.'+(decision==='keep'?trial.profile:trial.previous))})}</p>
@@ -61,6 +74,7 @@ export function RankingPolicy({data,busy,save,finish}:{
               {entry.recordedAt && <p className="text-xs text-muted-foreground">{entry.manager} · <time dateTime={entry.recordedAt}>
                 {t('policyDate',{date:entry.recordedAt.slice(0,16).replace('T',' ')})}</time></p>}
               <p className="text-xs">{t('policySample',{started:score?.started ?? 0,matched:score?.matched ?? 0})}</p>
+              {entry.result && <TrialResults score={entry.result}/>}
               {!!score?.matched && <p className="text-xs tabular-nums">{t('policyScore',{...score})}</p>}
             </div>
             {!active && entry.profile!==data.rankPolicy.profile &&
@@ -223,6 +237,24 @@ export function ForecastCalibration({summary,busy,save}:{
         <p className="text-tone-warning-fg">{t('calibrationExpiry')}</p> :
         <button className={control+' text-primary-accessible'} disabled={busy} onClick={()=>save(choice)}>{t('calibrationSave')}</button>}
     </div>}
+    {(result.completed>0 || !!summary.progress?.length) && <section className="mt-3 space-y-2 rounded-xl border border-border p-3" data-testid="method-accuracy">
+      <h5 className="font-semibold">{t('methodTitle')}</h5>
+      {summary.progress?.map(row=>{
+        const point=summary.forecasts.find(f=>f.startsOn===row.startsOn)!
+        const high=point.radius!==null && row.observed>point.predicted+point.radius
+        return <div className="rounded-lg bg-muted/60 p-2 text-xs" key={row.startsOn}>
+          <p>{t('methodProgress',{...row,n:point.predicted})}</p>
+          {row.observed>point.predicted && <p className="text-tone-warning-fg">{t(high?'methodAbove':'methodExceeded')}</p>}
+        </div>
+      })}
+      <p className="text-xs text-muted-foreground">{t('methodScope')}</p>
+      {methodAccuracy(summary.forecasts,reliability.dates).map(row=><div key={row.method} className="space-y-1 border-t border-border pt-2 text-xs">
+        <strong>{t('method.'+row.method)} · {t('methodCounts',{under:row.under,over:row.over,exact:row.exact})}</strong>
+        <p>{t('calibrationScore',{n:row.completed,mae:format.format(row.mae!),bias:format.format(row.bias!)})}</p>
+        {row.paired>0 && <p>{t('reliabilityWins',{n:row.paired,better:row.improved,worse:row.worse,same:row.paired-row.improved-row.worse})}</p>}
+        {row.completed<3 && <p className="text-tone-warning-fg">{t('reliabilityLimited')}</p>}
+      </div>)}
+    </section>}
     {result.completed>0 && <div className="space-y-1 py-2 text-xs">
       <p>{t('calibrationScore',{n:result.completed,mae:format.format(result.mae!),bias:format.format(result.bias!)})}</p>
       {result.ranged>0 && <p>{t('calibrationCoverage',{n:result.covered,total:result.ranged})}</p>}

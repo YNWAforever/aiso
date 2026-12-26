@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
-import type { Connection, SandboxDecision, SandboxRun, SandboxVerdict } from '@/lib/integrations/weekly-review/types'
+import type { Connection, SandboxDecision, SandboxRun, SandboxVerdict, SandboxValidation } from '@/lib/integrations/weekly-review/types'
 import { contractBytes, inspectContract, template } from '@/lib/integrations/weekly-review/contract'
 import { acceptanceBytes, acceptanceExample, inspectAcceptance } from '@/lib/integrations/weekly-review/acceptance'
 import { exampleReplay, exampleSuite, exampleSession, inspectSession, inspectSuite, replayTranscript, suiteBytes } from '@/lib/integrations/weekly-review/replay'
@@ -22,6 +22,7 @@ export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Con
   const [working,setWorking]=useState(false)
   const [stale,setStale]=useState(false)
   const [result,setResult]=useState<ReturnType<typeof verifyOnboarding>>()
+  const [saved,setSaved]=useState<SandboxValidation[]>([])
   const sequence=useRef(0)
   useEffect(()=>()=>{sequence.current++},[])
   const decision=data.diagnostic?.decisions?.[0]
@@ -30,18 +31,27 @@ export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Con
     decision.decision!=='accept' || decision.runVersion!==runs[0]?.version || !runs[0]?.passed || !runs[1]?.passed) return null
   const bindingRequest={op:'prepareOnboarding',revision:data.revision,diagnosticAt:data.diagnostic.checkedAt,
     reviewVersion:decision.version,runVersion:decision.runVersion}
-  async function prepare(file?:File) {
+  const previous=data.diagnostic.validations ?? []
+  const history=(saved[0]?.version ?? 0)>(previous[0]?.version ?? 0)?saved:previous
+  const latest=history[0]
+  async function prepare(file?:File,validate=false) {
     const current=++sequence.current
     setStale(false)
     setWorking(true)
-    setResult(undefined)
+    if (!validate) setResult(undefined)
     try {
       // Only version metadata goes to the local route. File content never enters a request.
       const response=await fetch('/api/dashboard/clients/'+encodeURIComponent(clientId)+'/weekly-review',{
         method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(bindingRequest),
+        body:JSON.stringify(validate?{...bindingRequest,op:'validateSandbox',validationVersion:latest?.version ?? 0}:bindingRequest),
       })
       if (!response.ok) throw Error()
+      if (validate) {
+        const responseBody:{validations:SandboxValidation[];validUntil:string}=await response.json()
+        if (sequence.current!==current || !(Date.parse(responseBody.validUntil)>Date.now())) throw Error()
+        setSaved(responseBody.validations)
+        return
+      }
       const binding:PacketBinding=await response.json()
       if (sequence.current!==current || !(Date.parse(binding.validUntil)>Date.now())) throw Error()
       if (!file) downloadJson(onboardingPacket(binding),'weekly-onboarding.json')
@@ -70,6 +80,31 @@ export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Con
       <button type="button" className="min-h-11 font-semibold text-primary-accessible underline"
         onClick={()=>downloadJson(result,'weekly-onboarding-result.json')}>{t('onboardSave')}</button>
     </div>}
+    <section data-testid="sandbox-validation" className="space-y-2 border-t border-border pt-3">
+      <h6 className="font-semibold">{t('sandboxValidationTitle')}</h6>
+      <p className="text-xs text-muted-foreground">{t('validationScope')}</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={button} disabled={busy || working || stale}
+          onClick={()=>prepare(undefined,true)}>{t('validationRun')}</button>
+        {latest && !stale && <button type="button" className={button} disabled={busy || working}
+          onClick={()=>downloadJson({format:'weekly-sandbox-validation.v1',protocol:data.diagnostic?.protocol,
+            mode:'offline',externalSpend:0,liveRelease:'blocked',vendorConnected:false,liveVerified:false,
+            version:latest.version,recordedAt:latest.recordedAt,passed:latest.passed,checks:latest.checks},
+          'weekly-sandbox-validation.json')}>{t('validationExport')}</button>}
+      </div>
+      {latest && !stale && <>
+        <p role="status" className="font-semibold">{t(latest.passed?'validationPassed':'validationFailed')}</p>
+        <ul className="grid gap-2 text-xs sm:grid-cols-2">
+          {Object.entries(latest.checks).map(([name,ok])=><li key={name} className="flex justify-between gap-2 rounded-lg bg-muted/60 p-2">
+            {t('validationCheck.'+name)} <strong className={ok?'text-tone-success-fg':'text-tone-warning-fg'}>{t(ok?'validationYes':'validationNo')}</strong>
+          </li>)}
+        </ul>
+        <ol className="space-y-1 text-xs text-muted-foreground">{history.map(row=><li key={row.version}>
+          {t('validationRecord',{n:row.version,date:new Date(row.recordedAt).toISOString().slice(0,16).replace('T',' '),
+            status:t(row.passed?'validationYes':'validationNo')})}
+        </li>)}</ol>
+      </>}
+    </section>
     <p className="text-xs font-medium text-tone-warning-fg">{t('onboardBlocked')}</p>
   </section>
 }

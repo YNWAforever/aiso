@@ -1,6 +1,6 @@
 import type { Monitor, TrackedWork } from './types'
 
-export type WorkingHours = { start: number; end: number; weekends: boolean; compact?: boolean }
+export type WorkingHours = { start: number; end: number; weekends: boolean; compact?: boolean; earliest?:boolean }
 export const bookingLimit = 10
 type Task = Pick<TrackedWork,'ownerId'|'id'|'stage'|'scheduledAt'|'attention'|'mine'|'due'>
 type Input = Pick<Monitor,'manager'|'canManage'|'scheduleUntil'|'asOf'> & {
@@ -55,7 +55,7 @@ export function planSlots(input: Input, hours: WorkingHours): Suggestion[] {
           break
         }
       }
-      if (least === (hours.compact ? -2 : 0)) break
+      if ((hours.earliest && best) || least === (hours.compact ? -2 : 0)) break
     }
     if (!best) return { id:item.id, start:null, reason:'full' }
     reserve(item.ownerId,best)
@@ -83,6 +83,18 @@ export function previewBookings(data: Monitor, hours: WorkingHours) {
   return { suggestions, slots, blocks }
 }
 export type Booking = ReturnType<typeof previewBookings>['slots'][number]
+
+/** Compare the same visible work, leaving owners and confirmed reservations intact. */
+export function compareSchedules(data:Monitor,hours:WorkingHours) {
+  const deadlines=new Map(data.items.map(item=>[item.id,Date.parse(item.due+'T00:00:00Z')+day]))
+  const expiry=Date.parse(data.scheduleUntil ?? '')
+  return (['spread','compact','earliest'] as const).map(strategy=>{
+    const plan=previewBookings(data,{...hours,compact:strategy==='compact',earliest:strategy==='earliest'})
+    const buffers=plan.slots.map(s=>Math.floor((Math.min(expiry,deadlines.get(s.workId)!)-Date.parse(s.start)-slot)/60000))
+    return {strategy,placed:buffers.length,blocks:plan.blocks,tight:buffers.filter(n=>n<60).length,
+      minimum:buffers.length ? Math.min(...buffers) : null}
+  }).sort((a,b)=>b.placed-a.placed || a.tight-b.tight || (b.minimum ?? 0)-(a.minimum ?? 0) || a.blocks-b.blocks)
+}
 
 export type Transfer = Booking & {
   previousOwner:string; ownerId:string; due:string; sourceOpen:number|null; targetOpen:number
@@ -113,25 +125,28 @@ export function proposeAllocation(data:Monitor,hours:WorkingHours,preview=previe
       (m.limit===null || m.open+delta(m.id)<m.limit))
       .sort((a,b)=>(a.open+delta(a.id))-(b.open+delta(b.id)) || a.overdue-b.overdue ||
         a.dueSoon-b.dueSoon || a.id.localeCompare(b.id))
+    const feasible:Transfer[]=[]
     for (const target of destinations) {
       if (!blocked && !over && row.start && load-target.open-delta(target.id)<2) break
       const [proposal]=planSlots({...data,schedule,items:[{...item,ownerId:target.id,attention:null}]},hours)
       if (!proposal?.start) continue
-      choices.push({ workId:item.id, version:item.version,expectedRevision:item.revision, due:item.due,
+      feasible.push({ workId:item.id, version:item.version,expectedRevision:item.revision, due:item.due,
         previousOwner:item.ownerId,ownerId:target.id,start:proposal.start,
         sourceOpen:source?.open ?? null,sourceVersion:source?.capacityVersion ?? null,
         targetOpen:target.open,targetVersion:target.capacityVersion,
         reason:blocked?'unavailable':over?'capacity':!row.start?'window':'balance' })
-      if (mode==='alternatives') {
-        if (choices.length>=limit) return choices
-        continue
-      }
-      schedule.push({ownerId:target.id,start:proposal.start})
-      change.set(item.ownerId,delta(item.ownerId)-1)
-      change.set(target.id,delta(target.id)+1)
-      break
+      if (!hours.earliest && (mode==='group' || feasible.length>=limit)) break
     }
-    if (choices.length>=limit || (mode==='alternatives' && choices.length>0)) break
+    if (!feasible.length) continue
+    // Stable ties retain load, overdue work and capacity ordering.
+    if (hours.earliest) feasible.sort((a,b)=>a.start.localeCompare(b.start))
+    if (mode==='alternatives') return feasible.slice(0,limit)
+    const best=feasible[0]
+    choices.push(best)
+    schedule.push({ownerId:best.ownerId,start:best.start})
+    change.set(item.ownerId,delta(item.ownerId)-1)
+    change.set(best.ownerId,delta(best.ownerId)+1)
+    if (choices.length>=limit) break
   }
   return choices
 }

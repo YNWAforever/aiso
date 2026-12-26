@@ -232,6 +232,17 @@ export function WeeklyCustomers() {
     </p>}
     {notice && <p role="status" className="text-sm font-medium">{notice}</p>}
     {failed ? <p role="alert">{t('error')}</p> : !data ? <p role="status">{t('loading')}</p> : <>
+      {data.summary.actionOutcomes.length>0 && <details className="rounded-xl bg-muted/60 px-4 text-sm" data-testid="action-outcomes">
+        <summary className="cursor-pointer py-3 font-semibold">{t('stepOutcomes')}</summary>
+        <p className="text-xs text-muted-foreground">{t('stepScope')}</p>
+        <ul className="divide-y divide-border">{data.summary.actionOutcomes.map(({median,...row})=>
+          <li className="space-y-1 py-3 tabular-nums" key={row.step}>
+            <h4 className="font-semibold">{t('adviceStep.'+row.step)}</h4>
+            <p>{t('stepCounts',row)}{median!==null && ' · '+t('stepMedian',{n:median})}</p>
+            {!!row.completed && <p>{t('stepChanges',{...row})}</p>}
+            {row.cleared+row.reduced>0 && <p>{t('stepLater',{...row})}</p>}
+          </li>)}</ul>
+      </details>}
       <div className="flex flex-wrap gap-2">
         {(['all','start','active','due','recovered','watch','mine','actions'] as const).map(filter =>
           <button key={filter} aria-pressed={group === filter} disabled={busy}

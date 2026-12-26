@@ -5,6 +5,8 @@ export type Decision = typeof decisions[number]
 export type GrantInput = { pages: string[]; currency: string; simulate: boolean }
 export type SandboxRun = {version:number; recordedAt:string; passed:boolean; submissions:number; reads:number; negotiations:number}
 export type SandboxVerdict = 'accept'|'return'
+export type SandboxValidation = Awaited<ReturnType<typeof import('./validation').validateSandbox>> &
+  {version:number;recordedAt:string}
 export type SandboxDecision = {version:number; runVersion:number; decision:SandboxVerdict
   recordedAt:string; reviewer:string; eligible:boolean}
 export type Connection = {
@@ -14,7 +16,8 @@ export type Connection = {
   preflight?: import('./creative-max').Preflight
   diagnostic?: { status: import('./creative-max').Diagnostic['status'] | 'guard'; protocol: string
     passed: number; total: number; guards: number; matches: boolean; checkedAt: string
-    recoveryPassed: number | null; recoveryTotal: number; runs?:SandboxRun[]; decisions?:SandboxDecision[] }
+    recoveryPassed: number | null; recoveryTotal: number; runs?:SandboxRun[]; decisions?:SandboxDecision[]
+    validations?:SandboxValidation[] }
   revision: number; active: boolean; enabled: boolean; manager: boolean; domain: string
   settings: GrantInput | null; expires: string | null; owner: string | null
 }
@@ -62,6 +65,7 @@ export type ExceptionSummary = {
   tomorrow:string
   canRecord:boolean
   forecasts:RecordedForecast[]
+  progress?:{startsOn:string;day:number;observed:number}[]
   validation: ReturnType<typeof import('./outlook').validateForecast>
   deadlines: { hours:number; due:number }[]
   approaching: number
@@ -88,6 +92,7 @@ export type TrackedWork = {
   unmeasured: boolean; held: boolean; reopened: boolean
 }
 export type Monitor = {
+  trialPrevious?:import('./planning').RankProfile|null
   rankHistory:import('./calibration').PolicyRecord[]
   allocationResults:import('./allocation-results').AllocationResults|null
   rankPolicy:import('./planning').RankPolicy
@@ -141,6 +146,9 @@ export type DurabilityPoint = { days: number; state: DurabilityState; opens: str
 export type DurabilityTotals = Record<DurabilityState,number> & { days: number }
 export type RecoveryCohort = { days:number; assigned:boolean; total:number; sustained:number; relapsed:number; unknown:number }
 export type Customers = { rows: CustomerRow[]; more: boolean; summary: Record<RecoveryGroup,number> & {
+  actionOutcomes:{step:RecoveryActionEvent['step'];started:number;open:number;completed:number;cancelled:number
+    median:number|null;cleared:number;reduced:number;unchanged:number;worse:number;unscored:number
+    held:number;returned:number;pending:number;unknown:number}[]
   causes: {signal:keyof RecoveryRecord['signals']|'other'; started:number; verified:number; minutes:number|null
     elapsed:number; sustained:number; relapsed:number; unknown:number; observed:number; repeated:number|null}[]
   effectiveness: RecoveryCohort[]
