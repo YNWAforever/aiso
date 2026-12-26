@@ -2,6 +2,15 @@
   "weeklyReview": {
     "title": "Weekly review",
     "lastWeek": "Use last full week (UTC)",
+    "answers": "Answer excerpts",
+    "answerUnavailable": "This answer is no longer available in its original form.",
+    "previous": "Previous",
+    "next": "Next",
+    "page": "{page} of {total}",
+    "checkReceipt": "Check original receipt",
+    "closeJob": "Close without a draft",
+    "checkHelp": "Checking uses the existing receipt. It won’t resubmit the review. Closing is final for this report version.",
+    "closeHelp": "No further receipt checks are available. Closing is final for this report version.",
     "connection": "Weekly review permissions",
     "private": "Private",
     "loading": "Checking access…",
@@ -66,10 +75,11 @@
       "REVIEW_CITATION_EVIDENCE": "Check which sources the answers cite."
     },
     "status": {
+      "queued": "Queued for offline review. You can leave this page.",
       "submitting": "Submitting to the offline simulation…",
       "waiting": "Waiting for the simulated result…",
       "reading": "Checking the result…",
-      "reconcile": "The outcome is uncertain. Check the original receipt before any further action.",
+      "reconcile": "The outcome is uncertain. A manager needs to review this job.",
       "held": "The result couldn’t be verified. No draft was released.",
       "failed": "The simulation failed. No draft was released.",
       "budget": "The simulation is on hold because the allowance could not be verified."

@@ -185,6 +185,7 @@ function allRelations() {
     'lifecycle_preferences', 'lifecycle_reminders',
     // 131: private weekly review. Verified in disposable PGlite only.
     'weekly_review_grants', 'weekly_reviews', 'weekly_review_events',
+    'weekly_review_samples',
     ...listMigrationFiles().flatMap(f => migrationCreatedIndexes(sqlFor(f))),
   ])
 }

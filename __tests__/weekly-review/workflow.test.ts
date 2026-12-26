@@ -11,10 +11,11 @@ it('runs an approved snapshot through the actual route, simulation, versioned de
   expect(await (await call({ op: 'grant', revision: 0, settings })).json()).toMatchObject({ active: true, revision: 1 })
   const key = { ...release, revision: 1 }
   const first = await call({ ...key, op: 'request' })
-  expect(await first.json()).toMatchObject({ status: 'waiting', facts: { clicks: 480, conversions: 36, sessions: 1200 } })
+  expect(await first.json()).toMatchObject({ status: 'queued', facts: { clicks: 480, conversions: 36, sessions: 1200 } })
   expect(first.status).toBe(202)
-  await session.pg!.exec("update weekly_reviews set next_read=now()")
-  expect(await (await call({ ...key, op: 'advance' })).json()).toMatchObject({
+  expect(session.tasks).toHaveLength(1)
+  await session.tasks.shift()!()
+  expect(await (await call(undefined, release)).json()).toMatchObject({
     status: 'draft', proposal: { action: 'REVIEW_UNMENTIONED_ANSWERS' }, version: 1,
   })
   const decision = { ...key, op: 'decide', decision: 'accept', version: 1 }

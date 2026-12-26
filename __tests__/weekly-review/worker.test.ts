@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { call, report, resetActor, seed, session, settings } from './fixture'
 import { ids } from '../enterprise/fixture'
 import { simulation, type ReviewAdapter } from '@/lib/integrations/weekly-review/adapter'
+import { processJob } from '@/lib/integrations/weekly-review/worker'
 import type { Release } from '@/lib/integrations/weekly-review/types'
 
 let release: Release
@@ -15,8 +16,12 @@ beforeEach(async () => {
 })
 afterAll(async () => { await session.pg?.close() })
 
-function execute(adapter: ReviewAdapter, op = 'request') {
-  return call({ op, ...release, revision }, undefined, ids.client, adapter)
+async function execute(adapter: ReviewAdapter, op = 'request') {
+  const response = await call({ op, ...release, revision }, undefined, ids.client, adapter)
+  if (response.ok) await processJob({
+    ...release, revision, actor: ids.manager, accountId: ids.account, clientId: ids.client, domain: 'example.com',
+  }, adapter)
+  return response
 }
 async function due() {
   await session.pg!.query('update weekly_reviews set next_read=now() where artifact_id=$1', [release.artifactId])
@@ -104,7 +109,7 @@ it('blocks a late result when an owner revokes mid-read', async () => {
     await call({ op: 'revoke', revision })
     return simulation.read(reference)
   } }, 'advance')
-  expect(response.status).toBe(409)
+  expect(response.status).toBe(202)
   expect(await status()).toEqual({ hold: 'changed' })
 })
 

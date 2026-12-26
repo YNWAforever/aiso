@@ -1,28 +1,51 @@
 # Private weekly reviews
 
-Sprint 1 adds a private decision beside an approved executive report. The executive artifact, portal, export, scanner and existing approval flow retain their own data and behaviour. No component in this workflow contacts an external service. The offline simulator is the only adapter wired into the route.
+Sprint 2 separates review processing from the dashboard. The application uses either deterministic local rules or an in-process simulator. Neither mode makes a third-party request. Granting permission, preparing a review and recording a decision do not change the executive artifact, publish content or send messages.
 
-## Access and rollout
+## Access and setup
 
-The application requires both `FEATURE_ENTERPRISE_OS=1` and `FEATURE_WEEKLY_REVIEW=1`. The latter defaults off. The additive `supabase/migrations/131_weekly_reviews.sql` depends on the existing enterprise schema and should be reviewed before any rollout. This sprint tests it in memory only.
+- `FEATURE_ENTERPRISE_OS=1` and `FEATURE_WEEKLY_REVIEW=1` are both required. The weekly flag defaults off. The database dependencies are the existing enterprise schema followed by migrations `131_weekly_reviews.sql` and `132_weekly_review_processing.sql`. These were exercised only in disposable PGlite databases.
+- An enterprise manager opens Assistant → Connections for an owned brand. When Assistant is unavailable, Executive reports exposes the same control. The manager specifies canonical daily analytics URLs and a single currency. A grant lasts 30 days. The five-count offline simulation needs a separate opt-in.
+- An editor or manager selects **Use last full week (UTC)** to fill the existing date fields. The report must pass its existing approval workflow. The review checks the owned artifact, stored hash, active approval, expected domain, preceding complete Monday–Sunday period at generation time, and 72-hour freshness limit.
+- Search Console must still be bound to the brand with seven property days. Analytics must reconcile against all approved business totals with one midnight UTC record per agreed page and day, including explicit zeroes. Missing, duplicated, shifted, changed or mixed-currency evidence holds the release.
+- An editor or manager requests one recommendation. Active account approvers may accept for review, return, or dismiss it. A changed decision advances the version and appends history. A manager replacing or revoking access stops pending work and blocks prior drafts. Reconnection cannot resubmit the same approved version.
 
-1. An active enterprise manager opens Assistant → Connections for an owned brand. Brands without Assistant use the same control in Executive reports. Enter the canonical page URLs used for daily analytics and a single currency. A permission lasts 30 days. Leaving the checkbox clear keeps the recommendation entirely within the local rules engine.
-2. An editor or manager chooses **Use last full week (UTC)** in Executive reports. It fills the existing date fields without submitting. The report still requires approval through the existing workflow. Open its private report link to see the weekly review.
-3. A request needs an exact approved artifact ID and stored hash, matching brand domain, the complete previous UTC Monday through Sunday relative to generation, and a snapshot no older than 72 hours. The server verifies the current Search Console binding and compares all seven property totals and all analytics page-days against the approved aggregates. One midnight UTC row per configured page per day is required. A quiet day needs explicit zeros. Missing days, mixed currencies, duplicates and changed totals hold the review.
-4. An editor or manager can prepare one recommendation for that release. Active account approvers can accept for review, return or dismiss it. An updated decision appends history and advances the version. No decision publishes, messages, edits content or changes the report. The evidence link leads to the AI visibility section of the same private report.
-5. A manager can revoke or replace access. This stops pending jobs and prevents access to older drafts. A new grant cannot submit the same report version again. A stale or otherwise ineligible release no longer exposes its history. Retained records follow the associated report and client lifecycle.
+## Background execution and recovery
 
-## Private protocol
+The private dashboard endpoint is `/api/dashboard/clients/[clientId]/weekly-review`. GET reads the connection or exact review. POST accepts `grant`, `revoke`, `request`, `decide`, `check` and `close`. The legacy `advance` operation can wake the same worker. The dashboard uses read-only polling. Every write requires the current permission revision. Decisions also require the current version. Managers must supply the observed poll count to reconcile.
 
-`/api/dashboard/clients/[clientId]/weekly-review` uses the existing enterprise guard and non-cacheable responses. A GET without query parameters reads the connection. A GET with `artifactId` and `hash` reads the private review. JSON POST operations are `grant`, `revoke`, `request`, `advance` and `decide`. Each mutation requires the current permission revision. A decision also requires the current review version. Account and actor come from the session. The route accepts no arbitrary tools, endpoints, prompts, result references or evidence selectors.
+Local proposals still complete immediately. For the simulator the server commits a unique queued job and returns HTTP 202. Next.js `after()` runs a bounded worker after the response. This works without an open tab. An interrupted callback can leave work for the recovery endpoint.
 
-The unique key is the account and brand installation, artifact, approved hash and workflow. The server commits a lease before dispatch. Status advances on authenticated requests from the open review panel and resumes on reload. It is not a scheduled background service. There is a one-second minimum delay, a four-second operation timeout, a 30-second lease and at most six status reads. Uncertain receipts, timeouts, unknown statuses and expired leases stop for reconciliation. Do not resubmit or clear the key. Inspect the original job and its private transition history under authorised access.
+| State | Recovery behaviour |
+| --- | --- |
+| Queued | An atomic claim permits a single submission by the original active editor or manager. |
+| Submitting or reading | A worker owns a 30-second lease. Stale completions cannot write. An expired lease goes to reconciliation. |
+| Waiting | Only the stored receipt can be read. The next read must wait at least one second. |
+| Reconcile | A manager may check the same receipt while reads remain, or close without a draft. No automatic resubmission. |
+| Held, failed or budget hold | Stop. No result is released. Closing an unresolved job is final for this report version. |
+| Draft | The host verified the action, owner and evidence against the approved local counts. |
 
-The simulation requires a separate opt-in. Its only input fields are `present`, `classified`, `unknown`, `included` and `available`. The host rejects nonzero cost, mismatched capabilities, unapproved fields, foreign references and results that disagree with the deterministic action, owner or evidence. The simulator's opaque receipt format is private to that implementation. A future CreativeMax MCP integration needs a separately reviewed contract, consent model, allowance and reconciliation process. This sprint includes no way to enable a live connection.
+There are at most six status reads across automated processing and manual checks combined. Each adapter operation has a four-second timeout. An uncertain submission without a valid receipt cannot be retried. Grant changes and job transitions are recorded in the private event log without prompts, answer text or provider responses.
 
-## Local checks
+### Recovery endpoint
 
-Use Node 24.x and the locked dependencies. Set `CI=1` so the unit fetch guard is active. Run the reference demos and tests separately as described in the [handover](../handovers/assistant-integration-v2/README.md).
+`GET /api/cron/weekly-reviews` uses the existing cron bearer secret. It rejects query parameters and takes only account UUIDs from the server-side comma-separated `WEEKLY_REVIEW_RECOVERY_ACCOUNTS` allowlist. An empty list disables the sweep. The endpoint uses the original requesting profile, current grant revision and exact release. It processes at most 20 due jobs with a 45-second budget, and returns only counts. The cron ledger records the outcome. There is no new live schedule, hosted queue or call to the other automation routes. Recovery after a lost callback requires a separately configured invocation of this endpoint.
+
+## Private answer excerpts
+
+`FEATURE_CLOSED_LOOP_VISIBILITY=1` enables sample indexing for new seven-day executive reports when weekly reviews are enabled. Manual and scheduled generation preserve the same ordering of up to 500 accepted canonical or retest observations that produced the totals. The index is committed in the same transaction as the report. It stores only scoped identifiers, ordinal, classification and a fingerprint. No prompt or answer text is copied into the report or index.
+
+A verified private draft and current visibility entitlement are required to read excerpts. The answer panel requests `artifactId`, `hash`, `revision`, `group` and a zero-based `page` through the same GET handler. It shows six answers per page, separating missing mentions, mentions and unknown classifications. It reads the original accepted observation and checks its domain and fingerprint. A changed or unavailable answer stays unavailable. It is never replaced by a newer answer. Old reports without an index retain their aggregate evidence link. Answer excerpts never enter the adapter input, print output, public portal or report export.
+
+## CreativeMax MCP preparation
+
+`lib/integrations/weekly-review/creative-max.ts` models two local fixture operations, with an exact input schema for each. The operation names are illustrative. A submission receives only `present`, `classified`, `unknown`, `included` and `available`. A status read receives only an opaque reference. The host rejects changed schemas, nonzero cost, invalid counts, error envelopes, free-text instructions, mismatched references and proposals that conflict with the local decision rule.
+
+Only the in-process simulator is bound. No external discovery, transport, access token, paid budget or real CreativeMax tool contract has been configured or verified. A future connector will require an approved catalogue, identity mapping, allowance, retention policy and reconciliation contract.
+
+## Local verification
+
+Use Node 24.x and the locked dependencies. Set `CI=1` for the network guard. The [handover reference checks](../handovers/assistant-integration-v2/README.md) are independent of these application tests.
 
 ```sh
 node node_modules/vitest/vitest.mjs run __tests__/weekly-review --maxWorkers=2
@@ -33,8 +56,8 @@ npm run audit:text
 npm run test:unit -- --maxWorkers=4
 ```
 
-The browser test requires installed Playwright Chromium or `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` pointing to a local Chromium executable. It bundles the real panels and report body with application CSS, routes browser requests to the actual handlers with a test session, and creates a fresh in-memory PGlite database using the enterprise fixture and application role. Screenshots go to `artifacts/weekly-review/`. Separate rendering tests exercise the Next.js report page. These checks do not cover hosted sign-in, multi-connection PostgreSQL contention or a live provider.
+Install Playwright Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to a local executable. The browser harness bundles the application panels and report body, routes browser requests to the real handlers, and executes captured post-response callbacks with test sessions and in-memory PostgreSQL. It writes screenshots to `artifacts/weekly-review-s2/`. Separate tests cover the server-rendered report, competing workers, lost callbacks, scheduled reports, transaction rollback, receipt limits and changed evidence. The harness does not establish hosted sign-in, multi-connection PostgreSQL contention, a deployed scheduler or live provider compatibility.
 
 ## Rollback
 
-Disable `FEATURE_WEEKLY_REVIEW` to hide both panels and deny review API access, including status advances. There is no independent worker to stop. If access should remain withdrawn when the feature returns, revoke the relevant grants before disabling it. Preserve the grant, job and audit tables. No destructive rollback or report rewrite is required.
+Set `FEATURE_WEEKLY_REVIEW=0` to hide the panels and stop new review work. Clear the recovery allowlist and stop any separately configured invocations. Retain migrations and private records. Revoke relevant grants first if old work must stay blocked after re-enabling. Do not roll back to a worker that does not understand queued jobs while the feature is on.

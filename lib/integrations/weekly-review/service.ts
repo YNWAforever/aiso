@@ -4,10 +4,13 @@ import { conflict, missing } from '@/lib/enterprise/store'
 import { canonicalOutcomeUrl, object, OutcomeError, text, uuid } from '@/lib/outcome-integrations/input'
 import { readOutcomeJson } from '@/lib/outcome-integrations/request'
 import { inspect, weeklyEnabled } from './policy'
-import { changeGrant, connection, recordDecision, type Actor } from './store'
+import { changeGrant, connection, enqueue, recordDecision, transition, type Actor, type Key } from './store'
+import { recommend } from './project'
 import { decisions, type GrantInput } from './types'
 import { readiness, type ReviewAdapter } from './adapter'
-import { step } from './worker'
+import { processJob } from './worker'
+import { readAnswers } from './evidence'
+import { resolveCommercialEntitlement } from '@/lib/tier'
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: enterpriseHeaders })
 function invalid(): never { throw new OutcomeError('INVALID_WEEKLY_INPUT') }
@@ -25,7 +28,7 @@ function parseSettings(raw: unknown, domain: string): GrantInput {
   return { pages, currency, simulate: input.simulate }
 }
 
-export async function weeklyRequest(clientId: string, request: Request, adapter: ReviewAdapter | null) {
+export async function weeklyRequest(clientId: string, request: Request, adapter: ReviewAdapter | null, schedule?: (key: Key) => void) {
   try {
     if (!weeklyEnabled()) return missing()
     const { scope, profile, role, client } = await authorizeEnterprise(clientId)
@@ -35,24 +38,37 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
     if (request.method === 'GET' && !params.size) return json(await connection(actor))
     let input: Record<string, unknown>
     if (request.method === 'GET') {
-      if (params.size !== 2 || !params.has('artifactId') || !params.has('hash')) invalid()
+      if (!params.has('artifactId') || !params.has('hash')) invalid()
+      if (params.has('group')) {
+        if (params.size !== 5 || !params.has('revision') || !params.has('page')) invalid()
+      } else if (params.size !== 2) invalid()
       input = { op: 'read', artifactId: params.get('artifactId'), hash: params.get('hash') }
     } else {
       if (params.size || request.headers.get('content-type')?.split(';')[0] !== 'application/json') invalid()
       const raw = await readOutcomeJson(request)
-      const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision'])
+      const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls'])
       if (op === 'grant' || op === 'revoke') {
         if (role !== 'manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
         const data = object(raw, op === 'grant' ? ['op','settings','revision'] : ['op','revision'])
         await changeGrant(actor, revision(data.revision), op === 'grant' ? parseSettings(data.settings, actor.domain) : null)
         return json(await connection(actor))
       }
-      if (op !== 'decide' && op !== 'request' && op !== 'advance') invalid()
-      input = object(raw, ['op','artifactId','hash','revision', ...(op === 'decide' ? ['decision','version'] : [])])
+      if (op !== 'decide' && op !== 'request' && op !== 'advance' && op !== 'check' && op !== 'close') invalid()
+      input = object(raw, ['op','artifactId','hash','revision', ...(op === 'decide' ? ['decision','version']
+        : op === 'check' || op === 'close' ? ['polls'] : [])])
     }
     if (typeof input.hash !== 'string' || !/^[a-f0-9]{64}$/.test(input.hash)) invalid()
     const release = { artifactId: uuid(input.artifactId), hash: input.hash }
-    const { view, key } = await inspect(actor, release)
+    const { view, key, job } = await inspect(actor, release)
+    if (key && !resolveCommercialEntitlement(profile.accounts).features.closed_loop_visibility) view.hasSample = false
+    if (params.has('group')) {
+      if (!key || !view.hasSample || params.get('revision') !== String(key.revision)) return missing()
+      const group = params.get('group'), page = params.get('page') ?? ''
+      if ((group !== 'absent' && group !== 'mentioned' && group !== 'unknown') || !/^(0|[1-9]\d?)$/.test(page)) invalid()
+      const v = view.facts.visibility
+      const expected = group === 'unknown' ? v.unknown : group === 'mentioned' ? v.present ?? 0 : v.classified - (v.present ?? 0)
+      return json(await readAnswers(key, group, Number(page), expected))
+    }
     if (input.op === 'read') {
       if (key && view.simulate && view.status === 'ready' && readiness(adapter) === 'unavailable') {
         return json({ hold: 'unavailable' })
@@ -66,12 +82,25 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
       const decision = decisions.find(d => d === input.decision)
       if (!decision) invalid()
       await recordDecision(key, revision(input.version), decision)
-    } else if (input.op === 'request' || input.op === 'advance') {
-      if (input.op === 'request' && !view.canRequest) throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
-      await step(key, input.op, adapter)
+    } else if (input.op === 'check' || input.op === 'close') {
+      if (role !== 'manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
+      const polls = revision(input.polls)
+      if (!view.recovery || polls !== view.polls) return conflict()
+      if (input.op === 'check') await processJob(key, adapter, polls)
+      else if (!await transition(key, { kind: 'close', polls })) return conflict()
+    } else if (input.op === 'request') {
+      if (!view.canRequest) throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
+      if (!job) await enqueue(key, view.simulate ? null : recommend(view.facts.visibility))
+    } else if (!job) {
+      return conflict()
     }
     const updated = await inspect(actor, release)
     if (!updated.key || updated.key.revision !== key.revision || !updated.job) return conflict()
-    return json(updated.view, ['submitting', 'reading', 'waiting'].includes(updated.job.state) ? 202 : 200)
+    if (!resolveCommercialEntitlement(profile.accounts).features.closed_loop_visibility) updated.view.hasSample = false
+    const pending = ['queued', 'submitting', 'reading', 'waiting'].includes(updated.job.state)
+    if (pending && (input.op === 'request' || input.op === 'advance')) {
+      schedule?.({ ...key, actor: updated.job.requested_by })
+    }
+    return json(updated.view, pending ? 202 : 200)
   } catch (error) { return enterpriseErrorResponse(error) }
 }

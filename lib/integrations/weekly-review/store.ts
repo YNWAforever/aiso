@@ -57,7 +57,7 @@ export async function changeGrant(scope: Actor, revision: number, input: GrantIn
       update weekly_reviews j set state='held', lease_token=null, lease_until=null, next_read=null,
         updated_at=clock_timestamp()
       from changed c where j.account_id=c.account_id and j.client_id=c.client_id
-        and j.grant_revision<c.revision and j.state in ('submitting','reading','waiting')
+        and j.grant_revision<c.revision and j.state in ('queued','submitting','reading','waiting','reconcile')
       returning j.*
     ), logged as (
       insert into weekly_review_events(account_id,client_id,job_id,actor_id,grant_revision,transition,reason)
@@ -97,7 +97,8 @@ export async function sourceControls(key: Key, start: string, end: string, bound
 
 export type Job = {
   state: Status; polls: number; version: number; reference: string | null; action: string | null
-  expired: boolean; due: boolean; history: History[]
+  expired: boolean; due: boolean; history: History[]; updated_at: string; requested_by: string
+  lease_token: string | null; manager: boolean
 }
 export async function readJob(key: Key) {
   const { accountId, clientId, actor, artifactId, hash, revision } = key
@@ -108,7 +109,10 @@ export async function readJob(key: Key) {
       exists(select 1 from weekly_reviews old where old.account_id=a.account_id and old.client_id=a.client_id
         and old.artifact_id=a.id and old.content_hash=a.content_hash and old.grant_revision<>${revision}) as replaced,
       j.state,j.polls,j.version,j.reference,j.action,j.grant_revision,j.lease_until<=clock_timestamp() as expired,
-      j.next_read<=clock_timestamp() as due,
+      j.next_read<=clock_timestamp() as due,j.updated_at,j.requested_by,j.lease_token,
+      enterprise_active_member_role(a.account_id,${actor}::uuid)='manager' as manager,
+      exists(select 1 from weekly_review_samples s where s.account_id=a.account_id and s.client_id=a.client_id
+        and s.artifact_id=a.id and s.content_hash=a.content_hash) as sampled,
       coalesce((select jsonb_agg(jsonb_build_object('version',e.version,'decision',e.transition,'time',e.created_at,
         'reviewer',coalesce(nullif(p.display_name,''),left(e.actor_id::text,8))) order by e.version desc)
         from weekly_review_events e join profiles p on p.account_id=e.account_id and p.id=e.actor_id
@@ -119,19 +123,18 @@ export async function readJob(key: Key) {
     where a.account_id=${accountId}::uuid and a.client_id=${clientId}::uuid and a.id=${artifactId}::uuid
       and a.content_hash=${hash} and weekly_review_allowed(a.account_id,a.client_id,${actor}::uuid,a.id,a.content_hash,${revision})`
   if (!row || row.replaced) return null
-  return { approver: !!row.approver, editor: !!row.editor, job: row.state ? row as Job : null }
+  return { approver: !!row.approver, editor: !!row.editor, sampled: !!row.sampled, job: row.state ? row as Job : null }
 }
 
-export async function claim(key: Key, local: Proposal | null) {
+export async function enqueue(key: Key, local: Proposal | null) {
   const { accountId, clientId, actor, artifactId, hash, revision } = key
-  const sql = db(), token = randomUUID()
+  const sql = db()
   const rows = await enterpriseWrite(key, sql`
     with saved as (
       insert into weekly_reviews(account_id,client_id,artifact_id,content_hash,grant_revision,requested_by,
-        state,attempt,action,lease_token,lease_until)
+        state,attempt,action)
       select g.account_id,g.client_id,${artifactId}::uuid,${hash},g.revision,${actor}::uuid,
-        ${local ? 'draft' : 'submitting'},${local ? 0 : 1},${local?.action ?? null},${local ? null : token}::uuid,
-        case when ${!local} then clock_timestamp()+interval '30 seconds' end
+        ${local ? 'draft' : 'queued'},0,${local?.action ?? null}
       from weekly_review_grants g where g.account_id=${accountId}::uuid and g.client_id=${clientId}::uuid
         and g.revision=${revision} and g.allowed_fields=${local ? [] : [...fields]}::text[]
         and enterprise_active_member_role(g.account_id,${actor}::uuid) in ('editor','manager')
@@ -140,34 +143,48 @@ export async function claim(key: Key, local: Proposal | null) {
     )
     insert into weekly_review_events(account_id,client_id,job_id,actor_id,grant_revision,transition,reason)
     select account_id,client_id,id,requested_by,grant_revision,state,${local ? 'local' : 'claimed'} from saved returning id`)
-  return rows.length ? token : null
+  return rows.length > 0
 }
 
 // A single SQL compare-and-swap for lease acquisition, completion and crash recovery.
 type Transition =
+  | { kind: 'submit' }
+  | { kind: 'evidence_changed' }
+  | { kind: 'check' | 'close'; polls: number }
   | { kind: 'poll' }
   | { kind: 'expire' }
-  | { kind: 'finish'; token: string; state: 'waiting' | 'reconcile' | 'held' | 'failed' | 'budget' | 'draft'
+  | { kind: 'finish'; token: string; manual?: boolean; state: 'waiting' | 'reconcile' | 'held' | 'failed' | 'budget' | 'draft'
       reason: string; reference?: string; proposal?: Proposal }
 
 export async function transition(key: Key, change: Transition) {
   const { accountId, clientId, actor, artifactId, hash, revision } = key
   const sql = db(), lease = randomUUID()
   const finish = change.kind === 'finish' ? change : null
-  const state = finish?.state ?? (change.kind === 'poll' ? 'reading' : 'reconcile')
+  const reading = change.kind === 'poll' || change.kind === 'check'
+  const leased = reading || change.kind === 'submit'
+  const state = finish?.state ?? (reading ? 'reading' : change.kind === 'submit' ? 'submitting'
+    : change.kind === 'close' || change.kind === 'evidence_changed' ? 'held' : 'reconcile')
   const rows = await enterpriseWrite(key, sql`
     with saved as (
       update weekly_reviews j set state=${state}, updated_at=clock_timestamp(),
         reference=coalesce(${finish?.reference ?? null},j.reference), action=${finish?.proposal?.action ?? null},
-        polls=j.polls+${change.kind === 'poll' ? 1 : 0}::int,
-        lease_token=${change.kind === 'poll' ? lease : null}::uuid,
-        lease_until=case when ${change.kind === 'poll'} then clock_timestamp()+interval '30 seconds' end,
+        polls=j.polls+${reading ? 1 : 0}::int, attempt=j.attempt+${change.kind === 'submit' ? 1 : 0}::int,
+        lease_token=${leased ? lease : null}::uuid,
+        lease_until=case when ${leased} then clock_timestamp()+interval '30 seconds' end,
         next_read=case when ${state === 'waiting'} then clock_timestamp()+interval '1 second' end
       where j.account_id=${accountId}::uuid and j.client_id=${clientId}::uuid and j.artifact_id=${artifactId}::uuid
         and j.content_hash=${hash} and j.grant_revision=${revision}
         and weekly_review_allowed(j.account_id,j.client_id,${actor}::uuid,j.artifact_id,j.content_hash,j.grant_revision)
+        and enterprise_active_member_role(j.account_id,${actor}::uuid) in ('editor','manager')
+        and (not ${!!finish?.manual}::boolean or enterprise_active_member_role(j.account_id,${actor}::uuid)='manager')
+        and (${!('polls' in change)} or (j.polls=${'polls' in change ? change.polls : null}::int
+          and enterprise_active_member_role(j.account_id,${actor}::uuid)='manager'))
         and case ${change.kind}::text
-          when 'poll' then j.state='waiting' and j.polls<6 and j.next_read<=clock_timestamp()
+          when 'submit' then j.state='queued' and j.attempt=0 and j.requested_by=${actor}::uuid
+          when 'evidence_changed' then j.state in ('queued','waiting') and j.requested_by=${actor}::uuid
+          when 'check' then j.state='reconcile' and j.reference is not null and j.polls<6
+          when 'close' then j.state='reconcile'
+          when 'poll' then j.state='waiting' and j.polls<6 and j.next_read<=clock_timestamp() and j.requested_by=${actor}::uuid
           when 'expire' then j.state in ('reading','submitting') and j.lease_until<=clock_timestamp()
           when 'finish' then j.state in ('reading','submitting') and j.lease_token=${finish?.token ?? null}::uuid
             and j.lease_until>clock_timestamp()

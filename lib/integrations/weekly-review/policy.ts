@@ -53,6 +53,9 @@ export async function inspect(scope: Actor, release: Release) {
     hold: null, revision: key.revision, simulate: grant.settings.simulate, canRequest: editor,
     start, end, facts, status: job?.state ?? 'ready', polls: job?.polls ?? 0,
     proposal, version: job?.version ?? 0, history: job?.history ?? [], canDecide: approver,
+    updatedAt: job ? new Date(job.updated_at).toISOString() : null,
+    recovery: grant.manager && job?.state === 'reconcile' ? job.reference && job.polls < 6 ? 'check' : 'close' : null,
+    hasSample: !!proposal && result.sampled && isFeatureEnabled('closed_loop_visibility'),
   }
   return { key, view, job }
 }

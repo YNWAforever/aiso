@@ -6,6 +6,7 @@ import { OutcomeError } from '@/lib/outcome-integrations/input'
 import type { OutcomeScope } from '@/lib/outcome-integrations/store'
 import { enterpriseWrite,readEnterpriseBranding } from './store'
 import { buildExecutiveSnapshot } from './reports'
+import { captureSample } from '@/lib/integrations/weekly-review/evidence'
 import { parsePortalConfig,parseExecutiveSchedule } from './input'
 import { claimEnterpriseDelivery,deliverEnterpriseJob } from './delivery'
 /** Existing daily UTC dispatch only. Advance the persisted watermark with the
@@ -42,7 +43,9 @@ export async function finishEnterprisePeriod(job:EnterprisePeriod,status:'failed
 }
 export async function generateEnterprisePeriod(job:EnterprisePeriod){
  const config=job.configuration,schedule=parseExecutiveSchedule({name:config.name,cadence:config.cadence,locale:config.locale,recipientIds:config.recipientIds,enabled:config.enabled}),branding=config.branding?parsePortalConfig(config.branding):await readEnterpriseBranding(job,schedule.locale)
- const snapshot=await buildExecutiveSnapshot(job,{start:job.start,end:job.end},{...branding,locale:schedule.locale});if(!snapshot)throw new OutcomeError('ENTERPRISE_NOT_FOUND',404)
+ const window = { start: job.start, end: job.end }
+ const sample = captureSample(job, window)
+ const snapshot=await buildExecutiveSnapshot(job,window,{...branding,locale:schedule.locale},sample?.collect);if(!snapshot)throw new OutcomeError('ENTERPRISE_NOT_FOUND',404)
  const sql=db(),artifactId=randomUUID(),eventId=randomUUID(),rows=await enterpriseWrite(job,sql`with eligible as(select p.id,s.created_by from enterprise_schedule_periods p join enterprise_schedules s on s.id=p.schedule_id and s.account_id=p.account_id and s.client_id=p.client_id
  where p.account_id=${job.accountId}::uuid and p.client_id=${job.clientId}::uuid and p.id=${job.id}::uuid and p.status='running' and p.lease_token=${job.token}::uuid and p.lease_until>clock_timestamp()
  and exists(select 1 from clients c where c.id=s.client_id and c.account_id=s.account_id and c.status='active') and s.enabled and s.approved_at is not null and enterprise_active_member_role(s.account_id,s.created_by)='manager'),
@@ -58,7 +61,7 @@ export async function generateEnterprisePeriod(job:EnterprisePeriod){
  where account_id=${job.accountId}::uuid and client_id=${job.clientId}::uuid and id=${job.id}::uuid and exists(select 1 from artifact) returning id),
  attempt as(update enterprise_attempts set status='succeeded',reason='REPORT_READY',finished_at=clock_timestamp() where account_id=${job.accountId}::uuid and client_id=${job.clientId}::uuid and job_id=${job.id}::uuid and job_kind='schedule' and lease_token=${job.token}::uuid and status='started' and exists(select 1 from finished) returning id),
  logged as(insert into enterprise_audit(account_id,client_id,actor_id,action,target_id,metadata) select ${job.accountId}::uuid,${job.clientId}::uuid,created_by,'report.generated',id,jsonb_build_object('periodId',${job.id}::uuid,'contentHash',content_hash) from artifact returning id)
- select id from attempt`)
+ select id from attempt`, sample?.insert(artifactId))
  if(!rows.length)throw new OutcomeError('ENTERPRISE_LEASE_LOST',409)
  return{artifactId}
 }

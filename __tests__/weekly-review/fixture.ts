@@ -11,9 +11,10 @@ import type { Release } from '@/lib/integrations/weekly-review/types'
 
 const session = vi.hoisted(() => ({
   pg: null as Awaited<ReturnType<typeof enterpriseFixture>> | null,
-  user: '' as string | null, account: '', plan: 'enterprise',
+  user: '' as string | null, account: '', plan: 'enterprise', tasks: [] as (() => Promise<void>)[],
 }))
 vi.mock('server-only', () => ({}))
+vi.mock('next/server', () => ({ after: (task: () => Promise<void>) => session.tasks.push(task) }))
 vi.mock('@/lib/auth', () => {
   const getProfile = async () => session.user ? {
     id: session.user, account_id: session.account,
@@ -47,17 +48,20 @@ export const otherBrand = randomUUID()
 export const period = weeklyPeriod(new Date())
 
 export function resetActor() {
+  session.tasks.length = 0
   session.user = ids.manager
   session.account = ids.account
   session.plan = 'enterprise'
   process.env.FEATURE_ENTERPRISE_OS = '1'
   process.env.FEATURE_WEEKLY_REVIEW = '1'
+  process.env.FEATURE_CLOSED_LOOP_VISIBILITY = '1'
 }
 
 export async function seed() {
   resetActor()
   const pg = session.pg = await enterpriseFixture()
   await pg.exec(readFileSync('supabase/migrations/131_weekly_reviews.sql', 'utf8'))
+  await pg.exec(readFileSync('supabase/migrations/132_weekly_review_processing.sql', 'utf8'))
   await pg.exec('alter table outcome_events add column page_url text')
   await pg.query('insert into clients(id,account_id) values ($1,$2)', [otherBrand, ids.account])
   await pg.query("insert into google_connections values ($1,$2,'active')", [ids.request, ids.account])
@@ -70,9 +74,26 @@ export async function seed() {
     select $1,$2,'HKD','analytics',$3::date+i,case when i=0 then 0 else 100 end,
       case when i=0 then 0 else 3 end,case when i=0 then 0 else 152500 end,page
     from generate_series(0,6) i cross join unnest($4::text[]) page`, [ids.account, ids.client, period.start, pages])
-  await pg.query(`insert into ai_observations(id,account_id,client_id,finished_at,classification,classification_status,brand)
-    select gen_random_uuid(),$1,$2,$3::date,jsonb_build_object('brandMentioned',i<=18),
-      case when i<=30 then 'classified' else 'unknown' end,'{"domain":"example.com"}'
+  await pg.query(`insert into ai_observations(id,account_id,client_id,finished_at,classification,classification_status,brand,
+      platform,snapshot,raw_answer)
+    select gen_random_uuid(),$1,$2,$3::date+i*interval '15 minutes',jsonb_build_object('brandMentioned',i<=18),
+      case when i<=30 then 'classified' else 'unknown' end,'{"domain":"example.com"}',
+      case when i%2=0 then 'Assistant A' else 'Assistant B' end,
+      jsonb_build_object('question',(array[
+        'What should I look for in a commuter bag?', 'Which bags are suitable for short trips?',
+        'How do I protect my laptop in the rain?', 'What makes a backpack comfortable on long walks?',
+        'What size bag fits under an airline seat?', 'Which features help keep my travel documents safe?'
+      ])[i%6+1]),
+      case when i<=18 then 'Example Brand offers a compact travel range.'
+        when i<=30 then (array[
+          'Look for lightweight fabric, a padded laptop pocket and a secure zip.',
+          'A small duffel with a separate shoe compartment works well for a weekend away.',
+          'Choose a waterproof shell or add a rain cover and a sealed sleeve.',
+          'A ventilated back panel and adjustable shoulder straps help distribute the load.',
+          'Check your airline’s personal item dimensions before choosing a compact daypack.',
+          'A hidden pocket against the back panel keeps a passport close and out of sight.'
+        ])[i%6+1]
+        else 'There is not enough information to compare the available options.' end
     from generate_series(1,32) i`, [ids.account, ids.client, period.end])
   await pg.exec('set role aeo_app')
   return pg

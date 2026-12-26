@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { ArrowDown, Check, LockKeyhole, RefreshCw, RotateCcw, X } from 'lucide-react'
 import { guidedAssistantConnectionsHref, guidedExecutiveReportHref } from '@/lib/operating-loop/links'
 import { decisions, type Connection, type Release, type Review } from '@/lib/integrations/weekly-review/types'
+import { WeeklyAnswers } from '@/components/enterprise/WeeklyAnswers'
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60'
 const primary = button + ' border-transparent bg-primary text-primary-foreground hover:bg-primary/90'
@@ -182,8 +183,9 @@ export function WeeklyReview({ clientId, release, permissionsHref }: {
   const { data, error, busy, request } = useWeekly<Review>(clientId, release)
   const t = useTranslations('weeklyReview'), lang = useLocale()
   useEffect(() => {
-    if (!data || data.hold || !['submitting','reading','waiting'].includes(data.status)) return
-    const timer = setTimeout(() => void request({ op: 'advance', revision: data.revision }), 1500)
+    if (!data || data.hold || !['queued','submitting','reading','waiting'].includes(data.status)) return
+    // The worker owns advancement. A dormant tab can only read the current state.
+    const timer = setTimeout(() => { if (!document.hidden) void request() }, 2000)
     return () => clearTimeout(timer)
   }, [data, request])
   const manage = <a className={link} href={permissionsHref ?? guidedAssistantConnectionsHref(lang, clientId)}>{t('manage')}</a>
@@ -210,6 +212,7 @@ export function WeeklyReview({ clientId, release, permissionsHref }: {
             </div>}
             <p className="text-sm text-muted-foreground">{t(data.canDecide ? 'human' : 'reviewer')}</p>
           </div>}
+          {data.hasSample && <WeeklyAnswers clientId={clientId} release={release} review={data} />}
           {data.history.length > 0 && <div aria-live="polite">
             <h3 className="font-semibold">{t('history')}</h3>
             <ol className="mt-2 max-h-64 divide-y divide-border overflow-auto text-sm">
@@ -223,8 +226,20 @@ export function WeeklyReview({ clientId, release, permissionsHref }: {
             {data.status === 'ready' ? data.canRequest ?
               <button disabled={busy} className={primary} onClick={() => request({ op: 'request', revision: data.revision })}>{t('ready')}</button> :
               <p className="text-sm">{t('editor')}</p> :
-              data.status !== 'draft' && <p role="status" className="text-sm">{t('status.' + data.status)}
-                {data.polls > 0 && <> · {t('progress', { count: data.polls })}</>}</p>}
+              data.status !== 'draft' && <div className="space-y-2 text-sm">
+                <p role="status" className="font-semibold">{t('status.' + data.status)}</p>
+                <p className="text-muted-foreground">{data.updatedAt && stamp(data.updatedAt, lang)}
+                  {data.polls > 0 && <> · {t('progress', { count: data.polls })}</>}</p>
+                {data.recovery && <div className="space-y-2">
+                  <p>{t(data.recovery === 'check' ? 'checkHelp' : 'closeHelp')}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {data.recovery === 'check' && <button disabled={busy} className={primary}
+                      onClick={() => request({ op: 'check', revision: data.revision, polls: data.polls })}>{t('checkReceipt')}</button>}
+                    <button disabled={busy} className={button}
+                      onClick={() => request({ op: 'close', revision: data.revision, polls: data.polls })}>{t('closeJob')}</button>
+                  </div>
+                </div>}
+              </div>}
             {manage}
           </div>
         </div>)}

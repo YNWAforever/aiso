@@ -6,10 +6,18 @@ import type { OutcomeScope } from '@/lib/outcome-integrations/store'
 import { parsePortalConfig,type EnterpriseRole } from './input'
 import { signPortalLink } from './signature'
 import { buildExecutiveSnapshot,type PortalConfig } from './reports'
+import { captureSample } from '@/lib/integrations/weekly-review/evidence'
 export const missing=():never=>{throw new OutcomeError('ENTERPRISE_NOT_FOUND',404)}
 export const conflict=():never=>{throw new OutcomeError('ENTERPRISE_CONFLICT',409)}
 type Pending=ReturnType<ReturnType<typeof db>>
-export async function enterpriseWrite(scope:OutcomeScope,query:Pending){const sql=db();const results=await sql.transaction([sql`select id from accounts where id=${scope.accountId}::uuid for update`,query],{isolationLevel:'ReadCommitted'});return results.at(-1)!}
+export async function enterpriseWrite(scope: OutcomeScope, query: Pending, followup?: Pending) {
+ const sql = db()
+ const results = await sql.transaction([
+   sql`select id from accounts where id=${scope.accountId}::uuid for update`, query,
+   ...(followup ? [followup] : []),
+ ], { isolationLevel: 'ReadCommitted' })
+ return results[1]
+}
 export async function readEnterpriseBranding(scope:OutcomeScope,locale:'en'|'zh-HK'='en'){
  const sql=db();const [row]=await sql`select b.configuration,c.brand_name from clients c left join enterprise_branding b on b.account_id=c.account_id and b.client_id=c.id where c.account_id=${scope.accountId}::uuid and c.id=${scope.clientId}::uuid`
  if(!row)missing();return row.configuration?parsePortalConfig(row.configuration):{name:String(row.brand_name),companyName:String(row.brand_name),primaryColor:'#1D4ED8',logoUrl:null,locale}
@@ -18,7 +26,7 @@ export async function saveEnterpriseBranding(scope:OutcomeScope,actor:string,inp
  select c.account_id,c.id,${JSON.stringify(input)}::jsonb,${actor}::uuid from clients c where c.account_id=${scope.accountId}::uuid and c.id=${scope.clientId}::uuid and enterprise_active_member_role(c.account_id,${actor}::uuid)='manager'
  on conflict(account_id,client_id) do update set configuration=excluded.configuration,updated_by=excluded.updated_by,updated_at=now() returning client_id)
  insert into enterprise_audit(account_id,client_id,actor_id,action,target_id) select ${scope.accountId}::uuid,client_id,${actor}::uuid,'branding.updated',client_id from saved returning id`);if(!rows.length)missing();return{saved:true}}
-export async function saveEnterpriseArtifact(scope:OutcomeScope,actor:string,kind:'executive_report'|'schedule'|'visibility_draft',payload:unknown,sourceId:string|null=null,author=actor){
+export async function saveEnterpriseArtifact(scope:OutcomeScope,actor:string,kind:'executive_report'|'schedule'|'visibility_draft',payload:unknown,sourceId:string|null=null,author=actor,sample?:ReturnType<typeof captureSample>){
  const sql=db(),id=randomUUID(),minimum=kind==='schedule'?'manager':'editor'
  const rows=await enterpriseWrite(scope,sql`with inserted as(insert into enterprise_artifacts(id,account_id,client_id,kind,source_id,created_by,submitted_by,payload)
  select ${id}::uuid,c.account_id,c.id,${kind},${sourceId}::uuid,${author}::uuid,${actor}::uuid,${JSON.stringify(payload)}::jsonb from clients c
@@ -27,12 +35,13 @@ export async function saveEnterpriseArtifact(scope:OutcomeScope,actor:string,kin
  and exists(select 1 from profiles where id=${author}::uuid and account_id=c.account_id and deactivated_at is null) returning *),
  scheduled as(insert into enterprise_schedules(account_id,client_id,artifact_id,created_by) select account_id,client_id,id,created_by from inserted where kind='schedule' returning id),
  logged as(insert into enterprise_audit(account_id,client_id,actor_id,action,target_id,metadata) select account_id,client_id,${actor}::uuid,'artifact.submitted',id,jsonb_build_object('kind',kind,'contentHash',content_hash) from inserted returning id)
- select id,kind,content_hash,payload,created_at from inserted`)
+ select id,kind,content_hash,payload,created_at from inserted`, sample?.insert(id))
  if(!rows[0])missing();return rows[0]
 }
 export async function createExecutiveReport(scope:OutcomeScope,actor:string,window:{start:string;end:string},lang:'en'|'zh-HK'){
- const branding=await readEnterpriseBranding(scope,lang),snapshot=await buildExecutiveSnapshot(scope,window,{...branding,locale:lang});if(!snapshot)missing()
- return saveEnterpriseArtifact(scope,actor,'executive_report',snapshot)
+ const sample = captureSample(scope, window)
+ const branding=await readEnterpriseBranding(scope,lang),snapshot=await buildExecutiveSnapshot(scope,window,{...branding,locale:lang},sample?.collect);if(!snapshot)missing()
+ return saveEnterpriseArtifact(scope,actor,'executive_report',snapshot,null,actor,sample)
 }
 export async function decideEnterpriseArtifact(scope:OutcomeScope,actor:string,input:{artifactId:string;decision:string;reason:string;requestId:string}){
  const sql=db();const [row]=await sql`select enterprise_decide(${scope.accountId}::uuid,${scope.clientId}::uuid,${input.artifactId}::uuid,${actor}::uuid,${input.decision},${input.reason},${input.requestId}::uuid) as result`

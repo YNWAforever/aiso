@@ -1,15 +1,16 @@
-import { beforeAll, afterAll, expect, it } from 'vitest'
+import { beforeAll, afterAll, expect, it, vi } from 'vitest'
 import { chromium, type Browser } from '@playwright/test'
 import { build } from 'vite'
 import { resolve } from 'node:path'
 import { mkdirSync } from 'node:fs'
 import { pages, path, report, resetActor, route, scope, seed, session } from '../../__tests__/weekly-review/fixture'
 import { readEnterpriseArtifact } from '@/lib/enterprise/store'
+import { offlineReview } from '@/lib/integrations/weekly-review/creative-max'
 import { ids } from '../../__tests__/enterprise/fixture'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review'
+const output = 'artifacts/weekly-review-s2'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -39,8 +40,9 @@ afterAll(async () => { await browser?.close(); await session.pg?.close() })
 // No web server, remote service, storage state or test login path is exposed.
 it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', async lang => {
   resetActor()
-  const { artifactId, hash } = await report()
-  const snapshot = JSON.stringify((await readEnterpriseArtifact(scope, artifactId))!.payload).replaceAll('<', '\\u003c')
+  let { artifactId, hash } = await report()
+  const loadSnapshot = async () => JSON.stringify((await readEnterpriseArtifact(scope, artifactId))!.payload).replaceAll('<', '\\u003c')
+  let snapshot = await loadSnapshot()
   const t = (lang === 'en' ? en : zh).weeklyReview
   const page = await browser.newPage({ locale: lang, viewport: { width: 1200, height: 940 } })
   page.setDefaultTimeout(12000)
@@ -80,11 +82,26 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await capture('permissions')
     await page.goto('http://localhost/report')
     await button(t.ready).click()
-    await page.getByText(t.status.waiting, { exact: false }).waitFor()
+    await page.getByText(t.status.queued).waitFor()
+    await page.goto('about:blank')
+    await session.tasks.shift()!()
     session.user = ids.admin
+    await page.goto('http://localhost/report')
     await button(t.accept).waitFor()
     expect(await page.getByRole('link', { name: t.evidence }).getAttribute('href')).toBe('#weekly-evidence')
     await capture('draft')
+    await button(t.answers).click()
+    const answers = page.getByTestId('weekly-answers')
+    await answers.getByText(/lightweight/).first().waitFor()
+    await capture('answers')
+    await button(t.next).click()
+    await answers.getByText(lang === 'en' ? '2 of 2' : '第 2 頁，共 2 頁').waitFor()
+    await button(t.unknownLabel + ' · 2').click()
+    await answers.getByText(/not enough information/).first().waitFor()
+    await page.setViewportSize({ width: 375, height: 812 })
+    await capture('unknown-mobile')
+    await page.setViewportSize({ width: 1200, height: 940 })
+    await button(t.answers).click()
     await page.getByRole('link', { name: t.evidence }).click()
     expect(await page.locator('#weekly-evidence').innerText()).toContain('60%')
     expect(page.url()).toContain('#weekly-evidence')
@@ -104,6 +121,22 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(await page.getByTestId('executive-report-body').isVisible()).toBe(true)
     await page.emulateMedia({ media: 'screen' })
     session.user = ids.manager
+    const second = await report()
+    artifactId = second.artifactId
+    hash = second.hash
+    snapshot = await loadSnapshot()
+    await page.goto('http://localhost/report')
+    await button(t.ready).click()
+    await page.getByText(t.status.queued).waitFor()
+    const read = vi.spyOn(offlineReview!, 'read').mockImplementationOnce(async reference => ({ reference, status: 'unknown' }))
+    await session.tasks.shift()!()
+    await button(t.checkReceipt).waitFor()
+    await capture('recovery')
+    await button(t.checkReceipt).click()
+    await button(t.answers).waitFor()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(read.mock.calls[0]).toEqual(read.mock.calls[1])
+    read.mockRestore()
     await page.goto('http://localhost/connections')
     await button(t.revoke).click()
     await button(t.save).waitFor()
@@ -114,5 +147,5 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
   } catch (error) {
     console.error(errors, await page.locator('body').innerText())
     throw error
-  } finally { await page.close() }
+  } finally { vi.restoreAllMocks(); await page.close() }
 })
