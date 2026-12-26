@@ -17,7 +17,7 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s17'
+const output = 'artifacts/weekly-review-s18'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -63,6 +63,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
   const errors: string[] = []
   let posted = 0
   const onboardingBodies:string[]=[]
+  const comparisonBodies:string[]=[]
   let failSnapshot = false
   page.on('pageerror', err => errors.push(err.message))
   await page.route('**/*', async intercept => {
@@ -74,6 +75,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     if (url.pathname === path || url.pathname === '/api/dashboard/weekly-reviews') {
       if (req.method() === 'POST') posted++
       if (req.method()==='POST' && req.postDataJSON()?.op==='prepareOnboarding') onboardingBodies.push(req.postData()!)
+      if (req.method()==='POST' && req.postDataJSON()?.op==='prepareCompatibility') comparisonBodies.push(req.postData()!)
       if (failSnapshot && url.pathname==='/api/dashboard/weekly-reviews' && req.method()==='POST') {
         failSnapshot=false
         return intercept.fulfill({ status:500,contentType:'application/json',body:'{}' })
@@ -234,6 +236,29 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await capture('sandbox-checks','sandbox-validation')
     await page.setViewportSize({width:375,height:812})
     await capture('sandbox-checks-mobile','sandbox-validation')
+    await page.setViewportSize({width:1200,height:940})
+    const [compatFile]=await Promise.all([page.waitForEvent('download'),button(t.compatSample).click()])
+    const compatText=readFileSync(await compatFile.path(),'utf8')
+    const compareExport=(text:string)=>page.getByLabel(t.compatCompare).setInputFiles({
+      name:'candidate.json',mimeType:'application/json',buffer:Buffer.from(text),
+    })
+    await compareExport(compatText.replaceAll('sample-run-1','example-1'))
+    await page.getByText(t.compatStatus.mismatch).waitFor()
+    await capture('compatibility-rejected','sandbox-compatibility')
+    await compareExport(compatText.replaceAll('sample-run-1','private-local-receipt'))
+    await page.getByText(t.compatStatus.compatible).waitFor()
+    const [compatReceipt]=await Promise.all([page.waitForEvent('download'),button(t.compatExport).click()])
+    const proof=readFileSync(await compatReceipt.path(),'utf8')
+    expect(JSON.parse(proof)).toMatchObject({passed:true,counts:{actions:4,connections:3,recovery:8},
+      vendorConnected:false,liveVerified:false,liveRelease:'blocked',externalSpend:0})
+    expect(proof).not.toMatch(/private-local-receipt|packet|reference|clientId|accountId|actor|http/i)
+    expect(comparisonBodies).toHaveLength(3)
+    for (const body of comparisonBodies) expect(Object.keys(JSON.parse(body)).sort()).toEqual(
+      ['diagnosticAt','op','reviewVersion','revision','runVersion','validationVersion'])
+    writeFileSync(output+'/compatibility-'+lang+'.json',proof)
+    await capture('compatibility','sandbox-compatibility')
+    await page.setViewportSize({width:375,height:812})
+    await capture('compatibility-mobile','sandbox-compatibility')
     await page.setViewportSize({width:1200,height:940})
     await page.getByText(t.contractReview).click()
     const beforeFile = posted
@@ -421,6 +446,9 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(await page.getByLabel(t.optimiseLabel).inputValue()).toBe('standard')
     const beforeTrial=posted
     await button(t.trialRestore).click()
+    expect(await button(t.trialConfirm).isDisabled()).toBe(true)
+    await page.getByLabel(t.decisionReason).selectOption('continuity')
+    await capture('decision-reason','policy-trial')
     await capture('trial-restore','policy-trial')
     await capture('trial-empty','trial-results')
     expect(posted).toBe(beforeTrial)
@@ -430,6 +458,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await profile.locator('summary').click()
     expect(await page.getByLabel(t.optimiseLabel).inputValue()).toBe('standard')
     expect(await page.getByTestId('policy-history').locator('li').count()).toBe(3)
+    expect(await page.getByTestId('policy-history').innerText()).toContain(t.decisionWhy.continuity)
     expect(await page.getByTestId('policy-history').getByTestId('trial-results').innerText()).toContain(t.trialSignal.limited)
     await capture('policy-restored','policy-history')
     await page.setViewportSize({width:375,height:812})
@@ -604,6 +633,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await capture('action-history','recovery-actions')
     await page.getByTestId('action-outcomes').locator('summary').click()
     await capture('action-outcomes','action-outcomes')
+    await capture('action-durability','action-durability')
     await button(t.checkRecovery).waitFor()
     await selectPlan.check()
     await batch.click()
@@ -656,6 +686,8 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     // Advance the fixture to a closed day-seven observation with an early owner.
     await db.exec('reset role')
     const params=[ids.account,ids.client,grant.revision]
+    await db.query(`update weekly_review_recovery_actions set recorded_at=recorded_at-interval '16 days'
+      where account_id=$1 and client_id=$2 and grant_revision=$3`,params)
     await db.query(`update weekly_review_recovery_events set recorded_at=recorded_at-interval '8 days'
       where account_id=$1 and client_id=$2 and grant_revision=$3`,params)
     await db.query(`update weekly_review_followup_events set recorded_at=now()-interval '15 days'
@@ -673,6 +705,10 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.getByText(t.causeTitle).click()
     expect(await page.getByTestId('recovery-causes').innerText()).toContain(t.escalations)
     await capture('cause-analysis','recovery-outcomes')
+    await page.getByTestId('action-outcomes').locator('summary').click()
+    expect(await page.getByTestId('action-durability').innerText()).toContain(
+      t.durableDay.replace('{days}','14').replace('{total}','1').replace('{held}','1'))
+    await capture('action-followup','action-durability')
     const past = await pastWork(grant.revision, true)
     await page.goto('about:blank')
     session.user = ids.admin
@@ -812,6 +848,8 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await capture('confidence','forecast-confidence')
     await page.getByTestId('method-accuracy').getByText(t.methodTitle).waitFor()
     await capture('method-accuracy','method-accuracy')
+    expect(await page.getByTestId('forecast-drift').locator('li').count()).toBe(4)
+    await capture('forecast-drift','forecast-drift')
     await capture('forecast-preview','forecast-calibration')
     await button(t.calibrationSave).click()
     await page.getByText(t.calibrationRecorded).waitFor()
@@ -823,7 +861,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await capture('calibration','forecast-calibration')
     await page.getByTestId('forecast-reliability').getByText(t.forecastError,{exact:true}).waitFor()
     expect(await page.getByTestId('forecast-reliability').innerText())
-      .toContain(t.reliabilityBasis.replace('{used}','2').replace('{skipped}','1'))
+      .toContain(t.reliabilityBasis.replace('{used}','4').replace('{skipped}','1'))
     await capture('forecast-reliability','forecast-reliability')
     await page.setViewportSize({width:375,height:812})
     await capture('calibration-mobile','forecast-calibration')
@@ -901,6 +939,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.getByText(t.allocationEfficiency.replace('{n}','3')).waitFor()
     expect(await page.getByTestId('allocation-efficiency').innerText()).toContain('1 / 1')
     await capture('transfer-results','allocation-efficiency')
+    await capture('strategy-outcomes','strategy-outcomes')
     expect(await page.getByTestId('owner-performance').innerText()).toContain('Alex Chan')
     await page.setViewportSize({width:375,height:812})
     await capture('owner-mobile','owner-performance')
@@ -927,7 +966,7 @@ async function seedHistory(revision: number, higher: string) {
   await pg.exec('reset role')
   await pg.query(`update weekly_review_work_events set facts=jsonb_set(facts,'{visibility,present}','12'::jsonb)
     where account_id=$1 and client_id=$2 and work_item_id=$3 and kind='measured'`,[ids.account,ids.client,lower])
-  await pg.query("update weekly_review_grants set updated_at=now()-interval '28 days' where account_id=$1 and client_id=$2",
+  await pg.query("update weekly_review_grants set updated_at=now()-interval '29 days' where account_id=$1 and client_id=$2",
     [ids.account,ids.client])
   await pg.query(`update weekly_review_work_events set rank_at_start=case when work_item_id=$3 then $5::jsonb else $6::jsonb end
     where account_id=$1 and client_id=$2 and work_item_id in ($3,$4) and kind='started'`,
@@ -935,12 +974,12 @@ async function seedHistory(revision: number, higher: string) {
       peers:[{id:lower,position:2,reversedByVotes:true,baselineTied:false,trialOrder:1}]}),
       JSON.stringify({position:2,priority:3,score:0,peers:[],policy})])
   await pg.exec('set role aeo_app')
-  // Three completed predictions (one overlap), one in progress and one future period.
+  // Five completed predictions (one overlap), one in progress and one future period.
   await pg.query(`insert into weekly_review_forecasts(account_id,client_id,grant_revision,actor_id,
     recorded_at,starts_on,method,predicted,samples,radius,standard_prediction)
     select $1,$2,$3,$4,now()-(i+1)*interval '24 hours',(now() at time zone 'UTC')::date-i,
       case when i=14 then 'weighted' else 'mean' end,case when i=7 then 2 else 4 end,4,2,
-      case when i=7 then 2 else 4 end from (values (2),(7),(10),(14)) periods(i)`,
+      case when i=7 then 2 else 4 end from (values (2),(7),(10),(14),(21),(28)) periods(i)`,
     [ids.account,ids.client,revision,ids.manager])
   await pg.query(`insert into weekly_review_work_events(account_id,client_id,job_id,work_item_id,grant_revision,
     decision_version,actor_id,kind,report_id,report_hash,facts)

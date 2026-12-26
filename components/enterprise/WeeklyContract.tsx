@@ -7,6 +7,7 @@ import { contractBytes, inspectContract, template } from '@/lib/integrations/wee
 import { acceptanceBytes, acceptanceExample, inspectAcceptance } from '@/lib/integrations/weekly-review/acceptance'
 import { exampleReplay, exampleSuite, exampleSession, inspectSession, inspectSuite, replayTranscript, suiteBytes } from '@/lib/integrations/weekly-review/replay'
 import { onboardingPacket, verifyOnboarding, onboardingBytes, type PacketBinding } from '@/lib/integrations/weekly-review/onboarding'
+import { compatibilitySample, compareCompatibility, type CompatibilityBinding } from '@/lib/integrations/weekly-review/compatibility'
 
 function downloadJson(value: object, name: string) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }))
@@ -23,6 +24,7 @@ export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Con
   const [stale,setStale]=useState(false)
   const [result,setResult]=useState<ReturnType<typeof verifyOnboarding>>()
   const [saved,setSaved]=useState<SandboxValidation[]>([])
+  const [comparison,setComparison]=useState<{version:number;report:ReturnType<typeof compareCompatibility>}>()
   const sequence=useRef(0)
   useEffect(()=>()=>{sequence.current++},[])
   const decision=data.diagnostic?.decisions?.[0]
@@ -34,22 +36,34 @@ export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Con
   const previous=data.diagnostic.validations ?? []
   const history=(saved[0]?.version ?? 0)>(previous[0]?.version ?? 0)?saved:previous
   const latest=history[0]
-  async function prepare(file?:File,validate=false) {
+  const report=latest?.version===comparison?.version?comparison?.report:undefined
+  async function prepare(file?:File,op:'prepareOnboarding'|'validateSandbox'|'prepareCompatibility'='prepareOnboarding') {
     const current=++sequence.current
     setStale(false)
     setWorking(true)
-    if (!validate) setResult(undefined)
+    if (op==='prepareOnboarding') setResult(undefined)
+    else setComparison(undefined)
     try {
       // Only version metadata goes to the local route. File content never enters a request.
       const response=await fetch('/api/dashboard/clients/'+encodeURIComponent(clientId)+'/weekly-review',{
         method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(validate?{...bindingRequest,op:'validateSandbox',validationVersion:latest?.version ?? 0}:bindingRequest),
+        body:JSON.stringify(op==='prepareOnboarding'?bindingRequest:{...bindingRequest,op,validationVersion:latest?.version ?? 0}),
       })
       if (!response.ok) throw Error()
-      if (validate) {
+      if (op==='validateSandbox') {
         const responseBody:{validations:SandboxValidation[];validUntil:string}=await response.json()
         if (sequence.current!==current || !(Date.parse(responseBody.validUntil)>Date.now())) throw Error()
         setSaved(responseBody.validations)
+        return
+      }
+      if (op==='prepareCompatibility') {
+        const binding:CompatibilityBinding=await response.json()
+        if (sequence.current!==current || binding.validationVersion!==latest?.version || !(Date.parse(binding.validUntil)>Date.now())) throw Error()
+        if (!file) downloadJson(compatibilitySample(binding),'weekly-compatibility-sample.json')
+        else {
+          const text=file.size>onboardingBytes ? null : await file.text()
+          if (sequence.current===current) setComparison({version:binding.validationVersion,report:compareCompatibility(text,binding)})
+        }
         return
       }
       const binding:PacketBinding=await response.json()
@@ -85,7 +99,7 @@ export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Con
       <p className="text-xs text-muted-foreground">{t('validationScope')}</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={busy || working || stale}
-          onClick={()=>prepare(undefined,true)}>{t('validationRun')}</button>
+          onClick={()=>prepare(undefined,'validateSandbox')}>{t('validationRun')}</button>
         {latest && !stale && <button type="button" className={button} disabled={busy || working}
           onClick={()=>downloadJson({format:'weekly-sandbox-validation.v1',protocol:data.diagnostic?.protocol,
             mode:'offline',externalSpend:0,liveRelease:'blocked',vendorConnected:false,liveVerified:false,
@@ -105,6 +119,34 @@ export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Con
         </li>)}</ol>
       </>}
     </section>
+    {latest?.passed && !stale && <section data-testid="sandbox-compatibility" className="space-y-2 border-t border-border pt-3">
+      <h6 className="font-semibold">{t('compatTitle')}</h6>
+      <p className="text-xs text-muted-foreground">{t('compatScope')}</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={busy || working} className={button}
+          onClick={()=>prepare(undefined,'prepareCompatibility')}>{t('compatSample')}</button>
+        <label className={button+' relative inline-flex cursor-pointer items-center focus-within:ring-2'}>
+          {t('compatCompare')}
+          <input type="file" accept="application/json,.json" disabled={working || busy} className="absolute inset-0 w-full cursor-pointer opacity-0"
+            onChange={e=>{const file=e.target.files?.[0];e.target.value='';if (file) void prepare(file,'prepareCompatibility')}} />
+        </label>
+      </div>
+      {report && <>
+        <p role="status" className={report.passed?'text-tone-success-fg':'text-tone-warning-fg'}>{t('compatStatus.'+report.status)}</p>
+        {(report.passed || report.status==='mismatch') && <>
+          <p className="text-xs">{t('compatCounts',report.counts)}</p>
+          <dl className="grid gap-2 text-xs sm:grid-cols-2">
+            {Object.entries(report.checks).map(([key,ok])=><div className="flex justify-between gap-2 rounded-lg bg-muted/60 p-2" key={key}>
+              <dt>{t('compatCheck.'+key)}</dt>
+              <dd className={ok?'text-tone-success-fg':'text-tone-warning-fg'}>{t(ok?'validationYes':'validationNo')}</dd>
+            </div>)}
+          </dl>
+        </>}
+        <button className={button} disabled={busy || working} type="button"
+          onClick={()=>downloadJson(report,'weekly-compatibility-result.json')}>{t('compatExport')}</button>
+      </>}
+      <p className="text-xs text-muted-foreground">{t('compatLimit')}</p>
+    </section>}
     <p className="text-xs font-medium text-tone-warning-fg">{t('onboardBlocked')}</p>
   </section>
 }

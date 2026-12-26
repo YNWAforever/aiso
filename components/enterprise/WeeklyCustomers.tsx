@@ -240,7 +240,18 @@ export function WeeklyCustomers() {
             <h4 className="font-semibold">{t('adviceStep.'+row.step)}</h4>
             <p>{t('stepCounts',row)}{median!==null && ' · '+t('stepMedian',{n:median})}</p>
             {!!row.completed && <p>{t('stepChanges',{...row})}</p>}
-            {row.cleared+row.reduced>0 && <p>{t('stepLater',{...row})}</p>}
+            {row.cleared+row.reduced>0 && (data.summary.actionDurability.some(s=>s.step===row.step)
+              ? <div className="space-y-2 pt-2" data-testid="action-durability">
+                <h5 className="font-semibold">{t('durableSteps')}</h5>
+                <div className="grid gap-2 md:grid-cols-3">
+                  {data.summary.actionDurability.filter(s=>s.step===row.step).map(point=>
+                    <div className="space-y-1 rounded-lg bg-card p-3 text-xs" key={point.days}>
+                      <strong>{t('durableDay',{days:point.days,held:point.held,total:point.total})}</strong>
+                      <p>{t('durableBreakdown',point)}</p>
+                    </div>)}
+                </div>
+                <p className="text-xs text-muted-foreground">{t('durableScope')}</p>
+              </div> : <p>{t('stepLater',row)}</p>)}
           </li>)}</ul>
       </details>}
       <div className="flex flex-wrap gap-2">

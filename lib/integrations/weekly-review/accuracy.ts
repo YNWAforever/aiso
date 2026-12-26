@@ -52,9 +52,20 @@ export function confidenceRange(successes: number, n: number) {
   return { lower:Math.max(0,center-width), upper:Math.min(1,center+width) }
 }
 
+export type TrialReason='continuity'|'evidence'|'judgement'
+/** An advisory threshold only. Old snapshots lack coverage by week and cannot support advice. */
+export function trialAdvice(score:{gained:number;lost:number;weeks?:number}) {
+  const changed=score.gained+score.lost
+  const range=confidenceRange(score.gained,changed)
+  const state=!range || changed<5 || (score.weeks ?? 0)<2 ? 'limited' :
+    range.lower>0.5 ? 'keep' : range.upper<0.5 ? 'restore' : 'uncertain'
+  return {changed,range,state}
+}
+
 /** Each input includes only its first measured result. Keep ties and missing evidence out of the denominator. */
 export function rankingAccuracy(observations: Observation[],active:RankProfile='standard',activeVersion=0) {
-  const trial={version:activeVersion,started:0,matched:0,trialCorrect:0,priorCorrect:0,gained:0,lost:0,
+  const changedWeeks=new Set<string>()
+  const trial={version:activeVersion,weeks:0,started:0,matched:0,trialCorrect:0,priorCorrect:0,gained:0,lost:0,
     missing:0,pending:0,tied:0,otherWeek:0,overlap:0}
   const paired=new Set<string>()
   const scores=new Map<number,{version:number;started:number;matched:number;correct:number;baseline:number;gained:number;lost:number}>()
@@ -109,7 +120,10 @@ export function rankingAccuracy(observations: Observation[],active:RankProfile='
           trial.matched++
           if (win) trial.trialCorrect++
           if (win===(peer.trialOrder>0)) trial.priorCorrect++
-          if (peer.trialOrder<0) trial[win?'gained':'lost']++
+          if (peer.trialOrder<0) {
+            trial[win?'gained':'lost']++
+            changedWeeks.add(week)
+          }
         }
       }
       if (!other) continue
@@ -168,6 +182,7 @@ export function rankingAccuracy(observations: Observation[],active:RankProfile='
       }
     }
   }
+  trial.weeks=changedWeeks.size
   const sample = used.size/2
   const range = confidenceRange(wins,sample)
   const signal = !range ? 'none' : range.lower > 0.5 ? 'above' : range.upper < 0.5 ? 'below' : 'uncertain'

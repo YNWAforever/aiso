@@ -146,6 +146,8 @@ export type DurabilityPoint = { days: number; state: DurabilityState; opens: str
 export type DurabilityTotals = Record<DurabilityState,number> & { days: number }
 export type RecoveryCohort = { days:number; assigned:boolean; total:number; sustained:number; relapsed:number; unknown:number }
 export type Customers = { rows: CustomerRow[]; more: boolean; summary: Record<RecoveryGroup,number> & {
+  actionDurability:{step:RecoveryActionEvent['step'];days:number;total:number;held:number;returned:number
+    interrupted:number;unknown:number;pending:number}[]
   actionOutcomes:{step:RecoveryActionEvent['step'];started:number;open:number;completed:number;cancelled:number
     median:number|null;cleared:number;reduced:number;unchanged:number;worse:number;unscored:number
     held:number;returned:number;pending:number;unknown:number}[]

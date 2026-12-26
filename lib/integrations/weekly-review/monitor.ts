@@ -6,7 +6,7 @@ import { actionableDrafts } from './recommendations'
 import { exceptionSummary } from './exceptions'
 import { currentFeedback, rankPolicy } from './calibration'
 import { rankingAccuracy } from './accuracy'
-import { allocationResults } from './allocation-results'
+import { allocationResults, allocationOutcomes } from './allocation-results'
 import { assessOrder, rankOptions, type Candidate } from './planning'
 import type { Measurement, Monitor } from './types'
 
@@ -154,10 +154,11 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
   ])
   const { attention, ...counts } = jobs[0]
   const rankingPolicy=policyRecords.current
-  const accuracy = rankingAccuracy(observations.map(row => ({
+  const starts=observations.map(row => ({
     id: row.id, action: row.action, rank: row.rank_at_start, baseline: row.baseline, latest: row.first_result,
     firstWeek:row.first_week, weeks:row.weeks,
-  })),rankingPolicy.profile,rankingPolicy.version)
+  }))
+  const accuracy = rankingAccuracy(starts,rankingPolicy.profile,rankingPolicy.version)
   const effectiveness = summarizeRecommendations(observations.filter(row => row.completed).map(row => ({
     action: row.action, baseline: row.baseline, latest: row.latest,
   })))
@@ -170,7 +171,8 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
     ownerId: row.owner_id, name: row.name, workId: row.work_id, start: iso(row.starts_at)!, elapsed: row.elapsed,
   }))
   return {
-    asOf, schedule, scheduleUntil: expires, accuracy, effectiveness, exceptions,allocationResults:results,
+    asOf, schedule, scheduleUntil: expires, accuracy, effectiveness, exceptions,
+    allocationResults:results ? allocationOutcomes(results,starts) : null,
     trialPrevious:policyRecords.history[0]?.kind==='trial' ? policyRecords.history[0].previous : null,
     rankPolicy:rankingPolicy,rankHistory:manager ? policyRecords.history : [],
     rankOptions:manager ? rankOptions([...drafts,...open],effectiveness,feedback,rankingPolicy.profile) : [],

@@ -66,7 +66,7 @@ export async function coordinate(scope: Actor, cmd: Coordination) {
 }
 
 /** Only server-recomputed moves reach this statement. Recheck the entire group after the account lock. */
-export async function allocate(scope:Actor,revision:number,choices:Transfer[]) {
+export async function allocate(scope:Actor,revision:number,choices:Transfer[],strategy:'spread'|'compact'|'earliest'='spread') {
   const { accountId,clientId,actor }=scope
   if (!choices.length || choices.length>transferLimit) conflict()
   const sql=db()
@@ -118,8 +118,8 @@ export async function allocate(scope:Actor,revision:number,choices:Transfer[]) {
         old_owner,due_at from changed returning work_item_id
     )
     insert into weekly_review_schedule_events(account_id,client_id,job_id,work_item_id,grant_revision,
-      decision_version,work_revision,owner_id,actor_id,starts_at)
-    select account_id,client_id,source_id,id,${revision},decision,revision,owner_id,updated_by,booked_at
+      decision_version,work_revision,owner_id,actor_id,starts_at,allocation_strategy,allocation_size)
+    select account_id,client_id,source_id,id,${revision},decision,revision,owner_id,updated_by,booked_at,${strategy},${choices.length}
       from changed returning work_item_id`)
   if (rows.length!==choices.length) conflict()
 }

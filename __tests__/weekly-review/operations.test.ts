@@ -37,6 +37,19 @@ const nextDay = (days: number) => new Date(Date.now() + days * 86400000).toISOSt
 const book = (workId: string, expectedRevision = 1, start = nextDay(1) + 'T09:00Z') =>
   call({ op: 'scheduleWork', revision, version: 2, workId, expectedRevision, start })
 
+it('requires a matching review snapshot for a reasoned trial decision, preserving the manager override',async()=>{
+  await call({op:'setRankPolicy',revision,profile:'reduced',days:7,rankVersion:0})
+  const snapshot=(await read()).accuracy.trial
+  const finish={op:'finishRankTrial',revision,decision:'restore',rankVersion:1,reason:'continuity',snapshot}
+  expect((await call({...finish,snapshot:{...snapshot,started:1}})).status).toBe(409)
+  expect((await call({...finish,reason:'evidence'})).status).toBe(409)
+  expect((await call({...finish,reason:'unsolicited'})).status).toBe(400)
+  expect((await call({...finish,snapshot:undefined})).status).toBe(400)
+  expect((await call(finish)).status).toBe(200)
+  expect((await read()).rankHistory[0]).toMatchObject({reason:'continuity',kind:'restore',result:snapshot})
+  expect((await call(finish)).status).toBe(409)
+})
+
 it('supports a scheduled policy review with a versioned keep or restoration and no timer-driven change',async()=>{
   const trial={op:'setRankPolicy',revision,profile:'reduced',days:7,rankVersion:0}
   expect((await call({...trial,days:6})).status).toBe(400)
@@ -87,6 +100,37 @@ it('only credits lower counts after an elapsed follow-up with comparable evidenc
   expect((await summary()).actionOutcomes).toMatchObject([
     {step:'blocked',open:1,unknown:1,held:0},{step:'exceptions',returned:1,held:0},{step:'overdue',held:1,unknown:0},
   ])
+  expect((await summary()).actionDurability).toEqual(expect.arrayContaining([
+    expect.objectContaining({step:'blocked',days:14,interrupted:1,held:0}),
+    expect.objectContaining({step:'exceptions',days:14,returned:1,held:0}),
+    expect.objectContaining({step:'overdue',days:14,held:1,unknown:0}),
+    expect.objectContaining({step:'overdue',days:21,pending:1,held:0}),
+  ]))
+})
+
+it('requires a continuous run of lower weekly observations, preserving a rebound or gap through day 28',async()=>{
+  const pg=session.pg!
+  const args=[ids.account,ids.client,revision,ids.manager]
+  const summary=async()=> (await (await portfolio(new Request('http://localhost/customers'))).json()).summary.actionDurability
+  await pg.query(`insert into weekly_review_recovery_actions(account_id,client_id,grant_revision,actor_id,
+    version,start_version,recorded_at,kind,step,health,signal_count,recovery_version)
+    select $1,$2,$3,$4,v,1,now()-interval '29 days'+v*interval '5 minutes',
+      case when v=1 then 'begin' else 'complete' end,'overdue','attention',2-v,0 from generate_series(1,2) v`,args)
+  const point=async(days:number,n:number)=>pg.query(`insert into weekly_review_health_history(account_id,client_id,
+    grant_revision,actor_id,health,open_count,overdue,escalations,exceptions,unmeasured,blocked,automatic,captured_at,week_start)
+    values($1,$2,$3,$4,'watch',2,$6,0,0,0,0,false,now()-$5*interval '1 day',
+      date_trunc('week',(now()-$5*interval '1 day') at time zone 'UTC')::date)`,[...args,days,n])
+  await point(19,0)
+  await point(5,0)
+  expect(await summary()).toMatchObject([{days:14,held:1},{days:21,unknown:1},{days:28,unknown:1,held:0}])
+  await point(12,2)
+  expect(await summary()).toMatchObject([{held:1},{returned:1},{returned:1,held:0}])
+  await pg.exec('reset role')
+  await pg.query('update weekly_review_health_history set overdue=0 where account_id=$1 and client_id=$2 and grant_revision=$3',args.slice(0,3))
+  await pg.exec('set role aeo_app')
+  expect(await summary()).toMatchObject([{held:1},{held:1},{days:28,held:1,returned:0}])
+  await call({op:'revoke',revision})
+  expect(await summary()).toEqual([])
 })
 
 it('tracks a recommendation through a changed signal without turning completion into verified recovery',async()=>{
@@ -183,8 +227,39 @@ it('allocates the exact group once, balancing open counts without collisions or 
   await call({op:'assignWork',workId:b.workId,version:b.version,expectedRevision:2,revision,ownerId:ids.manager,due:b.due})
   expect((await read()).allocationResults).toMatchObject({total:2,onTime:1,reassigned:1,replanned:1,pending:0})
   expect((await read()).allocationResults?.owners[0]).toMatchObject({onTime:1,reassigned:1,replanned:1,turnaroundMinutes:0})
+  expect((await read()).allocationResults?.strategies).toMatchObject([{
+    strategy:window.compact?'compact':'spread',total:2,onTime:1,reassigned:1,grouped:2,outcomes:{pending:1,higher:0},
+  }])
   session.user=editor
   expect((await read()).allocationResults).toBeNull()
+})
+
+it('attributes the first measured direction to the selected strategy without exposing internal work IDs',async()=>{
+  await create()
+  await create()
+  const window={start:1,end:10,weekends:true,compact:false,earliest:true}
+  const choice=proposeTransfer(await read(),window)!
+  expect((await call({op:'transferAndBook',window,choice,revision})).status).toBe(200)
+  const cmd={workId:choice.workId,revision,version:choice.version}
+  await call({...cmd,op:'startWork',expectedRevision:2})
+  await call({...cmd,op:'completeWork',expectedRevision:3})
+  for (const week of [1,2]) {
+    const later=await report()
+    await session.pg!.query(`insert into weekly_review_work_events(account_id,client_id,job_id,work_item_id,grant_revision,
+      decision_version,actor_id,kind,report_id,report_hash,facts)
+      select account_id,client_id,job_id,work_item_id,grant_revision,decision_version,actor_id,'measured',
+        $4,$5,jsonb_set(jsonb_set(facts,'{visibility,present}',to_jsonb($6::int)),'{start}',to_jsonb($7::text))
+      from weekly_review_work_events where account_id=$1 and client_id=$2 and work_item_id=$3 and kind='created'`,
+      [ids.account,ids.client,cmd.workId,later.artifactId,later.hash,week===1?24:10,nextDay(7*week)])
+  }
+  const results=(await read()).allocationResults
+  expect(results?.strategies).toMatchObject([{strategy:'earliest',total:1,grouped:0,outcomes:{pending:0,higher:1,lower:0}}])
+  expect(JSON.stringify(results)).not.toContain(choice.workId)
+  await session.pg!.exec('reset role')
+  await session.pg!.query(`update weekly_review_schedule_events set allocation_strategy=null,allocation_size=null
+    where account_id=$1 and client_id=$2 and work_item_id=$3`,[ids.account,ids.client,choice.workId])
+  await session.pg!.exec('set role aeo_app')
+  expect((await read()).allocationResults?.strategies).toMatchObject([{strategy:'legacy',outcomes:{higher:1}}])
 })
 
 it('counts starts against elapsed transfer slots and excludes ordinary bookings',async()=>{

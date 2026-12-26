@@ -202,7 +202,8 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
       {data.manager && data.active && <RankingPolicy data={data} busy={busy}
         key={data.revision+'-'+data.rankPolicy.version}
         save={(profile,days)=>load({op:'setRankPolicy',revision:data.revision,rankVersion:data.rankPolicy.version,profile,days})}
-        finish={decision=>load({op:'finishRankTrial',revision:data.revision,rankVersion:data.rankPolicy.version,decision})} />}
+        finish={(decision,reason)=>load({op:'finishRankTrial',revision:data.revision,rankVersion:data.rankPolicy.version,
+          decision,reason,snapshot:data.accuracy.trial})} />}
       {data.manager && data.active && <WeeklyTeam data={data} busy={busy}
         setLimit={(memberId, capacityVersion, limit) => load({ op: 'setCapacity', revision: data.revision, memberId, capacityVersion, limit })}
         save={policy => load({ op: 'setPolicy', revision: data.revision, policyVersion: policy.version,

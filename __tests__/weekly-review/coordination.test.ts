@@ -147,6 +147,8 @@ it('records a human sandbox decision once for the exact latest pair of runs and 
   expect((await (await call()).json()).diagnostic.decisions).toEqual(saved.diagnostic.decisions)
   await expect(pg.exec('delete from weekly_review_sandbox_decisions')).rejects.toThrow(/permission denied/)
   const validation={...prepare,op:'validateSandbox',validationVersion:0}
+  const compatibility={...validation,op:'prepareCompatibility',validationVersion:1}
+  expect((await call(compatibility)).status).toBe(409)
   expect((await call({...validation,passed:true})).status).toBe(400)
   expect((await call({...validation,settings:{endpoint:'remote'}})).status).toBe(400)
   expect((await call({...validation,reviewVersion:1})).status).toBe(409)
@@ -162,7 +164,13 @@ it('records a human sandbox decision once for the exact latest pair of runs and 
     allowance:true,receipt:true,catalogue:true,binding:true,recovery:true,isolation:true}}])
   expect(JSON.stringify(proof)).not.toContain(binding.packet)
   expect((await (await call()).json()).diagnostic.validations).toEqual(proof.validations)
+  expect(await (await call(compatibility)).json()).toEqual({...binding,validationVersion:1})
+  expect((await call({...compatibility,settings:{}})).status).toBe(400)
+  session.user=editor
+  expect((await call(compatibility)).status).toBe(403)
+  resetActor()
   expect((await call({...validation,validationVersion:1})).status).toBe(200)
+  expect((await call(compatibility)).status).toBe(409)
   await expect(pg.exec('delete from weekly_review_sandbox_validations')).rejects.toThrow(/permission denied/)
   await call({...run,runVersion:2,diagnosticAt:first.checkedAt})
   expect((await call({...validation,validationVersion:2})).status).toBe(409)

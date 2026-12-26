@@ -1,21 +1,41 @@
 import 'server-only'
 import { db } from '@/lib/db'
 import type { Actor } from './store'
+import { evaluateRecommendation, type Evaluation, type Result } from './effectiveness'
 
 type TransferStats = {
   total:number; onTime:number; late:number; overdue:number; pending:number; reassigned:number
   elapsed:number; started:number; replanned:number
   turnaroundMinutes:number|null
 }
-export type AllocationResults = TransferStats & { owners:(TransferStats & {id:string;name:string})[] }
+type StrategyStats=TransferStats & {strategy:'spread'|'compact'|'earliest'|'legacy';grouped:number}
+type History=TransferStats & {owners:(TransferStats & {id:string;name:string})[]
+  strategies:(StrategyStats & {completedIds:string[]})[]}
+export type AllocationResults=Omit<History,'strategies'> & {
+  strategies:(StrategyStats & {outcomes:Record<Result,number>})[]
+}
+
+/** First eligible result after completion. A subsequent transfer ends attribution to the earlier owner. */
+export function allocationOutcomes(history:History,observations:(Evaluation & {id:string})[]):AllocationResults {
+  const byWork=new Map(observations.map(row=>[row.id,row]))
+  return {...history,strategies:history.strategies.map(({completedIds,...stats})=>{
+    const outcomes={higher:0,lower:0,unchanged:0,pending:0,insufficient:0}
+    for (const id of completedIds) {
+      const row=byWork.get(id)
+      outcomes[row?evaluateRecommendation(row):'insufficient']++
+    }
+    return {...stats,outcomes}
+  })}
+}
 
 /** Only simultaneous owner changes and time reservations count. Ordinary bookings are not transfers. */
-export async function allocationResults(scope:Actor,revision:number):Promise<AllocationResults> {
+export async function allocationResults(scope:Actor,revision:number):Promise<History> {
   const {accountId,clientId,actor}=scope
   const sql=db()
   const [row]=await sql`
     with moves as (
       select a.owner_id,a.due_at,s.starts_at+interval '30 minutes' as ends,
+        a.work_item_id,coalesce(s.allocation_strategy,'legacy') as strategy,s.allocation_size,
         extract(epoch from m.finished-a.recorded_at)/60 as minutes,
         (m.finished at time zone 'UTC')::date as completed,m.started,m.reassigned,
         least(m.reassigned,(
@@ -42,7 +62,9 @@ export async function allocationResults(scope:Actor,revision:number):Promise<All
         and weekly_manager_allowed(a.account_id,a.client_id,${actor}::uuid,a.grant_revision)
         and weekly_work_allowed(a.account_id,a.client_id,${actor}::uuid,a.job_id,a.grant_revision,a.decision_version)
     ), stats as (
-    select owner_id,count(*)::int as total,
+    select owner_id,strategy,count(*)::int as total,
+      count(*) filter(where allocation_size>1)::int as grouped,
+      coalesce(jsonb_agg(work_item_id) filter(where reassigned is null and completed is not null),'[]'::jsonb) as "completedIds",
       count(*) filter(where reassigned is null and completed<=due_at)::int as "onTime",
       count(*) filter(where reassigned is null and completed>due_at)::int as late,
       count(*) filter(where reassigned is null and completed is null and due_at<(now() at time zone 'UTC')::date)::int as overdue,
@@ -53,14 +75,16 @@ export async function allocationResults(scope:Actor,revision:number):Promise<All
       count(*) filter(where changed<ends)::int as replanned,
       round(percentile_cont(0.5) within group(order by minutes)
         filter(where reassigned is null and minutes>=0))::int as "turnaroundMinutes"
-    from moves group by grouping sets ((),(owner_id))
+    from moves group by grouping sets ((),(owner_id),(strategy))
     )
-    select t.*,(select coalesce(jsonb_agg(
-      (to_jsonb(s)-'owner_id') || jsonb_build_object('id',s.owner_id,'name',coalesce(nullif(p.display_name,''),left(p.id::text,8)))
+    select (to_jsonb(t)-'owner_id'-'strategy'-'grouped'-'completedIds') as totals,
+      (select coalesce(jsonb_agg(to_jsonb(v)-'owner_id' order by v.strategy),'[]'::jsonb)
+        from stats v where v.strategy is not null) as strategies,
+      (select coalesce(jsonb_agg(
+      (to_jsonb(s)-'owner_id'-'strategy'-'grouped'-'completedIds') || jsonb_build_object('id',s.owner_id,'name',coalesce(nullif(p.display_name,''),left(p.id::text,8)))
       order by s.overdue desc,s.late desc,s.total desc,s.owner_id),'[]'::jsonb)
       from stats s join profiles p on p.id=s.owner_id and p.account_id=${accountId}::uuid
       where s.owner_id is not null) as owners
-    from stats t where t.owner_id is null`
-  const {owner_id: _ownerId,...results}=row
-  return results as AllocationResults
+    from stats t where t.owner_id is null and t.strategy is null`
+  return {...row.totals,owners:row.owners,strategies:row.strategies}
 }

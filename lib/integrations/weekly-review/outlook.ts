@@ -155,6 +155,29 @@ export function methodAccuracy(history:RecordedForecast[],dates=forecastReliabil
   })
 }
 
+/** Compare adjacent pairs of complete UTC weeks. Missing periods break the sequence. */
+export function forecastDrift(history:RecordedForecast[],tomorrow:string) {
+  const dates=forecastReliability(history).dates
+  const byDate=new Map(history.map(row=>[row.startsOn,row]))
+  const periods:RecordedForecast[]=[]
+  for (const date of dates.slice(-4).reverse()) {
+    const next=periods[0]
+    const distance=((next ? Date.parse(next.startsOn) : Date.parse(tomorrow)-day)-Date.parse(date))/day
+    if (next ? distance!==7 : !(distance>=7 && distance<14)) break
+    periods.unshift(byDate.get(date)!)
+  }
+  const recent=periods.slice(-2)
+  const previous=periods.slice(0,-2)
+  const recentStats=observedCalibration(recent)
+  const priorStats=observedCalibration(previous)
+  const delta=periods.length===4 ? recentStats.mae!-priorStats.mae! : null
+  const direction=recent.length<2 ? 'none' : recent.every(r=>r.predicted<r.actual!) ? 'under' :
+    recent.every(r=>r.predicted>r.actual!) ? 'over' : 'none'
+  const state=delta===null ? 'limited' : delta>=1 ? 'worse' : delta<=-1 ? 'better' : 'steady'
+  return {periods,delta,state,direction,recent:recentStats,previous:priorStats,
+    mixed:new Set(periods.map(row=>row.method)).size>1}
+}
+
 /** Confidence in the range for the method being proposed, separate from the pooled forecast summary. */
 export function forecastConfidence(choice:ClaimForecast, history:RecordedForecast[]) {
   const sample=forecastReliability(history.filter(row=>row.method===choice.method && row.radius!==null))

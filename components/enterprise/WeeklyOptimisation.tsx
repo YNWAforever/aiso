@@ -2,7 +2,8 @@
 
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { calibratedForecast, forecastConfidence, forecastReliability, methodAccuracy, observedCalibration } from '@/lib/integrations/weekly-review/outlook'
+import { calibratedForecast, forecastConfidence, forecastDrift, forecastReliability, methodAccuracy, observedCalibration } from '@/lib/integrations/weekly-review/outlook'
+import { trialAdvice, type TrialReason } from '@/lib/integrations/weekly-review/accuracy'
 import type { RankProfile } from '@/lib/integrations/weekly-review/planning'
 import type { ClaimForecast, Customers, ExceptionSummary, Monitor } from '@/lib/integrations/weekly-review/types'
 
@@ -10,6 +11,8 @@ const control='min-h-11 rounded-lg border border-border bg-card px-3 font-semibo
 
 function TrialResults({score}:{score:Monitor['accuracy']['trial']}) {
   const t=useTranslations('weeklyReview')
+  const advice=trialAdvice(score)
+  const percent=new Intl.NumberFormat(useLocale(),{style:'percent',maximumFractionDigits:1})
   const changed=score.gained+score.lost
   const signal=changed<3?'limited':score.gained===score.lost?'even':score.gained>score.lost?'ahead':'behind'
   return <div className="space-y-1 rounded-lg bg-card p-3 text-xs" data-testid="trial-results">
@@ -17,18 +20,28 @@ function TrialResults({score}:{score:Monitor['accuracy']['trial']}) {
     <p className="tabular-nums">{t('trialCompared',{...score})}</p>
     <p className="text-muted-foreground">{t('trialExcluded',{...score})}</p>
     <p className="text-muted-foreground">{t('trialCriteria')}</p>
+    {score.weeks!==undefined && <div className="space-y-1 border-t border-border pt-2">
+      <p className="font-semibold">{t('decisionAdvice.'+advice.state)}</p>
+      <p>{t('decisionSample',{n:advice.changed,weeks:score.weeks})}</p>
+      {advice.range && <p>{t('decisionRange',{low:percent.format(advice.range.lower),high:percent.format(advice.range.upper)})}</p>}
+      <p className="text-muted-foreground">{t('decisionBasis')}</p>
+    </div>}
   </div>
 }
 
 export function RankingPolicy({data,busy,save,finish}:{
   data:Monitor; busy:boolean; save:(profile:RankProfile,days:number)=>void
-  finish:(decision:'keep'|'restore')=>void
+  finish:(decision:'keep'|'restore',reason:TrialReason)=>void
 }) {
   const t=useTranslations('weeklyReview')
   const [selected,select]=useState(data.rankPolicy.profile)
   const [confirming,confirm]=useState('')
   const [days,setDays]=useState(0)
   const [decision,choose]=useState<'keep'|'restore'>()
+  const [reason,setReason]=useState<TrialReason|''>('')
+  const [snapshot,setSnapshot]=useState('')
+  const changed=snapshot!==JSON.stringify(data.accuracy.trial)
+  const advice=trialAdvice(data.accuracy.trial)
   const preview=data.rankOptions.find(option=>option.profile===selected)
   if (!preview || !data.manager) return null
   const current=data.rankHistory[0]
@@ -50,11 +63,23 @@ export function RankingPolicy({data,busy,save,finish}:{
       <div className="flex flex-wrap gap-2">
         {decision ? <>
           <p className="w-full font-semibold">{t('trialDecision',{profile:t('profile.'+(decision==='keep'?trial.profile:trial.previous))})}</p>
+          <label className="grid w-full gap-1">{t('decisionReason')}
+            <select value={reason} className={control+' w-full min-w-0'} disabled={busy || changed}
+              onChange={e=>setReason(e.target.value as TrialReason|'')}>
+              <option value="">{t('decisionChoose')}</option>
+              {advice.state===decision && <option value="evidence">{t('decisionWhy.evidence')}</option>}
+              <option value="continuity">{t('decisionWhy.continuity')}</option>
+              <option value="judgement">{t('decisionWhy.judgement')}</option>
+            </select>
+          </label>
+          {changed && <p role="alert">{t('decisionChanged')}</p>}
           <button className={control} disabled={busy} onClick={()=>choose(undefined)}>{t('cancel')}</button>
-          <button className={control} disabled={busy} onClick={()=>finish(decision)}>{t('trialConfirm')}</button>
+          <button className={control} disabled={busy || !reason || changed}
+            onClick={()=>reason && finish(decision,reason)}>{t('trialConfirm')}</button>
         </> : <>
           {(['keep','restore'] as const).map(option=><button key={option} className={control} disabled={busy}
-            onClick={()=>{choose(option);confirm('')}}>{t(option==='keep'?'trialKeep':'trialRestore')}</button>)}
+            onClick={()=>{choose(option);confirm('');setReason('');setSnapshot(JSON.stringify(data.accuracy.trial))}}>
+            {t(option==='keep'?'trialKeep':'trialRestore')}</button>)}
         </>}
       </div>
     </section>}
@@ -74,6 +99,7 @@ export function RankingPolicy({data,busy,save,finish}:{
               {entry.recordedAt && <p className="text-xs text-muted-foreground">{entry.manager} · <time dateTime={entry.recordedAt}>
                 {t('policyDate',{date:entry.recordedAt.slice(0,16).replace('T',' ')})}</time></p>}
               <p className="text-xs">{t('policySample',{started:score?.started ?? 0,matched:score?.matched ?? 0})}</p>
+              {entry.reason && <p className="text-xs font-semibold">{t('decisionReason')} · {t('decisionWhy.'+entry.reason)}</p>}
               {entry.result && <TrialResults score={entry.result}/>}
               {!!score?.matched && <p className="text-xs tabular-nums">{t('policyScore',{...score})}</p>}
             </div>
@@ -174,6 +200,19 @@ export function AllocationEfficiency({results:r}:{results:Monitor['allocationRes
       </div>)}
     </dl>
     <p className="pb-3 text-xs text-muted-foreground">{t('efficiencyHelp')}</p>
+    <section className="space-y-2 border-t border-border py-3" data-testid="strategy-outcomes">
+      <h5 className="font-semibold">{t('strategyResults')}</h5>
+      <p className="text-xs text-muted-foreground">{t('strategyBasis')}</p>
+      {r.strategies.map(row=><div key={row.strategy} className="space-y-1 rounded-lg bg-muted/60 p-3 text-xs tabular-nums">
+        <h6 className="text-sm font-semibold">{t(row.strategy==='legacy'?'strategyLegacy':row.strategy)}
+          {' · '+t('ownerTransfers',{n:row.total})}</h6>
+        <p>{t('strategyTimely',{completion:row.onTime+row.late ? row.onTime+' / '+(row.onTime+row.late) : t('notComparable'),
+          starts:row.elapsed ? row.started+' / '+row.elapsed : t('notComparable')})}</p>
+        <p>{t('strategyWork',{grouped:row.grouped,pending:row.pending,overdue:row.overdue,
+          reassigned:row.reassigned,replanned:row.replanned})}</p>
+        {row.onTime+row.late>0 && <p>{t('strategyMeasures',row.outcomes)}</p>}
+      </div>)}
+    </section>
     <section className="space-y-2 border-t border-border py-3" data-testid="owner-performance">
       <h5 className="font-semibold">{t('ownerPerformance')}</h5>
       <p className="text-xs text-muted-foreground">{t('ownerPerformanceHelp')}</p>
@@ -213,6 +252,7 @@ export function ForecastCalibration({summary,busy,save}:{
   const percent=new Intl.NumberFormat(useLocale(),{style:'percent',maximumFractionDigits:1})
   const result=observedCalibration(summary.forecasts)
   const reliability=forecastReliability(summary.forecasts)
+  const drift=forecastDrift(summary.forecasts,summary.tomorrow)
   const saved=summary.forecasts.some(row=>row.startsOn===summary.tomorrow)
   if (!choice && !summary.forecasts.length) return null
   return <details className="border-t border-border" data-testid="forecast-calibration">
@@ -254,6 +294,19 @@ export function ForecastCalibration({summary,busy,save}:{
         {row.paired>0 && <p>{t('reliabilityWins',{n:row.paired,better:row.improved,worse:row.worse,same:row.paired-row.improved-row.worse})}</p>}
         {row.completed<3 && <p className="text-tone-warning-fg">{t('reliabilityLimited')}</p>}
       </div>)}
+    </section>}
+    {result.completed>0 && <section className="my-3 space-y-2 rounded-xl bg-muted/60 p-3 text-xs" data-testid="forecast-drift">
+      <h5 className="text-sm font-semibold">{t('driftTitle')} · {t('driftState.'+drift.state)}</h5>
+      {drift.direction!=='none' && <p className="font-semibold text-tone-warning-fg">{t('driftDirection.'+drift.direction)}</p>}
+      {drift.delta!==null && <p>{t('driftMetrics',{prior:format.format(drift.previous.mae!),
+        recent:format.format(drift.recent.mae!),bias:format.format(drift.recent.bias!),delta:format.format(drift.delta)})}</p>}
+      <ol className="divide-y divide-border">{drift.periods.map(row=>
+        <li key={row.startsOn} className="flex flex-wrap justify-between gap-1 py-2 tabular-nums">
+          <span>{row.startsOn} · {t('method.'+row.method)}</span>
+          <span>{t('driftResult',{predicted:row.predicted,actual:row.actual!,error:row.predicted-row.actual!})}</span>
+        </li>)}</ol>
+      {drift.mixed && <p>{t('driftMixed')}</p>}
+      <p className="text-muted-foreground">{t('driftScope')}</p>
     </section>}
     {result.completed>0 && <div className="space-y-1 py-2 text-xs">
       <p>{t('calibrationScore',{n:result.completed,mae:format.format(result.mae!),bias:format.format(result.bias!)})}</p>

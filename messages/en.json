@@ -1,5 +1,68 @@
 {
   "weeklyReview": {
+    "decisionAdvice": {
+      "limited": "More evidence needed before recommending a setting",
+      "uncertain": "No clear advantage for either setting",
+      "keep": "Evidence favours keeping the trial setting",
+      "restore": "Evidence favours restoring the previous setting"
+    },
+    "decisionSample": "Pairs ordered differently {n} · Reporting weeks {weeks}",
+    "decisionRange": "Trial wins among changed pairs · 95% interval {low}–{high}",
+    "decisionBasis": "Advice requires five changed pairs across at least two weeks and an interval entirely above or below 50%. A manager makes the decision.",
+    "decisionReason": "Reason for decision",
+    "decisionChoose": "Choose a reason",
+    "decisionWhy": {
+      "evidence": "Follow the evidence",
+      "continuity": "Maintain a consistent workflow",
+      "judgement": "Use manager judgement"
+    },
+    "decisionChanged": "The evidence changed. Cancel and review the current figures.",
+    "strategyResults": "Outcomes by booking strategy",
+    "strategyBasis": "Only the final transfer gets credit for completion and the first measured result. Timeliness uses the deadline at transfer.",
+    "strategyLegacy": "Strategy unrecorded",
+    "strategyTimely": "On time among completions {completion} · Started by slot end among elapsed slots {starts}",
+    "strategyWork": "Grouped {grouped} · Pending {pending} · Overdue {overdue} · Reassigned {reassigned} · Replanned {replanned}",
+    "strategyMeasures": "First result · Higher {higher} · Same {unchanged} · Lower {lower} · Awaiting measurement {pending} · Insufficient {insufficient}",
+    "durableSteps": "How long did the improvement last?",
+    "durableDay": "Day {days} · Improvements {total} · Confirmed lower {held}",
+    "durableBreakdown": "Returned {returned} · Interrupted {interrupted} · Unknown {unknown} · Pending {pending}",
+    "durableScope": "Each weekly check from day 7 must stay below the original count. A rebound, missing reading or repeated action ends the observed improvement streak.",
+    "driftTitle": "Forecast drift",
+    "driftState": {
+      "limited": "Waiting for four consecutive weeks",
+      "worse": "Larger errors",
+      "better": "Smaller errors",
+      "steady": "Little change"
+    },
+    "driftDirection": {
+      "under": "Demand exceeded the forecast twice in a row. Review capacity.",
+      "over": "Demand fell below the forecast twice in a row. Review the estimate."
+    },
+    "driftMetrics": "Mean absolute error {prior} → {recent} · Change {delta} · Recent bias {bias}",
+    "driftResult": "Forecast {predicted} · Actual {actual} · Error {error}",
+    "driftMixed": "Methods changed during this period. Compare individual methods above.",
+    "driftScope": "Compare the latest two complete weeks with the preceding two. A change of at least one first claim in average absolute error triggers a flag. Missing weeks break the comparison.",
+    "compatTitle": "CreativeMax MCP compatibility",
+    "compatScope": "Compare a normalised JSON export with the current local validation. Use synthetic examples only. The file stays in this browser. Limit 512 KiB.",
+    "compatSample": "Download comparison sample",
+    "compatCompare": "Compare sandbox export",
+    "compatExport": "Download compatibility report",
+    "compatStatus": {
+      "compatible": "Matches the local protocol checks",
+      "mismatch": "Some checks failed or could not run",
+      "size": "File exceeds the comparison limit",
+      "format": "Expected an offline comparison file",
+      "evidence": "This file belongs to a different or expired validation"
+    },
+    "compatCounts": "Actions {actions} / 4 · Connections checked {connections} · Recovery cases {recovery} / 8",
+    "compatCheck": {
+      "contract": "Pinned tool schemas",
+      "actions": "Recommendation outcomes",
+      "reconnect": "Reconnect and resume",
+      "recovery": "Failure handling",
+      "distinct": "Unique receipts across cases"
+    },
+    "compatLimit": "A local match cannot confirm vendor interoperability or enable live access.",
     "trialSignal": {
       "limited": "Too few changed pairs",
       "ahead": "Trial ahead",

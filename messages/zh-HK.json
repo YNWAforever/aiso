@@ -1,5 +1,68 @@
 {
   "weeklyReview": {
+    "decisionAdvice": {
+      "limited": "尚需更多證據才能建議設定",
+      "uncertain": "兩種設定均未見明顯優勢",
+      "keep": "證據支持保留試行設定",
+      "restore": "證據支持恢復原有設定"
+    },
+    "decisionSample": "排序不同的配對 {n} 組 · 涵蓋 {weeks} 個報告週",
+    "decisionRange": "次序有變配對的試行勝率 · 95% 區間 {low}–{high}",
+    "decisionBasis": "至少兩週內有五組配對的次序改變，且整個區間高於或低於 50%，才會顯示建議。最終由經理決定。",
+    "decisionReason": "決定原因",
+    "decisionChoose": "選擇原因",
+    "decisionWhy": {
+      "evidence": "採納證據支持的建議",
+      "continuity": "維持工作流程一致",
+      "judgement": "按經理判斷"
+    },
+    "decisionChanged": "證據已更新。請取消並覆核最新數字。",
+    "strategyResults": "各排程策略的成效",
+    "strategyBasis": "完成及首次量度結果只計入最後一次改派。準時與否按改派時的期限計算。",
+    "strategyLegacy": "未記錄策略",
+    "strategyTimely": "已完成工作中準時完成 {completion} · 已結束時段中如期開始 {starts}",
+    "strategyWork": "批次改派 {grouped} · 待完成 {pending} · 逾期 {overdue} · 再次改派 {reassigned} · 重新排程 {replanned}",
+    "strategyMeasures": "首次結果 · 上升 {higher} · 不變 {unchanged} · 下降 {lower} · 待量度 {pending} · 資料不足 {insufficient}",
+    "durableSteps": "改善維持了多久？",
+    "durableDay": "第 {days} 日 · 改善 {total} 項 · 確認仍較低 {held} 項",
+    "durableBreakdown": "回升 {returned} · 再次介入 {interrupted} · 未知 {unknown} · 待觀察 {pending}",
+    "durableScope": "由第 7 日起，每週檢查均須低於起始數字。如有回升、缺少紀錄或再次介入，便無法確認持續改善。",
+    "driftTitle": "預測偏移",
+    "driftState": {
+      "limited": "等待連續四週的資料",
+      "worse": "誤差擴大",
+      "better": "誤差收窄",
+      "steady": "變化不大"
+    },
+    "driftDirection": {
+      "under": "需求連續兩週高於預測。請覆核人手安排。",
+      "over": "需求連續兩週低於預測。請覆核估算。"
+    },
+    "driftMetrics": "平均絕對誤差 {prior} → {recent} · 變化 {delta} · 近期偏差 {bias}",
+    "driftResult": "預測 {predicted} · 實際 {actual} · 誤差 {error}",
+    "driftMixed": "期內曾更改預測方法。請參閱上方各方法的比較。",
+    "driftScope": "比較最近兩個完整星期與之前兩週。平均絕對誤差相差至少一宗首次接手個案便會提示。缺少任何一週的資料便會中斷比較。",
+    "compatTitle": "CreativeMax MCP 兼容性",
+    "compatScope": "以最新本機驗證比對已標準化的 JSON 匯出檔。只可使用模擬範例。檔案只會在此瀏覽器內處理，上限為 512 KiB。",
+    "compatSample": "下載比對範例",
+    "compatCompare": "比對沙盒匯出檔",
+    "compatExport": "下載兼容性報告",
+    "compatStatus": {
+      "compatible": "符合本機協議檢查要求",
+      "mismatch": "部分檢查未通過或無法執行",
+      "size": "檔案超出比對大小上限",
+      "format": "請選用離線比對檔案",
+      "evidence": "此檔案的驗證版本不符或已過期"
+    },
+    "compatCounts": "行動 {actions} / 4 · 已檢查連線 {connections} 次 · 復原案例 {recovery} / 8",
+    "compatCheck": {
+      "contract": "指定工具結構",
+      "actions": "建議結果",
+      "reconnect": "重新連線及繼續",
+      "recovery": "異常處理",
+      "distinct": "所有案例收據均獨立"
+    },
+    "compatLimit": "本機比對結果無法確認供應商互通性，亦不會啟用實際連線。",
     "trialSignal": {
       "limited": "次序有變的配對不足",
       "ahead": "試行設定領先",

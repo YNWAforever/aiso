@@ -195,28 +195,44 @@ export async function customerPage(accountId: string, actorId: string, page: num
         count(*) filter(where s.state='relapsed') as relapsed,count(*) filter(where s.state='unknown') as unknown,
         count(s.repeated) as observed,case when count(s.repeated)>0 then count(*) filter(where s.repeated) end as repeated
       from signals s group by s.signal
-    ), steps as (
-      select a.step,a.signal_count as initial,z.kind,z.recorded_at as closed,
+    ), steps as materialized (
+      select a.client_id,a.grant_revision,a.version,a.step,a.signal_count as initial,z.kind,z.recorded_at as closed,
         extract(epoch from z.recorded_at-a.recorded_at)/60 as minutes,
         case when a.health<>'quiet' and z.health<>'quiet' then z.signal_count end as final_count,
-        case when h.health<>'quiet' and not exists (
-          select 1 from weekly_review_recovery_actions n where n.account_id=a.account_id
-            and n.client_id=a.client_id and n.grant_revision=a.grant_revision and n.step=a.step
-            and n.kind='begin' and n.version>z.version and n.recorded_at<=h.captured_at
-        ) then case a.step when 'blocked' then h.blocked when 'exceptions' then h.exceptions
-          when 'escalations' then h.escalations when 'overdue' then h.overdue
-          when 'unmeasured' then h.unmeasured end end as later
+        lead(a.recorded_at) over(partition by a.client_id,a.grant_revision,a.step order by a.version) as repeated
       from weekly_review_recovery_actions a
       join portfolio p on p.id=a.client_id and p.grant_revision=a.grant_revision
       left join weekly_review_recovery_actions z on z.account_id=a.account_id and z.client_id=a.client_id
         and z.grant_revision=a.grant_revision and z.start_version=a.version and z.version=a.version+1 and z.kind<>'begin'
-      left join lateral (
-        select * from weekly_review_health_history f where f.account_id=a.account_id and f.client_id=a.client_id
-          and f.grant_revision=a.grant_revision and f.captured_at>=z.recorded_at+interval '168 hours'
-          and f.captured_at<z.recorded_at+interval '336 hours' and f.captured_at<=now()
-        order by f.captured_at,f.week_start limit 1
-      ) h on z.kind='complete'
       where a.account_id=${accountId}::uuid and a.kind='begin' and p.state in ('active','expiring')
+    ), step_windows as (
+      select a.client_id,a.grant_revision,a.version,a.step,d.days,case
+        when a.step in ('dueSoon','awaiting') then 'unknown'
+        when a.closed+d.days*interval '24 hours'>now() then 'pending'
+        when a.repeated<=coalesce(h.captured_at,a.closed+d.days*interval '24 hours') then 'interrupted'
+        when h.health is null or h.health='quiet' then 'unknown'
+        when h.signal<a.initial then 'held' else 'returned' end as observation
+      from steps a cross join (values (14),(21),(28)) d(days)
+      left join lateral (
+        select f.captured_at,f.health,case a.step
+          when 'blocked' then f.blocked when 'exceptions' then f.exceptions when 'escalations' then f.escalations
+          when 'overdue' then f.overdue when 'unmeasured' then f.unmeasured end as signal
+        from weekly_review_health_history f where f.account_id=${accountId}::uuid and f.client_id=a.client_id
+          and f.grant_revision=a.grant_revision and f.captured_at>=a.closed+(d.days-7)*interval '24 hours'
+          and f.captured_at<a.closed+d.days*interval '24 hours' and f.captured_at<=now()
+        order by f.captured_at,f.week_start limit 1
+      ) h on true
+      where a.kind='complete' and a.final_count<a.initial
+    ), step_progress as materialized (
+      -- A later good reading cannot erase a missing week, another intervention or a return.
+      select *,coalesce((array_agg(observation) filter(where observation<>'held')
+        over(partition by client_id,grant_revision,version order by days rows unbounded preceding))[1],'held') as state
+      from step_windows
+    ), step_durability as (
+      select step,days,count(*) as total,count(*) filter(where state='held') as held,
+        count(*) filter(where state='returned') as returned,count(*) filter(where state='interrupted') as interrupted,
+        count(*) filter(where state='unknown') as unknown,count(*) filter(where state='pending') as pending
+      from step_progress where step not in ('dueSoon','awaiting') group by step,days
     ), action_results as (
       select step,count(*) as started,count(*) filter(where kind is null) as open,
         count(*) filter(where kind='cancel') as cancelled,count(*) filter(where kind='complete') as completed,
@@ -227,12 +243,9 @@ export async function customerPage(accountId: string, actorId: string, page: num
         count(*) filter(where kind='complete' and final_count>initial) as worse,
         count(*) filter(where kind='complete' and (initial is null or final_count is null)) as unscored,
         count(*) filter(where follow='held') as held,count(*) filter(where follow='returned') as returned,
-        count(*) filter(where follow='pending') as pending,count(*) filter(where follow='unknown') as unknown
-      from (select *,case when kind='complete' and final_count<initial then case
-        when step in ('awaiting','dueSoon') then 'unknown'
-        when closed+interval '336 hours'>now() then 'pending'
-        when later is null then 'unknown' when later<initial then 'held' else 'returned' end end as follow
-        from steps) x group by step
+        count(*) filter(where follow='pending') as pending,count(*) filter(where follow in ('unknown','interrupted')) as unknown
+      from (select a.*,p.state as follow from steps a left join step_progress p on p.client_id=a.client_id
+        and p.grant_revision=a.grant_revision and p.version=a.version and p.days=14) x group by step
     ), episodes as (
       select jsonb_build_object('episodes',count(*),'resolved',count(verified),
         'repeats',count(*) filter(where episode>1),
@@ -243,6 +256,7 @@ export async function customerPage(accountId: string, actorId: string, page: num
         'unobserved',coalesce((select pending+unknown from milestones where days=7),0),
         'durability',coalesce((select jsonb_agg(m order by days) from milestones m),'[]'::jsonb),
         'actionOutcomes',coalesce((select jsonb_agg(r order by started desc,step) from action_results r),'[]'::jsonb),
+        'actionDurability',coalesce((select jsonb_agg(r order by step,days) from step_durability r),'[]'::jsonb),
         'causes',coalesce((select jsonb_agg(x order by started desc,signal) from causes x),'[]'::jsonb),
         'effectiveness',coalesce((select jsonb_agg(e order by days,assigned desc) from effectiveness e),'[]'::jsonb))
         as totals from periods where opened is not null
