@@ -5,7 +5,7 @@ import { opportunityKey } from '@/lib/opportunities/fingerprint'
 import { OutcomeError } from '@/lib/outcome-integrations/input'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
-import { inspect } from './policy'
+import { inspect, weeklyEnabled } from './policy'
 import type { Actor, Job, Key } from './store'
 import type { Review, WeeklySnapshot, WorkCommand } from './types'
 
@@ -65,27 +65,8 @@ async function followup(scope: Actor, cmd: WorkCommand) {
   // Pick the first approved, still-releasable full week entirely after completion.
   // Only the server selects a comparison. Rebinding the search source breaks continuity.
   const [row] = await sql`
-    select a.id,a.content_hash from weekly_review_work_events e
-    join weekly_reviews j on j.account_id=e.account_id and j.client_id=e.client_id and j.id=e.job_id
-    join enterprise_artifacts base on base.account_id=j.account_id and base.client_id=j.client_id
-      and base.id=j.artifact_id and base.content_hash=j.content_hash
-    join search_console_bindings b on b.account_id=j.account_id and b.client_id=j.client_id
-      and b.bound_at <= (base.payload->>'generatedAt')::timestamptz
-    join enterprise_artifacts a on a.account_id=e.account_id and a.client_id=e.client_id
-      and a.kind='executive_report' and a.id<>base.id
-    where e.account_id=${scope.accountId}::uuid and e.client_id=${scope.clientId}::uuid and e.work_item_id=${cmd.workId}::uuid
-      and e.kind='completed' and e.decision_version=${cmd.version} and e.grant_revision=${cmd.revision}
-      and weekly_work_allowed(e.account_id,e.client_id,${scope.actor}::uuid,j.id,e.grant_revision,e.decision_version)
-      and weekly_review_allowed(a.account_id,a.client_id,${scope.actor}::uuid,a.id,a.content_hash,e.grant_revision)
-      and (a.payload->'window'->>'start')::date > (e.recorded_at at time zone 'UTC')::date
-      and a.payload->'window'->>'start' > base.payload->'window'->>'end'
-      and not exists(select 1 from weekly_review_work_events prior where prior.account_id=e.account_id
-        and prior.client_id=e.client_id and prior.work_item_id=e.work_item_id and prior.kind='measured'
-        and prior.facts->>'start'=a.payload->'window'->>'start')
-      and (a.payload->'window'->>'end')::date - (a.payload->'window'->>'start')::date=6
-      and not exists(select 1 from weekly_reviews prior where prior.account_id=a.account_id and prior.client_id=a.client_id
-        and prior.artifact_id=a.id and prior.content_hash=a.content_hash and prior.grant_revision<>e.grant_revision)
-    order by a.payload->'window'->>'start',a.created_at desc,a.id desc limit 1`
+    select id,content_hash from weekly_next_report(${scope.accountId}::uuid,${scope.clientId}::uuid,
+      ${scope.actor}::uuid,${cmd.workId}::uuid,${cmd.revision},${cmd.version})`
   if (!row) throw new OutcomeError('FOLLOWUP_NOT_READY', 409)
   const release = { artifactId: String(row.id), hash: String(row.content_hash) }
   const result = await inspect(scope, release)
@@ -93,10 +74,11 @@ async function followup(scope: Actor, cmd: WorkCommand) {
   return { ...release, facts: snapshot(result.view) }
 }
 
-export async function advanceWork(scope: Actor, cmd: WorkCommand) {
+export async function advanceWork(scope: Actor, cmd: WorkCommand, automation?: { version: number; reportId: string }) {
   const { accountId, clientId, actor } = scope
   const { op, workId, expectedRevision, revision, version } = cmd
   const measured = op === 'measureWork' ? await followup(scope, cmd) : null
+  if (!weeklyEnabled() || (automation && measured?.artifactId !== automation.reportId)) return conflict()
   const [from, to, event] = op === 'startWork' ? ['todo','in_progress','started'] :
     op === 'completeWork' ? ['in_progress','done','completed'] : ['done','done','measured']
   const sql = db()
@@ -115,14 +97,18 @@ export async function advanceWork(scope: Actor, cmd: WorkCommand) {
         and not exists(select 1 from weekly_review_work_events prior where prior.account_id=w.account_id
           and prior.client_id=w.client_id and prior.work_item_id=w.id and prior.kind=${event}
           and (prior.kind<>'measured' or prior.facts->>'start'=${measured?.facts.start ?? null}))
-        and (${!measured}::boolean or weekly_review_allowed(w.account_id,w.client_id,${actor}::uuid,
-          ${measured?.artifactId ?? null}::uuid,${measured?.hash ?? null},e.grant_revision))
+        and (${!automation}::boolean or exists(select 1 from weekly_review_policy p
+          where p.account_id=w.account_id and p.client_id=w.client_id and p.grant_revision=e.grant_revision
+            and p.auto_measure and p.actor_id=${actor}::uuid and p.version=${automation?.version ?? null}::int))
+        and (${!measured}::boolean or exists(select 1 from weekly_next_report(w.account_id,w.client_id,
+          ${actor}::uuid,w.id,e.grant_revision,e.decision_version) candidate
+          where candidate.id=${measured?.artifactId ?? null}::uuid and candidate.content_hash=${measured?.hash ?? null}))
       returning w.*
     )
     insert into weekly_review_work_events(account_id,client_id,job_id,work_item_id,grant_revision,decision_version,
-      actor_id,kind,work_revision,report_id,report_hash,facts)
+      actor_id,kind,work_revision,report_id,report_hash,facts,automation_version)
     select account_id,client_id,source_id,id,${revision},${version},updated_by,${event},revision,
       ${measured?.artifactId ?? null}::uuid,${measured?.hash ?? null},
-      ${measured ? JSON.stringify(measured.facts) : null}::jsonb from updated returning work_item_id`)
+      ${measured ? JSON.stringify(measured.facts) : null}::jsonb,${automation?.version ?? null}::int from updated returning work_item_id`)
   if (!rows.length) conflict()
 }

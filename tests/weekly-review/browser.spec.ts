@@ -3,7 +3,9 @@ import { chromium, type Browser } from '@playwright/test'
 import { build } from 'vite'
 import { resolve } from 'node:path'
 import { mkdirSync } from 'node:fs'
-import { editor, pages, path, report, resetActor, route, scope, seed, session } from '../../__tests__/weekly-review/fixture'
+import { call, editor, pages, path, report, resetActor, route, scope, seed, session } from '../../__tests__/weekly-review/fixture'
+import { randomUUID } from 'node:crypto'
+import { POST as approve } from '@/app/api/clients/[clientId]/enterprise/[action]/route'
 import { GET as customers } from '@/app/api/dashboard/weekly-reviews/route'
 import { readEnterpriseArtifact } from '@/lib/enterprise/store'
 import { offlineReview } from '@/lib/integrations/weekly-review/creative-max'
@@ -12,7 +14,7 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s4'
+const output = 'artifacts/weekly-review-s5'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -94,6 +96,8 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.getByText(t.checks.ready).waitFor()
     await button(t.diagnose).click()
     await page.getByText(/MCP 2025-06-18/).waitFor()
+    await page.reload()
+    await page.getByText(t.guards.replace('{passed}', '3')).waitFor()
     await capture('permissions')
     await page.goto('http://localhost/report')
     await button(t.ready).click()
@@ -141,14 +145,38 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await button(t.createWork).waitFor()
     await capture('handoff')
     await button(t.createWork).click()
+    const workLink = await page.getByRole('link', { name: t.openWork }).getAttribute('href')
+    const currentItem = page.locator('#' + workLink!.split('#')[1])
+    const grant = await (await call()).json()
+    // A second open review makes a transfer beneficial without auto-assigning it.
+    const spare = { ...await report(), revision: grant.revision }
+    await call({ ...spare, op: 'request' })
+    await session.tasks.shift()!()
+    session.user = ids.admin
+    await call({ ...spare, op: 'decide', decision: 'accept', version: 1 })
+    session.user = ids.manager
+    await call({ ...spare, op: 'createWork', version: 2 })
     await page.getByRole('link', { name: t.openWork }).click()
-    await button(t.managePlan).click()
-    await page.getByLabel(t.assignedTo).selectOption(editor)
+    await page.getByLabel(t.autoEnable).check()
+    await page.getByLabel(t.reminderDays).selectOption('3')
+    await button(t.policySave).click()
+    await page.getByText(t.policySaved).waitFor()
+    await page.reload()
+    await button(t.policySave).waitFor()
+    expect(await page.getByLabel(t.autoEnable).isChecked()).toBe(true)
+    expect(await page.getByLabel(t.reminderDays).inputValue()).toBe('3')
+    await capture('balance', 'weekly-monitor')
+    await currentItem.getByRole('button', { name: t.reviewTransfer }).click()
+    expect(await page.getByLabel(t.assignedTo).inputValue()).toBe(editor)
     const due = new Date(Date.now()+3*86400000).toISOString().slice(0,10)
     await page.getByLabel(t.deadline).fill(due)
     await capture('assignment', 'weekly-monitor')
     await button(t.savePlan).click()
-    await page.getByText(/Alex Chan/).first().waitFor()
+    await currentItem.getByText(t.changes).waitFor()
+    session.user = ids.admin
+    await call({ ...spare, op: 'decide', decision: 'dismiss', version: 2 })
+    session.user = ids.manager
+    await page.reload()
     await page.getByText(t.changes).click()
     await button(t.myWork).click()
     await page.getByText(t.noMine).waitFor()
@@ -181,11 +209,20 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await button(t.completeWork).click()
     await button(t.measureWork).click()
     await page.getByText(t.notReady).waitFor()
-    const grant = (await session.pg!.query<{ revision: number }>('select revision from weekly_review_grants')).rows[0]
     const past = await pastWork(grant.revision, true)
-    await page.reload()
+    await page.goto('about:blank')
+    session.user = ids.admin
+    const later = await report(null)
+    const approval = await approve(new Request('http://localhost/decision', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ artifactId: later.artifactId,
+        decision: 'approved', reason: 'Reviewed', requestId: randomUUID() }) }),
+    { params: Promise.resolve({ clientId: ids.client, action: 'decision' }) })
+    expect(approval.status).toBe(200)
+    await session.tasks.shift()!()
+    session.user = ids.manager
+    await page.goto('http://localhost/' + lang + '/dashboard/' + ids.client + '/actions')
     const series = page.locator('#weekly-' + past)
-    await series.getByRole('button', { name: t.captureNext }).click()
+    await series.getByText(t.weekRecorded, { exact: false }).waitFor()
     await series.getByRole('cell', { name: t.pp.replace('{value}', '+10'), exact: true }).waitFor()
     await page.reload()
     await page.getByText(t.outcome, { exact: true }).waitFor()

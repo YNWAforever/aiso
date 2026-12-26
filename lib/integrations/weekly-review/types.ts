@@ -4,8 +4,10 @@ export const decisions = ['accept', 'return', 'dismiss'] as const
 export type Decision = typeof decisions[number]
 export type GrantInput = { pages: string[]; currency: string; simulate: boolean }
 export type Connection = {
+  policy: ReviewPolicy
   preflight?: import('./creative-max').Preflight
-  diagnostic?: import('./creative-max').Diagnostic
+  diagnostic?: { status: import('./creative-max').Diagnostic['status'] | 'guard'; protocol: string
+    passed: number; total: number; guards: number; matches: boolean; checkedAt: string }
   revision: number; active: boolean; enabled: boolean; manager: boolean; domain: string
   settings: GrantInput | null; expires: string | null; owner: string | null
 }
@@ -37,7 +39,9 @@ export type Coordination = Omit<WorkCommand, 'op'> & (
   | { op: 'escalateWork' | 'acknowledgeWork' }
 )
 export type Attention = 'overdue' | 'unavailable' | 'requested' | 'acknowledged' | null
-export type Measurement = { reportId: string; facts: WeeklySnapshot; recordedAt: string }
+export type Measurement = { reportId: string; facts: WeeklySnapshot; recordedAt: string; automatic: boolean }
+export type ReviewPolicy = { version: number; autoMeasure: boolean; reminderDays: number }
+export type Workload = { id: string; name: string; open: number; overdue: number; dueSoon: number; escalations: number }
 export type PlanChange = {
   kind: 'assigned' | 'escalated' | 'acknowledged'; actor: string; owner: string; due: string
   previousOwner: string | null; previousDue: string | null; recordedAt: string
@@ -48,14 +52,17 @@ export type TrackedWork = {
   created: string; started: string | null; completed: string | null; measured: string | null
   baseline: WeeklySnapshot; followup: WeeklySnapshot | null; nextReportId: string | null
   ownerId: string; mine: boolean; attention: Attention; changes: PlanChange[]; measurements: Measurement[]
+  unmeasured: boolean; held: boolean; reopened: boolean
 }
 export type Monitor = {
-  manager: boolean; today: string; lastDue: string; assignees: { id: string; name: string }[]
+  manager: boolean; active: boolean; today: string; lastDue: string; assignees: Workload[]; policy: ReviewPolicy
   revision: number; canManage: boolean; items: TrackedWork[]; more: boolean
   counts: { pending: number; stuck: number; reconcile: number; blocked: number; drafts: number }
   attention: { artifactId: string; state: Status; updated: string }[]
 }
 export type CustomerRow = {
+  health: 'attention' | 'watch' | 'clear' | 'setup' | 'quiet'
+  unmeasured: number; dueSoon: number; blocked: number; automation: boolean
   clientId: string; name: string; state: 'active' | 'inactive' | 'expiring' | 'expired' | 'disconnected'
   expiry: string | null; open: number; overdue: number; escalations: number; exceptions: number
   awaiting: number; measured: number; lastMeasurement: string | null

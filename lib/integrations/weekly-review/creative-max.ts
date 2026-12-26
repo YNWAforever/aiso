@@ -61,7 +61,7 @@ type OfflineCall =
   | { name: 'offline_weekly_submit'; arguments: Counts }
   | { name: 'offline_weekly_read'; arguments: { reference: string } }
 
-const protocol = '2025-06-18'
+export const protocol = '2025-06-18'
 type Request = { jsonrpc: '2.0'; id: string } & (
   | { method: 'initialize'; params: { protocolVersion: string; capabilities: Record<string, never>; clientInfo: { name: string; version: string } } }
   | { method: 'tools/list'; params: Record<string, never> }

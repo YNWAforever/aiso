@@ -105,7 +105,12 @@ export function WeeklyConnection({ clientId }: { clientId: string }) {
             <div className="text-sm">
               <p className="text-muted-foreground">{t('testHelp')}</p>
               {data.diagnostic && <div role="status">
-                <p className="font-semibold">{t('testCases', { passed: data.diagnostic.passed, total: data.diagnostic.total, protocol: data.diagnostic.protocol })}</p>
+                {data.diagnostic.matches && <>
+                  <p className="font-semibold">{t('testCases', { passed: data.diagnostic.passed, total: data.diagnostic.total, protocol: data.diagnostic.protocol })}</p>
+                  <p>{t('guards', { passed: data.diagnostic.guards })}</p>
+                </>}
+                <p className="text-xs text-muted-foreground">{t('lastCheck', { date: stamp(data.diagnostic.checkedAt, lang) })}</p>
+                {!data.diagnostic.matches && <p className="text-tone-warning-fg">{t('contractChanged')}</p>}
                 {data.diagnostic.status !== 'ready' && <p className="text-tone-warning-fg">{t('diagnosticError')}</p>}
               </div>}
             </div>

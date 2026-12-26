@@ -4,6 +4,7 @@ import { call, editor, otherBrand, path, report, resetActor, route, seed, sessio
 import { pastWork } from './past-work'
 import { GET } from '@/app/api/dashboard/weekly-reviews/route'
 import type { Monitor } from '@/lib/integrations/weekly-review/types'
+import { suggestOwner } from '@/lib/integrations/weekly-review/balance'
 
 let revision = 0, workId = ''
 const read = async (): Promise<Monitor> => (await route(new Request('http://localhost' + path + '?monitor=1'))).json()
@@ -36,14 +37,64 @@ it('lets a manager revise an open deadline once with a durable audit entry', asy
 
 const customers = (query = '') => GET(new Request('http://localhost/api/dashboard/weekly-reviews' + query))
 
+it('reopens unresolved alerts only after the configured interval, without sending messages', async () => {
+  expect((await call({ op: 'setPolicy', revision, policyVersion: 0, autoMeasure: false, reminderDays: 3 })).status).toBe(200)
+  await send('escalateWork', 1)
+  await send('acknowledgeWork', 2)
+  const pg = session.pg!
+  async function age(days: number) {
+    await pg.exec('reset role')
+    await pg.query("update weekly_review_work_events set recorded_at=now()-$1::int*interval '1 day' where kind='acknowledged' and work_item_id=$2", [days, workId])
+    await pg.exec('set role aeo_app')
+  }
+  await age(2)
+  expect((await read()).items[0].attention).toBe('acknowledged')
+  await age(4)
+  expect((await read()).items[0]).toMatchObject({ attention: 'requested', reopened: true })
+  expect((await send('acknowledgeWork', 3)).status).toBe(200)
+  expect((await read()).items[0].attention).toBe('acknowledged')
+  expect((await pg.query('select * from enterprise_deliveries')).rows).toHaveLength(0)
+})
+
+it('suggests a transfer only when it reduces the workload gap and leaves the choice to a manager', async () => {
+  const initial = await read()
+  expect(suggestOwner(initial.assignees, ids.manager)).toBeNull()
+  const release = { ...await report(), revision }
+  await call({ ...release, op: 'request' })
+  session.user = ids.admin
+  await call({ ...release, op: 'decide', decision: 'accept', version: 1 })
+  session.user = ids.manager
+  await call({ ...release, op: 'createWork', version: 2 })
+  const team = (await read()).assignees
+  const suggestion = suggestOwner(team, ids.manager)
+  expect(suggestion).toMatchObject({ id: editor, open: 0 })
+  expect(suggestOwner(team.map(p => ({ ...p, overdue: 1 })), ids.manager)).toBeNull()
+  expect((await read()).items.every(item => item.ownerId === ids.manager)).toBe(true)
+  await send('assignWork', 1, { ownerId: suggestion!.id, due: initial.today })
+  const after = await read()
+  expect(after.assignees.map(p => p.open)).toEqual([1,1])
+  expect(after.assignees.find(p => p.id === editor)?.dueSoon).toBe(1)
+  expect(suggestOwner(after.assignees, ids.manager)).toBeNull()
+})
+
 it('allows only managers to run fixed diagnostic cases without creating any review jobs', async () => {
   const pg = session.pg!
   const before = await pg.query('select id from weekly_reviews order by id')
   expect((await call({ op: 'diagnose', workId })).status).toBe(400)
   expect((await (await call({ op: 'diagnose' })).json()).diagnostic).toMatchObject({ passed: 4, status: 'ready' })
+  const saved = (await (await call()).json()).diagnostic
+  expect(saved).toMatchObject({ guards: 3, matches: true, checkedAt: expect.any(String) })
+  await pg.exec("reset role; update weekly_review_diagnostics set contract_version='older'; set role aeo_app")
+  expect((await (await call()).json()).diagnostic.matches).toBe(false)
+  await expect(pg.exec('delete from weekly_review_diagnostics')).rejects.toThrow(/permission denied/)
+  expect(JSON.stringify(saved)).not.toMatch(/prompt|reference|hash|artifactId|accountId|ownerId/)
   expect((await pg.query('select id from weekly_reviews order by id')).rows).toEqual(before.rows)
   session.user = editor
+  expect((await (await call()).json()).diagnostic).toBeUndefined()
   expect((await call({ op: 'diagnose' })).status).toBe(403)
+  session.user = ids.manager
+  await call({ op: 'grant', revision, settings })
+  expect((await (await call()).json()).diagnostic).toBeUndefined()
 })
 
 it('rejects arbitrary, inactive, viewer and foreign owners and invalid dates', async () => {

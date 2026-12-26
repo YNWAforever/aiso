@@ -7,11 +7,11 @@ const iso = (v: string | Date | null) => v ? new Date(v).toISOString() : null
 
 export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor> {
   const { accountId, clientId, actor } = scope
-  const { revision, active, manager, expires } = await connection(scope)
+  const { revision, active, manager, expires, policy } = await connection(scope)
   const today = new Date().toISOString().slice(0, 10)
   const lastDue = expires?.slice(0, 10) ?? today
   const empty = { pending: 0, stuck: 0, reconcile: 0, blocked: 0, drafts: 0 }
-  if (!active) return { revision, canManage: false, manager, today, lastDue, assignees: [], items: [], more: false, counts: empty, attention: [] }
+  if (!active) return { revision, active, canManage: false, manager, policy, today, lastDue, assignees: [], items: [], more: false, counts: empty, attention: [] }
   const sql = db()
   const [jobs, work, members] = await Promise.all([
     sql`
@@ -36,7 +36,15 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
         j.version,j.artifact_id,j.action,e.facts as baseline,e.recorded_at as created,
         s.recorded_at as started,c.recorded_at as completed,
         w.owner_id,w.owner_id=${actor}::uuid as mine,weekly_work_attention(w.account_id,w.client_id,w.id) as attention,
-        history.measurements,history.changes
+        history.measurements,history.changes,
+        (c.recorded_at at time zone 'UTC')::date < date_trunc('week',now() at time zone 'UTC')::date-7
+          and (history.last_week is null or history.last_week < (date_trunc('week',now() at time zone 'UTC')::date-7)::text) as unmeasured,
+        ${policy.autoMeasure}::boolean and exists (
+          select 1 from weekly_review_outcome_holds h where h.account_id=w.account_id and h.client_id=w.client_id
+            and h.work_item_id=w.id and h.policy_version=${policy.version} and h.grant_revision=e.grant_revision
+            and exists(select 1 from weekly_next_report(w.account_id,w.client_id,${actor}::uuid,w.id,e.grant_revision,e.decision_version) r
+              where r.id=h.report_id)
+        ) as held
       from weekly_review_work_events e
       join evidence_work_items w on w.account_id=e.account_id and w.client_id=e.client_id and w.id=e.work_item_id
         and w.source_kind='agent-recommendation' and w.source_id=e.job_id
@@ -46,7 +54,9 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
       left join weekly_review_work_events s on s.account_id=e.account_id and s.client_id=e.client_id and s.job_id=e.job_id and s.kind='started'
       left join weekly_review_work_events c on c.account_id=e.account_id and c.client_id=e.client_id and c.job_id=e.job_id and c.kind='completed'
       left join lateral (
-        select jsonb_agg(jsonb_build_object('facts',m.facts,'reportId',m.report_id,'recordedAt',m.recorded_at)
+        select max(m.facts->>'start') filter(where m.kind='measured') as last_week,
+          jsonb_agg(jsonb_build_object('facts',m.facts,'reportId',m.report_id,'recordedAt',m.recorded_at,
+          'automatic',m.automation_version is not null)
           order by m.facts->>'start') filter(where m.kind='measured') as measurements,
           jsonb_agg(jsonb_build_object('kind',m.kind,'actor',coalesce(nullif(a.display_name,''),left(a.id::text,8)),
             'owner',coalesce(nullif(o.display_name,''),left(o.id::text,8)), 'due',m.due_at,
@@ -65,26 +75,44 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
       order by (weekly_work_attention(w.account_id,w.client_id,w.id) in ('overdue','unavailable','requested')) desc nulls last,
         (w.operation_status<>'done') desc,w.updated_at desc,w.id limit 51`,
     manager ? sql`
-      select p.id,coalesce(nullif(p.display_name,''),left(p.id::text,8)) as name
+      select p.id,coalesce(nullif(p.display_name,''),left(p.id::text,8)) as name,
+        load.open_count,load.overdue,load.due_soon,load.escalations
       from profiles p join clients c on c.account_id=p.account_id
+      cross join lateral (
+        select count(*)::int open_count,
+          count(*) filter(where w.due_at < (now() at time zone 'UTC')::date)::int overdue,
+          count(*) filter(where w.due_at between (now() at time zone 'UTC')::date and (now() at time zone 'UTC')::date+2)::int due_soon,
+          count(*) filter(where weekly_work_attention(w.account_id,w.client_id,w.id)
+            in ('unavailable','requested','overdue'))::int escalations
+        from evidence_work_items w join weekly_review_work_events e on e.account_id=w.account_id and e.client_id=w.client_id
+          and e.work_item_id=w.id and w.source_id=e.job_id and e.kind='created'
+        where w.account_id=p.account_id and w.owner_id=p.id and w.operation_status<>'done'
+          and w.source_kind='agent-recommendation'
+          and weekly_work_allowed(w.account_id,w.client_id,${actor}::uuid,e.job_id,e.grant_revision,e.decision_version)
+      ) load
       where p.account_id=${accountId}::uuid and c.id=${clientId}::uuid and c.status='active'
         and enterprise_active_member_role(p.account_id,${actor}::uuid)='manager'
         and enterprise_active_member_role(p.account_id,p.id) in ('editor','manager')
-      order by name,p.id` : [],
+      order by load.open_count,load.overdue,load.escalations,load.due_soon,name,p.id` : [],
   ])
   const { attention, ...counts } = jobs[0]
   return {
-    revision, canManage, manager, today, lastDue, assignees: members.map(row => ({ id: row.id, name: row.name })),
+    revision, active, canManage, manager, policy, today, lastDue, assignees: members.map(row => ({
+      id: row.id, name: row.name, open: row.open_count, overdue: row.overdue, dueSoon: row.due_soon, escalations: row.escalations,
+    })),
     counts: counts as Monitor['counts'], attention: attention ?? [], more: work.length > 50,
     items: work.slice(0, 50).map(row => {
       const measurements: Measurement[] = row.measurements ?? []
       const latest = measurements.at(-1)
       return {
-      id: row.id, version: row.version, revision: row.revision, artifactId: row.artifact_id,
-      owner: row.owner, due: row.due, overdue: row.overdue, action: row.action, stage: row.operation_status,
-      created: iso(row.created)!, started: iso(row.started), completed: iso(row.completed), measured: latest?.recordedAt ?? null,
-      ownerId: row.owner_id, mine: row.mine, attention: row.attention, changes: row.changes ?? [], measurements,
-      baseline: row.baseline, followup: latest?.facts ?? null, nextReportId: latest?.reportId ?? null,
+        id: row.id, version: row.version, revision: row.revision, artifactId: row.artifact_id,
+        owner: row.owner, due: row.due, overdue: row.overdue, action: row.action, stage: row.operation_status,
+        created: iso(row.created)!, started: iso(row.started), completed: iso(row.completed), measured: latest?.recordedAt ?? null,
+        ownerId: row.owner_id, mine: row.mine, attention: row.attention, changes: row.changes ?? [], measurements,
+        baseline: row.baseline, followup: latest?.facts ?? null, nextReportId: latest?.reportId ?? null,
+        held: row.held === true, unmeasured: row.unmeasured === true,
+        reopened: row.changes?.[0]?.kind === 'acknowledged' && row.attention !== 'acknowledged' &&
+          !!row.attention && Date.now() - Date.parse(row.changes[0].recordedAt) >= policy.reminderDays * 86400000,
       }
     }),
   }

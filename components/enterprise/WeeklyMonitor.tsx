@@ -7,6 +7,7 @@ import { guidedExecutiveReportHref } from '@/lib/operating-loop/links'
 import { compareWeeks } from '@/lib/integrations/weekly-review/outcomes'
 import type { Coordination, Monitor, TrackedWork, WeeklySnapshot, WorkAction } from '@/lib/integrations/weekly-review/types'
 import { WeeklyAssignment } from '@/components/enterprise/WeeklyAssignment'
+import { WeeklyTeam } from '@/components/enterprise/WeeklyTeam'
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60'
 const link = 'inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline underline-offset-4'
@@ -94,6 +95,11 @@ function WorkCard({ item, clientId, data, busy, advance }: {
         })}
       </div>
     </div>}
+    {(item.held || item.unmeasured) && <p className="text-sm text-tone-warning-fg">
+      {t(item.held ? 'measurementHeld' : 'outcomeDue')}
+    </p>}
+    {selected && <p className="text-sm text-muted-foreground">{t(selected.automatic ? 'weekRecorded' : 'manualRecord')}
+      {' · '}{date.format(new Date(selected.recordedAt))}</p>}
     {selected ? <Outcome before={item.baseline} after={selected.facts} /> :
       item.stage === 'done' && <p className="text-sm">{t('waitingReport')}</p>}
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -113,12 +119,14 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
   const [error, setError] = useState<'notReady' | 'workConflict' | 'error'>()
   const [busy, setBusy] = useState(false)
   const [mine, setMine] = useState(false)
+  const [policySaved, setPolicySaved] = useState(false)
   const active = useRef(false)
   const anchored = useRef(false)
-  const load = useCallback(async (body?: object) => {
+  const load = useCallback(async (body?: { op: string; [field: string]: unknown }) => {
     if (active.current) return
     active.current = true
     setBusy(true)
+    setPolicySaved(false)
     try {
       const response = await fetch('/api/dashboard/clients/' + encodeURIComponent(clientId) + '/weekly-review' + (body ? '' : '?monitor=1'), {
         cache: 'no-store', redirect: 'error',
@@ -132,6 +140,7 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
         return
       }
       setData(result)
+      setPolicySaved(body?.op === 'setPolicy')
       setError(undefined)
     } catch { setData(undefined); setError('error') }
     finally { setBusy(false); active.current = false }
@@ -169,6 +178,10 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
         </div>)}
       </dl>
       {data.counts.stuck > 0 && <p className="text-xs text-muted-foreground">{t('countsHelp')}</p>}
+      {data.manager && data.active && <WeeklyTeam data={data} busy={busy}
+        save={policy => load({ op: 'setPolicy', revision: data.revision, policyVersion: policy.version,
+          autoMeasure: policy.autoMeasure, reminderDays: policy.reminderDays })} />}
+      {policySaved && <p role="status" className="text-sm text-tone-success-fg">{t('policySaved')}</p>}
       {data.attention.length > 0 && <div>
         <h3 className="font-semibold">{t('attention')}</h3>
         <ul className="divide-y divide-border">{data.attention.map(job => <li key={job.artifactId}

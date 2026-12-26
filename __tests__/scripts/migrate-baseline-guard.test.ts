@@ -187,6 +187,7 @@ function allRelations() {
     'weekly_review_grants', 'weekly_reviews', 'weekly_review_events',
     'weekly_review_samples',
     'weekly_review_work_events',
+    'weekly_review_policy_events', 'weekly_review_diagnostics', 'weekly_review_outcome_holds',
     ...listMigrationFiles().flatMap(f => migrationCreatedIndexes(sqlFor(f))),
   ])
 }

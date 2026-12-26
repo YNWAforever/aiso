@@ -11,8 +11,10 @@ import { readiness, type ReviewAdapter } from './adapter'
 import { processJob } from './worker'
 import { createWork, advanceWork } from './work'
 import { monitor } from './monitor'
+import { savePolicy } from './automation'
 import { coordinate, parsePlan } from './coordination'
-import { preflight, diagnoseFixture } from './creative-max'
+import { preflight } from './creative-max'
+import { diagnosticView, recordDiagnostic } from './diagnostics'
 import { readAnswers } from './evidence'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 
@@ -45,7 +47,8 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
     }
     const connectionView = async () => {
       const status = readiness(adapter)
-      return json({ ...await connection(actor), preflight: status === 'ready' ? await preflight()
+      const current = await connection(actor)
+      return json({ ...current, diagnostic: await diagnosticView(actor, current), preflight: status === 'ready' ? await preflight()
         : status === 'budget' ? 'allowance' : 'unavailable' })
     }
     if (request.method === 'GET' && !params.size) return await connectionView()
@@ -59,14 +62,22 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
     } else {
       if (params.size || request.headers.get('content-type')?.split(';')[0] !== 'application/json') invalid()
       const raw = await readOutcomeJson(request)
-      const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls','workId','expectedRevision','ownerId','due'])
+      const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls','workId','expectedRevision','ownerId','due',
+        'autoMeasure','reminderDays','policyVersion'])
+      if (op === 'setPolicy') {
+        if (role !== 'manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
+        const body = object(raw, ['op','revision','autoMeasure','reminderDays','policyVersion'])
+        const reminderDays = revision(body.reminderDays)
+        if (![1,2,3,7].includes(reminderDays) || typeof body.autoMeasure !== 'boolean') invalid()
+        await savePolicy(actor, revision(body.revision), { version: revision(body.policyVersion),
+          autoMeasure: body.autoMeasure, reminderDays })
+        return json(await monitor(actor, editor))
+      }
       if (op === 'diagnose') {
         object(raw, ['op'])
         if (role !== 'manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
-        const diagnostic = await diagnoseFixture()
-        const current = await connection(actor)
-        if (!current.manager || !weeklyEnabled()) return missing()
-        return json({ ...current, diagnostic, preflight: await preflight() })
+        await recordDiagnostic(actor)
+        return await connectionView()
       }
       if (op === 'assignWork' || op === 'escalateWork' || op === 'acknowledgeWork') {
         if (!editor || (op !== 'escalateWork' && role !== 'manager')) throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)

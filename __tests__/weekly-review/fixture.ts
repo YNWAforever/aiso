@@ -74,7 +74,10 @@ export async function seed(options: { sprint3?: boolean } = {}) {
   await pg.exec(readFileSync('supabase/migrations/131_weekly_reviews.sql', 'utf8'))
   await pg.exec(readFileSync('supabase/migrations/132_weekly_review_processing.sql', 'utf8'))
   await pg.exec(migration('133_weekly_review_work'))
-  if (!options.sprint3) await pg.exec(migration('134_weekly_review_coordination'))
+  if (!options.sprint3) {
+    await pg.exec(migration('134_weekly_review_coordination'))
+    await pg.exec(migration('135_weekly_review_automation'))
+  }
   await pg.query("insert into profiles(id,account_id,display_name) values($1,$2,'Alex Chan')", [editor, ids.account])
   await pg.query("select enterprise_set_role($1,$2,$3,'editor',0,$4,'Weekly editor')",
     [ids.account, ids.manager, editor, randomUUID()])

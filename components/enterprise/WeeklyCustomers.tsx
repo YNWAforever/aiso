@@ -59,7 +59,11 @@ export function WeeklyCustomers() {
           const connected = row.state === 'active' || row.state === 'expiring'
           return <li key={row.clientId} className="grid items-center gap-3 py-4 lg:grid-cols-[1.2fr_3fr_auto]">
             <div>
-              <h3 className="font-semibold">{row.name}</h3>
+              <h3 className="mb-1 font-semibold">{row.name}</h3>
+              <span className={'inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ' +
+                ({ attention: 'bg-tone-danger-soft text-tone-danger-fg', watch: 'bg-tone-warning-soft text-tone-warning-fg',
+                  clear: 'bg-tone-success-soft text-tone-success-fg', quiet: 'bg-muted text-muted-foreground',
+                  setup: 'bg-tone-info-soft text-tone-info-fg' })[row.health]}>{t('health.' + row.health)}</span>
               <p className={'text-sm ' + (row.state === 'active' ? 'text-tone-success-fg' : 'text-tone-warning-fg')}>
                 {t('connectionState.' + row.state)}
               </p>
@@ -79,6 +83,12 @@ export function WeeklyCustomers() {
                   </div>
                 })}
               </dl>
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                <span>{t('automationTitle')} · {t(row.automation ? 'autoOn' : 'autoOff')}</span>
+                {row.dueSoon > 0 && <strong>{t('dueSoon')} {row.dueSoon}</strong>}
+                {row.unmeasured > 0 && <strong>{t('unmeasured')} {row.unmeasured}</strong>}
+                {row.blocked > 0 && <strong className="text-tone-danger-fg">{t('blockedMeasures')} {row.blocked}</strong>}
+              </div>
               {row.lastMeasurement && <p className="mt-2 text-xs text-muted-foreground">
                 {t('lastOutcome')} · {date.format(new Date(row.lastMeasurement))}
               </p>}

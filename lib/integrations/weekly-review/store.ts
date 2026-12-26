@@ -14,16 +14,19 @@ export async function connection({ accountId, clientId, actor, domain }: Actor):
   const [row] = await sql`
     select enterprise_active_member_role(c.account_id,${actor}::uuid)='manager' as manager,
       g.revision, g.enabled, g.pages, g.currency, cardinality(g.allowed_fields)>0 as simulate,
+      policy.version as policy_version,policy.auto_measure,policy.reminder_days,
       g.enabled and g.expires_at>clock_timestamp() and c.domain=g.domain
         and enterprise_active_member_role(c.account_id,g.owner_id)='manager' as active,
       g.expires_at, coalesce(nullif(p.display_name,''),left(g.owner_id::text,8)) as owner
     from clients c left join weekly_review_grants g on g.account_id=c.account_id and g.client_id=c.id
+    left join weekly_review_policy policy on policy.account_id=c.account_id and policy.client_id=c.id
     left join profiles p on p.account_id=g.account_id and p.id=g.owner_id
     where c.account_id=${accountId}::uuid and c.id=${clientId}::uuid and c.status='active'
       and enterprise_active_member_role(c.account_id,${actor}::uuid) is not null`
   if (!row) missing()
   return {
     revision: row.revision ?? 0, manager: row.manager, domain,
+    policy: { version: row.policy_version ?? 0, autoMeasure: row.auto_measure === true, reminderDays: row.reminder_days ?? 2 },
     enabled: row.enabled === true, active: row.active === true,
     expires: row.expires_at ? new Date(row.expires_at).toISOString() : null, owner: row.owner,
     settings: row.revision ? { pages: row.pages, currency: row.currency, simulate: row.simulate } : null,
