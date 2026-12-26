@@ -50,7 +50,7 @@ export function WeeklyCustomers() {
     setNotice('')
     void refresh(index, filter)
   }
-  async function recover(rows: CustomerRow[], start: boolean, batch = false) {
+  async function recover(rows: CustomerRow[], start: boolean, batch = false, checkpoint?: number) {
     if (saving.current || busy || !rows.length || rows.length > batchLimit) return
     saving.current = true
     setBusy(true)
@@ -61,8 +61,8 @@ export function WeeklyCustomers() {
       try {
         const res = await fetch('/api/dashboard/clients/' + encodeURIComponent(row.clientId) + '/weekly-review', {
           method: 'POST', cache: 'no-store', redirect: 'error', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ op: start ? 'startRecovery' : 'checkRecovery', revision: row.revision,
-            recoveryVersion: row.recovery?.version ?? 0 }),
+          body: JSON.stringify({ op: checkpoint ? 'captureCheckpoint' : start ? 'startRecovery' : 'checkRecovery',
+            days:checkpoint, revision: row.revision, recoveryVersion: row.recovery?.version ?? 0 }),
         })
         if (res.status === 409) counts.stale++
         else if (res.ok) counts.saved++
@@ -71,7 +71,8 @@ export function WeeklyCustomers() {
     }
     saving.current = false
     select([])
-    setNotice(batch ? t('batchReport', counts) : counts.stale ? t('recoveryConflict') : counts.failed ? t('error') : '')
+    setNotice(batch ? t('batchReport', counts) : counts.failed ? t('error') :
+      checkpoint ? t(counts.stale ? 'checkpointConflict' : 'checkpointSaved') : counts.stale ? t('recoveryConflict') : '')
     await refresh(page, group)
   }
   async function capture() {
@@ -79,14 +80,16 @@ export function WeeklyCustomers() {
     saving.current = true
     setBusy(true)
     setCaptured(undefined)
+    setNotice('')
     try {
       const res = await fetch('/api/dashboard/weekly-reviews', { method: 'POST', cache: 'no-store', redirect: 'error',
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'captureHealth' }) })
       if (!res.ok) throw Error()
       setCaptured((await res.json()).captured)
       setFailed(false)
-    } catch { setData(undefined); setFailed(true) }
+    } catch { setData(undefined); setFailed(true); return }
     finally { saving.current = false; setBusy(false) }
+    await refresh(page,group)
   }
   useEffect(() => {
     const check = () => { if (!document.hidden) void refresh(page, group) }
@@ -116,11 +119,11 @@ export function WeeklyCustomers() {
     {notice && <p role="status" className="text-sm font-medium">{notice}</p>}
     {failed ? <p role="alert">{t('error')}</p> : !data ? <p role="status">{t('loading')}</p> : <>
       <div className="flex flex-wrap gap-2">
-        {(['all','start','active','due','recovered'] as const).map(filter =>
+        {(['all','start','active','due','recovered','watch'] as const).map(filter =>
           <button key={filter} aria-pressed={group === filter} disabled={busy}
             className={button + ' aria-pressed:bg-tone-info-soft aria-pressed:text-tone-info-fg aria-pressed:border-primary'}
             onClick={() => navigate(0, filter)}>
-            {t('portfolioGroup.' + filter)} <span className="tabular-nums">{data.summary[filter]}</span>
+            {t(filter==='watch' ? 'watchTitle' : 'portfolioGroup.' + filter)} <span className="tabular-nums">{data.summary[filter]}</span>
           </button>)}
       </div>
       <RecoveryOutcomes summary={data.summary} />
@@ -138,6 +141,7 @@ export function WeeklyCustomers() {
           const plan = row.recovery
           const ongoing = plan && plan.state !== 'recovered'
           const needsPlan = row.health === 'attention' || row.health === 'watch'
+          const due = row.watch==='due' ? row.durability.find(point=>point.state==='pending') : undefined
           return <li key={row.clientId} className="grid items-center gap-3 py-4 lg:grid-cols-[1.2fr_3fr_auto]">
             <div>
               <h3 className="mb-1 font-semibold">{row.name}</h3>
@@ -208,6 +212,7 @@ export function WeeklyCustomers() {
               className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/60 p-4 text-sm lg:col-span-3">
               <div className="max-w-2xl space-y-1">
                 <h4 className="font-semibold">{t('recoveryTitle')}</h4>
+                {row.watch && <p data-testid="relapse-warning" className="font-medium text-tone-warning-fg">{t('watchReason.'+row.watch)}</p>}
                 {plan && <>
                   <p>{t('recoveryOwner', { owner: plan.owner, date: date.format(new Date(plan.started)) })}</p>
                   <RecoverySignals plan={plan} checkpoints={row.durability} />
@@ -228,6 +233,8 @@ export function WeeklyCustomers() {
                     onChange={e => select(e.target.checked ? [...selected, planKey(row)] : selected.filter(k => k !== planKey(row)))} />
                   {t('selectBatch', { limit: batchLimit })}
                 </label>}
+                {due && <button disabled={busy} className={button + ' bg-card'}
+                  onClick={()=>recover([row],false,false,due.days)}>{t('saveCheckpoint',{days:due.days})}</button>}
                 {(ongoing || needsPlan) && <button disabled={busy} className={button + ' bg-card'}
                   onClick={() => recover([row], !ongoing)}>{t(ongoing ? 'checkRecovery' : 'startRecovery')}</button>}
               </div>

@@ -51,6 +51,7 @@ export type ReviewException = {
   caseVersion: number; jobId: string; occurrence: string
 }
 export type ExceptionSummary = {
+  deadlines: { hours:number; due:number }[]
   approaching: number
   warnings: { artifactId: string; risk: 'polls' | 'delay' | 'draft'; deadline: string }[]
   trend: { week: string; coverage: 'none' | 'partial' | 'full'; claims: number
@@ -80,7 +81,7 @@ export type Monitor = {
   scheduleUntil: string | null
   schedule: { ownerId: string; name: string; start: string; elapsed: boolean; workId: string | null }[]
   exceptions: ExceptionSummary | null
-  ranking: import('./planning').Ranked[]
+  ranking: ReturnType<typeof import('./planning').assessOrder>
   effectiveness: import('./effectiveness').ActionSummary[]
   manager: boolean; active: boolean; today: string; lastDue: string; assignees: Workload[]; policy: ReviewPolicy
   revision: number; canManage: boolean; items: TrackedWork[]; more: boolean
@@ -88,6 +89,7 @@ export type Monitor = {
   attention: ReviewException[]
 }
 export type CustomerRow = {
+  watch: 'returned' | 'quiet' | 'due' | 'soon' | 'nextWeek' | 'expiry' | 'gap' | 'setback' | null
   durability: DurabilityPoint[]
   group: RecoveryGroup
   recovery: RecoveryRecord | null; revision: number | null
@@ -110,7 +112,7 @@ export type HealthPoint = {
   week: string; health: 'attention' | 'watch' | 'clear' | 'quiet'; open: number; overdue: number; escalations: number
   exceptions: number; blocked: number; unmeasured: number
 }
-export type RecoveryGroup = 'all' | 'start' | 'active' | 'due' | 'recovered'
+export type RecoveryGroup = 'all' | 'start' | 'active' | 'due' | 'recovered' | 'watch'
 export type DurabilityState = 'sustained' | 'relapsed' | 'pending' | 'unknown'
 export type DurabilityPoint = { days: number; state: DurabilityState; opens: string; closes: string }
 export type DurabilityTotals = Record<DurabilityState,number> & { days: number }

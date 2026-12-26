@@ -1,0 +1,60 @@
+import type { ExceptionSummary, Monitor } from './types'
+import type { Booking, WorkingHours } from './optimizer'
+
+const day = 86400000, halfHour = 1800000
+
+/** Count only whole bookable slots in the active brand's permission window.
+ * Slots on other brands occupy time, but contribute no work or client details. */
+export function utilisation(data: Pick<Monitor,'asOf'|'scheduleUntil'|'schedule'|'assignees'|'manager'|'canManage'|'items'>,
+  hours: WorkingHours, preview: Booking[]) {
+  const now = Date.parse(data.asOf), until = Date.parse(data.scheduleUntil ?? '')
+  if (!data.canManage || !Number.isFinite(now) || !Number.isFinite(until) || until<=now ||
+    !Number.isInteger(hours.start) || hours.start<0 || !Number.isInteger(hours.end) || hours.end>24 || hours.start>=hours.end) return []
+  const owners = new Map(data.items.filter(row=>row.mine).map(row=>[row.ownerId,row.owner]))
+  if (data.manager) {
+    owners.clear()
+    for (const member of data.assignees) owners.set(member.id,member.name)
+  }
+  const tasks = new Map(data.items.map(row=>[row.id,row.ownerId]))
+  const occupied = new Set(data.schedule.map(row=>row.ownerId+'/'+Date.parse(row.start)))
+  const proposed = new Set(preview.map(row=>tasks.get(row.workId)+'/'+Date.parse(row.start)))
+  const first = Math.floor(now/day)*day
+  return [...owners.entries()].map(([id,name]) => {
+    let available = 0, reserved = 0, suggested = 0
+    const days = Array.from({ length:7 },(_,i) => {
+      const start = first+i*day
+      const dow = new Date(start).getUTCDay()
+      let capacity = 0, booked = 0, planned = 0
+      if (hours.weekends || (dow>0 && dow<6)) {
+        const end = Math.min(start+hours.end*3600000,until)
+        for (let slot=start+hours.start*3600000; slot+halfHour<=end; slot+=halfHour) {
+          if (slot<=now) continue
+          capacity++
+          const key = id+'/'+slot
+          if (occupied.has(key)) booked++
+          else if (proposed.has(key)) planned++
+        }
+      }
+      available+=capacity
+      reserved+=booked
+      suggested+=planned
+      return { date:new Date(start).toISOString().slice(0,10),capacity,booked,planned }
+    })
+    return { id,name,available,reserved,suggested,free:available-reserved-suggested,days }
+  }).filter(member=>member.available>0 || member.reserved>0)
+    .sort((a,b)=>a.free-b.free || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+}
+
+/** Estimate first-claim demand only. Partial coverage is never interpreted as zero. */
+export function claimOutlook(trend: ExceptionSummary['trend']) {
+  const weeks = trend.filter(row=>row.coverage==='full').sort((a,b)=>a.week.localeCompare(b.week))
+  if (weeks.length<2) return null
+  const counts = weeks.map(row=>row.claims)
+  const mean = (values:number[]) => values.reduce((sum,n)=>sum+n,0)/values.length
+  const last = counts.at(-1)!
+  const prior = counts.slice(0,-1)
+  const timed = weeks.reduce((sum,row)=>sum+row.timed,0)
+  const late = weeks.reduce((sum,row)=>sum+row.timed-row.timely,0)
+  return { weeks:counts.length, estimate:Math.ceil(mean(counts)), low:Math.min(...counts), high:Math.max(...counts),
+    timed,late,backtest:prior.length>=2 ? { estimate:Math.ceil(mean(prior)),observed:last } : null }
+}

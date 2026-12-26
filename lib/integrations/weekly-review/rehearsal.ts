@@ -2,18 +2,9 @@ import 'server-only'
 import { readDecision, receipt } from './adapter'
 import { creativeMaxPreview, fixtureExchange, offlineMapping, type OfflineExchange } from './creative-max'
 import { recommend } from './project'
+import { scenarios } from './read-decision'
 
 const counts = { present:1, classified:2, unknown:0, included:2, available:2 }
-const scenarios = [
-  ['progress', ['waiting','draft']],
-  ['pollLimit', ['waiting','waiting','waiting','waiting','waiting','reconcile']],
-  ['unknown', ['reconcile']],
-  ['wrongReference', ['held']],
-  ['failed', ['failed']],
-  ['budget', ['budget']],
-  ['wrongResult', ['held']],
-  ['rpcError', ['reconcile']],
-] as const
 export const rehearsalSize = scenarios.length
 
 /** Fixed in-process failures. Exercise negotiation, projection, reference continuity and the worker's decision rule. */

@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { Monitor, TrackedWork } from '@/lib/integrations/weekly-review/types'
 import { bookingLimit, previewBookings, type Booking, type WorkingHours } from '@/lib/integrations/weekly-review/optimizer'
+import { WeeklyUtilisation } from './WeeklyOutlook'
 
 const control = 'min-h-11 rounded-lg border border-border bg-card px-3 text-sm font-medium disabled:opacity-60'
 const times = Array.from({ length: 48 }, (_, i) =>
@@ -46,18 +47,18 @@ export function SlotSuggestions({ data, busy, book, batch }: {
   const signature = JSON.stringify([data.revision,hours,bundle])
   const confirming = reviewed === signature
   const work = new Map(data.items.map(item => [item.id,item]))
-  if (!suggestions.length) return null
+  if (!data.canManage || (!suggestions.length && !data.schedule.length && !data.assignees.length)) return null
   return <details data-testid="weekly-suggestions" className="rounded-xl border border-border px-4 py-1 text-sm">
-    <summary className="cursor-pointer py-3 font-semibold">{t('slotSuggestions')}</summary>
-    <p className="text-xs text-muted-foreground">{t(hours.compact ? 'compactRule' : 'suggestionRule')}</p>
+    <summary className="cursor-pointer py-3 font-semibold">{t(suggestions.length ? 'slotSuggestions' : 'utilTitle')}</summary>
+    {suggestions.length>0 && <p className="text-xs text-muted-foreground">{t(hours.compact ? 'compactRule' : 'suggestionRule')}</p>}
     <div className="flex flex-wrap items-end gap-3 py-3">
-      <label className="grid gap-1">{t('slotStrategy')}
+      {suggestions.length>0 && <label className="grid gap-1">{t('slotStrategy')}
         <select className={control} value={hours.compact ? 'compact' : 'spread'} disabled={busy}
           onChange={e => setHours({ ...hours,compact:e.target.value === 'compact' })}>
           <option value="spread">{t('spread')}</option>
           <option value="compact">{t('compact')}</option>
         </select>
-      </label>
+      </label>}
       {(['start','end'] as const).map(key => <label className="grid gap-1" key={key}>
         {t(key === 'start' ? 'windowFrom' : 'windowUntil')}
         <select className={control} value={hours[key]} disabled={busy}
@@ -71,7 +72,8 @@ export function SlotSuggestions({ data, busy, book, batch }: {
           onChange={e => setHours({ ...hours, weekends:e.target.checked })} />{t('weekends')}
       </label>
     </div>
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/60 p-3">
+    <WeeklyUtilisation data={data} hours={hours} slots={confirming ? bundle : slots} showTitle={suggestions.length>0} />
+    {suggestions.length>0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/60 p-3">
       <p>{confirming ? t('reviewBatch',{count:bundle.length}) :
         t('slotSummary',{ count:slots.length, total:suggestions.length, blocks, minutes:slots.length*30 })}</p>
       {bundle.length>1 && <div className="flex flex-wrap gap-2">
@@ -82,7 +84,7 @@ export function SlotSuggestions({ data, busy, book, batch }: {
           batch(hours,bundle)
         }}>{t(confirming ? 'confirmSlots' : 'reviewSlots',{count:bundle.length})}</button>
       </div>}
-    </div>
+    </div>}
     <ul className="max-h-96 divide-y divide-border overflow-auto">
       {suggestions.filter(s => !confirming || bundle.some(slot=>slot.workId===s.id)).map(suggestion => {
         const item = work.get(suggestion.id)!

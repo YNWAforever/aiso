@@ -96,6 +96,12 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
       from cases group by category
     )
     select count(*) filter(where active)::int as open,
+      (select jsonb_agg(b order by b.hours) from (
+        select horizon.hours,count(*) filter(where c.waiting<=c.hours*60 and
+          c.hours*60-c.waiting<=horizon.hours*60)::int as due
+        from (values (4),(8),(24),(48)) horizon(hours) left join cases c on c.active and c.waiting is not null
+        group by horizon.hours
+      ) b) as deadlines,
       count(*) filter(where waiting between hours*45 and hours*60)::int as approaching,
       coalesce((select jsonb_agg(w order by deadline,"artifactId") from warnings w),'[]'::jsonb) as warnings,
       count(*) filter(where active and claimed_by is null)::int as unassigned,

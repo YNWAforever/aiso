@@ -6,7 +6,7 @@ import { actionableDrafts } from './recommendations'
 import { exceptionSummary } from './exceptions'
 import { currentFeedback } from './calibration'
 import { rankingAccuracy } from './accuracy'
-import { rankRecommendations, type Candidate } from './planning'
+import { assessOrder, type Candidate } from './planning'
 import type { Measurement, Monitor } from './types'
 
 const iso = (v: string | Date | null) => v ? new Date(v).toISOString() : null
@@ -111,7 +111,7 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
       order by load.open_count,load.overdue,load.escalations,load.due_soon,name,p.id` : [],
     sql`
       select j.action,w.id,started.rank_at_start,done.job_id is not null as completed,
-        e.facts->'visibility' as baseline,m.first_result,m.latest
+        e.facts->'visibility' as baseline,m.first_result,m.latest,m.first_week,m.weeks
       from weekly_review_work_events e
       join weekly_reviews j on j.account_id=e.account_id and j.client_id=e.client_id and j.id=e.job_id
         and j.artifact_id=e.report_id and j.content_hash=e.report_hash
@@ -125,6 +125,8 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
         and done.grant_revision=e.grant_revision and done.decision_version=e.decision_version and w.operation_status='done'
       left join lateral (
         select (array_agg(f.facts->'visibility' order by f.recorded_at,f.id))[1] as first_result,
+          (array_agg(f.facts->>'start' order by f.recorded_at,f.id))[1] as first_week,
+          jsonb_object_agg(f.facts->>'start',f.facts->'visibility') as weeks,
           (array_agg(f.facts->'visibility' order by f.facts->>'start' desc))[1] as latest
         from weekly_review_work_events f where f.account_id=e.account_id and f.client_id=e.client_id
           and f.job_id=e.job_id and f.work_item_id=e.work_item_id and f.kind='measured'
@@ -150,6 +152,7 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
   const { attention, ...counts } = jobs[0]
   const accuracy = rankingAccuracy(observations.map(row => ({
     id: row.id, action: row.action, rank: row.rank_at_start, baseline: row.baseline, latest: row.first_result,
+    firstWeek:row.first_week, weeks:row.weeks,
   })))
   const effectiveness = summarizeRecommendations(observations.filter(row => row.completed).map(row => ({
     action: row.action, baseline: row.baseline, latest: row.latest,
@@ -164,7 +167,7 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
   }))
   return {
     asOf, schedule, scheduleUntil: expires, accuracy, effectiveness, exceptions,
-    ranking: rankRecommendations([...drafts, ...open], effectiveness, feedback).slice(0, 5),
+    ranking: assessOrder([...drafts, ...open], effectiveness, feedback),
     revision, active, canManage, manager, policy, today, lastDue, assignees: members.map(row => ({
       id: row.id, name: row.name, open: row.open_count, overdue: row.overdue, dueSoon: row.due_soon, escalations: row.escalations,
       limit: row.maximum, capacityVersion: row.capacity_version,

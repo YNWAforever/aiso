@@ -43,6 +43,30 @@ export function rankRecommendations(candidates: Candidate[], history: ActionSumm
     a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
 }
 
+/** Stress the current ranking without changing its scores, user feedback or urgency bands. */
+export function assessOrder(candidates: Candidate[], history: ActionSummary[], feedback: Map<string,Feedback>) {
+  const current = rankRecommendations(candidates,history,feedback)
+  const positions = (rows: Ranked[]) => new Map(rows.map((row,i) => [row.id,i+1]))
+  const noVotes = positions(rankRecommendations(candidates,history))
+  const trials: Map<string,number>[] = []
+  // Removing any result of a given kind has the same effect on the action score.
+  for (const group of history) {
+    if (group.higher + group.lower + group.unchanged < 3 || !candidates.some(c=>c.action===group.action)) continue
+    for (const key of ['higher','lower','unchanged'] as const) {
+      if (!group[key]) continue
+      const omitted = history.map(row => row !== group ? row :
+        { ...row, [key]:row[key]-1, completed:row.completed-1 })
+      trials.push(positions(rankRecommendations(candidates,omitted,feedback)))
+    }
+  }
+  return current.slice(0,5).map((row,i) => {
+    const withoutVotes = noVotes.get(row.id)!
+    const ranks = [i+1,withoutVotes,...trials.map(order=>order.get(row.id)!)]
+    return { ...row, reliability:{ withoutVotes,best:Math.min(...ranks),worst:Math.max(...ranks),
+      historyChecks:trials.length } }
+  })
+}
+
 export type Forecast = { weeks: number; arrivals: number; finishes: number[] }
 
 /** Freeze current due dates, carry overdue work forward, round expected incoming work up. */

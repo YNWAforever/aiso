@@ -196,6 +196,7 @@ it('freezes server order on start, uses only first outcomes and drops inaccessib
   }
   const after = await read()
   expect(after.accuracy).toMatchObject({ tracked:2,correct:1,reversed:0,tied:0,pending:0,awaiting:0 })
+  expect(after.accuracy.later).toMatchObject({changed:1,consistent:0,waiting:0})
   expect(after.effectiveness[0]).toMatchObject({ completed:2,higher:1,lower:1 })
   await call({op:'revoke',revision})
   expect((await read()).accuracy.tracked).toBe(0)
@@ -218,10 +219,12 @@ it('warns managers before delay and first-claim deadlines and clears the risks a
     [release.artifactId])
   const urgent = await read()
   expect(urgent.exceptions).toMatchObject({ warnings:[],approaching:1,overdue:0 })
+  expect(urgent.exceptions?.deadlines.map(row=>row.due)).toEqual([0,1,1,1])
   const first = urgent.attention[0]
   expect(first.respondBy).toBeTruthy()
   await call({op:'takeException',revision,caseVersion:0,jobId:first.jobId,occurrence:first.occurrence})
   expect((await read()).exceptions?.approaching).toBe(0)
+  expect((await read()).exceptions?.deadlines.map(row=>row.due)).toEqual([0,0,0,0])
   await call({op:'revoke',revision})
   expect((await read()).exceptions).toBeNull()
 })
@@ -259,6 +262,62 @@ it('applies a changed first-response target prospectively and separates exceptio
   resetActor()
   await call({op:'revoke',revision})
   expect((await read()).exceptions).toBeNull()
+})
+
+async function recovered(days: number) {
+  const workId=await create()
+  await session.pg!.query(`insert into weekly_review_recovery_events(account_id,client_id,grant_revision,actor_id,
+    version,episode,kind,health,recorded_at,overdue,escalations,exceptions,blocked,unmeasured,awaiting,due_soon)
+    select $1,$2,$3,$4,v,1,case v when 1 then 'started' else 'recovered' end,
+      case v when 1 then 'watch' else 'clear' end,now()-($5::int+2-v)*interval '24 hours',0,0,0,0,0,0,0
+    from generate_series(1,2) v`,[ids.account,ids.client,revision,ids.manager,days])
+  return workId
+}
+
+const watchlist = async () => {
+  const response = await portfolio(new Request('http://localhost/customers?group=watch'))
+  expect(response.status).toBe(200)
+  return response.json()
+}
+
+it('captures a due checkpoint once and never accepts a supplied health label, stale version or other brand',async () => {
+  await recovered(8)
+  const before=await watchlist()
+  expect(before.summary).toMatchObject({watch:1,recovered:1})
+  expect(before.rows[0].watch).toBe('due')
+  const checkpoint={op:'captureCheckpoint',revision,recoveryVersion:2,days:7}
+  expect((await call({...checkpoint,health:'clear'})).status).toBe(400)
+  expect((await call({...checkpoint,days:8})).status).toBe(400)
+  expect((await call({...checkpoint,days:14})).status).toBe(409)
+  expect((await call({...checkpoint,recoveryVersion:1})).status).toBe(409)
+  expect((await call(checkpoint,undefined,otherBrand)).status).toBe(409)
+  session.user=editor
+  expect((await call(checkpoint)).status).toBe(403)
+  resetActor()
+  const results=await Promise.all([call(checkpoint),call(checkpoint)])
+  expect(results.map(r=>r.status).sort()).toEqual([200,409])
+  const after=await watchlist()
+  expect(after.summary).toMatchObject({watch:0,sustained:1,resolved:1})
+  expect(after.rows).toEqual([])
+  await call({op:'revoke',revision})
+  expect((await call(checkpoint)).status).toBe(409)
+  expect((await watchlist()).summary.resolved).toBe(0)
+})
+
+it('warns before a window opens and gives a new health warning priority over the saved recovery',async () => {
+  const id=await recovered(6)
+  expect((await watchlist()).rows[0].watch).toBe('soon')
+  await call({op:'escalateWork',workId:id,revision,version:2,expectedRevision:1})
+  expect((await watchlist()).rows[0]).toMatchObject({watch:'returned',group:'start'})
+  expect((await call({op:'captureCheckpoint',revision,recoveryVersion:2,days:7})).status).toBe(409)
+  expect((await call({op:'startRecovery',revision,recoveryVersion:2})).status).toBe(200)
+  expect((await watchlist()).summary).toMatchObject({watch:0,repeats:1,relapsed:1})
+})
+
+it('cannot use a fresh observation to cover an earlier missed window',async () => {
+  await recovered(16)
+  expect((await watchlist()).rows[0].watch).toBe('gap')
+  expect((await call({op:'captureCheckpoint',revision,recoveryVersion:2,days:14})).status).toBe(409)
 })
 
 it('counts verified recovery episodes and filters the portfolio without admitting another account', async () => {

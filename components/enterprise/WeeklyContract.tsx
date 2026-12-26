@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { Connection } from '@/lib/integrations/weekly-review/types'
 import { contractBytes, inspectContract, template } from '@/lib/integrations/weekly-review/contract'
+import { acceptanceBytes, acceptanceExample, inspectAcceptance } from '@/lib/integrations/weekly-review/acceptance'
 import { exampleReplay, exampleSuite, exampleSession, inspectSession, inspectSuite, replayTranscript, suiteBytes } from '@/lib/integrations/weekly-review/replay'
 
 function downloadJson(value: object, name: string) {
@@ -28,18 +29,20 @@ export function ReadinessReceipt({ check }: { check: NonNullable<Connection['dia
     onClick={() => downloadJson(receipt,'weekly-readiness.json')}>{t('readinessReceipt')}</button>
 }
 
-function OfflineSuite() {
+function OfflineSuite({ recovery=false }: { recovery?: boolean }) {
   const t = useTranslations('weeklyReview')
-  const [report, setReport] = useState<ReturnType<typeof inspectSuite>>()
+  const [report, setReport] = useState<ReturnType<typeof inspectSuite> | ReturnType<typeof inspectAcceptance>>()
   const selection = useRef(0)
-  return <details data-testid="weekly-suite" className="w-full border-t border-border text-sm">
-    <summary className="cursor-pointer py-3 font-semibold">{t('suiteTitle')}</summary>
-    <p className="text-muted-foreground">{t('suiteHelp')}</p>
+  const prefix = recovery ? 'acceptance' : 'suite'
+  return <details data-testid={'weekly-'+prefix} className="w-full border-t border-border text-sm">
+    <summary className="cursor-pointer py-3 font-semibold">{t(prefix+'Title')}</summary>
+    <p className="text-muted-foreground">{t(prefix+'Help')}</p>
     <div className="flex flex-wrap items-center gap-3 py-2">
       <button type="button" className="min-h-11 font-semibold text-primary-accessible underline"
-        onClick={() => downloadJson(exampleSuite, 'weekly-offline-suite.json')}>{t('suiteExample')}</button>
+        onClick={() => recovery ? downloadJson(acceptanceExample(),'weekly-acceptance.json') :
+          downloadJson(exampleSuite, 'weekly-offline-suite.json')}>{t(prefix+'Example')}</button>
       <label className="relative inline-flex min-h-11 cursor-pointer items-center rounded-lg border border-border px-3 font-semibold focus-within:ring-2">
-        {t('suiteFile')}
+        {t(prefix+'File')}
         <input type="file" accept="application/json,.json" className="absolute inset-0 w-full cursor-pointer opacity-0"
           onChange={async event => {
             const id = ++selection.current
@@ -47,27 +50,27 @@ function OfflineSuite() {
             event.currentTarget.value = ''
             setReport(undefined)
             if (!file) return
-            if (file.size > suiteBytes) return setReport(null)
+            if (file.size > (recovery ? acceptanceBytes : suiteBytes)) return setReport(null)
             try {
-              const result = inspectSuite(await file.text())
+              const result = (recovery ? inspectAcceptance : inspectSuite)(await file.text())
               if (selection.current === id) setReport(result)
             } catch { if (selection.current === id) setReport(null) }
           }} />
       </label>
     </div>
-    {report === null && <p role="alert" className="text-tone-warning-fg">{t('suiteInvalid')}</p>}
+    {report === null && <p role="alert" className="text-tone-warning-fg">{t(prefix+'Invalid')}</p>}
     {report && <div className="rounded-xl bg-muted/60 p-4">
-      <p role="status" className="font-semibold">{t(report.passed ? 'suitePass' : 'suiteFail')}</p>
+      <p role="status" className="font-semibold">{t(prefix+(report.passed ? 'Pass' : 'Fail'))}</p>
       <ul className="my-2 divide-y divide-border">
         {report.checks.map(check => <li key={check.name} className="flex flex-wrap justify-between gap-2 py-2">
-          <span>{t('workAction.' + check.name)}</span>
+          <span>{t((recovery?'acceptanceCase.':'workAction.') + check.name)}</span>
           <strong className={check.verdict === 'matched' ? 'text-tone-success-fg' : 'text-tone-warning-fg'}>
-            {check.verdict === 'matched' ? t('suiteMatched') : t('replayResult.' + check.verdict)}
+            {check.verdict === 'matched' ? t('suiteMatched') : t((recovery?'acceptanceResult.':'replayResult.') + check.verdict)}
           </strong>
         </li>)}
       </ul>
       <button type="button" className="min-h-11 font-semibold text-primary-accessible underline"
-        onClick={() => downloadJson(report, 'weekly-offline-receipt.json')}>{t('suiteReceipt')}</button>
+        onClick={() => downloadJson(report, recovery ? 'weekly-acceptance-result.json' : 'weekly-offline-receipt.json')}>{t(prefix+'Receipt')}</button>
     </div>}
   </details>
 }
@@ -118,5 +121,5 @@ function FileCheck({ mode }: { mode: 'contract' | 'replay' | 'session' }) {
 }
 
 export function WeeklyContract() {
-  return <><FileCheck mode="contract" /><FileCheck mode="replay" /><OfflineSuite /><FileCheck mode="session" /></>
+  return <><FileCheck mode="contract" /><FileCheck mode="replay" /><OfflineSuite /><FileCheck mode="session" /><OfflineSuite recovery /></>
 }

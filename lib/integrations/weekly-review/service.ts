@@ -16,7 +16,7 @@ import { freezeRank } from './accuracy'
 import { savePolicy } from './automation'
 import { coordinate, parsePlan } from './coordination'
 import { setCapacity, setTarget, triage } from './management'
-import { reviewRecovery } from './customers'
+import { captureCheckpoint, reviewRecovery } from './customers'
 import { recordFeedback } from './calibration'
 import { scheduleReview, parseStart } from './scheduling'
 import { bookingLimit, previewBookings } from './optimizer'
@@ -71,7 +71,7 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
       const raw = await readOutcomeJson(request)
       const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls','workId','expectedRevision','ownerId','due',
         'autoMeasure','reminderDays','policyVersion','memberId','limit','capacityVersion','jobId','occurrence','caseVersion','recoveryVersion',
-        'start','vote','voteVersion','hours','targetVersion','slots','window'])
+        'start','vote','voteVersion','hours','targetVersion','slots','window','days'])
       if (op === 'bookSlots') {
         if (!editor) throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
         const body = object(raw,['op','revision','slots','window'])
@@ -112,6 +112,13 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
           version: revision(body.version), expectedRevision: revision(body.expectedRevision),
           start: op === 'scheduleWork' ? parseStart(body.start) : null })
         return json(await monitor(actor, editor))
+      }
+      if (op === 'captureCheckpoint') {
+        if (role !== 'manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
+        const body = object(raw,['op','revision','recoveryVersion','days'])
+        const days = revision(body.days)
+        if (![7,14,21].includes(days)) invalid()
+        return json(await captureCheckpoint(actor,revision(body.revision),revision(body.recoveryVersion),days))
       }
       if (op === 'startRecovery' || op === 'checkRecovery') {
         if (role !== 'manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)

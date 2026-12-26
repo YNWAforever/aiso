@@ -6,6 +6,7 @@ import { guidedExecutiveReportHref } from '@/lib/operating-loop/links'
 import { projectLoad, type Ranked, type Vote } from '@/lib/integrations/weekly-review/planning'
 import type { ExceptionSummary, Monitor, Workload } from '@/lib/integrations/weekly-review/types'
 import { WeeklyTrend } from '@/components/enterprise/WeeklyInsights'
+import { ExceptionForecast } from './WeeklyOutlook'
 
 export function WeeklyRanking({ data, clientId, showAll, busy, rate }: {
   data: Monitor; clientId: string; showAll: () => void; busy: boolean; rate: (item: Ranked, vote: Vote) => void
@@ -16,6 +17,22 @@ export function WeeklyRanking({ data, clientId, showAll, busy, rate }: {
   return <section className="space-y-2 rounded-xl border border-border p-4" data-testid="weekly-ranking">
     <h3 className="font-semibold">{t('rankTitle')}</h3>
     <p className="text-xs text-muted-foreground">{t('rankInfo')}</p>
+    <details className="rounded-lg bg-muted/60 px-3 text-sm" data-testid="ranking-sensitivity">
+      <summary className="cursor-pointer py-3 font-semibold">{t('sensitivityTitle')}</summary>
+      <p className="text-xs text-muted-foreground">{t('sensitivityHelp')}</p>
+      <dl className="divide-y divide-border">
+        {data.ranking.map(({id,action,reliability:r},i) =>
+          <div key={id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <dt className="max-w-lg">{i+1} · {t('workAction.'+action)}</dt>
+            <dd className="text-xs tabular-nums">
+              <strong className={r.best===r.worst?'':'text-tone-warning-fg'}>
+                {r.best===r.worst ? t('positionUnchanged') : t('positionRange',{best:r.best,worst:r.worst})}
+              </strong>
+              <p>{t('positionNoVotes',{n:r.withoutVotes})} · {t('historyChecks',{n:r.historyChecks})}</p>
+            </dd>
+          </div>)}
+      </dl>
+    </details>
     <ol className="divide-y divide-border">
       {data.ranking.map((item, index) => {
         const draft = item.stage === 'review' || item.stage === 'accepted'
@@ -140,5 +157,6 @@ export function WeeklyResponse({ summary, busy, save }: {
       </li>)}
     </ul>}
     <WeeklyTrend rows={summary.trend} />
+    <ExceptionForecast summary={summary} />
   </section>
 }

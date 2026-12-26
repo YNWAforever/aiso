@@ -17,11 +17,25 @@ export function freezeRank(ranking: Ranked[], id: string): StartRank | null {
   return { position:pos+1, priority:item.priority, score:item.calibrated, peers }
 }
 
-type Observation = Evaluation & { id: string; rank: StartRank | null }
+type Observation = Evaluation & { id: string; rank: StartRank | null
+  firstWeek?: string | null; weeks?: Record<string,Evaluation['latest']> | null }
 export type Accuracy = ReturnType<typeof rankingAccuracy>
 const direction = { higher: 1, unchanged: 0, lower: -1 }
 function comparable(value: Result): value is keyof typeof direction {
   return value !== 'pending' && value !== 'insufficient'
+}
+
+function compareLater(a: Observation, b: Observation, aFirstWon: boolean) {
+  const {firstWeek:firstA,weeks:weeksA}=a, {firstWeek:firstB,weeks:weeksB}=b
+  if (!firstA || !firstB || !weeksA || !weeksB) return 'waiting'
+  const week = Object.keys(weeksA).sort().reverse()
+    .find(date => date>firstA && date>firstB && Object.hasOwn(weeksB,date))
+  if (!week) return 'waiting'
+  const x = evaluateRecommendation({ ...a,latest:weeksA[week] })
+  const y = evaluateRecommendation({ ...b,latest:weeksB[week] })
+  if (!comparable(x) || !comparable(y)) return 'inconclusive'
+  if (x===y) return 'tied'
+  return (direction[x]>direction[y])===aFirstWon ? 'consistent' : 'changed'
 }
 
 /** Wilson score interval for an observed proportion. No interval for an empty sample. */
@@ -36,6 +50,8 @@ export function confidenceRange(successes: number, n: number) {
 /** Each input includes only its first measured result. Keep ties and missing evidence out of the denominator. */
 export function rankingAccuracy(observations: Observation[]) {
   const results = new Map(observations.map(item => [item.id, evaluateRecommendation(item)]))
+  const byId = new Map(observations.map(item => [item.id,item]))
+  const later = { consistent:0,changed:0,tied:0,inconclusive:0,waiting:0 }
   const pairs = new Set<string>()
   const used = new Set<string>()
   let wins = 0
@@ -64,6 +80,7 @@ export function rankingAccuracy(observations: Observation[]) {
       else if (current === other) stats.tied++
       else {
         const correct = (rank.position < peer.position) === (direction[current] > direction[other])
+        later[compareLater(byId.get(id)!,byId.get(peer.id)!,direction[current]>direction[other])]++
         stats[correct ? 'correct' : 'reversed']++
         if (peer.reversedByVotes) stats[correct ? 'votesHelped' : 'votesHurt']++
         // Keep all pairs for the descriptive count, but avoid counting one item as multiple trials.
@@ -78,5 +95,5 @@ export function rankingAccuracy(observations: Observation[]) {
   const sample = used.size/2
   const range = confidenceRange(wins,sample)
   const signal = !range ? 'none' : range.lower > 0.5 ? 'above' : range.upper < 0.5 ? 'below' : 'uncertain'
-  return { tracked, awaiting, inconclusive, bands, ...stats, confidence:{ sample,wins,range,signal } }
+  return { tracked, awaiting, inconclusive, bands, ...stats, later, confidence:{ sample,wins,range,signal } }
 }

@@ -52,6 +52,17 @@ export function WeeklyAccuracy({ stats }: { stats: Monitor['accuracy'] }) {
       <p className="text-xs text-muted-foreground">{t('confidenceState.'+signal)}</p>
     </div>
     <p className="text-sm">{t('rankTracking', { tracked:stats.tracked, awaiting:stats.awaiting, missing:stats.inconclusive })}</p>
+    {decisive>0 && <section data-testid="ranking-repeat" className="space-y-2 rounded-lg bg-muted/60 p-3">
+      <h4 className="text-sm font-semibold">{t('repeatTitle')}</h4>
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        {(['consistent','changed','tied','waiting','inconclusive'] as const).map(key=>
+          <div key={key}>
+            <dt className="text-xs text-muted-foreground">{t('repeatState.'+key)}</dt>
+            <dd className="font-semibold tabular-nums">{stats.later[key]}</dd>
+          </div>)}
+      </dl>
+      <p className="text-xs text-muted-foreground">{t('repeatHelp')}</p>
+    </section>}
     {stats.votesHelped + stats.votesHurt > 0 && <p className="text-sm">{t('voteImpact',{
       improved:stats.votesHelped, worse:stats.votesHurt,
     })}</p>}

@@ -4,7 +4,7 @@ import { fields, recommend, type Counts } from './project'
 const example = { present: 18, classified: 30, unknown: 2, included: 32, available: 32 }
 const reference = 'sample-run-1'
 
-function exchange(id: number, operation: 0 | 1, args: object, result: object) {
+export function exchange(id: number, operation: 0 | 1, args: object, result: object) {
   return {
     request: { jsonrpc: '2.0', id, method: 'tools/call', params: { name: template.tools[operation].name, arguments: args } },
     response: { jsonrpc: '2.0', id, result: { content: [], isError: false, structuredContent: result } },
@@ -86,7 +86,7 @@ export function replayTranscript(text: string) {
 
 export const suiteBytes = contractBytes * suiteCases.length
 
-function negotiation(helloId: number, listId: number) {
+export function negotiation(helloId: number, listId: number) {
   return {
     hello: {
       request:{ jsonrpc:'2.0',id:helloId,method:'initialize',params:clientHello },

@@ -51,12 +51,6 @@ export async function customerPage(accountId: string, actorId: string, page: num
       order by r.version desc limit 1
     ) recovery on true
     where enterprise_active_member_role(${accountId}::uuid,${actorId}::uuid)='manager'
-    ), selected as (
-    select * from portfolio o where ${group}::text='all' or o.bucket=${group}
-    order by (o.bucket='due') desc,coalesce(o.record->>'overdue'='true',false) desc,
-      (o.health='attention') desc,o.escalations desc,o.exceptions desc,o.blocked desc,o.overdue desc,
-      (o.health='watch') desc,o.awaiting desc,o.name,o.id
-    limit 51 offset ${page * 50}
     ), periods as (
       select e.client_id,e.grant_revision,e.episode,
         min(e.recorded_at) filter(where e.kind='started') as opened,
@@ -88,6 +82,35 @@ export async function customerPage(accountId: string, actorId: string, page: num
         when bool_or(health='quiet' or (health is null and closes<=now())) over chain then 'unknown'
         when health is null then 'pending' else 'sustained' end as state
       from checkpoints c window chain as (partition by client_id,grant_revision,episode order by days)
+    ), reviewed as materialized (
+      select p.*,case when p.record->>'state'='recovered' then case
+        when p.health in ('watch','attention') then 'returned'
+        when follow.setback then 'setback'
+        when follow.gap then 'gap'
+        when p.health='quiet' then 'quiet'
+        when follow.opens>=p.expires_at then 'expiry'
+        when follow.opens<=now() and exists(
+          select 1 from weekly_review_health_history h where h.account_id=${accountId}::uuid and h.client_id=p.id
+            and h.grant_revision=p.grant_revision and h.week_start=date_trunc('week',now() at time zone 'UTC')::date)
+          then case when p.expires_at<=((date_trunc('week',now() at time zone 'UTC')+interval '7 days') at time zone 'UTC')
+            then 'expiry' else 'nextWeek' end
+        when follow.opens<=now() then 'due'
+        when follow.opens<=now()+interval '48 hours' then 'soon'
+      end end as watch
+      from portfolio p left join lateral (
+        select min(d.opens) filter(where d.state='pending') as opens,
+          bool_or(d.state='unknown') as gap,bool_or(d.state='relapsed') as setback
+        from durability d where d.client_id=p.id and d.grant_revision=p.grant_revision
+          and d.episode=(p.record->>'episode')::int
+      ) follow on true
+    ), selected as (
+      select * from reviewed o where ${group}::text='all' or o.bucket=${group}
+        or (${group}::text='watch' and o.watch is not null)
+      order by (o.bucket='due') desc,coalesce(o.record->>'overdue'='true',false) desc,
+        case o.watch when 'returned' then 0 when 'due' then 1 else 2 end,
+        (o.health='attention') desc,o.escalations desc,o.exceptions desc,o.blocked desc,o.overdue desc,
+        (o.health='watch') desc,o.awaiting desc,o.name,o.id
+      limit 51 offset ${page * 50}
     ), milestones as (
       select days,count(*) filter(where state='sustained') as sustained,
         count(*) filter(where state='relapsed') as relapsed,count(*) filter(where state='unknown') as unknown,
@@ -111,13 +134,14 @@ export async function customerPage(accountId: string, actorId: string, page: num
     ),'[]'::jsonb))),'[]'::jsonb) from selected s) as items,
       jsonb_build_object('all',count(*),'start',count(*) filter(where bucket='start'),
         'active',count(*) filter(where bucket='active'),'due',count(*) filter(where bucket='due'),
+        'watch',count(*) filter(where watch is not null),
         'recovered',count(*) filter(where bucket='recovered')) || (select totals from episodes) as summary
-    from portfolio`
+    from reviewed`
   const rows = result[0].items as typeof result
   return {
     more: rows.length > 50, summary: result[0].summary,
     rows: rows.slice(0, 50).map((row): CustomerRow => ({
-      group: row.bucket, durability: row.durability, history: row.points ?? [], recovery: row.record ?? null, revision: row.grant_revision,
+      group: row.bucket, watch: row.watch, durability: row.durability, history: row.points ?? [], recovery: row.record ?? null, revision: row.grant_revision,
       direction: healthDirection({ health: row.health, history: row.points ?? [] }, row.previous_week),
       health: row.health, unmeasured: row.unmeasured, dueSoon: row.due_soon, blocked: row.blocked,
       automation: !!row.automated && ['active','expiring'].includes(row.state),
@@ -157,6 +181,41 @@ export async function reviewRecovery(scope: Actor, revision: number, version: nu
     on conflict do nothing returning version,kind`)
   if (!rows.length) conflict()
   return { version: rows[0].version, state: rows[0].kind }
+}
+
+/** Record one due follow-up for the exact recovered episode. Never change the recovery decision. */
+export async function captureCheckpoint(scope: Actor, revision: number, version: number, days: number) {
+  const { accountId, clientId, actor } = scope
+  const sql = db()
+  const rows = await enterpriseWrite(scope, sql`
+    with current_plan as (
+      select r.*,r.recorded_at+${days}*interval '24 hours' as opens
+      from weekly_review_recovery_events r
+      where r.account_id=${accountId}::uuid and r.client_id=${clientId}::uuid and r.grant_revision=${revision}
+      order by r.version desc limit 1
+    )
+    insert into weekly_review_health_history(account_id,client_id,grant_revision,week_start,captured_at,
+      health,open_count,overdue,escalations,exceptions,unmeasured,blocked,actor_id,automatic)
+    select p.account_id,p.client_id,p.grant_revision,date_trunc('week',statement_timestamp() at time zone 'UTC')::date,
+      statement_timestamp(),
+      o.health,o.open_count,o.overdue,o.escalations,o.exceptions,o.unmeasured,o.blocked,${actor}::uuid,false
+    from current_plan p join weekly_customer_health(${accountId}::uuid) o
+      on o.id=p.client_id and o.grant_revision=p.grant_revision
+    where p.version=${version} and p.kind='recovered' and o.state in ('active','expiring') and o.health='clear'
+      and enterprise_active_member_role(p.account_id,${actor}::uuid)='manager'
+      and statement_timestamp()>=p.opens and statement_timestamp()<p.opens+interval '168 hours'
+      and not exists(select 1 from weekly_review_health_history h where h.account_id=p.account_id
+        and h.client_id=p.client_id and h.grant_revision=p.grant_revision and h.captured_at>p.recorded_at
+        and (h.captured_at>=p.opens or h.health in ('watch','attention')))
+      and not exists(select 1 from generate_series(1,${days/7-1}::int) i where (
+        select h.health from weekly_review_health_history h where h.account_id=p.account_id
+          and h.client_id=p.client_id and h.grant_revision=p.grant_revision
+          and h.captured_at>=p.recorded_at+i*interval '168 hours'
+          and h.captured_at<p.recorded_at+(i+1)*interval '168 hours'
+        order by h.captured_at,h.week_start limit 1) is distinct from 'clear')
+    on conflict do nothing returning client_id`)
+  if (!rows.length) conflict()
+  return { captured:1 }
 }
 
 /** First observation per UTC week wins, also when the sweep and a manager race. */

@@ -2,6 +2,7 @@ import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { fields, recommend, type Counts, type Proposal } from './project'
+import { classifyRead } from './read-decision'
 
 /** Internal port only. No discovery, caller-selected targets, secrets or network transport. */
 export interface ReviewAdapter {
@@ -54,22 +55,5 @@ export function readDecision(raw: unknown, reference: string | null, expected: P
 }
 
 export function observe(raw: unknown, reference: string, expected: Proposal, polls: number) {
-  const reply = raw as { status?: unknown; reference?: unknown; result?: unknown } | null
-  if (!reply || reply.reference !== reference) return { state: 'held', reason: 'wrong_reference' } as const
-  switch (reply.status) {
-    case 'accepted':
-    case 'running':
-      return polls >= 6 ? { state: 'reconcile', reason: 'poll_limit' } as const :
-        { state: 'waiting', reason: 'pending' } as const
-    case 'failed': return { state: 'failed', reason: 'failed' } as const
-    case 'account-paused':
-    case 'window-full':
-    case 'limit-reached':
-    case 'budget-exceeded': return { state: 'budget', reason: 'allowance' } as const
-    case 'done':
-      return isDeepStrictEqual(reply.result, expected)
-        ? { state: 'draft', reason: 'verified', proposal: expected } as const
-        : { state: 'held', reason: 'invalid_result' } as const
-    default: return { state: 'reconcile', reason: 'unknown_status' } as const
-  }
+  return classifyRead(raw,reference,expected,polls,isDeepStrictEqual)
 }
