@@ -40,13 +40,21 @@ function exact(row:unknown,keys:string[]):row is Row {
 export function inspectInterop(text:string|null,binding:CompatibilityBinding,profile:MappingProfile,now=Date.now()):InteropVerdict {
   if(text===null || new TextEncoder().encode(text).length>interopLimit) return interopFailure('size')
   if(profileIssue(profile)) return interopFailure('profile')
-  let issue:Issue='format'
   try {
     const data=parseStrictJson(text)
     if(!record(data)) return interopFailure('format')
     const {evidence,sessions,...header}=data
     if(!matches(interopHeader,header)) return interopFailure('format')
     if(!currentEvidence(binding,now) || !matches(evidenceFor(binding),evidence)) return interopFailure('evidence')
+    return inspectSessions(sessions,profile,'local')
+  } catch { return interopFailure('format') }
+}
+
+/** Shared RPC checks. Outside captures must replace both receipts with fixed pseudonyms. */
+export function inspectSessions(sessions:unknown,profile:MappingProfile,source:'local'|'capture'):InteropVerdict {
+  let issue:Issue='format'
+  try {
+    if(profileIssue(profile)) return interopFailure('profile')
     if(!Array.isArray(sessions) || sessions.length!==2) return interopFailure('sequence')
     const ids=new Set<number>()
     const tickets:string[]=[]
@@ -86,6 +94,7 @@ export function inspectInterop(text:string|null,binding:CompatibilityBinding,pro
         for(const job of [0,1] as const){
           const ack=payload(calls[job],{name:a.tools.submit,arguments:probeArguments(profile,job)})
           const ticket=ack[a.reply.reference]
+          if(source==='capture' && ticket!=='capture-'+(job+1)) return interopFailure('isolation')
           if(typeof ticket!=='string' || !/^[!-~]{1,128}$/.test(ticket) ||
              !matches({[a.reply.status]:a.states.accepted,[a.reply.reference]:ticket},ack)) throw Error()
           if(tickets.includes(ticket)) return interopFailure('isolation')

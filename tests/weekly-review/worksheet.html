@@ -22,7 +22,9 @@ aside{background:#fff8eb;border-color:#eddbb2;color:#704410}aside ul{display:gri
 .bar{justify-content:space-between;padding:12px 0;background:#f0f4f8;position:sticky;top:0;z-index:1}
 #feedback{color:#026459;font-weight:650;font-size:14px}#feedback[data-invalid=true]{color:#a73721}
 section[data-invalid=true]{border:2px solid #bc4c35}#rules{margin:8px 0 16px}footer{font-size:14px;color:#4b6176}
-#schema{margin:18px 0 4px;padding:18px;background:#fff;border:1px solid #ccd8e4;border-radius:12px}
+#schema,#intake{margin:18px 0 4px;padding:18px;background:#fff;border:1px solid #ccd8e4;border-radius:12px}
+#intake [hidden]{display:none}#intake-result{display:block;font-weight:600;margin:14px 0 8px;overflow-wrap:anywhere}
+#intake-result[data-invalid=true]{color:#9c351f}#intake-details{white-space:pre-line;overflow-wrap:anywhere;font-size:14px}
 #verdict{display:block;margin-top:12px;color:#006359;font-weight:600}#verdict[data-invalid=true]{color:#9c351f}
 #report[hidden]{display:none}#report{margin-top:12px}#field-findings{padding-left:20px;font-size:14px;overflow-wrap:anywhere}#field-findings:empty{display:none}
 button:disabled,.file:has(:disabled){opacity:.6;cursor:default}
@@ -52,6 +54,18 @@ button:disabled,.file:has(:disabled){opacity:.6;cursor:default}
   <output id="verdict" aria-live="polite"></output>
   <ul id="field-findings"></ul>
   <button type="button" id="report" hidden></button>
+</div>
+<div id="intake">
+  <h2 id="intake-title"></h2>
+  <p id="intake-scope"></p>
+  <div class="tools">
+    <label class="file"><span id="discovery-label"></span><input id="discovery" type="file" accept=".json,application/json"></label>
+    <label class="file" id="capture-pick" hidden><span id="capture-label"></span><input id="capture" type="file" accept=".json,application/json"></label>
+    <button type="button" id="clear-intake" hidden></button>
+  </div>
+  <output id="intake-result" aria-live="polite"></output>
+  <p id="intake-details"></p>
+  <button type="button" id="intake-download" hidden></button>
 </div>
 <p id="rules"></p><div id="groups"></div>
 <footer data-en="In the private connections panel, complete the offline validation and conformance checks, then load the profile to rehearse it. This worksheet cannot validate vendor behaviour or grant live access." data-zh="在私人連接設定完成離線驗證與合規檢查後，載入對應檔進行演練。此工作表無法驗證供應商行為或授予實際連線權限。"></footer>

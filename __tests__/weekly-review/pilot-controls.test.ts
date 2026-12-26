@@ -1,6 +1,9 @@
 import {expect,it,vi} from 'vitest'
 import {exerciseControls,openPlayback,controlNames} from '@/lib/integrations/weekly-review/sandbox-playback'
 import {pilotReport,type PilotContext} from '@/lib/integrations/weekly-review/pilot'
+import {governanceReport} from '@/lib/integrations/weekly-review/pilot-governance'
+import {checkCapture,checkIntake} from '@/lib/integrations/weekly-review/intake'
+import {intakeFixture} from '../../tests/weekly-review/intake-fixture'
 import {currentEvidence,inspectInterop,probeCounts} from '@/lib/integrations/weekly-review/sandbox-interop'
 import {runLocalInterop} from '@/lib/integrations/weekly-review/sandbox-peer'
 import {expectedCatalogue,verifyContract} from '@/lib/integrations/weekly-review/sandbox-catalogue'
@@ -97,6 +100,8 @@ it('requires all eight checks, rechecks queue state, and never authorises a pilo
     expect(network).not.toHaveBeenCalled()
     const evidence={...base,controls}
     const report=pilotReport(context,mapping,now,evidence)!
+    expect(governanceReport(pilotReport(context,mapping,now,base),{}, {},now)).toBeNull()
+    expect(governanceReport(report,{}, {},Date.parse(binding.validUntil))).toBeNull()
     expect(report).toMatchObject({localReview:'complete',pilot:'hold',liveRelease:'blocked',vendorConnected:false,
       humanSignoff:'pending',externalSpend:0,controlledTest:{status:'passed',jobsPerTrial:1,submissionLimit:1,
         readLimit:2,passed:controlNames,missing:[]}})
@@ -107,9 +112,36 @@ it('requires all eight checks, rechecks queue state, and never authorises a pilo
     }
     for(const key of Object.keys(context.activity)){
       const busy={...context,activity:{...context.activity,[key]:1}}
+      expect(governanceReport(pilotReport(busy,mapping,now,evidence),{}, {},now)).toBeNull()
       expect(pilotReport(busy,mapping,now,evidence)).toMatchObject({localReview:'reviewQueue',
         controlledTest:{permitted:false,status:'blocked',passed:[]}})
     }
     expect(JSON.stringify(report)).not.toMatch(/private_|fixture-binding|sample-a|sample-b|ticket|https?:/)
   }finally{network.mockRestore()}
+})
+
+it('separates owner follow-ups from decisions and binds the register to the shorter evidence window',async()=>{
+  const now=Date.now()
+  const {contract:input,capture:sample}=intakeFixture(now)
+  const contract=await checkIntake(input,sampleProfile,now)
+  const capture=checkCapture(JSON.stringify(sample),contract,sampleProfile,now)
+  const sampleTools=JSON.stringify(expectedCatalogue(sampleProfile))
+  const sampleTrace=JSON.stringify((await runLocalInterop(binding,sampleProfile,sampleTools)).trace)
+  const local=inspectInterop(sampleTrace,binding,sampleProfile,now)
+  const trial=checkMappedSample(JSON.stringify(mappedSample(binding,sampleProfile)),binding,sampleProfile)
+  const ready=pilotReport(context,trial,now,{catalogue:verifyContract(sampleTools,sampleProfile),local,replay:local,
+    controls:await exerciseControls(binding,sampleProfile,sampleTools,sampleTrace,now)})
+  expect(governanceReport(ready,{}, {},now)?.review.status).toBe('contract')
+  const report=governanceReport(ready,{contract,capture},{operations:'escalate',sandboxAccess:'correct',
+    humanSignoff:'approve' as never},now)!
+  expect(report).toMatchObject({reviewUntil:binding.validUntil,review:{status:'fixtureOnly'},escalations:1,
+    pilot:'hold',humanSignoff:'pending',languages:{en:'pending','zh-HK':'pending'},externalSpend:0})
+  expect(report.rows.map(row=>row.followUp)).toEqual(['request','correct','request','request','escalate','request'])
+  expect(report.rows.every(row=>row.decision==='pending')).toBe(true)
+  expect(JSON.stringify(report)).not.toMatch(/approve|capture-1|page-2|ticket|sample_start|packet|sha256|digest/i)
+  const earlier=new Date(now+500).toISOString()
+  const changed=await checkIntake(JSON.stringify({...JSON.parse(input),validUntil:earlier}),sampleProfile,now)
+  expect(governanceReport(ready,{contract:changed,capture},{},now)).toMatchObject({reviewUntil:earlier,
+    review:{capture:{status:'binding'}}})
+  expect(governanceReport(ready,{contract:changed,capture},{},now+500)?.review.status).toBe('expired')
 })

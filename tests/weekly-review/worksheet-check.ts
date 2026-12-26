@@ -8,13 +8,14 @@ import axe from 'axe-core'
 import {inspectProfile,sampleProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
+import {intakeFixture} from './intake-fixture'
 
 /** Standalone preparatory worksheet. No approval binding, server, storage or mock pilot session. */
 export async function checkWorksheet(browser:Browser,output:string) {
   const labels=({pilotTitle,pilotGate,aliasGroup,profileRules,catalogueMatch,catalogueHelp,catalogueLoad,
-    catalogueDownload,schemaIssue,boundaryName,contractRule,verificationExport}:typeof en.weeklyReview)=>({
+    catalogueDownload,schemaIssue,boundaryName,contractRule,verificationExport,intake,interopStatus}:typeof en.weeklyReview)=>({
       pilotTitle,pilotGate,aliasGroup,profileRules,catalogueMatch,catalogueHelp,catalogueLoad,catalogueDownload,
-      schemaIssue,boundaryName,contractRule,verificationExport})
+      schemaIssue,boundaryName,contractRule,verificationExport,intake,interopStatus})
   const result=await build({
     configFile:false,logLevel:'error',resolve:{alias:{'@':resolve('.')}},
     define:{WORKSHEET_COPY:JSON.stringify([labels(en.weeklyReview),labels(zh.weeklyReview)])},
@@ -47,6 +48,30 @@ export async function checkWorksheet(browser:Browser,output:string) {
       name:'catalogue.json',mimeType:'application/json',buffer:Buffer.from(text),
     })
     const catalogue=await exportTools()
+    const {contract,capture}=intakeFixture(Date.now())
+    const evidence=JSON.stringify(capture,null,2)
+    writeFileSync(output+'/discovery-example.json',contract)
+    writeFileSync(output+'/capture-example.json',evidence)
+    const loadIntake=(id:string,raw:string)=>page.locator('#'+id).setInputFiles({
+      name:'sample.json',mimeType:'application/json',buffer:Buffer.from(raw),
+    })
+    await loadIntake('discovery',contract)
+    await page.getByText(en.weeklyReview.intake.state.capture).waitFor()
+    await loadIntake('capture',evidence.replaceAll('"capture-1"','"foreign"'))
+    await page.getByText(en.weeklyReview.interopStatus.isolation,{exact:false}).waitFor()
+    await loadIntake('capture',evidence)
+    for(const [id,lang,labels] of [['english','en',en.weeklyReview],['chinese','zh-HK',zh.weeklyReview]] as const){
+      await page.locator('#'+id).click()
+      await page.getByText(labels.intake.state.fixtureOnly).waitFor()
+      await page.locator('#intake').screenshot({path:output+'/worksheet-evidence-'+lang+'.png'})
+      const [file]=await Promise.all([page.waitForEvent('download'),page.locator('#intake-download').click()])
+      const text=readFileSync(await file.path(),'utf8')
+      expect(JSON.parse(text)).toMatchObject({status:'fixtureOnly',origin:'unverified',pilot:'hold',
+        contract:{revision:7,pages:2},capture:{status:'matched',frames:22},humanSignoff:'pending'})
+      expect(text).not.toMatch(/sample_start|capture-1|ticket|page-2|sha256|digest/i)
+      writeFileSync(output+'/intake-review-'+lang+'.json',text)
+    }
+    await page.locator('#english').click()
     writeFileSync(output+'/weekly-tool-catalogue.json',catalogue)
     const drift=JSON.parse(catalogue)
     drift.tools[0].outputSchema.additionalProperties=true
@@ -63,6 +88,8 @@ export async function checkWorksheet(browser:Browser,output:string) {
     const save=page.locator('#save')
     const submit=page.locator('#tools-submit')
     await submit.fill('sample_status')
+    expect(await page.locator('#intake-download').isVisible()).toBe(false)
+    expect(await page.locator('#capture').isVisible()).toBe(false)
     expect(await page.locator('#report').isVisible()).toBe(false)
     expect(await page.locator('#verdict').textContent()).toBe('')
     expect(await page.locator('#generate').isDisabled()).toBe(true)

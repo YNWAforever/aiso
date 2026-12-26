@@ -4,6 +4,8 @@
 
 Sprint 23 exercises a fixed, synthetic exchange on this machine. There is no approved CreativeMax catalogue or vendor session in the repository. A match establishes compatibility with the local proposal only. Neither report is an authorisation. No addresses, credentials, real job references, customer records or raw answers belong in any input.
 
+For Sprint 24, use the [contract and evidence intake guide](creativemax-intake.md) to check a separate pair of files and prepare the follow-up register. These steps leave all six decisions pending.
+
 ## Verify the contract
 
 1. Open the bilingual `Mapping-worksheet.html` from the local kit. Keep the original profile and compare `independent-catalogue.json`. Review the four rows for submit input, submit output, read input and read output. All four must match the [pinned schema subset](creativemax-interop.md).
@@ -62,4 +64,4 @@ node node_modules/vitest/vitest.mjs run __tests__/weekly-review/pilot-controls.t
 node node_modules/vitest/vitest.mjs run --config tests/weekly-review/vitest.config.ts --testTimeout=600000 --hookTimeout=180000
 ~~~
 
-Review `artifacts/weekly-review-s23/` for the English and zh-HK reports. Keep bound examples local and separate from reusable, sanitised schema fixtures.
+Review `artifacts/weekly-review-s24/` for the English and zh-HK reports. Keep bound examples local and separate from reusable, sanitised schema fixtures.

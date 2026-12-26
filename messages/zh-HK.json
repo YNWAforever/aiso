@@ -128,6 +128,58 @@
       "conformance": "未能確認本機拒絕檢查。"
     },
     "pilotHold": "試行暫緩 · 待確認事項",
+    "intake": {
+      "title": "核對合約及沙盒通訊記錄",
+      "scope": "只可使用已移除敏感資料的離線檔案。工具探索檔須符合現有對應。通訊記錄必須與同一檔案、版本及來源吻合。",
+      "contract": "載入工具探索檔",
+      "capture": "載入沙盒通訊記錄",
+      "download": "下載接收核對結果",
+      "help": "工具探索檔上限 32 KiB · 通訊記錄上限 96 KiB · 來源未核實",
+      "source": {
+        "fixture": "本機範例",
+        "sanitised": "已移除敏感資料的檔案"
+      },
+      "state": {
+        "contract": "請核對工具探索檔",
+        "expired": "合約已過期，請重新載入一對有效檔案。",
+        "capture": "請核對相應的通訊記錄",
+        "fixtureOnly": "範例吻合，仍須提供供應商依據",
+        "review": "檔案吻合，仍須獨立核實來源"
+      },
+      "issue": {
+        "missing": "等候檔案",
+        "format": "請檢查離線格式及必要欄位。",
+        "size": "檔案超出大小上限。",
+        "expired": "合約不在有效期內。",
+        "pages": "請檢查分頁次序、游標及要求編號。",
+        "schema": "工具名稱或結構與現有對應不符。",
+        "unavailable": "此瀏覽器無法核對檔案指紋。",
+        "binding": "通訊記錄與合約原檔、版本或來源不符。",
+        "timeline": "通訊時間缺漏、晚於現在或次序錯誤。",
+        "contract": "請先載入吻合的合約。",
+        "matched": "吻合"
+      },
+      "governance": "試行跟進",
+      "owner": {
+        "integration": "整合負責人",
+        "sandboxAdmin": "沙盒管理員",
+        "privacy": "客戶及私隱負責人",
+        "finance": "財務負責人",
+        "operations": "營運負責人",
+        "reviewers": "英文及繁體中文審閱員"
+      },
+      "action": {
+        "request": "索取依據",
+        "correct": "要求修正",
+        "escalate": "上報跟進"
+      },
+      "registerHelp": "六項決定均待確認。跟進選項只保留在本頁，請匯出作記錄。更換檔案會重設選項，不會發送通知。",
+      "export": "下載試行跟進表",
+      "summary": "版本 {revision} · 工具清單共 {pages} 頁",
+      "counts": "22 則訊息 · 2 次連線 · 2 次提交 · 4 次讀取",
+      "expires": "請於 {time} UTC 前覆核",
+      "clear": "清除檔案"
+    },
     "pilotGate": {
       "vendorContract": "供應商工具清單及結構",
       "sandboxAccess": "沙盒授權及互通驗證",

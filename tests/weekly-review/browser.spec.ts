@@ -20,8 +20,9 @@ import { ids } from '../../__tests__/enterprise/fixture'
 import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
+import {intakeFixture} from './intake-fixture'
 
-const output = 'artifacts/weekly-review-s23'
+const output = 'artifacts/weekly-review-s24'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -485,20 +486,63 @@ async function exercise(lang:string,acceptance:boolean) {
         mapping:{passed:true,actions:4,controls:8,extraHolds:3,recovery:8},queueClear:true,localReview:'complete'})
       expect(readiness).not.toMatch(/local_start|local_mention_count|handoff-reference|private-catalogue|packet|accountId|clientId|https?:/i)
       writeFileSync(output+'/pilot-readiness-'+lang+'.json',readiness)
+      const delivery=intakeFixture(Date.now(),true)
+      const discovery=pilot.getByTestId('intake')
+      const register=pilot.getByTestId('governance')
+      await discovery.getByText(t.intake.state.contract).waitFor()
+      expect(await page.getByLabel(t.intake.capture).count()).toBe(0)
+      await loadPilot(t.intake.contract,delivery.contract)
+      await discovery.getByText(t.intake.state.capture).waitFor()
+      await loadPilot(t.intake.capture,JSON.stringify({...delivery.capture,revision:8}))
+      await discovery.getByText(t.intake.issue.binding).waitFor()
+      await capture('intake-mismatch','intake')
+      const badIntake=JSON.parse(await pilotFile(t.intake.export))
+      expect(badIntake).toMatchObject({pilot:'hold',review:{status:'capture',capture:{status:'binding'}}})
+      const rawCapture=JSON.stringify(delivery.capture,null,2)
+      await loadPilot(t.intake.capture,rawCapture)
+      await discovery.getByText(t.intake.state.fixtureOnly).waitFor()
+      await capture('intake-match','intake')
+      expect(await register.getByRole('combobox').count()).toBe(6)
+      await register.getByLabel(t.pilotGate.sandboxAccess).selectOption('correct')
+      await register.getByLabel(t.pilotGate.operations).selectOption('escalate')
+      await capture('governance','governance')
+      const follow=await pilotFile(t.intake.export)
+      const checkedRegister=JSON.parse(follow)
+      expect(checkedRegister).toMatchObject({format:'weekly-pilot-governance.v1',pilot:'hold',humanSignoff:'pending',
+        languages:{en:'pending','zh-HK':'pending'},externalSpend:0,escalations:1,vendorConnected:false,
+        liveRelease:'blocked',review:{status:'fixtureOnly',contract:{pages:2,revision:7},
+          capture:{frames:22,submissions:2,sessions:2,reads:4},origin:'unverified'}})
+      expect(checkedRegister.rows.map((row:{followUp:string})=>row.followUp))
+        .toEqual(['request','correct','request','request','escalate','request'])
+      expect(checkedRegister.rows.every((row:{decision:string})=>row.decision==='pending')).toBe(true)
+      expect(follow).not.toMatch(/local_start|local_mention_count|capture-1|page-2|ticket|clientId|accountId|packet|digest|sha256/i)
+      writeFileSync(output+'/governance-'+lang+'.json',follow)
+      writeFileSync(output+'/discovery-'+lang+'.json',delivery.contract)
+      writeFileSync(output+'/capture-'+lang+'.json',rawCapture)
       await capture('pilot','weekly-pilot')
       await page.setViewportSize({width:375,height:812})
+      await capture('governance-mobile','governance')
+      await capture('intake-mobile','intake')
       await capture('pilot-mobile','weekly-pilot')
       await capture('resumed-mobile','interop-review')
       await capture('controls-mobile','pilot-controls')
       await audit('pilot','[data-testid="weekly-pilot"]')
       await page.setViewportSize({width:1200,height:940})
+      await loadPilot(t.intake.contract,'{"unknown":"private-entry"}')
+      await discovery.getByText(t.intake.issue.format).waitFor()
+      expect(await discovery.innerText()).not.toContain('private-entry')
+      expect(await register.getByLabel(t.pilotGate.operations).inputValue()).toBe('request')
+      expect(await page.getByLabel(t.intake.capture).count()).toBe(0)
+      await button(t.intake.clear).click()
+      await discovery.getByText(t.intake.state.contract).waitFor()
       await loadPilot(t.catalogueLoad,catalogue)
       await pilot.getByText(t.pilotReview.runExchange).waitFor()
       expect(await pilot.getByTestId('pilot-controls').count()).toBe(0)
       expect(await pilot.getByTestId('interop-review').getByText(t.interopStatus.missing).count()).toBe(2)
       await button(t.profileReset).click()
       expect(await button(t.pilotExport).count()).toBe(0)
-      expect(pilotBodies).toHaveLength(18)
+      expect(await pilot.getByTestId('governance').count()).toBe(0)
+      expect(pilotBodies).toHaveLength(24)
       for(const value of pilotBodies) expect(Object.keys(JSON.parse(value)).sort()).toEqual(
         ['diagnosticAt','op','reviewVersion','revision','runVersion','validationVersion'])
     }

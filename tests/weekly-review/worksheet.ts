@@ -1,8 +1,10 @@
 import {aliasGroups,inspectProfile,profileLimit,sampleProfile,type AliasGroup,type MappingProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
 import {pilotGates} from '@/lib/integrations/weekly-review/pilot'
+import {checkCapture,checkIntake,deliveryReport,intakeText,type Intake,type Capture} from '@/lib/integrations/weekly-review/intake'
 import {catalogueLimit,expectedCatalogue,verifyContract} from '@/lib/integrations/weekly-review/sandbox-catalogue'
 type Copy=Pick<typeof import('@/messages/en.json')['weeklyReview'],'pilotTitle'|'pilotGate'|'aliasGroup'|'profileRules'|
-  'catalogueMatch'|'catalogueHelp'|'catalogueLoad'|'catalogueDownload'|'schemaIssue'|'boundaryName'|'contractRule'|'verificationExport'>
+  'catalogueMatch'|'catalogueHelp'|'catalogueLoad'|'catalogueDownload'|'schemaIssue'|'boundaryName'|'contractRule'|'verificationExport'|
+  'intake'|'interopStatus'>
 declare const WORKSHEET_COPY:[Copy,Copy]
 
 // Local file only. No API, storage, credentials, customer data or recorded acceptance.
@@ -39,12 +41,52 @@ let lang:0|1=0
 let current:MappingProfile=structuredClone(sampleProfile)
 let loadError:string|null=null
 let importId=0
+let discovery:Intake|undefined
+let capture:Capture|undefined
+let expiry:ReturnType<typeof setTimeout>|undefined
+function clearIntake(){
+  clearTimeout(expiry)
+  discovery=undefined
+  capture=undefined
+}
 
 const copy=()=>WORKSHEET_COPY[lang]
 const tr=(a:string,b:string)=>lang?b:a
+function showIntake(blocked:boolean){
+  clearTimeout(expiry)
+  const t=copy().intake
+  const report=deliveryReport(discovery,capture)
+  const status=report.contract.status!=='matched'?report.contract.status:report.capture.status
+  byId('intake-title').textContent=t.title
+  byId('intake-scope').textContent=t.scope
+  byId('discovery-label').textContent=t.contract
+  byId<HTMLInputElement>('discovery').disabled=blocked
+  byId('capture-label').textContent=t.capture
+  byId('capture-pick').hidden=blocked || report.contract.status!=='matched'
+  byId('clear-intake').hidden=!discovery
+  byId('clear-intake').textContent=t.clear
+  byId('intake-download').textContent=t.download
+  byId('intake-download').hidden=!discovery || blocked
+  const result=byId('intake-result')
+  result.textContent=discovery?t.state[report.status]:''
+  result.dataset.invalid=String(status!=='missing' && status!=='matched')
+  const labels:Record<string,string>={...copy().interopStatus,...t.issue}
+  const details=[t.help]
+  if(report.contract.source) details.push(t.source[report.contract.source]+' · '+
+    t.summary.replace('{revision}',String(report.contract.revision)).replace('{pages}',String(report.contract.pages)))
+  if(status==='matched') details.push(t.counts)
+  else if(status!=='missing') details.push(labels[status])
+  for(const row of report.contract.findings)
+    details.push(copy().boundaryName[row.boundary]+' · '+row.field+' · '+copy().contractRule[row.rule])
+  byId('intake-details').textContent=details.join('\n')
+  if(report.contract.validUntil && report.contract.status==='matched'){
+    expiry=setTimeout(()=>showIntake(blocked),Math.min(2147483647,Math.max(0,Date.parse(report.contract.validUntil)-Date.now())))
+  }
+}
 function validate() {
   const {issue,profile}=inspectProfile(JSON.stringify(current))
   const problem=loadError??issue
+  showIntake(!!problem)
   save.disabled=!!problem
   generate.disabled=!!problem
   catalogue.disabled=!!problem
@@ -110,6 +152,7 @@ function render(){
       input.spellcheck=false
       input.oninput=()=>{
         ++importId
+        clearIntake()
         checked=null
         loadError=null
         entries[key]=input.value
@@ -126,6 +169,7 @@ byId('english').onclick=()=>{lang=0;render()}
 byId('chinese').onclick=()=>{lang=1;render()}
 byId('reset').onclick=()=>{
   ++importId
+  clearIntake()
   checked=null
   current=structuredClone(sampleProfile)
   loadError=null
@@ -136,6 +180,7 @@ file.onchange=async()=>{
   file.value=''
   if(!source) return
   const id=++importId
+  clearIntake()
   checked=null
   loadError='format'
   validate()
@@ -183,5 +228,30 @@ catalogue.onchange=async()=>{
 }
 exportReport.onclick=()=>{
   if(checked && !exportReport.hidden) download(checked,'weekly-contract-verification.json')
+}
+byId('clear-intake').onclick=()=>{++importId;clearIntake();validate()}
+byId('intake-download').onclick=()=>{
+  if(discovery && validate()) download(deliveryReport(discovery,capture),'weekly-intake-review.json')
+}
+for(const kind of ['contract','capture'] as const){
+  const input=byId<HTMLInputElement>(kind==='contract'?'discovery':'capture')
+  input.onchange=async()=>{
+    const source=input.files?.[0]
+    input.value=''
+    const profile=validate()
+    if(!source || !profile) return
+    const id=++importId
+    if(kind==='contract') clearIntake()
+    capture=undefined
+    validate()
+    const text=await intakeText(source,kind)
+    if(id!==importId) return
+    if(kind==='contract'){
+      const next=await checkIntake(text,profile)
+      if(id!==importId) return
+      discovery=next
+    } else if(discovery) capture=checkCapture(text,discovery,profile)
+    validate()
+  }
 }
 render()

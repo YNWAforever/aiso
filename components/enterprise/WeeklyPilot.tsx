@@ -10,6 +10,9 @@ import {catalogueLimit,expectedCatalogue,verifyContract} from '@/lib/integration
 import {inspectInterop,interopLimit} from '@/lib/integrations/weekly-review/sandbox-interop'
 import {runLocalInterop} from '@/lib/integrations/weekly-review/sandbox-peer'
 import {controlNames,exerciseControls} from '@/lib/integrations/weekly-review/sandbox-playback'
+import {checkCapture,checkIntake,intakeText} from '@/lib/integrations/weekly-review/intake'
+import {governanceReport,type Delivery,type FollowUps} from '@/lib/integrations/weekly-review/pilot-governance'
+import {WeeklyIntake} from './WeeklyIntake'
 
 type Props={
   clientId:string;revision:number;diagnosticAt:string;binding:PilotContext['binding'];busy:boolean
@@ -27,6 +30,12 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   const [trial,setTrial]=useState<Comparison>()
   const [report,setReport]=useState<ReturnType<typeof pilotReport>>()
   const [evidence,setEvidence]=useState<PilotEvidence>({})
+  const [files,setFiles]=useState<Delivery>({})
+  const [actions,setActions]=useState<FollowUps>({})
+  function resetFiles(next:Delivery={}){
+    setFiles(next)
+    setActions({})
+  }
   const catalogue=useRef<string|null>(null)
   const trace=useRef<string|null>(null)
   const [working,setWorking]=useState(false)
@@ -39,6 +48,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   },[binding.validUntil])
 
   function replace(next:MappingProfile|null,issue?:string) {
+    resetFiles()
     setProfile(next)
     setProblem(issue)
     setTrial(undefined)
@@ -59,7 +69,8 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
     finally {if(id===turn.current) setWorking(false)}
   }
 
-  async function prepare(action:'kit'|'compare'|'export'|'template'|'validate'|'run'|'replay'|'controls'|'verify'|'refresh',file?:File) {
+  async function prepare(action:'kit'|'compare'|'export'|'template'|'validate'|'run'|'replay'|'controls'|'verify'|'refresh'|
+    'contract'|'capture'|'register',file?:File) {
     if (!profile || busy || working || stale) return
     const id=++turn.current
     setWorking(true)
@@ -71,10 +82,15 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
     } else if(action==='run') next={catalogue:evidence.catalogue}
     else if(action==='replay') next={catalogue:evidence.catalogue,local:evidence.local}
     if(next!==evidence) {trace.current=null;setEvidence(next);setReport(null)}
+    if(next!==evidence || action==='controls' || action==='contract') resetFiles()
+    if(action==='capture') resetFiles({contract:files.contract})
     try {
       // A profile, a sandbox file and its results are never part of this request.
       const limit=action==='validate'?catalogueLimit:action==='replay'?interopLimit:mappedLimit
-      const text=file && file.size<=limit ? await file.text() : null
+      const text=file && (action==='contract' || action==='capture') ? await intakeText(file,action) :
+        file && file.size<=limit ? await file.text() : null
+      if (id!==turn.current) return
+      const incoming=action==='contract'?await checkIntake(text,profile):undefined
       if (id!==turn.current) return
       const res=await fetch('/api/dashboard/clients/'+encodeURIComponent(clientId)+'/weekly-review',{
         method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},
@@ -125,6 +141,14 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
       setTrial(verdict)
       setEvidence(next)
       setReport(snapshot)
+      if(snapshot.localReview!=='complete') resetFiles()
+      else if(incoming) resetFiles({contract:incoming})
+      else if(action==='capture' && files.contract) {
+        resetFiles({contract:files.contract,capture:checkCapture(text,files.contract,profile)})
+      } else if(action==='register'){
+        const register=governanceReport(snapshot,files,actions)
+        if(register) download(register,'weekly-pilot-governance.json')
+      }
       if(action==='verify' && next.catalogue && 'findings' in next.catalogue) {
         download(next.catalogue,'weekly-contract-verification.json')
       }
@@ -251,6 +275,8 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
         </li>)}
       </ul>}
     </section>}
+    {report?.localReview==='complete' && <WeeklyIntake local={report} files={files} actions={actions}
+      disabled={disabled} prepare={prepare} clear={()=>resetFiles()} setActions={setActions}/>}
     <section data-testid="pilot-readiness" className="space-y-2 rounded-xl border border-border p-3">
       <h6 className="font-semibold text-tone-warning-fg">{t('pilotHold')}</h6>
       {report && <>
@@ -258,11 +284,11 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
         <p className="text-xs tabular-nums">{t('pilotActivity',report.queue)}</p>
         <p className="text-xs text-muted-foreground">{t('releaseValid',{date:report.validUntil.slice(0,16).replace('T',' ')})}</p>
       </>}
-      <ul className="grid gap-x-5 gap-y-1 text-xs sm:grid-cols-2">
+      {report?.localReview!=='complete' && <ul className="grid gap-x-5 gap-y-1 text-xs sm:grid-cols-2">
         {pilotGates.map(gate=><li key={gate} className="flex items-baseline gap-2">
           <span aria-hidden="true" className="size-2 shrink-0 rounded-full border border-current"/>{t('pilotGate.'+gate)}
         </li>)}
-      </ul>
+      </ul>}
       {report && <button className={button} type="button" disabled={disabled}
         onClick={()=>prepare('export')}>{t('pilotExport')}</button>}
     </section>

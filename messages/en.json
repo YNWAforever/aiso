@@ -128,6 +128,58 @@
       "conformance": "The local rejection checks could not be confirmed."
     },
     "pilotHold": "Pilot on hold · Outstanding approvals",
+    "intake": {
+      "title": "Review a contract and sandbox capture",
+      "scope": "Use sanitised offline files only. The discovery file must match this mapping. The capture must use the same file, revision and source.",
+      "contract": "Load discovery file",
+      "capture": "Load sandbox capture",
+      "download": "Download intake findings",
+      "help": "Discovery up to 32 KiB · Capture up to 96 KiB · Source unverified",
+      "source": {
+        "fixture": "Local example",
+        "sanitised": "Sanitised file"
+      },
+      "state": {
+        "contract": "Check the discovery file",
+        "expired": "The contract has expired. Load a current pair.",
+        "capture": "Check the corresponding capture",
+        "fixtureOnly": "Example matched · Vendor evidence still required",
+        "review": "Files match · Source needs independent review"
+      },
+      "issue": {
+        "missing": "Awaiting file",
+        "format": "Check the offline format and required fields.",
+        "size": "The file exceeds its size limit.",
+        "expired": "The contract is outside its validity period.",
+        "pages": "Check discovery page order, cursors and request IDs.",
+        "schema": "The tool names or schemas differ from this mapping.",
+        "unavailable": "This browser cannot check the file fingerprint.",
+        "binding": "Capture does not match the exact contract file, revision or source.",
+        "timeline": "The capture has missing, future or out-of-order timestamps.",
+        "contract": "Load a matching contract first.",
+        "matched": "Matched"
+      },
+      "governance": "Pilot follow-up",
+      "owner": {
+        "integration": "Integration lead",
+        "sandboxAdmin": "Sandbox administrator",
+        "privacy": "Customer and privacy leads",
+        "finance": "Finance lead",
+        "operations": "Operations lead",
+        "reviewers": "English and zh-HK reviewers"
+      },
+      "action": {
+        "request": "Request evidence",
+        "correct": "Request correction",
+        "escalate": "Escalate"
+      },
+      "registerHelp": "All six decisions remain pending. Follow-ups stay on this page until export. Replacing a file resets them. Nothing is sent.",
+      "export": "Download follow-up register",
+      "summary": "Revision {revision} · {pages} discovery pages",
+      "counts": "22 messages · 2 sessions · 2 submissions · 4 reads",
+      "expires": "Review before {time} UTC",
+      "clear": "Clear files"
+    },
     "pilotGate": {
       "vendorContract": "Vendor catalogue and schemas",
       "sandboxAccess": "Authorised sandbox and interoperability",
