@@ -6,6 +6,7 @@ import { actionableDrafts } from './recommendations'
 import { exceptionSummary } from './exceptions'
 import { currentFeedback, rankPolicy } from './calibration'
 import { rankingAccuracy } from './accuracy'
+import { withDecisionOutcomes } from './ranking-outcomes'
 import { allocationResults, allocationOutcomes } from './allocation-results'
 import { assessOrder, rankOptions, type Candidate } from './planning'
 import type { Measurement, Monitor } from './types'
@@ -174,7 +175,7 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
     asOf, schedule, scheduleUntil: expires, accuracy, effectiveness, exceptions,
     allocationResults:results ? allocationOutcomes(results,starts) : null,
     trialPrevious:policyRecords.history[0]?.kind==='trial' ? policyRecords.history[0].previous : null,
-    rankPolicy:rankingPolicy,rankHistory:manager ? policyRecords.history : [],
+    rankPolicy:rankingPolicy,rankHistory:manager ? withDecisionOutcomes(policyRecords.history,starts) : [],
     rankOptions:manager ? rankOptions([...drafts,...open],effectiveness,feedback,rankingPolicy.profile) : [],
     ranking: assessOrder([...drafts, ...open], effectiveness, feedback,rankingPolicy.profile),
     revision, active, canManage, manager, policy, today, lastDue, assignees: members.map(row => ({

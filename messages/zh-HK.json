@@ -1,5 +1,58 @@
 {
   "weeklyReview": {
+    "rankOutcomesTitle": "排序決定後的成效",
+    "outcomesTrial": "試行期間開始",
+    "outcomesAfter": "決定生效後開始",
+    "outcomesStarted": "已排序並開始 {n} 項",
+    "outcomesLatest": "首次上升的項目 · 仍較高 {retained} · 回落至起點或以下 {reversed} · 未確認 {unconfirmed}",
+    "outcomesEmpty": "暫未有已排序並開始的工作",
+    "outcomesComparable": "有量度結果且上升 · 試行 {trial} · 決定後 {after}",
+    "outcomesScope": "每項工作按開始時的版本歸類。首次上升的項目會按最新一期後續報告覆核。數字隨報告更新，工作組合亦會影響結果。",
+    "outcomeFilter": {
+      "lasting": "持續改善至第 28 日",
+      "setbacks": "指標回升"
+    },
+    "improvementTitle": "各指標的最新改善行動",
+    "improvementState": {
+      "held": "至第 28 日每次檢查均較低",
+      "returned": "檢查時或現時已回升至起始水平或以上",
+      "pending": "跟進中",
+      "unknown": "缺少紀錄或該週沒有活動，無法確認"
+    },
+    "improvementFigures": "開始 {initial} · 完成 {final} · 現時 {current}",
+    "improvementThrough": "已確認持續較低至第 {days} 日",
+    "improvementNext": "下個觀察期於 {date}（UTC）結束",
+    "planAdvice": "建議覆核的改派方案",
+    "planBasis": {
+      "capacity": "此方案在緊急改派、可安排總數或期限前緩衝時間方面較佳。",
+      "history": "現有方案表現相同，建議策略的過往準時比例最高。",
+      "even": "各方案未見明顯優勢。選擇策略以比較建議改派項目。"
+    },
+    "planNumbers": "改派 {total} · 緊急 {urgent} · 緩衝不足一小時 {tight}",
+    "planHistory": "結果已知的改派中準時完成 {onTime} / {resolved}",
+    "planNoHistory": "暫無成效紀錄",
+    "planScope": "緊急改派處理負責人未能接手、工作量超標或沒有空檔的情況。只有各策略均有至少五項已知結果，才會以過往準時比例打破平手。逾期及再次改派視為未達標。選擇方案只會更新預覽。",
+    "adjustTitle": "可選預測調整",
+    "adjustUp": "此方法最近兩次未調整的預測均偏低。",
+    "adjustDown": "此方法最近兩次未調整的預測均偏高。",
+    "adjustScope": "首次接手宗數調整一宗。系統會保留原有估算作比較。調整後的估算未有經驗證的範圍。",
+    "adjustReview": "覆核調整後的估算",
+    "adjustConfirm": "儲存調整後的估算 {n} 宗",
+    "adjustResults": "調整後預測與原有估算比較",
+    "adjustCounts": "較準確 {better} · 誤差較大 {worse} · 待觀察 {pending}",
+    "conformanceTitle": "CreativeMax MCP 合規檢查",
+    "conformanceScope": "在記憶體內檢查八個已改動的副本。通過表示本機驗證器按預期原因拒絕該項改動。此檢查無法驗證供應商連線。",
+    "negativeCase": {
+      "allowance": "非零開支上限",
+      "handshake": "重新連線時協議變更",
+      "catalogue": "非預期的工具分頁",
+      "responseId": "回應識別碼不符",
+      "resubmit": "重複提交",
+      "receipt": "欠缺收據編號",
+      "scope": "樣本超出上限",
+      "budget": "欠缺預算暫停狀態"
+    },
+    "conformanceExport": "下載合規檢查結果",
     "decisionAdvice": {
       "limited": "尚需更多證據才能建議設定",
       "uncertain": "兩種設定均未見明顯優勢",

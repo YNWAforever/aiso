@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { Monitor, TrackedWork } from '@/lib/integrations/weekly-review/types'
-import { bookingLimit, compareSchedules, previewBookings, proposeAllocation, transferOptions, transferAdvice, type Booking, type WorkingHours, type Transfer } from '@/lib/integrations/weekly-review/optimizer'
+import { adviseTransfers, bookingLimit, compareSchedules, previewBookings, proposeAllocation, transferOptions, transferAdvice, type Booking, type WorkingHours, type Transfer } from '@/lib/integrations/weekly-review/optimizer'
 import { WeeklyUtilisation } from './WeeklyOutlook'
 
 const control = 'min-h-11 rounded-lg border border-border bg-card px-3 text-sm font-medium disabled:opacity-60'
@@ -64,6 +64,7 @@ export function SlotSuggestions({ data, busy, book, batch, transfer }: {
   const bundle = slots.slice(0,bookingLimit)
   const signature = JSON.stringify([data.revision,hours,bundle])
   const confirming = reviewed === signature
+  const plans=!moving && !allocating && !confirming && suggestions.length ? adviseTransfers(data,hours) : null
   const work = new Map(data.items.map(item => [item.id,item]))
   if (!data.canManage || (!suggestions.length && !data.schedule.length && !data.assignees.length)) return null
   return <details data-testid="weekly-suggestions" className="rounded-xl border border-border px-4 py-1 text-sm">
@@ -90,6 +91,21 @@ export function SlotSuggestions({ data, busy, book, batch, transfer }: {
           onChange={e => setHours({ ...hours, weekends:e.target.checked })} />{t('weekends')}
       </label>
     </div>
+    {plans && <section data-testid="transfer-advice" className="my-3 space-y-2 rounded-lg bg-muted/60 p-3">
+      <h5 className="font-semibold">{t('planAdvice')} · {t(plans.best.strategy)}</h5>
+      <p className="text-xs">{t('planBasis.'+plans.basis)}</p>
+      <div className="grid gap-2 sm:grid-cols-3">
+        {plans.plans.map(row=><button key={row.strategy} type="button" disabled={busy} aria-pressed={strategy===row.strategy}
+          onClick={()=>{changeStrategy(row.strategy);prefer('');review('')}}
+          className="space-y-1 rounded-lg border border-border bg-card p-2 text-left text-xs aria-pressed:border-primary">
+          <strong className="block">{t(row.strategy)}</strong>
+          <span className="block">{t('planNumbers',row)}</span>
+          <span className="block">{t('scheduleBuffer',{hours:Math.floor(row.minimum/60),minutes:row.minimum%60})}</span>
+          <span className="block">{row.resolved?t('planHistory',row):t('planNoHistory')}</span>
+        </button>)}
+      </div>
+      <p className="text-xs text-muted-foreground">{t('planScope')}</p>
+    </section>}
     {!moving && !allocating && !confirming && slots.length>0 && <section className="my-3 space-y-2" data-testid="compare-schedules">
       <h5 className="font-semibold">{t('scheduleCompare')}</h5>
       <p className="text-xs text-muted-foreground">{t('scheduleBasis')}</p>

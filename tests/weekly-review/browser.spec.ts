@@ -8,6 +8,8 @@ import { randomUUID } from 'node:crypto'
 import { POST as approve } from '@/app/api/clients/[clientId]/enterprise/[action]/route'
 import { GET as customers, POST as snapshotHealth } from '@/app/api/dashboard/weekly-reviews/route'
 import { template } from '@/lib/integrations/weekly-review/contract'
+import { calibratedForecast } from '@/lib/integrations/weekly-review/outlook'
+import { exceptionSummary } from '@/lib/integrations/weekly-review/exceptions'
 import { exampleReplay, exampleSuite, exampleSession, inspectSession, inspectSuite } from '@/lib/integrations/weekly-review/replay'
 import { acceptanceExample, inspectAcceptance } from '@/lib/integrations/weekly-review/acceptance'
 import { readEnterpriseArtifact, saveEnterpriseArtifact, decideEnterpriseArtifact } from '@/lib/enterprise/store'
@@ -17,7 +19,7 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s18'
+const output = 'artifacts/weekly-review-s19'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -245,6 +247,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await compareExport(compatText.replaceAll('sample-run-1','example-1'))
     await page.getByText(t.compatStatus.mismatch).waitFor()
     await capture('compatibility-rejected','sandbox-compatibility')
+    expect(await page.getByTestId('sandbox-conformance').count()).toBe(0)
     await compareExport(compatText.replaceAll('sample-run-1','private-local-receipt'))
     await page.getByText(t.compatStatus.compatible).waitFor()
     const [compatReceipt]=await Promise.all([page.waitForEvent('download'),button(t.compatExport).click()])
@@ -257,8 +260,17 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
       ['diagnosticAt','op','reviewVersion','revision','runVersion','validationVersion'])
     writeFileSync(output+'/compatibility-'+lang+'.json',proof)
     await capture('compatibility','sandbox-compatibility')
+    const [conformanceFile]=await Promise.all([page.waitForEvent('download'),button(t.conformanceExport).click()])
+    const conformance=readFileSync(await conformanceFile.path(),'utf8')
+    expect(JSON.parse(conformance)).toMatchObject({passed:true,mode:'offline',vendorConnected:false,
+      liveRelease:'blocked',liveVerified:false,externalSpend:0})
+    expect(Object.values(JSON.parse(conformance).checks)).toEqual(Array(8).fill(true))
+    expect(conformance).not.toMatch(/private-local-receipt|reference|clientId|accountId|actor|http/i)
+    writeFileSync(output+'/conformance-'+lang+'.json',conformance)
+    await capture('conformance','sandbox-conformance')
     await page.setViewportSize({width:375,height:812})
     await capture('compatibility-mobile','sandbox-compatibility')
+    await capture('conformance-mobile','sandbox-conformance')
     await page.setViewportSize({width:1200,height:940})
     await page.getByText(t.contractReview).click()
     const beforeFile = posted
@@ -709,6 +721,10 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(await page.getByTestId('action-durability').innerText()).toContain(
       t.durableDay.replace('{days}','14').replace('{total}','1').replace('{held}','1'))
     await capture('action-followup','action-durability')
+    expect(await page.getByTestId('customer-improvements').innerText()).toContain(t.improvementThrough.replace('{days}','14'))
+    await capture('signal-progress','customer-improvements')
+    await button(t.outcomeFilter.lasting+' 0').click()
+    await page.getByText(t.noMatches).waitFor()
     const past = await pastWork(grant.revision, true)
     await page.goto('about:blank')
     session.user = ids.admin
@@ -851,13 +867,18 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(await page.getByTestId('forecast-drift').locator('li').count()).toBe(4)
     await capture('forecast-drift','forecast-drift')
     await capture('forecast-preview','forecast-calibration')
-    await button(t.calibrationSave).click()
+    const beforeAdjust=posted
+    await button(t.adjustReview).click()
+    await capture('recalibration','forecast-adjustment')
+    expect(posted).toBe(beforeAdjust)
+    await page.getByTestId('forecast-adjustment').getByRole('button').last().click()
     await page.getByText(t.calibrationRecorded).waitFor()
     await page.reload()
     expect(await page.getByLabel(t.demandCapacity).inputValue()).toBe('')
     await page.getByText(t.calibrationTitle).click()
     await page.getByText(t.calibrationRecorded).waitFor()
     expect(await button(t.calibrationSave).count()).toBe(0)
+    await capture('adjusted','adjustment-results')
     await capture('calibration','forecast-calibration')
     await page.getByTestId('forecast-reliability').getByText(t.forecastError,{exact:true}).waitFor()
     expect(await page.getByTestId('forecast-reliability').innerText())
@@ -915,6 +936,11 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.goto('http://localhost/' + lang + '/dashboard/' + ids.client + '/actions')
     await page.getByText(t.slotSuggestions).click()
     const beforeAllocation=posted
+    const plans=page.getByTestId('transfer-advice')
+    await plans.getByRole('button').filter({hasText:t.earliest}).click()
+    expect(await page.getByLabel(t.slotStrategy).inputValue()).toBe('earliest')
+    await capture('plan-advice','transfer-advice')
+    await page.getByLabel(t.slotStrategy).selectOption('spread')
     await button(t.allocationReview.replace('{n}','2')).click()
     const group=page.getByTestId('allocation')
     expect(await group.locator('li').count()).toBe(2)
@@ -944,6 +970,14 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.setViewportSize({width:375,height:812})
     await capture('owner-mobile','owner-performance')
     await page.setViewportSize({width:1080,height:920})
+    await profile.locator('summary').click()
+    await button(t.trialKeep).click()
+    await page.getByLabel(t.decisionReason).selectOption('judgement')
+    await button(t.trialConfirm).click()
+    await page.getByText(t.optimiseSaved).waitFor()
+    await page.reload()
+    await profile.locator('summary').click()
+    await capture('decision-outcomes','ranking-outcomes-4')
     await page.goto('http://localhost/connections')
     await button(t.revoke).click()
     await button(t.save).waitFor()
@@ -998,4 +1032,12 @@ async function seedHistory(revision: number, higher: string) {
         at time zone 'UTC' as at_time) dt
     where e.account_id=$1 and e.client_id=$2 and e.kind='started' and e.work_item_id=$3`,
     [ids.account,ids.client,higher])
+  // The two last complete fixture periods overestimate demand under the same method.
+  const summary=await exceptionSummary({...scope,actor:ids.manager,domain:'example.com'},revision)
+  const method=calibratedForecast(summary)!.method
+  await pg.exec('reset role')
+  await pg.query(`update weekly_review_forecasts set method=$4,predicted=12
+    where account_id=$1 and client_id=$2 and grant_revision=$3
+      and (now() at time zone 'UTC')::date-starts_on in (7,14)`,[ids.account,ids.client,revision,method])
+  await pg.exec('set role aeo_app')
 }

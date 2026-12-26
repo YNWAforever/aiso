@@ -149,16 +149,6 @@ export async function customerPage(accountId: string, actorId: string, page: num
         left join profiles m on m.account_id=${accountId}::uuid and m.id=last_event.actor_id
           and last_event.lead_hours is not null and enterprise_active_member_role(m.account_id,m.id)='manager'
       ) owner on true
-    ), selected as (
-      select * from reviewed o where ${group}::text='all' or o.bucket=${group}
-        or (${group}::text='watch' and o.watch is not null)
-        or (${group}::text='mine' and o.followup->>'mine'='true')
-        or (${group}::text='actions' and o.events->0->>'kind'='begin')
-      order by (o.bucket='due') desc,coalesce(o.record->>'overdue'='true',false) desc,
-        case o.watch when 'returned' then 0 when 'due' then 1 else 2 end,
-        (o.health='attention') desc,o.escalations desc,o.exceptions desc,o.blocked desc,o.overdue desc,
-        (o.health='watch') desc,o.awaiting desc,o.name,o.id
-      limit 51 offset ${page * 50}
     ), milestones as (
       select days,count(*) filter(where state='sustained') as sustained,
         count(*) filter(where state='relapsed') as relapsed,count(*) filter(where state='unknown') as unknown,
@@ -228,6 +218,41 @@ export async function customerPage(accountId: string, actorId: string, page: num
       select *,coalesce((array_agg(observation) filter(where observation<>'held')
         over(partition by client_id,grant_revision,version order by days rows unbounded preceding))[1],'held') as state
       from step_windows
+    ), action_checkpoints as (
+      -- Only the latest intervention on each signal is actionable. Keep historical totals separate.
+      select a.client_id,a.grant_revision,a.step,a.initial,a.final_count,a.closed,
+        coalesce(max(w.days) filter(where w.state='held'),0) as held_days,
+        min(w.days) filter(where w.state='pending') as next_day,
+        max(w.state) filter(where w.days=28) as state
+      from steps a join step_progress w using(client_id,grant_revision,version,step)
+      where a.repeated is null and a.step not in ('dueSoon','awaiting')
+      group by a.client_id,a.grant_revision,a.step,a.initial,a.final_count,a.closed
+    ), signals_now as (
+      select c.*,case when r.health<>'quiet' then case c.step
+        when 'overdue' then r.overdue when 'escalations' then r.escalations when 'blocked' then r.blocked
+        when 'exceptions' then r.exceptions when 'unmeasured' then r.unmeasured end end as current_count
+      from action_checkpoints c join reviewed r on r.id=c.client_id and r.grant_revision=c.grant_revision
+    ), followups as (
+      select client_id,grant_revision,bool_or(status='held') as lasting,bool_or(status='returned') as setbacks,
+        jsonb_agg(jsonb_build_object('step',step,'initial',initial,'final',final_count,'current',current_count,
+          'heldDays',held_days,'state',status,'nextCheck',case when status='pending'
+            then closed+next_day*interval '24 hours' end) order by (status='returned') desc,step) as improvements
+      from (select *,case when current_count>=initial then 'returned' else state end as status from signals_now) x
+      group by client_id,grant_revision
+    ), current_portfolio as materialized (
+      select r.*,f.lasting,f.setbacks,f.improvements from reviewed r left join followups f
+        on f.client_id=r.id and f.grant_revision=r.grant_revision
+    ), selected as (
+      select * from current_portfolio o where ${group}::text='all' or o.bucket=${group}
+        or (${group}::text='watch' and o.watch is not null)
+        or (${group}::text='mine' and o.followup->>'mine'='true')
+        or (${group}::text='actions' and o.events->0->>'kind'='begin')
+        or (${group}::text='lasting' and o.lasting) or (${group}::text='setbacks' and o.setbacks)
+      order by (o.bucket='due') desc,coalesce(o.record->>'overdue'='true',false) desc,
+        case o.watch when 'returned' then 0 when 'due' then 1 else 2 end,
+        (o.health='attention') desc,o.escalations desc,o.exceptions desc,o.blocked desc,o.overdue desc,
+        (o.health='watch') desc,o.awaiting desc,o.name,o.id
+      limit 51 offset ${page * 50}
     ), step_durability as (
       select step,days,count(*) as total,count(*) filter(where state='held') as held,
         count(*) filter(where state='returned') as returned,count(*) filter(where state='interrupted') as interrupted,
@@ -270,13 +295,15 @@ export async function customerPage(accountId: string, actorId: string, page: num
         'active',count(*) filter(where bucket='active'),'due',count(*) filter(where bucket='due'),
         'watch',count(*) filter(where watch is not null),'mine',count(*) filter(where followup->>'mine'='true'),
         'actions',count(*) filter(where events->0->>'kind'='begin'),
+        'lasting',count(*) filter(where lasting),'setbacks',count(*) filter(where setbacks),
         'recovered',count(*) filter(where bucket='recovered')) || (select totals from episodes) as summary
-    from reviewed`
+    from current_portfolio`
   const rows = result[0].items as typeof result
   return {
     more: rows.length > 50, summary: result[0].summary,
     rows: rows.slice(0, 50).map((row): CustomerRow => ({
       group: row.bucket, watch: row.watch, followup:row.followup,actions:row.events ?? [],
+      improvements:row.improvements ?? [],
       durability: row.durability, history: row.points ?? [], recovery: row.record ?? null, revision: row.grant_revision,
       direction: healthDirection({ health: row.health, history: row.points ?? [] }, row.previous_week),
       health: row.health, unmeasured: row.unmeasured, dueSoon: row.due_soon, blocked: row.blocked,

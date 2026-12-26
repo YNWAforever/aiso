@@ -178,6 +178,24 @@ export function forecastDrift(history:RecordedForecast[],tomorrow:string) {
     mixed:new Set(periods.map(row=>row.method)).size>1}
 }
 
+/** Apply at most one claim to a fresh point estimate. Never feed a past correction back into the rule. */
+export function recalibration(choice:ClaimForecast,history:RecordedForecast[]):ClaimForecast|null {
+  if (choice.basePrediction!==undefined || history.some(row=>row.startsOn===choice.startsOn)) return null
+  const recent=forecastDrift(history,choice.startsOn).periods.slice(-2)
+  if (recent.length!==2 || recent.some(row=>row.method!==choice.method)) return null
+  const errors=recent.map(row=>row.actual!-(row.basePrediction ?? row.predicted))
+  const shift=errors.every(n=>n>0) ? 1 : errors.every(n=>n<0) ? -1 : 0
+  if (!shift || choice.predicted+shift<0) return null
+  return {...choice,basePrediction:choice.predicted,predicted:choice.predicted+shift,samples:2,radius:null}
+}
+
+export function correctionResults(history:RecordedForecast[]) {
+  const rows=history.filter(row=>row.basePrediction!==undefined)
+  const completed=rows.filter(row=>row.actual!==null)
+  const better=completed.filter(row=>Math.abs(row.predicted-row.actual!)<Math.abs(row.basePrediction!-row.actual!)).length
+  return {total:rows.length,pending:rows.length-completed.length,better,worse:completed.length-better}
+}
+
 /** Confidence in the range for the method being proposed, separate from the pooled forecast summary. */
 export function forecastConfidence(choice:ClaimForecast, history:RecordedForecast[]) {
   const sample=forecastReliability(history.filter(row=>row.method===choice.method && row.radius!==null))

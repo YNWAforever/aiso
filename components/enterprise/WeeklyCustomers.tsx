@@ -255,11 +255,11 @@ export function WeeklyCustomers() {
           </li>)}</ul>
       </details>}
       <div className="flex flex-wrap gap-2">
-        {(['all','start','active','due','recovered','watch','mine','actions'] as const).map(filter =>
+        {(['all','start','active','due','recovered','watch','mine','actions','lasting','setbacks'] as const).map(filter =>
           <button key={filter} aria-pressed={group === filter} disabled={busy}
             className={button + ' aria-pressed:bg-tone-info-soft aria-pressed:text-tone-info-fg aria-pressed:border-primary'}
             onClick={() => navigate(0, filter)}>
-            {t(filter==='actions'?'trackedActions':filter==='mine'?'myFollowups':filter==='watch' ? 'watchTitle' : 'portfolioGroup.' + filter)} <span className="tabular-nums">{data.summary[filter]}</span>
+            {t(filter==='lasting' || filter==='setbacks'?'outcomeFilter.'+filter:filter==='actions'?'trackedActions':filter==='mine'?'myFollowups':filter==='watch' ? 'watchTitle' : 'portfolioGroup.' + filter)} <span className="tabular-nums">{data.summary[filter]}</span>
           </button>)}
       </div>
       <RecoveryAdvice rows={data.rows} busy={busy} begin={(row,step)=>recover([row],{op:'trackRecovery',kind:'begin',step})} />
@@ -346,6 +346,16 @@ export function WeeklyCustomers() {
               href={connected ? guidedActionsHref(lang, row.clientId) + '#weekly-monitor' : guidedExecutiveReportHref(lang, row.clientId)}>
               {t(connected ? 'openQueue' : 'manage')}<ArrowUpRight aria-hidden size={16} />
             </a>
+            {connected && row.improvements.length>0 && <section data-testid="customer-improvements" className="space-y-2 rounded-lg bg-muted/60 p-3 text-xs lg:col-span-3">
+              <h4 className="text-sm font-semibold">{t('improvementTitle')}</h4>
+              {row.improvements.map(item=><div key={item.step} className="space-y-1">
+                <strong>{t('adviceStep.'+item.step)}</strong>
+                <p>{t('improvementState.'+item.state)} · {t('improvementFigures',{initial:item.initial,final:item.final,
+                  current:item.current ?? t('notComparable')})}</p>
+                {item.heldDays>0 && <p>{t('improvementThrough',{days:item.heldDays})}</p>}
+                {item.nextCheck && <p>{t('improvementNext',{date:date.format(new Date(item.nextCheck))})}</p>}
+              </div>)}
+            </section>}
             {connected && row.actions.length>0 && <ActionHistory row={row} busy={busy} key={row.actions[0].version}
               close={kind=>recover([row],{op:'trackRecovery',kind,step:row.actions[0].step})} />}
             {connected && (plan || needsPlan) && <section data-testid="customer-recovery"

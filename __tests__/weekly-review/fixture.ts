@@ -87,6 +87,7 @@ export async function seed(options: { sprint3?: boolean } = {}) {
     await pg.exec(migration('143_weekly_review_actions'))
     await pg.exec(migration('144_weekly_review_validation'))
     await pg.exec(migration('145_weekly_review_decisions'))
+    await pg.exec(migration('146_weekly_review_recalibration'))
   }
   await pg.query("insert into profiles(id,account_id,display_name) values($1,$2,'Alex Chan')", [editor, ids.account])
   await pg.query("select enterprise_set_role($1,$2,$3,'editor',0,$4,'Weekly editor')",

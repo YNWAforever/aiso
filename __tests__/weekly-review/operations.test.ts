@@ -6,7 +6,7 @@ import { GET as portfolio } from '@/app/api/dashboard/weekly-reviews/route'
 import type { Monitor } from '@/lib/integrations/weekly-review/types'
 import { previewBookings, proposeAllocation, proposeTransfer } from '@/lib/integrations/weekly-review/optimizer'
 import { allocate } from '@/lib/integrations/weekly-review/coordination'
-import { calibratedForecast, observedCalibration } from '@/lib/integrations/weekly-review/outlook'
+import { calibratedForecast, observedCalibration, recalibration } from '@/lib/integrations/weekly-review/outlook'
 import { scheduleReview } from '@/lib/integrations/weekly-review/scheduling'
 
 const read = async (): Promise<Monitor> => {
@@ -125,12 +125,18 @@ it('requires a continuous run of lower weekly observations, preserving a rebound
   expect(await summary()).toMatchObject([{days:14,held:1},{days:21,unknown:1},{days:28,unknown:1,held:0}])
   await point(12,2)
   expect(await summary()).toMatchObject([{held:1},{returned:1},{returned:1,held:0}])
+  const list=async(group:string)=> (await (await portfolio(new Request('http://localhost/customers?group='+group))).json())
+  expect((await list('setbacks')).rows[0].improvements).toMatchObject([{step:'overdue',state:'returned',heldDays:14}])
+  expect((await list('lasting')).rows).toEqual([])
   await pg.exec('reset role')
   await pg.query('update weekly_review_health_history set overdue=0 where account_id=$1 and client_id=$2 and grant_revision=$3',args.slice(0,3))
   await pg.exec('set role aeo_app')
   expect(await summary()).toMatchObject([{held:1},{held:1},{days:28,held:1,returned:0}])
+  expect((await list('lasting')).rows[0].improvements).toMatchObject([{step:'overdue',state:'held',heldDays:28}])
+  expect((await list('setbacks')).summary).toMatchObject({setbacks:0,lasting:1})
   await call({op:'revoke',revision})
   expect(await summary()).toEqual([])
+  expect((await list('lasting')).summary.lasting).toBe(0)
 })
 
 it('tracks a recommendation through a changed signal without turning completion into verified recovery',async()=>{
@@ -322,6 +328,45 @@ it('keeps rankings at their original policy and protects changes by active grant
   await call({op:'revoke',revision})
   expect((await call({...cmd,rankVersion:2})).status).toBe(409)
   expect((await read()).rankPolicy).toEqual({profile:'standard',version:0})
+})
+
+it('saves the exact manager-reviewed correction once and preserves the unadjusted estimate on reload',async()=>{
+  const pg=session.pg!
+  const work=await create()
+  await pg.exec('reset role')
+  await pg.query(`update weekly_review_grants set updated_at=now()-interval '27 days'
+    where account_id=$1 and client_id=$2 and revision=$3`,[ids.account,ids.client,revision])
+  await pg.exec('set role aeo_app')
+  await pg.query(`insert into weekly_review_exception_events(account_id,client_id,job_id,grant_revision,
+      occurrence,version,actor_id,kind,recorded_at,opened_at)
+    select e.account_id,e.client_id,e.job_id,e.grant_revision,'queued:'||i,1,e.actor_id,'take',at_time,
+      at_time-interval '10 minutes'
+    from weekly_review_work_events e cross join generate_series(1,3) i
+      cross join lateral (select (date_trunc('week',now() at time zone 'UTC')-i*interval '7 days'+interval '1 day')
+        at time zone 'UTC' as at_time) dt
+    where e.account_id=$1 and e.client_id=$2 and e.work_item_id=$3 and e.kind='created'`,
+    [ids.account,ids.client,work])
+  const original=calibratedForecast((await read()).exceptions!)!
+  expect(original.predicted).toBe(1)
+  await pg.query(`insert into weekly_review_forecasts(account_id,client_id,grant_revision,actor_id,
+    recorded_at,starts_on,method,predicted,samples,radius,standard_prediction)
+    select $1,$2,$3,$4,now()-(i+1)*interval '24 hours',(now() at time zone 'UTC')::date-i,
+      $5,6,4,2,6 from (values (7),(14)) periods(i)`,[ids.account,ids.client,revision,ids.manager,original.method])
+  const choice=recalibration(original,(await read()).exceptions!.forecasts)!
+  expect(choice).toMatchObject({predicted:0,basePrediction:1,radius:null,samples:2})
+  const body={op:'recordForecast',revision,choice}
+  expect((await call({...body,choice:{...choice,basePrediction:9}})).status).toBe(409)
+  expect((await call({...body,choice:{...choice,radius:1}})).status).toBe(409)
+  expect((await call(body,undefined,otherBrand)).status).toBe(409)
+  session.user=editor
+  expect((await call(body)).status).toBe(403)
+  resetActor()
+  const writes=await Promise.all([call(body),call(body)])
+  expect(writes.map(r=>r.status).sort()).toEqual([200,409])
+  expect((await read()).exceptions!.forecasts[0]).toEqual({...choice,actual:null})
+  expect((await call({...body,choice:original})).status).toBe(409)
+  await call({op:'revoke',revision})
+  expect((await read()).exceptions).toBeNull()
 })
 
 it('records prospective first claims once per UTC day and scores only fully elapsed windows',async()=>{
@@ -588,6 +633,12 @@ it('freezes server order on start, uses only first outcomes and drops inaccessib
   expect((await call({...finish,result:after.accuracy.trial})).status).toBe(400)
   expect((await call(finish)).status).toBe(200)
   expect((await read()).rankHistory[0].result).toEqual(after.accuracy.trial)
+  expect((await read()).rankHistory[0].outcomes).toMatchObject({
+    trial:{started:2,higher:1,lower:1,reversed:1},decision:{started:0,higher:0},
+  })
+  session.user=editor
+  expect((await read()).rankHistory).toEqual([])
+  resetActor()
   expect(after.effectiveness[0]).toMatchObject({ completed:2,higher:1,lower:1 })
   await call({op:'revoke',revision})
   expect((await read()).accuracy.tracked).toBe(0)

@@ -59,7 +59,8 @@ export type ReviewException = {
   artifactId: string; state: Status | 'measurement'; updated: string; owner: string | null; mine: boolean
   caseVersion: number; jobId: string; occurrence: string
 }
-export type ClaimForecast = { startsOn:string; method:'mean'|'weighted'|'recent'; predicted:number; samples:number; radius:number|null; standard:number|null }
+export type ClaimForecast = { startsOn:string; method:'mean'|'weighted'|'recent'; predicted:number; samples:number; radius:number|null; standard:number|null
+  basePrediction?:number }
 export type RecordedForecast = ClaimForecast & { actual:number|null }
 export type ExceptionSummary = {
   tomorrow:string
@@ -110,6 +111,8 @@ export type Monitor = {
   attention: ReviewException[]
 }
 export type CustomerRow = {
+  improvements:{step:RecoveryActionEvent['step'];initial:number;final:number;current:number|null
+    state:'held'|'returned'|'pending'|'unknown';heldDays:number;nextCheck:string|null}[]
   actions:RecoveryActionEvent[]
   followup: { version:number; owner:string|null; mine:boolean; hours:number|null } | null
   watch: 'returned' | 'quiet' | 'due' | 'soon' | 'nextWeek' | 'expiry' | 'gap' | 'setback' | null
@@ -140,7 +143,7 @@ export type RecoveryActionEvent = {
   step:import('./recovery-advice').Step; at:string; actor:string; canClose:boolean
   health:HealthPoint['health']; count:number|null; initial:number|null
 }
-export type RecoveryGroup = 'all' | 'start' | 'active' | 'due' | 'recovered' | 'watch' | 'mine' | 'actions'
+export type RecoveryGroup = 'all' | 'start' | 'active' | 'due' | 'recovered' | 'watch' | 'mine' | 'actions' | 'lasting' | 'setbacks'
 export type DurabilityState = 'sustained' | 'relapsed' | 'pending' | 'unknown'
 export type DurabilityPoint = { days: number; state: DurabilityState; opens: string; closes: string }
 export type DurabilityTotals = Record<DurabilityState,number> & { days: number }

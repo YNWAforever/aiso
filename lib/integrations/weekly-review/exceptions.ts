@@ -46,6 +46,7 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
       order by e.job_id,e.occurrence,e.version
     ), forecasts as (
       select s.starts_on as "startsOn",s.method,s.predicted,s.samples,s.radius,s.standard_prediction as standard,
+        s.base_prediction as "basePrediction",
         case when s.starts_on+7<=(now() at time zone 'UTC')::date then (
           select count(*)::int from first_claims f where (f.recorded_at at time zone 'UTC')::date>=s.starts_on
             and (f.recorded_at at time zone 'UTC')::date<s.starts_on+7) end as actual
@@ -117,7 +118,8 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
     select count(*) filter(where active)::int as open,
       ((now() at time zone 'UTC')::date+1)::text as tomorrow,
       exists(select 1 from permission where expires_at>((now() at time zone 'UTC')::date+8)::timestamp at time zone 'UTC') as "canRecord",
-      coalesce((select jsonb_agg(s order by s."startsOn" desc) from forecasts s),'[]'::jsonb) as forecasts,
+      coalesce((select jsonb_agg(case when s."basePrediction" is null then to_jsonb(s)-'basePrediction'
+        else to_jsonb(s) end order by s."startsOn" desc) from forecasts s),'[]'::jsonb) as forecasts,
       coalesce((select jsonb_agg(s order by s."startsOn" desc) from progress s),'[]'::jsonb) as progress,
       coalesce((select jsonb_agg(d order by d.date) from daily d),'[]'::jsonb) as daily,
       (select jsonb_agg(b order by b.hours) from (
@@ -149,9 +151,11 @@ export async function recordForecast(scope:Actor,revision:number,forecast:ClaimF
   const {accountId,clientId,actor}=scope
   const sql=db()
   const rows=await enterpriseWrite(scope,sql`
-    insert into weekly_review_forecasts(account_id,client_id,grant_revision,actor_id,starts_on,method,predicted,samples,radius,standard_prediction)
+    insert into weekly_review_forecasts(account_id,client_id,grant_revision,actor_id,starts_on,method,predicted,samples,radius,
+      standard_prediction,base_prediction)
     select g.account_id,g.client_id,g.revision,${actor}::uuid,${forecast.startsOn}::date,
-      ${forecast.method},${forecast.predicted},${forecast.samples},${forecast.radius}::int,${forecast.standard}::int
+      ${forecast.method},${forecast.predicted},${forecast.samples},${forecast.radius}::int,${forecast.standard}::int,
+      ${forecast.basePrediction ?? null}::int
     from weekly_review_grants g where g.account_id=${accountId}::uuid and g.client_id=${clientId}::uuid
       and g.revision=${revision} and weekly_manager_allowed(g.account_id,g.client_id,${actor}::uuid,g.revision)
       and ${forecast.startsOn}::date=(statement_timestamp() at time zone 'UTC')::date+1

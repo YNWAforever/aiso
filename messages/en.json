@@ -1,5 +1,58 @@
 {
   "weeklyReview": {
+    "rankOutcomesTitle": "Results after the ranking decision",
+    "outcomesTrial": "Started during the trial",
+    "outcomesAfter": "Started under the decision",
+    "outcomesStarted": "Ranked starts {n}",
+    "outcomesLatest": "Of the initial gains · Still higher {retained} · Back to baseline or lower {reversed} · Unconfirmed {unconfirmed}",
+    "outcomesEmpty": "No ranked starts yet",
+    "outcomesComparable": "Higher among measured · Trial {trial} · After {after}",
+    "outcomesScope": "Each item belongs to its starting version. Initial gains are checked against the latest later report. These figures update as reports arrive. Different work mixes can affect results.",
+    "outcomeFilter": {
+      "lasting": "Held through day 28",
+      "setbacks": "Signal returned"
+    },
+    "improvementTitle": "Latest recovery actions by signal",
+    "improvementState": {
+      "held": "Lower at every checkpoint through day 28",
+      "returned": "Back to the starting level or higher at a check or now",
+      "pending": "Follow-up in progress",
+      "unknown": "A missing or quiet week prevents confirmation"
+    },
+    "improvementFigures": "Start {initial} · Completion {final} · Now {current}",
+    "improvementThrough": "Confirmed lower through day {days}",
+    "improvementNext": "Next observation window closes {date} UTC",
+    "planAdvice": "Transfer plan to review",
+    "planBasis": {
+      "capacity": "This plan leads on urgent transfers, total placements or time before the deadline.",
+      "history": "Current plans tie. The suggested strategy has the highest recorded on-time share.",
+      "even": "No clear preference. Select a strategy to compare the proposed transfers."
+    },
+    "planNumbers": "Transfers {total} · Urgent {urgent} · Under one hour to spare {tight}",
+    "planHistory": "On time {onTime} / {resolved} with known outcomes",
+    "planNoHistory": "No recorded outcomes",
+    "planScope": "Urgent transfers address unavailable owners, excess workload or missing slots. On-time history only breaks ties with five or more known outcomes per strategy. Overdue and reassigned items count as misses. Selecting a plan only changes the preview.",
+    "adjustTitle": "Optional forecast adjustment",
+    "adjustUp": "The last two unadjusted estimates from this method were too low.",
+    "adjustDown": "The last two unadjusted estimates from this method were too high.",
+    "adjustScope": "Shift the estimate by one first claim. The original estimate is saved for comparison. The adjusted estimate has no tested range.",
+    "adjustReview": "Review adjusted estimate",
+    "adjustConfirm": "Save adjusted estimate of {n}",
+    "adjustResults": "Adjusted forecasts compared with their original estimates",
+    "adjustCounts": "Closer {better} · Further away {worse} · Pending {pending}",
+    "conformanceTitle": "CreativeMax MCP conformance checks",
+    "conformanceScope": "Eight altered copies were checked in memory. A pass means the local validator rejected the change for the expected reason. This does not verify a vendor connection.",
+    "negativeCase": {
+      "allowance": "Non-zero spend limit",
+      "handshake": "Changed protocol on reconnect",
+      "catalogue": "Unexpected tool page",
+      "responseId": "Mismatched response ID",
+      "resubmit": "Second submission",
+      "receipt": "Missing receipt reference",
+      "scope": "Sample above the allowed limit",
+      "budget": "Missing budget hold"
+    },
+    "conformanceExport": "Download conformance checks",
     "decisionAdvice": {
       "limited": "More evidence needed before recommending a setting",
       "uncertain": "No clear advantage for either setting",

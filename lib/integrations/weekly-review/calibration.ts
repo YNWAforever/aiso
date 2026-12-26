@@ -8,6 +8,7 @@ type TrialResult=import('./accuracy').Accuracy['trial']
 type TrialReason=import('./accuracy').TrialReason
 export type PolicyRecord = RankPolicy & { recordedAt:string|null; manager:string|null
   reason?:TrialReason
+  outcomes?:import('./ranking-outcomes').DecisionOutcomes
   result?:TrialResult; kind:'manual'|'trial'|'keep'|'restore'; previous:RankProfile|null; reviewAt:string|null }
 export async function rankPolicy(scope:Actor,revision:number) {
   const sql=db()

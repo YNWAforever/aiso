@@ -7,7 +7,8 @@ import { contractBytes, inspectContract, template } from '@/lib/integrations/wee
 import { acceptanceBytes, acceptanceExample, inspectAcceptance } from '@/lib/integrations/weekly-review/acceptance'
 import { exampleReplay, exampleSuite, exampleSession, inspectSession, inspectSuite, replayTranscript, suiteBytes } from '@/lib/integrations/weekly-review/replay'
 import { onboardingPacket, verifyOnboarding, onboardingBytes, type PacketBinding } from '@/lib/integrations/weekly-review/onboarding'
-import { compatibilitySample, compareCompatibility, type CompatibilityBinding } from '@/lib/integrations/weekly-review/compatibility'
+import { compatibilitySample, type CompatibilityBinding } from '@/lib/integrations/weekly-review/compatibility'
+import { inspectConformance } from '@/lib/integrations/weekly-review/conformance'
 
 function downloadJson(value: object, name: string) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }))
@@ -24,7 +25,7 @@ export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Con
   const [stale,setStale]=useState(false)
   const [result,setResult]=useState<ReturnType<typeof verifyOnboarding>>()
   const [saved,setSaved]=useState<SandboxValidation[]>([])
-  const [comparison,setComparison]=useState<{version:number;report:ReturnType<typeof compareCompatibility>}>()
+  const [comparison,setComparison]=useState<{version:number} & ReturnType<typeof inspectConformance>>()
   const sequence=useRef(0)
   useEffect(()=>()=>{sequence.current++},[])
   const decision=data.diagnostic?.decisions?.[0]
@@ -37,6 +38,7 @@ export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Con
   const history=(saved[0]?.version ?? 0)>(previous[0]?.version ?? 0)?saved:previous
   const latest=history[0]
   const report=latest?.version===comparison?.version?comparison?.report:undefined
+  const proof=report && comparison?.proof
   async function prepare(file?:File,op:'prepareOnboarding'|'validateSandbox'|'prepareCompatibility'='prepareOnboarding') {
     const current=++sequence.current
     setStale(false)
@@ -62,7 +64,7 @@ export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Con
         if (!file) downloadJson(compatibilitySample(binding),'weekly-compatibility-sample.json')
         else {
           const text=file.size>onboardingBytes ? null : await file.text()
-          if (sequence.current===current) setComparison({version:binding.validationVersion,report:compareCompatibility(text,binding)})
+          if (sequence.current===current) setComparison({version:binding.validationVersion,...inspectConformance(text,binding)})
         }
         return
       }
@@ -145,6 +147,18 @@ export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Con
         <button className={button} disabled={busy || working} type="button"
           onClick={()=>downloadJson(report,'weekly-compatibility-result.json')}>{t('compatExport')}</button>
       </>}
+      {proof && <div data-testid="sandbox-conformance" className="space-y-2 rounded-xl border border-border p-3">
+        <h6 className="font-semibold">{t('conformanceTitle')} · {t(proof.passed?'validationYes':'validationNo')}</h6>
+        <p className="text-xs text-muted-foreground">{t('conformanceScope')}</p>
+        <dl className="grid gap-2 text-xs sm:grid-cols-2">
+          {Object.entries(proof.checks).map(([key,ok])=><div className="flex justify-between gap-2 rounded-lg bg-muted/60 p-2" key={key}>
+            <dt>{t('negativeCase.'+key)}</dt>
+            <dd className={ok?'text-tone-success-fg':'text-tone-warning-fg'}>{t(ok?'validationYes':'validationNo')}</dd>
+          </div>)}
+        </dl>
+        <button className={button} disabled={busy || working} type="button"
+          onClick={()=>downloadJson(proof,'weekly-conformance-result.json')}>{t('conformanceExport')}</button>
+      </div>}
       <p className="text-xs text-muted-foreground">{t('compatLimit')}</p>
     </section>}
     <p className="text-xs font-medium text-tone-warning-fg">{t('onboardBlocked')}</p>

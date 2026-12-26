@@ -170,3 +170,28 @@ export function transferAdvice(data:Monitor,choice:Transfer) {
     target?.overdue ? 'overdue' : 'available'
   return {spareMinutes,remaining,completed,onTime:results?.onTime ?? 0,warning}
 }
+
+/** Compare complete transfer plans. A track record only breaks a tie on current feasibility and time pressure. */
+export function adviseTransfers(data:Monitor,hours:WorkingHours) {
+  if (!data.manager || !data.active || !data.canManage) return null
+  const current=hours.earliest?'earliest':hours.compact?'compact':'spread'
+  const plans=(['spread','compact','earliest'] as const).map(strategy=>{
+    const moves=proposeAllocation(data,{...hours,compact:strategy==='compact',earliest:strategy==='earliest'})
+    const past=data.allocationResults?.strategies.find(r=>r.strategy===strategy)
+    const resolved=past ? past.onTime+past.late+past.overdue+past.reassigned : 0
+    const buffers=moves.map(m=>transferAdvice(data,m).spareMinutes)
+    return {strategy,total:moves.length,urgent:moves.filter(m=>m.reason!=='balance').length,
+      tight:buffers.filter(n=>n<60).length,minimum:buffers.length?Math.min(...buffers):0,
+      onTime:past?.onTime ?? 0,resolved}
+  }).filter(p=>p.total>0)
+  if (!plans.length) return null
+  const compare=(a:typeof plans[number],b:typeof a)=>b.urgent-a.urgent || b.total-a.total || a.tight-b.tight || b.minimum-a.minimum
+  plans.sort(compare)
+  const tied=plans.filter(p=>compare(plans[0],p)===0)
+  const history=tied.length>1 && tied.every(p=>p.resolved>=5)
+  tied.sort((a,b)=>(history?b.onTime/b.resolved-a.onTime/a.resolved:0) ||
+    Number(b.strategy===current)-Number(a.strategy===current))
+  const best=tied[0]
+  const basis=tied.length===1?'capacity':history && best.onTime/best.resolved>tied[1].onTime/tied[1].resolved?'history':'even'
+  return {best,basis,plans}
+}

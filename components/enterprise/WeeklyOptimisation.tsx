@@ -2,12 +2,38 @@
 
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { calibratedForecast, forecastConfidence, forecastDrift, forecastReliability, methodAccuracy, observedCalibration } from '@/lib/integrations/weekly-review/outlook'
+import { calibratedForecast, correctionResults, forecastConfidence, forecastDrift, forecastReliability, methodAccuracy, observedCalibration, recalibration } from '@/lib/integrations/weekly-review/outlook'
 import { trialAdvice, type TrialReason } from '@/lib/integrations/weekly-review/accuracy'
 import type { RankProfile } from '@/lib/integrations/weekly-review/planning'
 import type { ClaimForecast, Customers, ExceptionSummary, Monitor } from '@/lib/integrations/weekly-review/types'
 
 const control='min-h-11 rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60'
+
+function RankingOutcomes({results}:{results:import('@/lib/integrations/weekly-review/ranking-outcomes').DecisionOutcomes}) {
+  const t=useTranslations('weeklyReview')
+  return <section data-testid="ranking-outcomes" className="space-y-2 rounded-lg bg-card p-3 text-xs">
+    <h5 className="font-semibold">{t('rankOutcomesTitle')}</h5>
+    <div className="grid gap-2 sm:grid-cols-2">
+      {(['trial','decision'] as const).map(key=>{
+        const stats=results[key]
+        return <div key={key} className="space-y-1 rounded-lg bg-muted/60 p-2 tabular-nums">
+          <h6 className="font-semibold">{t(key==='trial'?'outcomesTrial':'outcomesAfter')}</h6>
+          {stats.started ? <>
+            <p>{t('outcomesStarted',{n:stats.started})}</p>
+            <p>{t('strategyMeasures',stats)}</p>
+            {stats.higher>0 && <p>{t('outcomesLatest',stats)}</p>}
+          </> : <p>{t('outcomesEmpty')}</p>}
+        </div>
+      })}
+    </div>
+    {results.actions.map(({action,trial,decision})=>{
+      const ratio=(s:typeof trial)=>s.higher+s.unchanged+s.lower ?
+        s.higher+' / '+(s.higher+s.unchanged+s.lower) : t('notComparable')
+      return <p key={action}>{t('workAction.'+action)} · {t('outcomesComparable',{trial:ratio(trial),after:ratio(decision)})}</p>
+    })}
+    <p className="text-muted-foreground">{t('outcomesScope')}</p>
+  </section>
+}
 
 function TrialResults({score}:{score:Monitor['accuracy']['trial']}) {
   const t=useTranslations('weeklyReview')
@@ -101,6 +127,7 @@ export function RankingPolicy({data,busy,save,finish}:{
               <p className="text-xs">{t('policySample',{started:score?.started ?? 0,matched:score?.matched ?? 0})}</p>
               {entry.reason && <p className="text-xs font-semibold">{t('decisionReason')} · {t('decisionWhy.'+entry.reason)}</p>}
               {entry.result && <TrialResults score={entry.result}/>}
+              {entry.outcomes && <div data-testid={'ranking-outcomes-'+entry.version}><RankingOutcomes results={entry.outcomes}/></div>}
               {!!score?.matched && <p className="text-xs tabular-nums">{t('policyScore',{...score})}</p>}
             </div>
             {!active && entry.profile!==data.rankPolicy.profile &&
@@ -248,6 +275,10 @@ export function ForecastCalibration({summary,busy,save}:{
   const t=useTranslations('weeklyReview')
   const format=new Intl.NumberFormat(useLocale(),{maximumFractionDigits:2})
   const choice=calibratedForecast(summary)
+  const adjusted=choice && recalibration(choice,summary.forecasts)
+  const [review,setReview]=useState('')
+  const confirming=!!adjusted && JSON.stringify(adjusted)===review
+  const corrections=correctionResults(summary.forecasts)
   const confidence=choice && forecastConfidence(choice,summary.forecasts)
   const percent=new Intl.NumberFormat(useLocale(),{style:'percent',maximumFractionDigits:1})
   const result=observedCalibration(summary.forecasts)
@@ -273,10 +304,26 @@ export function ForecastCalibration({summary,busy,save}:{
         </>}
         <p className="text-xs text-muted-foreground">{t('confidenceMethod')}</p>
       </section>}
+      {adjusted && summary.canRecord && <section data-testid="forecast-adjustment" className="space-y-2 rounded-lg bg-card p-3">
+        <h5 className="font-semibold">{t('adjustTitle')} · {choice.predicted} → {adjusted.predicted}</h5>
+        <p className="text-xs">{t(adjusted.predicted>choice.predicted?'adjustUp':'adjustDown')}</p>
+        <p className="text-xs text-muted-foreground">{t('adjustScope')}</p>
+        {confirming ? <div className="flex flex-wrap gap-2">
+          <button className={control} disabled={busy} onClick={()=>setReview('')}>{t('cancel')}</button>
+          <button className={control} disabled={busy} onClick={()=>save(adjusted)}>{t('adjustConfirm',{n:adjusted.predicted})}</button>
+        </div> : <button className={control} disabled={busy} onClick={()=>setReview(JSON.stringify(adjusted))}>{t('adjustReview')}</button>}
+      </section>}
       {saved ? <p className="text-tone-success-fg">{t('calibrationRecorded')}</p> : !summary.canRecord ?
         <p className="text-tone-warning-fg">{t('calibrationExpiry')}</p> :
-        <button className={control+' text-primary-accessible'} disabled={busy} onClick={()=>save(choice)}>{t('calibrationSave')}</button>}
+        !confirming && <button className={control+' text-primary-accessible'} disabled={busy} onClick={()=>save(choice)}>{t('calibrationSave')}</button>}
     </div>}
+    {corrections.total>0 && <section data-testid="adjustment-results" className="space-y-1 border-b border-border py-3 text-xs">
+      <h5 className="font-semibold">{t('adjustResults')}</h5>
+      <p>{t('adjustCounts',corrections)}</p>
+      {summary.forecasts.filter(row=>row.basePrediction!==undefined).map(row=><p key={row.startsOn}>
+        {row.startsOn} · {row.basePrediction} → {row.predicted} · {row.actual===null?t('calibrationPending'):t('calibrationActual',{n:row.actual})}
+      </p>)}
+    </section>}
     {(result.completed>0 || !!summary.progress?.length) && <section className="mt-3 space-y-2 rounded-xl border border-border p-3" data-testid="method-accuracy">
       <h5 className="font-semibold">{t('methodTitle')}</h5>
       {summary.progress?.map(row=>{

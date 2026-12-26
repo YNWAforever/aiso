@@ -24,7 +24,7 @@ import { preflight } from './creative-max'
 import { decideSandbox, diagnosticView, recordDiagnostic, recordSandbox, recordValidation, type SandboxReview } from './diagnostics'
 import { validateSandbox } from './validation'
 import { reviewRelease } from './release'
-import { calibratedForecast } from './outlook'
+import { calibratedForecast, recalibration } from './outlook'
 import { exceptionSummary, recordForecast } from './exceptions'
 import { rehearseSandbox } from './sandbox'
 import { readAnswers } from './evidence'
@@ -151,8 +151,10 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
         const grant=revision(body.revision)
         const summary=await exceptionSummary(actor,grant)
         const forecast=calibratedForecast(summary)
-        if (!summary.canRecord || !forecast || !isDeepStrictEqual(forecast,body.choice)) return conflict()
-        await recordForecast(actor,grant,forecast)
+        if (!summary.canRecord || !forecast) return conflict()
+        const selected=isDeepStrictEqual(forecast,body.choice) ? forecast : recalibration(forecast,summary.forecasts)
+        if (!selected || !isDeepStrictEqual(selected,body.choice)) return conflict()
+        await recordForecast(actor,grant,selected)
         return json(await monitor(actor,editor))
       }
       if (op==='finishRankTrial') {
