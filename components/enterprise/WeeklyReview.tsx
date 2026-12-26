@@ -1,0 +1,233 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useLocale, useTranslations } from 'next-intl'
+import { ArrowDown, Check, LockKeyhole, RefreshCw, RotateCcw, X } from 'lucide-react'
+import { guidedAssistantConnectionsHref, guidedExecutiveReportHref } from '@/lib/operating-loop/links'
+import { decisions, type Connection, type Release, type Review } from '@/lib/integrations/weekly-review/types'
+
+const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60'
+const primary = button + ' border-transparent bg-primary text-primary-foreground hover:bg-primary/90'
+const link = 'inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary-accessible underline underline-offset-4'
+const field = 'mt-1 block w-full rounded-lg border border-border bg-background p-3 text-base font-normal'
+
+function useWeekly<T>(clientId: string, release?: Release) {
+  const endpoint = '/api/dashboard/clients/' + encodeURIComponent(clientId) + '/weekly-review'
+  const [data, setData] = useState<T>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<'invalid' | 'conflict' | 'forbidden' | 'error'>()
+  const inFlight = useRef(false)
+  const request = useCallback(async (body?: object) => {
+    if (inFlight.current) return
+    inFlight.current = true
+    setBusy(true)
+    try {
+      const url = !body && release ? endpoint + '?' + new URLSearchParams(release) : endpoint
+      const res = await fetch(url, {
+        cache: 'no-store', redirect: 'error',
+        ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...release, ...body }) }),
+      })
+      if (!res.ok) {
+        setError(res.status === 409 ? 'conflict' : res.status === 400 ? 'invalid' : res.status === 403 ? 'forbidden' : 'error')
+        if (res.status !== 400) setData(undefined)
+        return
+      }
+      setData(await res.json())
+      setError(undefined)
+    } catch { setData(undefined); setError('error') }
+    finally { inFlight.current = false; setBusy(false) }
+  }, [endpoint, release])
+
+  useEffect(() => {
+    const refresh = () => { void request() }
+    refresh()
+    window.addEventListener('focus', refresh)
+    window.addEventListener('pageshow', refresh)
+    const timer = window.setInterval(() => { if (release && !document.hidden) refresh() }, 60000)
+    return () => {
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('pageshow', refresh)
+      clearInterval(timer)
+    }
+  }, [request, release])
+  return { data, busy, error, request }
+}
+
+function Frame({ title, label, error, children, refresh }: {
+  title: string; label?: string; error?: 'invalid' | 'conflict' | 'forbidden' | 'error'
+  children: ReactNode; refresh: () => void
+}) {
+  const t = useTranslations('weeklyReview')
+  return (
+    <section data-print-hide data-testid="weekly-panel" aria-label={title}
+      className="min-w-0 space-y-5 rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-sm sm:p-7 print:hidden">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-xl font-bold tracking-tight">
+          <LockKeyhole className="size-5 text-primary-accessible" aria-hidden />{title}
+        </h2>
+        {label && <span className="rounded-full bg-muted px-3 py-1 text-sm font-medium">{label}</span>}
+      </header>
+      {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        {t(error)}<button className={button} onClick={refresh}><RefreshCw size={16} aria-hidden />{t('refresh')}</button>
+      </div>}
+      {children ?? (!error && <p role="status">{t('loading')}</p>)}
+    </section>
+  )
+}
+
+function stamp(date: string, locale: string) {
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Hong_Kong' })
+    .format(new Date(date)) + ' HKT'
+}
+
+export function WeeklyConnection({ clientId }: { clientId: string }) {
+  const { data, busy, error, request } = useWeekly<Connection>(clientId)
+  const t = useTranslations('weeklyReview'), lang = useLocale()
+  const mode = data?.active ? (data.settings?.simulate ? 'simulation' : 'local') : data?.enabled ? 'expired' : 'inactive'
+  return (
+    <Frame title={t('connection')} label={data && t(mode)} error={error} refresh={() => request()}>
+      {data && <div className="space-y-4">
+        <p className="text-sm text-muted-foreground">{data.domain}
+          {data.active && data.expires && <> · {t('granted', { owner: data.owner ?? '', date: stamp(data.expires, lang) })}</>}
+        </p>
+        <form key={data.revision} className="space-y-4" onSubmit={event => {
+          event.preventDefault()
+          const values = new FormData(event.currentTarget)
+          const pages = String(values.get('pages')).split(/\r?\n/).map(v => v.trim()).filter(Boolean)
+          void request({ op: 'grant', revision: data.revision,
+            settings: { pages, currency: values.get('currency'), simulate: values.has('simulate') } })
+        }}>
+          <fieldset disabled={!data.manager || busy} className="min-w-0 space-y-4">
+            <p className="text-sm">{t('scope')}</p>
+            <div className="grid gap-4 sm:grid-cols-[1fr_10rem]">
+              <label className="text-sm font-medium">{t('pages')}
+                <textarea name="pages" rows={3} required className={field} spellCheck={false}
+                  defaultValue={data.settings?.pages.join('\n')} placeholder={'https://' + data.domain + '/'} />
+              </label>
+              <label className="text-sm font-medium">{t('currencyLabel')}
+                <input name="currency" required className={field + ' uppercase'} maxLength={3} pattern="[a-zA-Z]{3}"
+                  defaultValue={data.settings?.currency ?? 'HKD'} />
+              </label>
+            </div>
+            <div className="space-y-2 rounded-xl bg-muted/60 px-4 py-3 text-sm">
+              <label className="flex min-h-11 items-center gap-3 font-semibold">
+                <input type="checkbox" name="simulate" className="size-5 shrink-0 accent-primary" defaultChecked={data.settings?.simulate} />
+                {t('consent')}
+              </label>
+              <p>{t('disclosure')}</p><p className="text-muted-foreground">{t('excluded')}</p>
+            </div>
+            {data.enabled && <p className="text-sm">{t('change')}</p>}
+            {data.manager && <div className="flex flex-wrap gap-3">
+              <button className={primary}>{t(data.active ? 'renew' : 'save')}</button>
+              {data.enabled && <button type="button" className={button} onClick={() => request({ op: 'revoke', revision: data.revision })}>
+                {t('revoke')}
+              </button>}
+            </div>}
+          </fieldset>
+        </form>
+        {!data.manager && <p>{t('manager')}</p>}
+        <a className={link} href={guidedExecutiveReportHref(lang, clientId)}>{t('reports')}</a>
+      </div>}
+    </Frame>
+  )
+}
+
+type Active = Extract<Review, { hold: null }>
+function Evidence({ data }: { data: Active }) {
+  const t = useTranslations('weeklyReview'), lang = useLocale()
+  const v = data.facts.visibility, fmt = new Intl.NumberFormat(lang)
+  const series = [
+    ['mentioned', v.present ?? 0, 'bg-primary'],
+    ['absent', v.classified - (v.present ?? 0), 'bg-teal-600'],
+    ['unknownLabel', v.unknown, 'bg-slate-400'],
+  ] as const
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">{t('periodLabel', { start: data.start, end: data.end })}</p>
+      <dl className="grid grid-cols-2 gap-4 border-y border-border py-4 sm:grid-cols-4">
+        {(['clicks','impressions','sessions','conversions'] as const).map(name => <div key={name}>
+          <dt className="text-sm text-muted-foreground">{t(name)}</dt>
+          <dd className="mt-1 text-2xl font-bold tabular-nums">{fmt.format(data.facts[name])}</dd>
+        </div>)}
+      </dl>
+      <div>
+        <p className="text-lg font-semibold">{v.present === null ? t('unclassified') :
+          t('presence', { present: v.present, classified: v.classified })}</p>
+        <p className="text-sm text-muted-foreground">{t('unknown', { count: v.unknown })} · {t('coverage', { included: v.included, available: v.available })}
+          {v.included < v.available && <strong className="text-tone-warning-fg"> · {t('partial')}</strong>}
+        </p>
+      </div>
+      {v.included > 0 && <>
+        <div aria-hidden className="flex h-2.5 overflow-hidden rounded-full">
+          {series.map(([name, n, tone]) => <span key={name} className={tone} style={{ width: n / v.included * 100 + '%' }} />)}
+        </div>
+        <ul className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+          {series.map(([name, n, tone]) => (v.present !== null || name === 'unknownLabel') &&
+            <li className="flex items-center gap-2" key={name}>
+              <span className={'size-2 rounded-full ' + tone} />{t(name)} <strong>{n}</strong>
+            </li>)}
+        </ul>
+      </>}
+      <div className="flex flex-wrap items-center justify-between gap-x-4">
+        <p className="max-w-2xl text-sm text-muted-foreground">{t('note')}</p>
+        <a href="#weekly-evidence" className={link}>{t('evidence')}<ArrowDown size={15} aria-hidden /></a>
+      </div>
+    </div>
+  )
+}
+
+export function WeeklyReview({ clientId, release, permissionsHref }: {
+  clientId: string; release: Release; permissionsHref?: string
+}) {
+  const { data, error, busy, request } = useWeekly<Review>(clientId, release)
+  const t = useTranslations('weeklyReview'), lang = useLocale()
+  useEffect(() => {
+    if (!data || data.hold || !['submitting','reading','waiting'].includes(data.status)) return
+    const timer = setTimeout(() => void request({ op: 'advance', revision: data.revision }), 1500)
+    return () => clearTimeout(timer)
+  }, [data, request])
+  const manage = <a className={link} href={permissionsHref ?? guidedAssistantConnectionsHref(lang, clientId)}>{t('manage')}</a>
+  const icons = { accept: Check, return: RotateCcw, dismiss: X }
+  return (
+    <Frame title={t('title')} label={data?.hold === null ? t('private') + ' · ' + t(data.simulate ? 'simulation' : 'local') : t('private')}
+      error={error} refresh={() => request()}>
+      {data && (data.hold ? <div className="text-sm"><p>{t('hold.' + data.hold)}</p>{manage}</div> :
+        <div className="space-y-5">
+          <Evidence data={data} />
+          {data.proposal && <div className="space-y-3 rounded-xl bg-muted/70 p-4 sm:p-5">
+            <p className="text-sm font-semibold text-primary-accessible">{t('owner')} · {t('revision', { version: data.version })}</p>
+            <h3 className="text-lg font-bold">{t('action.' + data.proposal.action,
+              { count: data.facts.visibility.classified - (data.facts.visibility.present ?? 0) })}</h3>
+            {data.canDecide && <div className="flex flex-wrap gap-2">
+              {decisions.map(decision => {
+                const Icon = icons[decision]
+                return <button key={decision} className={decision === 'accept' ? primary : button + ' bg-card'}
+                  disabled={busy || data.history[0]?.decision === decision}
+                  onClick={() => request({ op: 'decide', revision: data.revision, version: data.version, decision })}>
+                  <Icon size={16} aria-hidden />{t(decision)}
+                </button>
+              })}
+            </div>}
+            <p className="text-sm text-muted-foreground">{t(data.canDecide ? 'human' : 'reviewer')}</p>
+          </div>}
+          {data.history.length > 0 && <div aria-live="polite">
+            <h3 className="font-semibold">{t('history')}</h3>
+            <ol className="mt-2 max-h-64 divide-y divide-border overflow-auto text-sm">
+              {data.history.map(item => <li key={item.version} className="flex flex-wrap justify-between gap-1 py-2">
+                <span><strong>{t('result.' + item.decision)}</strong> · {item.reviewer}</span>
+                <span className="text-muted-foreground">{t('revision', { version: item.version })} · {stamp(item.time, lang)}</span>
+              </li>)}
+            </ol>
+          </div>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {data.status === 'ready' ? data.canRequest ?
+              <button disabled={busy} className={primary} onClick={() => request({ op: 'request', revision: data.revision })}>{t('ready')}</button> :
+              <p className="text-sm">{t('editor')}</p> :
+              data.status !== 'draft' && <p role="status" className="text-sm">{t('status.' + data.status)}
+                {data.polls > 0 && <> · {t('progress', { count: data.polls })}</>}</p>}
+            {manage}
+          </div>
+        </div>)}
+    </Frame>
+  )
+}

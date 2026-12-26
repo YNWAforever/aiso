@@ -11,7 +11,10 @@ type Data=Awaited<ReturnType<typeof loadEnterpriseWorkspace>>&{platformAdmin:boo
 const field='block w-full rounded border border-border bg-background p-2',button='min-h-11 rounded border border-border px-3 font-medium disabled:opacity-50',panel='space-y-4 rounded-xl border border-border bg-card p-5'
 const str=(value:unknown)=>value===null||value===undefined?'—':String(value)
 const formValue=(form:FormData,key:string)=>String(form.get(key)??'')
-export function EnterpriseWorkspace({clientId,lang,selectedReport=null,initialView=null}:{clientId:string;lang:string;selectedReport?:ExecutiveSnapshot|null;initialView?:Data|null}){
+export function EnterpriseWorkspace({clientId,lang,selectedReport=null,initialView=null,weeklyWindow}:{
+ clientId:string;lang:string;selectedReport?:ExecutiveSnapshot|null;initialView?:Data|null
+ weeklyWindow?: { start: string; end: string }
+}){
  const c=(lang==='zh-HK'?zhHK:en).enterpriseOS,base=`/api/clients/${clientId}/enterprise`
  const[view,setView]=useState(initialView),[busy,setBusy]=useState(false),[error,setError]=useState(false),[notice,setNotice]=useState(''),[oneTime,setOneTime]=useState('')
  const manager=view?.role==='manager',editor=manager||view?.role==='editor',state=(value:unknown)=>c.states[str(value) as keyof typeof c.states]??c.unknown
@@ -37,7 +40,20 @@ export function EnterpriseWorkspace({clientId,lang,selectedReport=null,initialVi
    {input('name',c.name,view.branding.name)}{input('companyName',c.companyName,view.branding.companyName)}{input('primaryColor',c.color,view.branding.primaryColor,'color')}{input('logoUrl',c.logo,view.branding.logoUrl??'','url',false)}<label>{c.locale}<select name="locale" className={field} defaultValue={view.branding.locale}>{languages}</select></label><button className={button} disabled={busy}>{c.save}</button>
   </form></section>}
   <section className={panel}><h2 className="text-xl font-semibold">{c.reports}</h2><p>{c.decisionHelp}</p>
-   {editor&&<form className="flex flex-wrap items-end gap-3" onSubmit={submit(f=>void act('reports',{start:formValue(f,'start'),end:formValue(f,'end'),locale:formValue(f,'locale')}))}>{input('start',c.start,new Date(Date.now()-27*86400000).toISOString().slice(0,10),'date')}{input('end',c.end,new Date().toISOString().slice(0,10),'date')}<label>{c.locale}<select name="locale" className={field} defaultValue={lang}>{languages}</select></label><button className={button} disabled={busy}>{c.createReport}</button></form>}
+   {editor&&<form className="flex flex-wrap items-end gap-3" onSubmit={submit(f=>void act('reports',{start:formValue(f,'start'),end:formValue(f,'end'),locale:formValue(f,'locale')}))}>
+    {input('start',c.start,new Date(Date.now()-27*86400000).toISOString().slice(0,10),'date')}
+    {input('end',c.end,new Date().toISOString().slice(0,10),'date')}
+    {weeklyWindow && <button className={button} type="button" onClick={event => {
+      const form = event.currentTarget.form
+      if (!form) return
+      for (const key of ['start','end'] as const) {
+        const date = form.elements.namedItem(key)
+        if (date instanceof HTMLInputElement) date.value = weeklyWindow[key]
+      }
+    }}>{(lang==='zh-HK'?zhHK:en).weeklyReview.lastWeek}</button>}
+    <label>{c.locale}<select name="locale" className={field} defaultValue={lang}>{languages}</select></label>
+    <button className={button} disabled={busy}>{c.createReport}</button>
+   </form>}
    {editor&&<form className="flex flex-wrap items-end gap-3" onSubmit={submit(f=>void act('draft-review',{draftId:formValue(f,'draftId')}))}><label>{c.reviewDraft}<select className={field} name="draftId" required><option value="">—</option>{view.visibilityDrafts.map(row=><option key={str(row.id)} value={str(row.id)}>{state(row.kind)} · {str(row.locale)} · {str(row.created_at)}</option>)}</select></label><button className={button} disabled={busy}>{c.workflow}</button><Link className="underline" href={`/${lang}/dashboard/${clientId}/visibility`}>{c.draftId}</Link></form>}
    {!view.artifacts.length&&empty}{view.artifacts.map(row=><div key={str(row.id)} className="space-y-3 rounded border p-4"><p className="font-semibold">{state(row.kind)} · {state(row.decision??'draft')} · {str(row.created_at)}</p><p className="break-all text-xs">{c.hash}: {str(row.content_hash)}</p><details><summary className="cursor-pointer">{c.details}</summary>{row.kind==='executive_report'?<ExecutiveReportBody snapshot={row.payload as ExecutiveSnapshot} lang={lang}/>:<pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-sm">{JSON.stringify(row.payload,null,2)}</pre>}</details>
     {row.kind==='executive_report'&&<Link className="inline-flex min-h-11 items-center underline" href={`/${lang}/dashboard/${clientId}/enterprise?report=${str(row.id)}`}>{c.open}</Link>}

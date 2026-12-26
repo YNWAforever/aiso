@@ -4,6 +4,8 @@ import { StudioConnections, type StudioDriveNotice } from '@/components/dashboar
 import { requireStudioBrand, loadStudioConnection } from '@/lib/conversation-studio/secondary'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 import { isFeatureEnabled } from '@/lib/flags'
+import { WeeklyConnection } from '@/components/enterprise/WeeklyReview'
+import { weeklyEnabled } from '@/lib/integrations/weekly-review/policy'
 import { guidedAssistantHref } from '@/lib/operating-loop/links'
 import { GuidedAssistantPanelOpened } from '@/components/operating/GuidedBeacons'
 
@@ -35,6 +37,8 @@ export default async function AssistantConnectionsPage({
         {t('assistantDock.backToAssistant')}
       </Link>
       <h1 className="text-2xl font-black tracking-tight text-foreground sm:text-3xl">{t('assistantDock.connections')}</h1>
+      {weeklyEnabled() && resolveCommercialEntitlement(profile.accounts).features.enterprise_workflows &&
+        <WeeklyConnection key={clientId} clientId={clientId} />}
       <StudioConnections
         gscAccess={gscAccess}
         clientId={clientId}

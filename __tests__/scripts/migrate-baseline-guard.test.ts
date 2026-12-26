@@ -183,11 +183,21 @@ function allRelations() {
     'funnel_daily_aggregates',
     // 128: Phase 11.1 lifecycle preferences and in-app reminder ledger; authored only.
     'lifecycle_preferences', 'lifecycle_reminders',
+    // 131: private weekly review. Verified in disposable PGlite only.
+    'weekly_review_grants', 'weekly_reviews', 'weekly_review_events',
     ...listMigrationFiles().flatMap(f => migrationCreatedIndexes(sqlFor(f))),
   ])
 }
 
 describe('unappliedBaselineClaims', () => {
+  it('requires the private decision log before baselining weekly reviews', () => {
+    const relations = allRelations()
+    relations.delete('weekly_review_events')
+    expect(unappliedBaselineClaims(entries(listMigrationFiles()), relations)).toEqual([
+      { filename: '131_weekly_reviews.sql', missing: ['weekly_review_events'] },
+    ])
+  })
+
   it('passes a baseline whose objects all exist', () => {
     const files = listMigrationFiles()
 

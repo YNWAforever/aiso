@@ -42,6 +42,9 @@ import { describe, expect, it } from 'vitest'
  * tenant at all.
  */
 const TENANT_TABLES: Record<string, string> = {
+  weekly_review_grants: 'account_id + client_id (131)',
+  weekly_reviews: 'account_id + client_id + approved artifact version (131)',
+  weekly_review_events: 'account_id + client_id + job (131)',
   // Direct `account_id` column.
   outcome_integration_settings: 'account_id + client_id (071/072)',
   site_edit_jobs: 'account_id + client_id, composite FK onto the approved version (089)',
