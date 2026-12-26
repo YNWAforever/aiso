@@ -61,10 +61,17 @@ button:disabled,.file:has(:disabled){opacity:.6;cursor:default}
   <div class="tools">
     <label class="file"><span id="discovery-label"></span><input id="discovery" type="file" accept=".json,application/json"></label>
     <label class="file" id="capture-pick" hidden><span id="capture-label"></span><input id="capture" type="file" accept=".json,application/json"></label>
+    <label class="file" id="offered-pick" hidden><span id="offered-label"></span><input id="candidate" type="file" accept=".json,application/json"></label>
+    <label class="file" id="origin-pick" hidden><span id="origin-label"></span><input id="origin" type="file" accept=".json,application/json"></label>
     <button type="button" id="clear-intake" hidden></button>
   </div>
   <output id="intake-result" aria-live="polite"></output>
   <p id="intake-details"></p>
+  <p id="origin-state" aria-live="polite" hidden></p>
+  <div id="revision-review" hidden>
+    <p id="revision-feedback" role="status"></p>
+    <div class="tools"><button type="button" id="adopt"></button><button type="button" id="dismiss"></button></div>
+  </div>
   <button type="button" id="intake-download" hidden></button>
 </div>
 <p id="rules"></p><div id="groups"></div>

@@ -6,6 +6,7 @@ import type { CatalogueVerdict,verifyContract } from './sandbox-catalogue'
 import {controlNames,type ControlVerdict} from './sandbox-playback'
 
 export type PilotContext={
+  history?:import('./pilot-governance').PilotEntry[]
   binding:CompatibilityBinding
   activity:Record<'pending'|'reconcile'|'blocked'|'drafts',number>
   humanSignoff:'pending';liveRelease:'blocked';vendorConnected:false;externalSpend:0

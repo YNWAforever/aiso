@@ -40,7 +40,7 @@ Each isolated playback allows one synthetic job, one submission, at most two rea
 
 - The integration owner stops the rehearsal on schema drift, ambiguous ownership or unexpected fields. Discard the affected input and obtain a corrected, sanitised example. Start again with a fresh binding when the grant, run, decision or validation changes.
 - Operations investigates interruptions with the manager. A confirmed receipt may be checked through the existing reconciliation flow. If a second job claims the same receipt under the same account and client, including an earlier grant, the first job retains it. The later job records `duplicate_receipt` and enters reconciliation without a receipt, lease or scheduled read. Only closure is available. Never resubmit on that basis.
-- QA checks that no delivery, automatic approval or provider call occurred. The [worker integration tests](../../__tests__/weekly-review/sandbox-worker.test.ts) inject playback into the real job processor with disposable records. The runtime provider registry is unchanged. Follow the [rollback guide](weekly-review-release.md) to hide the feature while retaining the ledger. No migration is needed.
+- QA checks that no delivery, automatic approval or provider call occurred. The [worker integration tests](../../__tests__/weekly-review/sandbox-worker.test.ts) inject playback into the real job processor with disposable records. The runtime provider registry is unchanged. Follow the [rollback guide](weekly-review-release.md) to hide the feature while retaining the ledger. The [manager history](creativemax-provenance.md) uses migration 147. Retain that ledger during feature rollback.
 
 ### Decision record
 
@@ -64,4 +64,4 @@ node node_modules/vitest/vitest.mjs run __tests__/weekly-review/pilot-controls.t
 node node_modules/vitest/vitest.mjs run --config tests/weekly-review/vitest.config.ts --testTimeout=600000 --hookTimeout=180000
 ~~~
 
-Review `artifacts/weekly-review-s24/` for the English and zh-HK reports. Keep bound examples local and separate from reusable, sanitised schema fixtures.
+Review `artifacts/weekly-review-s25/` for the English and zh-HK reports. Keep bound examples local and separate from reusable, sanitised schema fixtures.

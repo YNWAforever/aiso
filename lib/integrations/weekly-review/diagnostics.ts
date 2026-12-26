@@ -10,6 +10,7 @@ import { rehearseRecovery, rehearsalSize } from './rehearsal'
 
 // Version the approved, local contract, never a customer request or receipt.
 const contract = createHash('sha256').update(JSON.stringify([offlineMapping, protocol, 'guards.v3',rehearsalSize])).digest('hex')
+export {contract as diagnosticContract}
 
 /** Negative cases run only against the built-in simulator. No request-selectable transport. */
 export async function checkGuards() {

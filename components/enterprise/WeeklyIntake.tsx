@@ -3,7 +3,7 @@
 import {useEffect,useState} from 'react'
 import {useTranslations} from 'next-intl'
 import type {pilotReport} from '@/lib/integrations/weekly-review/pilot'
-import {followUps,governanceReport,type Delivery,type FollowUps} from '@/lib/integrations/weekly-review/pilot-governance'
+import {criteria,followUps,pilotAcceptance,type Delivery,type FollowUps,type PilotEntry} from '@/lib/integrations/weekly-review/pilot-governance'
 
 type Props={
   local:NonNullable<ReturnType<typeof pilotReport>>
@@ -11,26 +11,31 @@ type Props={
   actions:FollowUps
   setActions:(actions:FollowUps)=>void
   disabled:boolean
-  prepare:(action:'contract'|'capture'|'register',file?:File)=>Promise<void>
+  history:PilotEntry[]
+  changed:boolean
+  prepare:(action:'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment',file?:File)=>Promise<void>
   clear:()=>void
 }
 const button='inline-flex min-h-11 items-center rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60'
 
-export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,clear}:Props){
+export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,clear,history,changed}:Props){
   const t=useTranslations('weeklyReview')
   const [tick,setTick]=useState(0)
-  const deadline=files.contract?.status==='matched'?Date.parse(files.contract.validUntil):null
+  const now=Math.max(tick,Date.parse(local.observedAt))
+  const deadline=Math.min(...[files.contract,files.candidate,files.origin].map(item=>
+    item && 'validUntil' in item?Date.parse(item.validUntil):Infinity).filter(value=>value>now))
   useEffect(()=>{
     if(!deadline || deadline>=Date.parse(local.validUntil)) return
     const timer=setTimeout(()=>setTick(Date.now()),Math.max(0,deadline-Date.now()))
     return ()=>clearTimeout(timer)
   },[deadline,local.validUntil])
-  const report=governanceReport(local,files,actions,Math.max(tick,Date.parse(local.observedAt)))
-  if(!report) return null
+  const assessment=pilotAcceptance(local,files,actions,history,now)
+  if(!assessment) return null
+  const {register:report,comparison,provenance}=assessment
   const {contract,capture,status}=report.review
   const error=contract.status!=='matched'?contract.status:capture.status
-  const pick=(kind:'contract'|'capture')=><label className={button+' relative overflow-hidden focus-within:ring-2'}>
-    {t('intake.'+kind)}
+  const pick=(kind:'contract'|'capture'|'candidate'|'origin')=><label className={button+' relative overflow-hidden focus-within:ring-2'}>
+    {kind==='candidate'?t('assurance.compare'):kind==='origin'?t('assurance.pick'):t('intake.'+kind)}
     <input type="file" accept=".json,application/json" disabled={disabled} className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
       onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(file) void prepare(kind,file)}}/>
   </label>
@@ -39,8 +44,8 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
       <h6 className="font-semibold">6. {t('intake.title')}</h6>
       <p className="text-xs">{t('intake.scope')}</p>
       <div className="flex flex-wrap gap-2">
-        {pick('contract')}
-        {contract.status==='matched' && pick('capture')}
+        {contract.status==='matched'?pick('candidate'):pick('contract')}
+        {contract.status==='matched' && !comparison && pick('capture')}
         {files.contract && <button type="button" disabled={disabled} onClick={clear}
           className="min-h-11 px-2 underline">{t('intake.clear')}</button>}
       </div>
@@ -57,10 +62,32 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
           {' '}<code>{item.field}</code> · {t('contractRule.'+item.rule)}</p>)}
       </div>
       <p className="text-xs text-muted-foreground">{t('intake.help')}</p>
+      {comparison && <div data-testid="revision" className="space-y-2 rounded-lg border border-border p-3 text-xs">
+        {'from' in comparison && <p className="font-semibold">{t('assurance.delta',{from:comparison.from!,to:comparison.to!})}</p>}
+        <p role="status">{t('assurance.comparison.'+comparison.status)}</p>
+        {comparison.status==='rejected' && comparison.findings.map((item,i)=><p key={i} className="break-words">
+          {t('boundaryName.'+item.boundary)} · <code>{item.field}</code> · {t('contractRule.'+item.rule)}</p>)}
+        {comparison.status==='newer' && <p>
+          {[comparison.pagesChanged && t('assurance.pages'),comparison.expiryChanged && t('assurance.expiry')].filter(Boolean).join(' · ') ||
+            t('assurance.unchanged')} · {t('assurance.date',{date:comparison.candidateUntil.slice(0,16).replace('T',' ')})}
+        </p>}
+        <div className="flex flex-wrap gap-2">
+          {comparison.status==='newer' && <button type="button" className={button} disabled={disabled}
+            onClick={()=>prepare('adopt')}>{t('assurance.adopt')}</button>}
+          <button type="button" className={button} disabled={disabled}
+            onClick={()=>prepare('dismiss')}>{t('assurance.dismiss')}</button>
+        </div>
+      </div>}
+      {capture.status==='matched' && !comparison && <div data-testid="origin" className="space-y-2 border-t border-border pt-3">
+        <h6 className="font-semibold">{t('assurance.title')}</h6>
+        <p className="text-xs">{t('assurance.help')}</p>
+        {pick('origin')}
+        <p role="status" className="text-xs font-medium">{t('assurance.origin.'+provenance.status)}</p>
+      </div>}
     </section>
     <section data-testid="governance" className="space-y-3 border-t border-border pt-3">
       <h6 className="font-semibold">{t('intake.governance')}</h6>
-      <p className="text-xs">{t('intake.registerHelp')}</p>
+      <p className="text-xs">{t('assurance.scope')}</p>
       <div className="divide-y divide-border">
         {report.rows.map(row=><div key={row.gate} className="flex flex-wrap items-center justify-between gap-2 py-2">
           <div className="min-w-0 space-y-1">
@@ -79,6 +106,38 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
       </div>
       <p className="text-xs">{t('intake.expires',{time:report.reviewUntil.slice(0,16).replace('T',' ')})}</p>
       <button type="button" className={button} disabled={disabled} onClick={()=>prepare('register')}>{t('intake.export')}</button>
+    </section>
+    <section data-testid="pilot-history" className="space-y-3 border-t border-border pt-3">
+      <h6 className="font-semibold">{t('assurance.history')}</h6>
+      <p className="text-xs">{t('intake.registerHelp')}</p>
+      {changed && <p className="text-xs text-tone-warning-fg" role="alert">{t('assurance.changed')}</p>}
+      <button type="button" className={button} disabled={disabled || !assessment.checks.revision || assessment.checks.saved}
+        onClick={()=>prepare('save')}>{t('assurance.save')}</button>
+      <div aria-live="polite" className="space-y-2 text-xs">
+        {!history.length && <p>{t('assurance.empty')}</p>}
+        {history.map(entry=><details key={entry.version} className="rounded-lg bg-muted/60 p-3">
+          <summary className="cursor-pointer font-semibold">
+            {t('assurance.version',{version:entry.version,revision:entry.contractRevision})}
+            <span className="mt-1 block font-normal">
+              {t('intake.source.'+entry.source)} · {t(entry.current?'assurance.current':'assurance.previous')} ·
+              {' '}{t('assurance.recorded',{date:entry.recordedAt.slice(0,16).replace('T',' ')})}
+            </span>
+          </summary>
+          <dl className="mt-2 space-y-2">{report.rows.map((row,i)=><div key={row.gate} className="flex flex-wrap justify-between gap-1">
+            <dt>{t('pilotGate.'+row.gate)}</dt><dd>{t('intake.action.'+entry.actions[i])}</dd>
+          </div>)}</dl>
+        </details>)}
+      </div>
+    </section>
+    <section data-testid="pilot-acceptance" className="space-y-3 border-t border-border pt-3">
+      <h6 className="font-semibold">{t('assurance.assessment')}</h6>
+      <p role="status" className="text-sm font-semibold text-tone-warning-fg">{t('assurance.result.'+assessment.exercise)}</p>
+      <dl className="grid gap-2 text-xs sm:grid-cols-2">{criteria.map(key=><div key={key}
+        className="flex flex-wrap items-center justify-between gap-1 rounded-lg bg-muted/60 p-2">
+        <dt>{t('assurance.check.'+key)}</dt>
+        <dd className="font-semibold">{t(assessment.checks[key]?'assurance.yes':'assurance.no')}</dd>
+      </div>)}</dl>
+      <button type="button" className={button} disabled={disabled} onClick={()=>prepare('assessment')}>{t('assurance.export')}</button>
     </section>
   </>
 }

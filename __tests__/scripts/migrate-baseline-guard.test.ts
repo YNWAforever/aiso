@@ -196,11 +196,20 @@ function allRelations() {
     'weekly_review_sandbox_decisions',
     'weekly_review_recovery_actions',
     'weekly_review_sandbox_validations',
+    'weekly_review_pilot_history',
     ...listMigrationFiles().flatMap(f => migrationCreatedIndexes(sqlFor(f))),
   ])
 }
 
 describe('unappliedBaselineClaims', () => {
+  it('requires the pending pilot history ledger before baselining 147', () => {
+    const relations = allRelations()
+    relations.delete('weekly_review_pilot_history')
+    expect(unappliedBaselineClaims(entries(listMigrationFiles()), relations)).toEqual([
+      { filename: '147_weekly_review_pilot_history.sql', missing: ['weekly_review_pilot_history'] },
+    ])
+  })
+
   it('requires the private decision log before baselining weekly reviews', () => {
     const relations = allRelations()
     relations.delete('weekly_review_events')

@@ -111,7 +111,7 @@ afterEach(async()=>{
   }
 })
 
-it('installs 131–146 and serialises duplicate requests, worker claims, decisions and rollback across connections',async()=>{
+it('installs 131–147 and serialises duplicate requests, worker claims, decisions and rollback across connections',async()=>{
   const pg=await seed()
   const {revision}=await (await call({op:'grant',revision:0,settings})).json()
   const release=await report()
@@ -168,7 +168,27 @@ it('installs 131–146 and serialises duplicate requests, worker claims, decisio
   console.log('PostgreSQL 16 simultaneous transactions',peak,'distinct write sessions',backends.size)
 })
 
-it('upgrades a populated 133 fixture through 146 and preserves the historical measurement',async()=>{
+it('serialises pilot history inserts and keeps both sign-offs outside the database write',async()=>{
+  const pg=await seed()
+  const {revision}=await (await call({op:'grant',revision:0,settings})).json()
+  await call({op:'diagnose'})
+  const diagnosticAt=(await (await call({op:'rehearseSandbox',revision})).json()).diagnostic.checkedAt
+  await call({op:'rehearseSandbox',revision,diagnosticAt,runVersion:1})
+  const base={revision,diagnosticAt,runVersion:2}
+  await call({...base,op:'decideSandbox',reviewVersion:0,decision:'accept'})
+  await call({...base,op:'validateSandbox',reviewVersion:1,validationVersion:0})
+  const input={...base,op:'recordPilotFollowup',reviewVersion:1,validationVersion:1,expectedRevision:0,
+    choice:{source:'fixture',contractRevision:7,actions:Array(6).fill('request')}}
+  const results=await Promise.all(Array.from({length:4},()=>call(input)))
+  expect(results.map(r=>r.status).sort()).toEqual([200,409,409,409])
+  expect(await results.find(r=>r.ok)!.json()).toMatchObject({history:[{version:1,current:true}],
+    humanSignoff:'pending',liveRelease:'blocked',vendorConnected:false,externalSpend:0})
+  expect((await pg.query('select version from weekly_review_pilot_history where account_id=$1 and client_id=$2',
+    [ids.account,ids.client])).rows).toEqual([{version:1}])
+  console.log('Pilot history: four writers, one pending record, three stale writes rejected')
+})
+
+it('upgrades a populated 133 fixture through 147 and preserves the historical measurement',async()=>{
   const pg=await seed({sprint3:true})
   await changeGrant({...scope,actor:ids.manager,domain:'example.com'},0,settings)
   const id=await pastWork(1,'legacy')
@@ -176,8 +196,8 @@ it('upgrades a populated 133 fixture through 146 and preserves the historical me
   const before=await read()
   expect(before).toHaveLength(1)
   await pg.exec('reset role')
-  const migrations=readdirSync('supabase/migrations').filter(path=>/^(13[4-9]|14[0-6])_weekly_review_.*\.sql$/.test(path)).sort()
-  expect(migrations).toHaveLength(13)
+  const migrations=readdirSync('supabase/migrations').filter(path=>/^(13[4-9]|14[0-7])_weekly_review_.*\.sql$/.test(path)).sort()
+  expect(migrations).toHaveLength(14)
   for(const path of migrations) await pg.exec(readFileSync('supabase/migrations/'+path,'utf8'))
   await pg.exec('set role aeo_app')
   expect(await read()).toEqual(before)

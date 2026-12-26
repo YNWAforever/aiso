@@ -20,9 +20,10 @@ import { ids } from '../../__tests__/enterprise/fixture'
 import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
-import {intakeFixture} from './intake-fixture'
+import {signedExample} from './intake-fixture'
+import origins from './fixtures/origin-examples.json'
 
-const output = 'artifacts/weekly-review-s24'
+const output = 'artifacts/weekly-review-s25'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -75,6 +76,7 @@ async function exercise(lang:string,acceptance:boolean) {
   const onboardingBodies:string[]=[]
   const comparisonBodies:string[]=[]
   const pilotBodies:string[]=[]
+  const historyBodies:string[]=[]
   let failSnapshot = false
   let failAnswers = false
   page.on('pageerror', err => errors.push(err.message))
@@ -93,6 +95,7 @@ async function exercise(lang:string,acceptance:boolean) {
       if (req.method()==='POST' && req.postDataJSON()?.op==='prepareOnboarding') onboardingBodies.push(req.postData()!)
       if (req.method()==='POST' && req.postDataJSON()?.op==='prepareCompatibility') comparisonBodies.push(req.postData()!)
       if (req.method()==='POST' && req.postDataJSON()?.op==='preparePilot') pilotBodies.push(req.postData()!)
+      if (req.method()==='POST' && req.postDataJSON()?.op==='recordPilotFollowup') historyBodies.push(req.postData()!)
       if (failSnapshot && url.pathname==='/api/dashboard/weekly-reviews' && req.method()==='POST') {
         failSnapshot=false
         return intercept.fulfill({ status:500,contentType:'application/json',body:'{}' })
@@ -486,7 +489,7 @@ async function exercise(lang:string,acceptance:boolean) {
         mapping:{passed:true,actions:4,controls:8,extraHolds:3,recovery:8},queueClear:true,localReview:'complete'})
       expect(readiness).not.toMatch(/local_start|local_mention_count|handoff-reference|private-catalogue|packet|accountId|clientId|https?:/i)
       writeFileSync(output+'/pilot-readiness-'+lang+'.json',readiness)
-      const delivery=intakeFixture(Date.now(),true)
+      const delivery=signedExample(true)
       const discovery=pilot.getByTestId('intake')
       const register=pilot.getByTestId('governance')
       await discovery.getByText(t.intake.state.contract).waitFor()
@@ -501,6 +504,13 @@ async function exercise(lang:string,acceptance:boolean) {
       const rawCapture=JSON.stringify(delivery.capture,null,2)
       await loadPilot(t.intake.capture,rawCapture)
       await discovery.getByText(t.intake.state.fixtureOnly).waitFor()
+      const a=t.assurance
+      await loadPilot(a.pick,JSON.stringify(origins.default7))
+      await discovery.getByText(a.origin.pair).waitFor()
+      await capture('origin-rejected','origin')
+      await loadPilot(a.pick,JSON.stringify(origins.edited7))
+      await discovery.getByText(a.origin.example).waitFor()
+      await capture('origin-verified','origin')
       await capture('intake-match','intake')
       expect(await register.getByRole('combobox').count()).toBe(6)
       await register.getByLabel(t.pilotGate.sandboxAccess).selectOption('correct')
@@ -519,8 +529,34 @@ async function exercise(lang:string,acceptance:boolean) {
       writeFileSync(output+'/governance-'+lang+'.json',follow)
       writeFileSync(output+'/discovery-'+lang+'.json',delivery.contract)
       writeFileSync(output+'/capture-'+lang+'.json',rawCapture)
+      writeFileSync(output+'/origin-'+lang+'.json',JSON.stringify(origins.edited7,null,2))
+      const records=pilot.getByTestId('pilot-history')
+      const exercise=pilot.getByTestId('pilot-acceptance')
+      await button(a.save).click()
+      await records.locator('summary').first().waitFor()
+      expect(await button(a.save).isDisabled()).toBe(true)
+      const held=JSON.parse(await pilotFile(a.export))
+      expect(held.outstanding).toEqual(['followUps'])
+      expect(held.history).toHaveLength(1)
+      await register.getByLabel(t.pilotGate.sandboxAccess).selectOption('request')
+      await register.getByLabel(t.pilotGate.operations).selectOption('request')
+      await button(a.save).click()
+      await exercise.getByText(a.result.complete).waitFor()
+      await records.locator('summary').nth(1).click()
+      await capture('followup-history','pilot-history')
+      await capture('local-acceptance-checks','pilot-acceptance')
+      const assessment=await pilotFile(a.export)
+      const result=JSON.parse(assessment)
+      expect(result).toMatchObject({format:'weekly-pilot-acceptance.v1',exercise:'complete',acceptance:'held',
+        provenance:{status:'example'},outstanding:[],humanSignoff:'pending',languages:{en:'pending','zh-HK':'pending'},
+        vendorContractVerified:false,sandboxVerified:false,liveRelease:'blocked',pilot:'hold',externalSpend:0})
+      expect(result.history.map((item:{version:number})=>item.version)).toEqual([2,1])
+      expect(assessment).not.toMatch(/digest|signature|ticket|packet|accountId|clientId|sha256|capture-1|local_start/i)
+      writeFileSync(output+'/pilot-acceptance-'+lang+'.json',assessment)
       await capture('pilot','weekly-pilot')
       await page.setViewportSize({width:375,height:812})
+      await capture('history-mobile','pilot-history')
+      await capture('acceptance-mobile','pilot-acceptance')
       await capture('governance-mobile','governance')
       await capture('intake-mobile','intake')
       await capture('pilot-mobile','weekly-pilot')
@@ -528,6 +564,21 @@ async function exercise(lang:string,acceptance:boolean) {
       await capture('controls-mobile','pilot-controls')
       await audit('pilot','[data-testid="weekly-pilot"]')
       await page.setViewportSize({width:1200,height:940})
+      await loadPilot(a.compare,delivery.contract+' ')
+      await discovery.getByText(a.comparison.conflict).waitFor()
+      expect(await button(a.adopt).count()).toBe(0)
+      await capture('revision-conflict','revision')
+      await button(a.dismiss).click()
+      await exercise.getByText(a.result.complete).waitFor()
+      await loadPilot(a.compare,signedExample(true,8).contract)
+      await discovery.getByText(a.comparison.newer).waitFor()
+      await capture('revision-next','revision')
+      await button(a.adopt).click()
+      await discovery.getByText(t.intake.state.capture).waitFor()
+      expect(await page.getByLabel(a.pick).count()).toBe(0)
+      await exercise.getByText(a.result.incomplete).waitFor()
+      expect(await records.locator('summary').count()).toBe(2)
+      await button(t.intake.clear).click()
       await loadPilot(t.intake.contract,'{"unknown":"private-entry"}')
       await discovery.getByText(t.intake.issue.format).waitFor()
       expect(await discovery.innerText()).not.toContain('private-entry')
@@ -542,7 +593,12 @@ async function exercise(lang:string,acceptance:boolean) {
       await button(t.profileReset).click()
       expect(await button(t.pilotExport).count()).toBe(0)
       expect(await pilot.getByTestId('governance').count()).toBe(0)
-      expect(pilotBodies).toHaveLength(24)
+      expect(pilotBodies).toHaveLength(32)
+      expect(historyBodies).toHaveLength(2)
+      for(const value of historyBodies){
+        expect(Object.keys(JSON.parse(value).choice).sort()).toEqual(['actions','contractRevision','source'])
+        expect(value).not.toMatch(/digest|signature|ticket|packet|accountId|clientId|sha256|capture-1|local_start/i)
+      }
       for(const value of pilotBodies) expect(Object.keys(JSON.parse(value)).sort()).toEqual(
         ['diagnosticAt','op','reviewVersion','revision','runVersion','validationVersion'])
     }

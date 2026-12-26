@@ -1,10 +1,11 @@
 import {aliasGroups,inspectProfile,profileLimit,sampleProfile,type AliasGroup,type MappingProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
 import {pilotGates} from '@/lib/integrations/weekly-review/pilot'
-import {checkCapture,checkIntake,deliveryReport,intakeText,type Intake,type Capture} from '@/lib/integrations/weekly-review/intake'
+import {readCapture,checkIntake,deliveryReport,intakeText,type Intake,type Capture} from '@/lib/integrations/weekly-review/intake'
+import {checkOrigin,compareRevision,originReview,type Origin} from '@/lib/integrations/weekly-review/provenance'
 import {catalogueLimit,expectedCatalogue,verifyContract} from '@/lib/integrations/weekly-review/sandbox-catalogue'
 type Copy=Pick<typeof import('@/messages/en.json')['weeklyReview'],'pilotTitle'|'pilotGate'|'aliasGroup'|'profileRules'|
   'catalogueMatch'|'catalogueHelp'|'catalogueLoad'|'catalogueDownload'|'schemaIssue'|'boundaryName'|'contractRule'|'verificationExport'|
-  'intake'|'interopStatus'>
+  'intake'|'interopStatus'|'assurance'>
 declare const WORKSHEET_COPY:[Copy,Copy]
 
 // Local file only. No API, storage, credentials, customer data or recorded acceptance.
@@ -43,11 +44,15 @@ let loadError:string|null=null
 let importId=0
 let discovery:Intake|undefined
 let capture:Capture|undefined
+let receipt:Origin|undefined
+let candidate:Intake|undefined
 let expiry:ReturnType<typeof setTimeout>|undefined
 function clearIntake(){
   clearTimeout(expiry)
   discovery=undefined
   capture=undefined
+  receipt=undefined
+  candidate=undefined
 }
 
 const copy=()=>WORKSHEET_COPY[lang]
@@ -62,7 +67,25 @@ function showIntake(blocked:boolean){
   byId('discovery-label').textContent=t.contract
   byId<HTMLInputElement>('discovery').disabled=blocked
   byId('capture-label').textContent=t.capture
-  byId('capture-pick').hidden=blocked || report.contract.status!=='matched'
+  const a=copy().assurance
+  const preview=candidate && discovery && compareRevision(discovery,candidate)
+  byId('offered-label').textContent=a.compare
+  byId('origin-label').textContent=a.pick
+  byId('offered-pick').hidden=blocked || report.contract.status!=='matched'
+  byId('capture-pick').hidden=blocked || !!preview || report.contract.status!=='matched'
+  byId('origin-pick').hidden=blocked || !!preview || report.capture.status!=='matched'
+  byId('origin-state').hidden=byId('origin-pick').hidden
+  byId('origin-state').textContent=a.origin[originReview(discovery,capture,receipt).status]+' · '+a.help
+  byId('revision-review').hidden=!preview
+  if(preview){
+    const changes=preview.status==='rejected'?preview.findings.map(row=>
+      copy().boundaryName[row.boundary]+' · '+row.field+' · '+copy().contractRule[row.rule]):[]
+    const delta='from' in preview?a.delta.replace('{from}',String(preview.from)).replace('{to}',String(preview.to)):''
+    byId('revision-feedback').textContent=[delta,a.comparison[preview.status],...changes].filter(Boolean).join(' · ')
+    byId('adopt').textContent=a.adopt
+    byId('adopt').hidden=preview.status!=='newer'
+    byId('dismiss').textContent=a.dismiss
+  }
   byId('clear-intake').hidden=!discovery
   byId('clear-intake').textContent=t.clear
   byId('intake-download').textContent=t.download
@@ -79,9 +102,10 @@ function showIntake(blocked:boolean){
   for(const row of report.contract.findings)
     details.push(copy().boundaryName[row.boundary]+' · '+row.field+' · '+copy().contractRule[row.rule])
   byId('intake-details').textContent=details.join('\n')
-  if(report.contract.validUntil && report.contract.status==='matched'){
-    expiry=setTimeout(()=>showIntake(blocked),Math.min(2147483647,Math.max(0,Date.parse(report.contract.validUntil)-Date.now())))
-  }
+  const now=Date.now()
+  const due=Math.min(...[discovery,candidate,receipt].map(item=>item && 'validUntil' in item?
+    Date.parse(item.validUntil):Infinity).filter(value=>value>now))
+  if(Number.isFinite(due)) expiry=setTimeout(()=>showIntake(blocked),Math.min(2147483647,due-now))
 }
 function validate() {
   const {issue,profile}=inspectProfile(JSON.stringify(current))
@@ -230,11 +254,23 @@ exportReport.onclick=()=>{
   if(checked && !exportReport.hidden) download(checked,'weekly-contract-verification.json')
 }
 byId('clear-intake').onclick=()=>{++importId;clearIntake();validate()}
-byId('intake-download').onclick=()=>{
-  if(discovery && validate()) download(deliveryReport(discovery,capture),'weekly-intake-review.json')
+byId('dismiss').onclick=()=>{++importId;candidate=undefined;validate()}
+byId('adopt').onclick=()=>{
+  if(!candidate || !discovery || compareRevision(discovery,candidate).status!=='newer') return
+  ++importId
+  discovery=candidate
+  candidate=undefined
+  capture=undefined
+  receipt=undefined
+  validate()
 }
-for(const kind of ['contract','capture'] as const){
-  const input=byId<HTMLInputElement>(kind==='contract'?'discovery':'capture')
+byId('intake-download').onclick=()=>{
+  if(discovery && validate()) download({...deliveryReport(discovery,capture),format:'weekly-intake-review.v2',
+    provenance:originReview(discovery,capture,receipt),comparison:candidate?compareRevision(discovery,candidate):null},
+    'weekly-intake-review.json')
+}
+for(const kind of ['contract','capture','origin','candidate'] as const){
+  const input=byId<HTMLInputElement>(kind==='contract'?'discovery':kind)
   input.onchange=async()=>{
     const source=input.files?.[0]
     input.value=''
@@ -242,15 +278,26 @@ for(const kind of ['contract','capture'] as const){
     if(!source || !profile) return
     const id=++importId
     if(kind==='contract') clearIntake()
-    capture=undefined
+    if(kind==='capture'){capture=undefined;receipt=undefined}
+    if(kind==='origin') receipt=undefined
+    if(kind==='candidate') candidate=undefined
     validate()
-    const text=await intakeText(source,kind)
+    const text=await intakeText(source,kind==='candidate'?'contract':kind)
     if(id!==importId) return
-    if(kind==='contract'){
+    if(kind==='contract' || kind==='candidate'){
       const next=await checkIntake(text,profile)
       if(id!==importId) return
-      discovery=next
-    } else if(discovery) capture=checkCapture(text,discovery,profile)
+      if(kind==='contract') discovery=next
+      else candidate=next
+    } else if(kind==='capture' && discovery){
+      const next=await readCapture(text,discovery,profile)
+      if(id!==importId) return
+      capture=next
+    } else if(kind==='origin' && discovery && capture){
+      const checkedOrigin=await checkOrigin(text,discovery,capture)
+      if(id!==importId) return
+      receipt=checkedOrigin
+    }
     validate()
   }
 }

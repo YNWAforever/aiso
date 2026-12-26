@@ -173,12 +173,72 @@
         "correct": "要求修正",
         "escalate": "上報跟進"
       },
-      "registerHelp": "六項決定均待確認。跟進選項只保留在本頁，請匯出作記錄。更換檔案會重設選項，不會發送通知。",
+      "registerHelp": "更換檔案會重設未儲存的選項，請匯出保留本機副本。",
       "export": "下載試行跟進表",
       "summary": "版本 {revision} · 工具清單共 {pages} 頁",
       "counts": "22 則訊息 · 2 次連線 · 2 次提交 · 4 次讀取",
       "expires": "請於 {time} UTC 前覆核",
       "clear": "清除檔案"
+    },
+    "assurance": {
+      "title": "依據來源",
+      "pick": "核對來源證明",
+      "help": "只信任本機範例的公開金鑰，供應商身分仍未核實。",
+      "origin": {
+        "missing": "尚未載入來源證明",
+        "size": "來源證明超出 4 KiB。",
+        "format": "來源證明格式無效。",
+        "untrusted": "沒有此來源的受信任金鑰。",
+        "pair": "證明與這對檔案不符。",
+        "window": "證明不在有效期內。",
+        "invalid": "簽署不符。",
+        "unavailable": "此瀏覽器無法核實範例。",
+        "example": "已核實本機範例的簽署"
+      },
+      "compare": "比較版本",
+      "adopt": "採用較新版本",
+      "dismiss": "保留現有版本",
+      "delta": "版本 {from} → {to}",
+      "comparison": {
+        "baseline": "請載入有效的工具探索檔。",
+        "rejected": "未能接納新檔案，請檢查檔案及對應結構。",
+        "same": "檔案完全相同，現有配對不變。",
+        "conflict": "同一版本的檔案內容不同。",
+        "rollback": "建議版本較舊。",
+        "backdated": "發出時間早於現有版本。",
+        "source": "申報來源已更改。",
+        "expired": "合約不在有效期內。",
+        "newer": "版本相容。轉換後會清除通訊記錄、來源證明及跟進選項。"
+      },
+      "save": "儲存待跟進事項",
+      "history": "跟進記錄",
+      "recorded": "{date} UTC",
+      "empty": "本次授權尚未儲存跟進事項。",
+      "version": "記錄 {version} · 版本 {revision}",
+      "current": "本次驗證",
+      "previous": "過往驗證",
+      "changed": "跟進表已更新，請先覆核最新記錄再儲存。",
+      "scope": "儲存時只記錄版本、申報來源及六項跟進選項，不會傳送檔案或通知。所有決定均待確認。",
+      "assessment": "試行驗收",
+      "result": {
+        "complete": "離線演練完成 · 暫緩試行",
+        "incomplete": "離線演練未完成 · 暫緩試行"
+      },
+      "export": "下載驗收核對結果",
+      "yes": "通過",
+      "no": "待確認",
+      "check": {
+        "local": "佇列及控制措施",
+        "pair": "檔案配對",
+        "origin": "範例簽署",
+        "revision": "版本核對",
+        "saved": "已儲存跟進事項",
+        "followUps": "沒有待修正或上報事項"
+      },
+      "date": "有效期至 {date} UTC",
+      "pages": "頁數有變",
+      "expiry": "有效期有變",
+      "unchanged": "頁數及有效期不變"
     },
     "pilotGate": {
       "vendorContract": "供應商工具清單及結構",

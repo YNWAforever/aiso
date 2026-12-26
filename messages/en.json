@@ -173,12 +173,72 @@
         "correct": "Request correction",
         "escalate": "Escalate"
       },
-      "registerHelp": "All six decisions remain pending. Follow-ups stay on this page until export. Replacing a file resets them. Nothing is sent.",
+      "registerHelp": "Unsaved choices reset when files change. Export to keep a local copy.",
       "export": "Download follow-up register",
       "summary": "Revision {revision} · {pages} discovery pages",
       "counts": "22 messages · 2 sessions · 2 submissions · 4 reads",
       "expires": "Review before {time} UTC",
       "clear": "Clear files"
+    },
+    "assurance": {
+      "title": "Evidence origin",
+      "pick": "Check origin receipt",
+      "help": "Only the local example key is trusted. Vendor identity remains unverified.",
+      "origin": {
+        "missing": "No origin receipt",
+        "size": "Origin receipt exceeds 4 KiB.",
+        "format": "Invalid receipt format.",
+        "untrusted": "No trusted key for this source.",
+        "pair": "Receipt does not match both files.",
+        "window": "Receipt is outside its validity period.",
+        "invalid": "Signature did not match.",
+        "unavailable": "This browser cannot verify the example.",
+        "example": "Signed local example verified"
+      },
+      "compare": "Compare revision",
+      "adopt": "Use newer revision",
+      "dismiss": "Keep current revision",
+      "delta": "Revision {from} → {to}",
+      "comparison": {
+        "baseline": "Load a current discovery file.",
+        "rejected": "Candidate rejected. Check the file and mapped schemas.",
+        "same": "Identical file. The current pair is unchanged.",
+        "conflict": "Different file under the same revision.",
+        "rollback": "The proposed revision is older.",
+        "backdated": "The issue time precedes the current revision.",
+        "source": "The declared source changed.",
+        "expired": "A contract is outside its validity period.",
+        "newer": "Compatible revision. Switching clears the capture, origin and follow-ups."
+      },
+      "save": "Save pending follow-ups",
+      "history": "Follow-up history",
+      "recorded": "{date} UTC",
+      "empty": "No follow-ups saved for this grant.",
+      "version": "Entry {version} · Revision {revision}",
+      "current": "Current validation",
+      "previous": "Earlier validation",
+      "changed": "The register changed. Review the latest entry before saving again.",
+      "scope": "Save records only the revision, declared source and six follow-ups. It sends no files or notifications. All decisions remain pending.",
+      "assessment": "Pilot acceptance",
+      "result": {
+        "complete": "Offline exercise complete · Pilot on hold",
+        "incomplete": "Offline exercise incomplete · Pilot on hold"
+      },
+      "export": "Download acceptance checks",
+      "yes": "Passed",
+      "no": "Pending",
+      "check": {
+        "local": "Queue and controls",
+        "pair": "File pair",
+        "origin": "Example signature",
+        "revision": "Revision check",
+        "saved": "Saved follow-ups",
+        "followUps": "No corrections or escalations"
+      },
+      "date": "Valid until {date} UTC",
+      "pages": "Page count changed",
+      "expiry": "Expiry changed",
+      "unchanged": "Same page count and expiry"
     },
     "pilotGate": {
       "vendorContract": "Vendor catalogue and schemas",

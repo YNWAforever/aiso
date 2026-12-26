@@ -10,8 +10,9 @@ import {catalogueLimit,expectedCatalogue,verifyContract} from '@/lib/integration
 import {inspectInterop,interopLimit} from '@/lib/integrations/weekly-review/sandbox-interop'
 import {runLocalInterop} from '@/lib/integrations/weekly-review/sandbox-peer'
 import {controlNames,exerciseControls} from '@/lib/integrations/weekly-review/sandbox-playback'
-import {checkCapture,checkIntake,intakeText} from '@/lib/integrations/weekly-review/intake'
-import {governanceReport,type Delivery,type FollowUps} from '@/lib/integrations/weekly-review/pilot-governance'
+import {readCapture,checkIntake,intakeText} from '@/lib/integrations/weekly-review/intake'
+import {checkOrigin,compareRevision} from '@/lib/integrations/weekly-review/provenance'
+import {governanceReport,pendingChoice,pilotAcceptance,type Delivery,type FollowUps,type PilotEntry} from '@/lib/integrations/weekly-review/pilot-governance'
 import {WeeklyIntake} from './WeeklyIntake'
 
 type Props={
@@ -32,7 +33,10 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   const [evidence,setEvidence]=useState<PilotEvidence>({})
   const [files,setFiles]=useState<Delivery>({})
   const [actions,setActions]=useState<FollowUps>({})
+  const [history,setHistory]=useState<PilotEntry[]>([])
+  const [changed,setChanged]=useState(false)
   function resetFiles(next:Delivery={}){
+    setChanged(false)
     setFiles(next)
     setActions({})
   }
@@ -70,7 +74,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   }
 
   async function prepare(action:'kit'|'compare'|'export'|'template'|'validate'|'run'|'replay'|'controls'|'verify'|'refresh'|
-    'contract'|'capture'|'register',file?:File) {
+    'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment',file?:File) {
     if (!profile || busy || working || stale) return
     const id=++turn.current
     setWorking(true)
@@ -85,22 +89,37 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
     if(next!==evidence || action==='controls' || action==='contract') resetFiles()
     if(action==='capture') resetFiles({contract:files.contract})
     try {
-      // A profile, a sandbox file and its results are never part of this request.
+      // Only the explicit save sends six pending actions, a declared source and a revision.
       const limit=action==='validate'?catalogueLimit:action==='replay'?interopLimit:mappedLimit
-      const text=file && (action==='contract' || action==='capture') ? await intakeText(file,action) :
+      const text=file && (action==='contract' || action==='capture' || action==='candidate' || action==='origin')
+        ? await intakeText(file,action==='candidate'?'contract':action) :
         file && file.size<=limit ? await file.text() : null
       if (id!==turn.current) return
-      const incoming=action==='contract'?await checkIntake(text,profile):undefined
+      const incoming=action==='contract' || action==='candidate'?await checkIntake(text,profile):undefined
+      const capture=action==='capture' && files.contract?await readCapture(text,files.contract,profile):undefined
+      const origin=action==='origin' && files.contract && files.capture?await checkOrigin(text,files.contract,files.capture):undefined
       if (id!==turn.current) return
-      const res=await fetch('/api/dashboard/clients/'+encodeURIComponent(clientId)+'/weekly-review',{
+      const choice=action==='save'?pendingChoice(files,actions):null
+      if(action==='save' && !choice) return
+      const send=(save:boolean)=>fetch('/api/dashboard/clients/'+encodeURIComponent(clientId)+'/weekly-review',{
         method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({op:'preparePilot',revision,diagnosticAt,runVersion:binding.runVersion,
+        body:JSON.stringify({...(save?{op:'recordPilotFollowup',expectedRevision:history[0]?.version??0,choice}:{op:'preparePilot'}),
+          revision,diagnosticAt,runVersion:binding.runVersion,
           reviewVersion:binding.reviewVersion,validationVersion:binding.validationVersion}),
       })
+      let res=await send(!!choice)
+      if(id!==turn.current) return
+      // Refresh the observation after a concurrent write. Never repeat the write.
+      if(choice){
+        setChanged(res.status===409)
+        if(res.status===409) res=await send(false)
+      }
       if(!res.ok) throw Error('Unavailable')
       const context:PilotContext=await res.json()
       if(id!==turn.current) return
       if(!matches(binding,context.binding) || Date.parse(binding.validUntil)<=Date.now()) throw Error('Expired')
+      const records=context.history??[]
+      setHistory(records)
       if(action==='kit') {
         download(mappedSample(binding,profile),'weekly-sandbox-mapped.json')
         return
@@ -142,9 +161,16 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
       setEvidence(next)
       setReport(snapshot)
       if(snapshot.localReview!=='complete') resetFiles()
+      else if(action==='candidate' && incoming) setFiles({...files,candidate:incoming})
+      else if(action==='dismiss') setFiles({...files,candidate:undefined})
+      else if(action==='adopt' && files.contract && files.candidate &&
+        compareRevision(files.contract,files.candidate).status==='newer') resetFiles({contract:files.candidate})
       else if(incoming) resetFiles({contract:incoming})
-      else if(action==='capture' && files.contract) {
-        resetFiles({contract:files.contract,capture:checkCapture(text,files.contract,profile)})
+      else if(capture) resetFiles({contract:files.contract,capture})
+      else if(origin) setFiles({...files,origin})
+      else if(action==='assessment'){
+        const result=pilotAcceptance(snapshot,files,actions,records)
+        if(result) download(result,'weekly-pilot-acceptance.json')
       } else if(action==='register'){
         const register=governanceReport(snapshot,files,actions)
         if(register) download(register,'weekly-pilot-governance.json')
@@ -276,6 +302,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
       </ul>}
     </section>}
     {report?.localReview==='complete' && <WeeklyIntake local={report} files={files} actions={actions}
+      history={history} changed={changed}
       disabled={disabled} prepare={prepare} clear={()=>resetFiles()} setActions={setActions}/>}
     <section data-testid="pilot-readiness" className="space-y-2 rounded-xl border border-border p-3">
       <h6 className="font-semibold text-tone-warning-fg">{t('pilotHold')}</h6>

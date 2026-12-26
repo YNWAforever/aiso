@@ -2,14 +2,14 @@ import {createHash} from 'node:crypto'
 import catalogue from './fixtures/independent-catalogue.json'
 
 // Independently authored RPC messages. Neither the local peer nor the application's mapper generates this sample.
-export function intakeFixture(now:number,edited=false) {
+export function intakeFixture(now:number,edited=false,revision=7,validUntil?:string) {
   const tools=JSON.parse(JSON.stringify(catalogue.tools,(key,value)=>edited && value==='sample_start'?'local_start':
     edited && value==='mentions'?'local_mention_count':value).replaceAll('"mentions":',edited?'"local_mention_count":':'"mentions":'))
   const iso=(offset:number)=>new Date(now+offset).toISOString()
-  const common={mode:'offline',provider:'CreativeMax',source:'fixture',protocol:'2025-06-18',maxUnits:0,revision:7}
+  const common={mode:'offline',provider:'CreativeMax',source:'fixture',protocol:'2025-06-18',maxUnits:0,revision}
   const request=(id:number,method:string,params:object)=>({jsonrpc:'2.0',id,method,params})
   const response=(id:number,result:object)=>({jsonrpc:'2.0',id,result})
-  const intake={...common,format:'weekly-contract-intake.v1',issuedAt:iso(-60000),validUntil:iso(30*86400000),
+  const intake={...common,format:'weekly-contract-intake.v1',issuedAt:iso(-60000),validUntil:validUntil??iso(30*86400000),
     pages:[
       {request:request(41,'tools/list',{}),response:response(41,{tools:[tools[0]],nextCursor:'page-2'})},
       {request:request(42,'tools/list',{cursor:'page-2'}),response:response(42,{tools:[tools[1]]})},
@@ -50,4 +50,9 @@ export function intakeFixture(now:number,edited=false) {
   const capture={...common,format:'weekly-sandbox-evidence.v1',
     contractSha256:createHash('sha256').update(contract).digest('hex'),frames}
   return {contract,capture}
+}
+
+// Stable files for the detached test signatures. Never use a live key or vary the serialisation.
+export function signedExample(edited=false,revision:7|8=7){
+  return intakeFixture(Date.UTC(2026,0,revision),edited,revision,'2030-01-01T00:00:00.000Z')
 }

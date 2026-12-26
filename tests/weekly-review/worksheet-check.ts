@@ -8,14 +8,15 @@ import axe from 'axe-core'
 import {inspectProfile,sampleProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
-import {intakeFixture} from './intake-fixture'
+import {signedExample} from './intake-fixture'
+import origins from './fixtures/origin-examples.json'
 
 /** Standalone preparatory worksheet. No approval binding, server, storage or mock pilot session. */
 export async function checkWorksheet(browser:Browser,output:string) {
   const labels=({pilotTitle,pilotGate,aliasGroup,profileRules,catalogueMatch,catalogueHelp,catalogueLoad,
-    catalogueDownload,schemaIssue,boundaryName,contractRule,verificationExport,intake,interopStatus}:typeof en.weeklyReview)=>({
+    catalogueDownload,schemaIssue,boundaryName,contractRule,verificationExport,intake,interopStatus,assurance}:typeof en.weeklyReview)=>({
       pilotTitle,pilotGate,aliasGroup,profileRules,catalogueMatch,catalogueHelp,catalogueLoad,catalogueDownload,
-      schemaIssue,boundaryName,contractRule,verificationExport,intake,interopStatus})
+      schemaIssue,boundaryName,contractRule,verificationExport,intake,interopStatus,assurance})
   const result=await build({
     configFile:false,logLevel:'error',resolve:{alias:{'@':resolve('.')}},
     define:{WORKSHEET_COPY:JSON.stringify([labels(en.weeklyReview),labels(zh.weeklyReview)])},
@@ -48,10 +49,15 @@ export async function checkWorksheet(browser:Browser,output:string) {
       name:'catalogue.json',mimeType:'application/json',buffer:Buffer.from(text),
     })
     const catalogue=await exportTools()
-    const {contract,capture}=intakeFixture(Date.now())
+    const {contract,capture}=signedExample()
+    const newer=signedExample(false,8)
     const evidence=JSON.stringify(capture,null,2)
     writeFileSync(output+'/discovery-example.json',contract)
     writeFileSync(output+'/capture-example.json',evidence)
+    writeFileSync(output+'/origin-example.json',JSON.stringify(origins.default7,null,2))
+    writeFileSync(output+'/discovery-revision-8.json',newer.contract)
+    writeFileSync(output+'/capture-revision-8.json',JSON.stringify(newer.capture,null,2))
+    writeFileSync(output+'/origin-revision-8.json',JSON.stringify(origins.default8,null,2))
     const loadIntake=(id:string,raw:string)=>page.locator('#'+id).setInputFiles({
       name:'sample.json',mimeType:'application/json',buffer:Buffer.from(raw),
     })
@@ -60,18 +66,32 @@ export async function checkWorksheet(browser:Browser,output:string) {
     await loadIntake('capture',evidence.replaceAll('"capture-1"','"foreign"'))
     await page.getByText(en.weeklyReview.interopStatus.isolation,{exact:false}).waitFor()
     await loadIntake('capture',evidence)
+    await page.getByText(en.weeklyReview.intake.state.fixtureOnly).waitFor()
+    await loadIntake('origin',JSON.stringify(origins.default8))
+    await page.getByText(en.weeklyReview.assurance.origin.pair,{exact:false}).waitFor()
+    await loadIntake('origin',JSON.stringify(origins.default7))
+    await page.getByText(en.weeklyReview.assurance.origin.example,{exact:false}).waitFor()
     for(const [id,lang,labels] of [['english','en',en.weeklyReview],['chinese','zh-HK',zh.weeklyReview]] as const){
       await page.locator('#'+id).click()
       await page.getByText(labels.intake.state.fixtureOnly).waitFor()
       await page.locator('#intake').screenshot({path:output+'/worksheet-evidence-'+lang+'.png'})
       const [file]=await Promise.all([page.waitForEvent('download'),page.locator('#intake-download').click()])
       const text=readFileSync(await file.path(),'utf8')
-      expect(JSON.parse(text)).toMatchObject({status:'fixtureOnly',origin:'unverified',pilot:'hold',
+      expect(JSON.parse(text)).toMatchObject({format:'weekly-intake-review.v2',status:'fixtureOnly',origin:'unverified',pilot:'hold',
+        provenance:{status:'example'},
         contract:{revision:7,pages:2},capture:{status:'matched',frames:22},humanSignoff:'pending'})
       expect(text).not.toMatch(/sample_start|capture-1|ticket|page-2|sha256|digest/i)
       writeFileSync(output+'/intake-review-'+lang+'.json',text)
+      await loadIntake('candidate',newer.contract)
+      await page.getByText(labels.assurance.comparison.newer,{exact:false}).waitFor()
+      await page.locator('#intake').screenshot({path:output+'/worksheet-revision-'+lang+'.png'})
+      await page.locator('#dismiss').click()
     }
     await page.locator('#english').click()
+    await loadIntake('candidate',newer.contract)
+    await page.locator('#adopt').click()
+    await page.getByText(en.weeklyReview.intake.state.capture).waitFor()
+    expect(await page.locator('#origin-pick').isVisible()).toBe(false)
     writeFileSync(output+'/weekly-tool-catalogue.json',catalogue)
     const drift=JSON.parse(catalogue)
     drift.tools[0].outputSchema.additionalProperties=true

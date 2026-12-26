@@ -4,14 +4,14 @@ import {catalogueLimit,expectedCatalogue,verifyContract,type SchemaFinding} from
 import {inspectSessions,interopLimit,type InteropVerdict} from './sandbox-interop'
 import {profileIssue,type MappingProfile} from './sandbox-mapping'
 
-export const intakeLimits={contract:catalogueLimit,capture:interopLimit}
+export const intakeLimits={contract:catalogueLimit,capture:interopLimit,origin:4096}
 type Source='fixture'|'sanitised'
 type Rejection='format'|'size'|'expired'|'pages'|'schema'|'unavailable'
 type IntakeMeta={source:Source;revision:number;issuedAt:string;validUntil:string;pages:number;digest:string}
 export type Intake={status:Rejection;findings:SchemaFinding[]} |
   (IntakeMeta & {status:'matched';findings:SchemaFinding[];sameProfile:(profile:MappingProfile)=>boolean})
 type CaptureIssue='size'|'format'|'binding'|'contract'|'expired'|'timeline'|Exclude<InteropVerdict['status'],'matched'>
-export type Capture={status:CaptureIssue} | {status:'matched';digest:string;frames:number;sessions:number;
+export type Capture={status:CaptureIssue} | {status:'matched';digest:string;captureDigest?:string;frames:number;sessions:number;
   submissions:number;reads:number;startedAt:string;finishedAt:string}
 
 const base={provider:'CreativeMax',protocol,mode:'offline',maxUnits:0}
@@ -40,6 +40,11 @@ function readPages(pages:unknown) {
   return tools
 }
 
+async function fingerprint(text:string){
+  const bytes=await crypto.subtle.digest('SHA-256',encoder.encode(text))
+  return Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('')
+}
+
 /** Only the exact bytes of an accepted offline file are fingerprinted. The digest cannot attest to its author. */
 export async function checkIntake(text:string|null,profile:MappingProfile,now=Date.now()):Promise<Intake>{
   const fail=(status:Rejection,findings:SchemaFinding[]=[]):Intake=>({status,findings})
@@ -59,8 +64,7 @@ export async function checkIntake(text:string|null,profile:MappingProfile,now=Da
     const checked=verifyContract(JSON.stringify({...expectedCatalogue(snapshot),tools}),snapshot)
     if(!checked.passed) return fail('schema',checked.findings)
     try {
-      const bytes=await crypto.subtle.digest('SHA-256',encoder.encode(text))
-      const digest=Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('')
+      const digest=await fingerprint(text)
       return {status:'matched',revision,source,issuedAt,validUntil,pages:pages.length,digest,findings:[],
         sameProfile:value=>matches(snapshot,value)}
     } catch {return fail('unavailable')}
@@ -98,6 +102,13 @@ export function checkCapture(text:string|null,contract:Intake,profile:MappingPro
     return {status:'matched',digest:contract.digest,frames:frames.length,sessions:verdict.connections,
       submissions:verdict.submissions,reads:verdict.reads,startedAt:frames[0].at,finishedAt:frames[21].at}
   }catch{return {status:'format'}}
+}
+
+export async function readCapture(text:string|null,contract:Intake,profile:MappingProfile,now=Date.now()):Promise<Capture>{
+  const verdict=checkCapture(text,contract,profile,now)
+  if(verdict.status!=='matched' || !text) return verdict
+  try {return {...verdict,captureDigest:await fingerprint(text)}}
+  catch {return {status:'unavailable'}}
 }
 
 export function deliveryReport(contract?:Intake,capture?:Capture,now=Date.now()){

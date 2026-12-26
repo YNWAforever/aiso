@@ -17,7 +17,7 @@ Open `Mapping-worksheet.html` locally and keep the example names. Use the **Revi
 | Download intake findings | The summary excludes tool aliases, references, identifiers, digests and raw messages. |
 | Edit one alias or load a new mapping | Prior intake and findings clear. Load a pair for the new mapping. |
 
-The example files use the validity period printed in the discovery file. The browser test creates a fresh pair for a 30-day example window. Keep each pair together. To work with a different mapping, use a matching discovery file and corresponding capture. Keep customer records, real receipts, addresses, login details, deployment identifiers and raw answers out of these files.
+The example files use the validity period printed in the discovery file. The [origin and revision examples](creativemax-provenance.md) use fixed bytes so that detached signatures remain reproducible. Keep each pair together. To work with a different mapping, use a matching discovery file and corresponding capture. Keep customer records, real receipts, addresses, login details, deployment identifiers and raw answers out of these files.
 
 ## Preparing a sanitised pair
 
@@ -42,7 +42,7 @@ Both files use strict UTF-8 JSON without a BOM, duplicate keys or extra fields. 
 
 Complete the [eight controls](creativemax-controlled-pilot.md) with a current grant, passing local evidence and a clear queue. The manager panel now offers step 6. Load the pair separately. The standard readiness export remains `weekly-pilot-readiness.v3`. It describes local exercise results only.
 
-The manager can record **Request evidence**, **Request correction** or **Escalate** for each of six pending decisions. These are notes for the next reviewer. Nothing is submitted to those people. Replacing a file or repeating the exercise clears the notes. Export before leaving. The register rechecks the manager's access, versions, evidence deadline and queue. Outstanding work cancels the export and requires a fresh local check. The earlier of contract and local evidence expiry determines the review deadline.
+The manager can record **Request evidence**, **Request correction** or **Escalate** for each of six pending decisions. These are notes for the next reviewer. Nothing is submitted to those people. Replacing a file or repeating the exercise clears unsaved choices. Use **Save pending follow-ups** for the explicit history write or download a local copy. The register rechecks the manager's access, versions, evidence deadline and queue. Outstanding work cancels the export and requires a fresh local check. The earlier of contract and local evidence expiry determines the review deadline.
 
 | Decision | Follow-up owner | Evidence still required |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ The manager can record **Request evidence**, **Request correction** or **Escalat
 | Operations | Operations lead | Monitoring responsibilities, reconciliation and rollback |
 | Sign-off | English and zh-HK reviewers | Two human decisions and joint release decision |
 
-`weekly-intake-review.v1` summarises file checks. A matched example is labelled `fixtureOnly`. A matched sanitised declaration is marked `review` and still needs independent review. `weekly-pilot-governance.v1` adds versions, deadlines, limits and six pending follow-ups. A missing, rejected or expired file can be recorded for correction. No combination of inputs permits activation. The manager route receives the existing version metadata only. No file contents, role selections or registers are persisted. Keep all live providers off. The existing feature flag hides the surface without a database migration.
+`weekly-intake-review.v2` summarises file checks. A matched example is labelled `fixtureOnly`. A matched sanitised declaration is marked `review` and still needs independent review. `weekly-pilot-governance.v1` adds versions, deadlines, limits and six pending follow-ups. A missing, rejected or expired file can be recorded for correction. No combination of inputs permits activation. Ordinary checks and downloads send version metadata only. Saving adds six fixed follow-ups, a declared source and contract revision. The server records the actor, scope, versions and timestamp. No file content, signature, fingerprint or approval is saved. Migration 147 is required for the manager workflow. Keep all live providers off.
 
 ## 繁體中文操作指引
 
@@ -62,12 +62,12 @@ The manager can record **Request evidence**, **Request correction** or **Escalat
 1. 在本機開啟 `Mapping-worksheet.html`，保留預設對應。在「核對合約及沙盒通訊記錄」載入 `discovery-example.json`，應顯示版本 7 及兩頁清單。
 2. 分別載入 `capture-wrong-revision.json` 和 `capture-crossed-results.json`，應拒絕版本錯配及結果錯配。再載入 `capture-example.json`，應顯示兩次連線、22 則訊息、兩次提交及四次讀取。下載核對結果。更改對應後須重新核對。
 3. 合約檔上限 32 KiB，記錄上限 96 KiB，只可使用已移除敏感資料的 UTF-8 JSON。不得加入憑證、網址、客戶資料、真實收據或原始答案。檔案指紋只用於配對，不能證明來源。修改空格或換行也會改變指紋。
-4. 管理員須先完成八項本機測試並清空佇列，才可在第六步載入同一對檔案。按六項待確認事項選擇「索取依據」、「要求修正」或「上報跟進」。選項只保留在本頁，不會發出訊息。更換檔案前請下載跟進表。
+4. 管理員須先完成八項本機測試並清空佇列，才可在第六步載入同一對檔案。按六項待確認事項選擇「索取依據」、「要求修正」或「上報跟進」。選擇「儲存待跟進事項」才會寫入記錄，不會發出訊息。更換檔案前可下載跟進表。
 5. 匯出前會重新核對權限、版本、有效期及佇列。以合約與本機依據較早的到期時間為準。即使檔案吻合，仍須獨立核實供應商合約、沙盒授權、資料範圍、開支及營運安排。所有真人簽核維持待確認。
 
 ## Local verification
 
-Use Node 24, the CI network guard, disabled telemetry and locally installed Chrome. The browser harness creates the standalone worksheet and examples under `artifacts/weekly-review-s24/`.
+Use Node 24, the CI network guard, disabled telemetry and locally installed Chrome. The browser harness creates the standalone worksheet and examples under `artifacts/weekly-review-s25/`.
 
 ~~~sh
 node node_modules/vitest/vitest.mjs run __tests__/weekly-review/intake.test.ts __tests__/weekly-review/pilot-controls.test.ts __tests__/weekly-review/sandbox-interop.test.ts __tests__/weekly-review/sandbox-worker.test.ts --maxWorkers=2
