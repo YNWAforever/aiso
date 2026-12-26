@@ -45,6 +45,7 @@ export { session }
 export const pages = ['https://example.com/bags', 'https://example.com/travel']
 export const settings = { pages, currency: 'HKD', simulate: true }
 export const otherBrand = randomUUID()
+export const editor = randomUUID()
 export const period = weeklyPeriod(new Date())
 
 export function resetActor() {
@@ -57,7 +58,7 @@ export function resetActor() {
   process.env.FEATURE_CLOSED_LOOP_VISIBILITY = '1'
 }
 
-export async function seed() {
+export async function seed(options: { sprint3?: boolean } = {}) {
   resetActor()
   const pg = session.pg = await enterpriseFixture()
   const migration = (name: string) => readFileSync('supabase/migrations/' + name + '.sql', 'utf8')
@@ -73,6 +74,10 @@ export async function seed() {
   await pg.exec(readFileSync('supabase/migrations/131_weekly_reviews.sql', 'utf8'))
   await pg.exec(readFileSync('supabase/migrations/132_weekly_review_processing.sql', 'utf8'))
   await pg.exec(migration('133_weekly_review_work'))
+  if (!options.sprint3) await pg.exec(migration('134_weekly_review_coordination'))
+  await pg.query("insert into profiles(id,account_id,display_name) values($1,$2,'Alex Chan')", [editor, ids.account])
+  await pg.query("select enterprise_set_role($1,$2,$3,'editor',0,$4,'Weekly editor')",
+    [ids.account, ids.manager, editor, randomUUID()])
   await pg.exec('alter table outcome_events add column page_url text')
   await pg.query('insert into clients(id,account_id) values ($1,$2)', [otherBrand, ids.account])
   await pg.query("insert into google_connections values ($1,$2,'active')", [ids.request, ids.account])

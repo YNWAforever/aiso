@@ -1,17 +1,19 @@
 import 'server-only'
 import { db } from '@/lib/db'
 import { connection, type Actor } from './store'
-import type { Monitor } from './types'
+import type { Measurement, Monitor } from './types'
 
 const iso = (v: string | Date | null) => v ? new Date(v).toISOString() : null
 
 export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor> {
   const { accountId, clientId, actor } = scope
-  const { revision, active } = await connection(scope)
+  const { revision, active, manager, expires } = await connection(scope)
+  const today = new Date().toISOString().slice(0, 10)
+  const lastDue = expires?.slice(0, 10) ?? today
   const empty = { pending: 0, stuck: 0, reconcile: 0, blocked: 0, drafts: 0 }
-  if (!active) return { revision, canManage: false, items: [], more: false, counts: empty, attention: [] }
+  if (!active) return { revision, canManage: false, manager, today, lastDue, assignees: [], items: [], more: false, counts: empty, attention: [] }
   const sql = db()
-  const [jobs, work] = await Promise.all([
+  const [jobs, work, members] = await Promise.all([
     sql`
       with visible as (
         select j.artifact_id,j.state,j.updated_at,j.disposition,
@@ -32,8 +34,9 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
       select w.id,w.revision,w.operation_status,w.due_at::text as due,w.due_at<(now() at time zone 'UTC')::date
         and w.operation_status<>'done' as overdue, coalesce(nullif(p.display_name,''),left(w.owner_id::text,8)) as owner,
         j.version,j.artifact_id,j.action,e.facts as baseline,e.recorded_at as created,
-        s.recorded_at as started,c.recorded_at as completed,m.recorded_at as measured,
-        m.facts as followup,m.report_id as next_report_id
+        s.recorded_at as started,c.recorded_at as completed,
+        w.owner_id,w.owner_id=${actor}::uuid as mine,weekly_work_attention(w.account_id,w.client_id,w.id) as attention,
+        history.measurements,history.changes
       from weekly_review_work_events e
       join evidence_work_items w on w.account_id=e.account_id and w.client_id=e.client_id and w.id=e.work_item_id
         and w.source_kind='agent-recommendation' and w.source_id=e.job_id
@@ -42,19 +45,47 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
       join profiles p on p.account_id=w.account_id and p.id=w.owner_id
       left join weekly_review_work_events s on s.account_id=e.account_id and s.client_id=e.client_id and s.job_id=e.job_id and s.kind='started'
       left join weekly_review_work_events c on c.account_id=e.account_id and c.client_id=e.client_id and c.job_id=e.job_id and c.kind='completed'
-      left join weekly_review_work_events m on m.account_id=e.account_id and m.client_id=e.client_id and m.job_id=e.job_id and m.kind='measured'
+      left join lateral (
+        select jsonb_agg(jsonb_build_object('facts',m.facts,'reportId',m.report_id,'recordedAt',m.recorded_at)
+          order by m.facts->>'start') filter(where m.kind='measured') as measurements,
+          jsonb_agg(jsonb_build_object('kind',m.kind,'actor',coalesce(nullif(a.display_name,''),left(a.id::text,8)),
+            'owner',coalesce(nullif(o.display_name,''),left(o.id::text,8)), 'due',m.due_at,
+            'previousOwner',coalesce(nullif(prev.display_name,''),left(prev.id::text,8)),
+            'previousDue',m.previous_due_at,'recordedAt',m.recorded_at) order by m.work_revision desc)
+            filter(where m.kind in ('assigned','escalated','acknowledged')) as changes
+        from weekly_review_work_events m
+        join profiles a on a.account_id=m.account_id and a.id=m.actor_id
+        left join profiles o on o.account_id=m.account_id and o.id=m.owner_id
+        left join profiles prev on prev.account_id=m.account_id and prev.id=m.previous_owner_id
+        where m.account_id=e.account_id and m.client_id=e.client_id and m.job_id=e.job_id
+          and m.work_item_id=w.id and m.grant_revision=e.grant_revision and m.decision_version=e.decision_version
+      ) history on true
       where e.account_id=${accountId}::uuid and e.client_id=${clientId}::uuid and e.grant_revision=${revision} and e.kind='created'
         and weekly_work_allowed(w.account_id,w.client_id,${actor}::uuid,e.job_id,e.grant_revision,e.decision_version)
-      order by w.updated_at desc,w.id limit 51`,
+      order by (weekly_work_attention(w.account_id,w.client_id,w.id) in ('overdue','unavailable','requested')) desc nulls last,
+        (w.operation_status<>'done') desc,w.updated_at desc,w.id limit 51`,
+    manager ? sql`
+      select p.id,coalesce(nullif(p.display_name,''),left(p.id::text,8)) as name
+      from profiles p join clients c on c.account_id=p.account_id
+      where p.account_id=${accountId}::uuid and c.id=${clientId}::uuid and c.status='active'
+        and enterprise_active_member_role(p.account_id,${actor}::uuid)='manager'
+        and enterprise_active_member_role(p.account_id,p.id) in ('editor','manager')
+      order by name,p.id` : [],
   ])
   const { attention, ...counts } = jobs[0]
   return {
-    revision, canManage, counts: counts as Monitor['counts'], attention: attention ?? [], more: work.length > 50,
-    items: work.slice(0, 50).map(row => ({
+    revision, canManage, manager, today, lastDue, assignees: members.map(row => ({ id: row.id, name: row.name })),
+    counts: counts as Monitor['counts'], attention: attention ?? [], more: work.length > 50,
+    items: work.slice(0, 50).map(row => {
+      const measurements: Measurement[] = row.measurements ?? []
+      const latest = measurements.at(-1)
+      return {
       id: row.id, version: row.version, revision: row.revision, artifactId: row.artifact_id,
       owner: row.owner, due: row.due, overdue: row.overdue, action: row.action, stage: row.operation_status,
-      created: iso(row.created)!, started: iso(row.started), completed: iso(row.completed), measured: iso(row.measured),
-      baseline: row.baseline, followup: row.followup, nextReportId: row.next_report_id,
-    })),
+      created: iso(row.created)!, started: iso(row.started), completed: iso(row.completed), measured: latest?.recordedAt ?? null,
+      ownerId: row.owner_id, mine: row.mine, attention: row.attention, changes: row.changes ?? [], measurements,
+      baseline: row.baseline, followup: latest?.facts ?? null, nextReportId: latest?.reportId ?? null,
+      }
+    }),
   }
 }

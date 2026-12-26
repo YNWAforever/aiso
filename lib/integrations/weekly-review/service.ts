@@ -11,7 +11,8 @@ import { readiness, type ReviewAdapter } from './adapter'
 import { processJob } from './worker'
 import { createWork, advanceWork } from './work'
 import { monitor } from './monitor'
-import { preflight } from './creative-max'
+import { coordinate, parsePlan } from './coordination'
+import { preflight, diagnoseFixture } from './creative-max'
 import { readAnswers } from './evidence'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 
@@ -58,7 +59,23 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
     } else {
       if (params.size || request.headers.get('content-type')?.split(';')[0] !== 'application/json') invalid()
       const raw = await readOutcomeJson(request)
-      const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls','workId','expectedRevision'])
+      const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls','workId','expectedRevision','ownerId','due'])
+      if (op === 'diagnose') {
+        object(raw, ['op'])
+        if (role !== 'manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
+        const diagnostic = await diagnoseFixture()
+        const current = await connection(actor)
+        if (!current.manager || !weeklyEnabled()) return missing()
+        return json({ ...current, diagnostic, preflight: await preflight() })
+      }
+      if (op === 'assignWork' || op === 'escalateWork' || op === 'acknowledgeWork') {
+        if (!editor || (op !== 'escalateWork' && role !== 'manager')) throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
+        const body = object(raw, ['op','workId','revision','version','expectedRevision', ...(op === 'assignWork' ? ['ownerId','due'] : [])])
+        const base = { workId: uuid(body.workId), revision: revision(body.revision),
+          version: revision(body.version), expectedRevision: revision(body.expectedRevision) }
+        await coordinate(actor, op === 'assignWork' ? { ...base, op, ...parsePlan(body.ownerId, body.due) } : { ...base, op })
+        return json(await monitor(actor, editor))
+      }
       if (op === 'startWork' || op === 'completeWork' || op === 'measureWork') {
         if (!editor) throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
         const body = object(raw, ['op','workId','revision','version','expectedRevision'])

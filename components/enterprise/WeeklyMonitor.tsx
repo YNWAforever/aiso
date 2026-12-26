@@ -5,7 +5,8 @@ import { useLocale, useTranslations } from 'next-intl'
 import { Activity, RefreshCw } from 'lucide-react'
 import { guidedExecutiveReportHref } from '@/lib/operating-loop/links'
 import { compareWeeks } from '@/lib/integrations/weekly-review/outcomes'
-import type { Monitor, TrackedWork, WeeklySnapshot, WorkAction } from '@/lib/integrations/weekly-review/types'
+import type { Coordination, Monitor, TrackedWork, WeeklySnapshot, WorkAction } from '@/lib/integrations/weekly-review/types'
+import { WeeklyAssignment } from '@/components/enterprise/WeeklyAssignment'
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60'
 const link = 'inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline underline-offset-4'
@@ -46,10 +47,14 @@ function Outcome({ before, after }: { before: WeeklySnapshot; after: WeeklySnaps
   </div>
 }
 
-function WorkCard({ item, clientId, canManage, busy, advance }: {
-  item: TrackedWork; clientId: string; canManage: boolean; busy: boolean; advance: (op: WorkAction) => void
+function WorkCard({ item, clientId, data, busy, advance }: {
+  item: TrackedWork; clientId: string; data: Monitor; busy: boolean
+  advance: (op: WorkAction | Coordination['op'], plan?: { ownerId: string; due: string }) => void
 }) {
   const t = useTranslations('weeklyReview'), lang = useLocale()
+  const [selectedId, select] = useState('')
+  const selected = item.measurements.find(m => m.reportId === selectedId) ?? item.measurements.at(-1)
+  const canAct = data.canManage && (data.manager || item.mine)
   const op = item.stage === 'todo' ? 'startWork' : item.stage === 'in_progress' ? 'completeWork' : 'measureWork'
   const status = item.measured ? 'measured' : item.stage
   const date = new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeZone: 'UTC' })
@@ -66,12 +71,38 @@ function WorkCard({ item, clientId, canManage, busy, advance }: {
       {(['created', 'started', 'completed', 'measured'] as const).map(step => item[step] &&
         <li key={step}>{t(step, { date: date.format(new Date(item[step])) })}</li>)}
     </ol>
-    {item.followup ? <Outcome before={item.baseline} after={item.followup} /> :
+    <WeeklyAssignment key={item.revision} data={data} item={item} busy={busy} save={advance} />
+    {item.measurements.length > 1 && <div className="space-y-2">
+      <h4 className="font-semibold">{t('weeks')}</h4>
+      <p className="text-xs text-muted-foreground">{t('weekStart')} · {t('coverageLabel')} · {t('conversions')}</p>
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {item.measurements.map(({ reportId, facts }, index) => {
+          const previous = item.measurements[index-1]?.facts
+          const missed = previous ? Math.round((Date.parse(facts.start) - Date.parse(previous.start)) / 604800000) - 1 : 0
+          const v = facts.visibility
+          return <button key={reportId} aria-pressed={selected?.reportId === reportId}
+            onClick={() => select(reportId)}
+            className="space-y-1 rounded-lg border border-border px-3 py-2 text-left text-sm aria-pressed:border-primary aria-pressed:bg-tone-info-soft">
+            {missed > 0 && <p className="text-xs text-muted-foreground">{t('missingWeeks', { count: missed })}</p>}
+            <p className="font-semibold">{facts.start}</p>
+            <p className="tabular-nums">{v.present === null ? t('notComparable') : v.present + ' / ' + v.classified} · {facts.conversions}</p>
+            {v.classified > 0 && v.present !== null && v.available === v.included &&
+              <span aria-hidden className="block h-1.5 overflow-hidden rounded-full bg-border">
+                <span className="block h-full rounded-full bg-primary" style={{ width: 100 * v.present / v.classified + '%' }} />
+              </span>}
+          </button>
+        })}
+      </div>
+    </div>}
+    {selected ? <Outcome before={item.baseline} after={selected.facts} /> :
       item.stage === 'done' && <p className="text-sm">{t('waitingReport')}</p>}
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      {!item.measured && canManage && <button disabled={busy} className={button} onClick={() => advance(op)}>{t(op)}</button>}
+      {canAct && <button disabled={busy} className={button} onClick={() => {
+        select('')
+        advance(op)
+      }}>{t(item.measured ? 'captureNext' : op)}</button>}
       <a className={link} href={guidedExecutiveReportHref(lang, clientId, item.artifactId)}>{t('sourceReport')}</a>
-      {item.nextReportId && <a className={link} href={guidedExecutiveReportHref(lang, clientId, item.nextReportId)}>{t('nextReport')}</a>}
+      {selected && <a className={link} href={guidedExecutiveReportHref(lang, clientId, selected.reportId)}>{t('nextReport')}</a>}
     </div>
   </article>
 }
@@ -81,6 +112,7 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
   const [data, setData] = useState<Monitor>()
   const [error, setError] = useState<'notReady' | 'workConflict' | 'error'>()
   const [busy, setBusy] = useState(false)
+  const [mine, setMine] = useState(false)
   const active = useRef(false)
   const anchored = useRef(false)
   const load = useCallback(async (body?: object) => {
@@ -117,10 +149,15 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
     if (item) document.getElementById('weekly-' + item.id)?.scrollIntoView()
     anchored.current = true
   }, [data])
-  return <section data-testid="weekly-monitor" data-print-hide className="space-y-4 rounded-2xl border border-border bg-card p-4 sm:p-6 print:hidden">
+  const visible = data?.items.filter(item => !mine || item.mine) ?? []
+  const escalations = data?.items.filter(item => item.attention && item.attention !== 'acknowledged').length ?? 0
+  return <section id="weekly-monitor" data-testid="weekly-monitor" data-print-hide className="space-y-4 rounded-2xl border border-border bg-card p-4 sm:p-6 print:hidden">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="flex items-center gap-2 text-lg font-bold"><Activity size={20} aria-hidden className="text-primary-accessible" />{t('monitor')}</h2>
-      <button className={button} disabled={busy} onClick={() => load()}><RefreshCw size={15} aria-hidden />{t('refresh')}</button>
+      <div className="flex flex-wrap gap-3">
+        {data?.manager && <a href={'/' + lang + '/dashboard?view=brands#weekly-customers'} className={link}>{t('viewCustomers')}</a>}
+        <button className={button} disabled={busy} onClick={() => load()}><RefreshCw size={15} aria-hidden />{t('refresh')}</button>
+      </div>
     </header>
     {error && <p role="alert" className="text-sm text-tone-warning-fg">{t(error)}</p>}
     {!data && !error && <p role="status">{t('loading')}</p>}
@@ -144,10 +181,20 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
         </li>)}</ul>
       </div>}
       {data.items.length ? <>
-        <h3 className="font-semibold">{t('queue')}</h3>
-        {data.items.map(item => <WorkCard key={item.id} item={item} clientId={clientId} busy={busy}
-          canManage={data.canManage} advance={op => load({ op, workId: item.id, revision: data.revision,
-            version: item.version, expectedRevision: item.revision })} />)}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-semibold">{t('queue')}
+            {escalations > 0 && <span className="ml-2 text-sm text-tone-warning-fg">{t('alertCount', { count: escalations })}</span>}
+          </h3>
+          <div className="flex gap-1">{[false, true].map(value =>
+            <button key={String(value)} aria-pressed={mine === value} onClick={() => setMine(value)}
+              className="min-h-11 rounded-lg px-3 text-sm font-semibold aria-pressed:bg-tone-info-soft aria-pressed:text-tone-info-fg">
+              {t(value ? 'myWork' : 'allWork')}
+            </button>)}</div>
+        </div>
+        {!visible.length && <p className="text-sm">{t('noMine')}</p>}
+        {visible.map(item => <WorkCard key={item.id} item={item} clientId={clientId} busy={busy}
+          data={data} advance={(op, plan) => load({ op, workId: item.id, revision: data.revision,
+            version: item.version, expectedRevision: item.revision, ...plan })} />)}
         {data.more && <p className="text-sm">{t('more')}</p>}
       </> : <p className="text-sm text-muted-foreground">{t('emptyQueue')}</p>}
       <a className={link} href={guidedExecutiveReportHref(lang, clientId)}>{t('openReports')}</a>

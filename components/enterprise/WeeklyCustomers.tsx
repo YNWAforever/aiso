@@ -1,0 +1,100 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useLocale, useTranslations } from 'next-intl'
+import { ArrowUpRight, RefreshCw } from 'lucide-react'
+import type { Customers } from '@/lib/integrations/weekly-review/types'
+import { guidedActionsHref, guidedExecutiveReportHref } from '@/lib/operating-loop/links'
+
+const button = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-60'
+
+export function WeeklyCustomers() {
+  const t = useTranslations('weeklyReview'), lang = useLocale()
+  const [data, setData] = useState<Customers>()
+  const [page, setPage] = useState(0)
+  const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const flight = useRef<AbortController | null>(null)
+  const refresh = useCallback(async (index: number) => {
+    flight.current?.abort()
+    const controller = new AbortController()
+    flight.current = controller
+    setBusy(true)
+    try {
+      const res = await fetch('/api/dashboard/weekly-reviews?page=' + index,
+        { cache: 'no-store', redirect: 'error', signal: controller.signal })
+      if (!res.ok) throw Error()
+      const result = await res.json()
+      if (controller.signal.aborted) return
+      setPage(index)
+      setData(result)
+      setFailed(false)
+    } catch {
+      if (!controller.signal.aborted) { setData(undefined); setFailed(true) }
+    } finally { if (!controller.signal.aborted) setBusy(false) }
+  }, [])
+  useEffect(() => {
+    const check = () => { if (!document.hidden) void refresh(page) }
+    const initial = setTimeout(check, 0)
+    const timer = setInterval(check, 60000)
+    window.addEventListener('focus', check)
+    return () => {
+      clearTimeout(initial)
+      clearInterval(timer)
+      window.removeEventListener('focus', check)
+      flight.current?.abort()
+    }
+  }, [page, refresh])
+  const date = new Intl.DateTimeFormat(lang, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
+  return <section data-print-hide data-testid="weekly-customers" id="weekly-customers"
+    className="scroll-mt-20 space-y-4 rounded-2xl border border-border bg-card p-4 sm:p-6 print:hidden">
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-lg font-bold">{t('portfolio')}</h2>
+      <button className={button} disabled={busy} onClick={() => refresh(page)}><RefreshCw size={15} aria-hidden />{t('refresh')}</button>
+    </header>
+    {failed ? <p role="alert">{t('error')}</p> : !data ? <p role="status">{t('loading')}</p> : <>
+      {!data.rows.length && <p>{t('emptyCustomers')}</p>}
+      <ul className="divide-y divide-border border-y border-border">
+        {data.rows.map(row => {
+          const connected = row.state === 'active' || row.state === 'expiring'
+          return <li key={row.clientId} className="grid items-center gap-3 py-4 lg:grid-cols-[1.2fr_3fr_auto]">
+            <div>
+              <h3 className="font-semibold">{row.name}</h3>
+              <p className={'text-sm ' + (row.state === 'active' ? 'text-tone-success-fg' : 'text-tone-warning-fg')}>
+                {t('connectionState.' + row.state)}
+              </p>
+              {connected && row.expiry && <p className="text-xs text-muted-foreground">
+                {t('expiryDate', { date: date.format(new Date(row.expiry)) })}
+              </p>}
+            </div>
+            {connected ? <div>
+              <dl className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                {(['open','overdue','escalations','exceptions','awaiting','measured'] as const).map(field => {
+                  const label = { open: 'openCount', overdue: 'overdue', escalations: 'escalations',
+                    exceptions: 'exceptions', awaiting: 'counts.drafts', measured: 'measuredCount' }[field]
+                  return <div key={field} className="flex flex-col justify-end">
+                    <dt className="text-xs text-muted-foreground">{t(label)}</dt>
+                    <dd className={'text-lg font-semibold tabular-nums ' +
+                      (['overdue','escalations','exceptions'].includes(field) && row[field] ? 'text-tone-warning-fg' : '')}>{row[field]}</dd>
+                  </div>
+                })}
+              </dl>
+              {row.lastMeasurement && <p className="mt-2 text-xs text-muted-foreground">
+                {t('lastOutcome')} · {date.format(new Date(row.lastMeasurement))}
+              </p>}
+            </div> : <div />}
+            <a className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary-accessible underline"
+              href={connected ? guidedActionsHref(lang, row.clientId) + '#weekly-monitor' : guidedExecutiveReportHref(lang, row.clientId)}>
+              {t(connected ? 'openQueue' : 'manage')}<ArrowUpRight aria-hidden size={16} />
+            </a>
+          </li>
+        })}
+      </ul>
+      {(page > 0 || data.more) && <div className="flex items-center justify-between gap-2 text-sm">
+        <button className={button} disabled={!page || busy} onClick={() => refresh(page-1)}>{t('previous')}</button>
+        <span>{t('pageNumber', { number: page + 1 })}</span>
+        <button className={button} disabled={!data.more || busy} onClick={() => refresh(page+1)}>{t('next')}</button>
+      </div>}
+    </>}
+  </section>
+}

@@ -101,6 +101,16 @@ export function WeeklyConnection({ clientId }: { clientId: string }) {
           <button className={button} disabled={busy} onClick={() => request()}>
             <RefreshCw aria-hidden size={16} />{t('checkAgain')}
           </button>
+          {data.manager && <div className="flex w-full flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+            <div className="text-sm">
+              <p className="text-muted-foreground">{t('testHelp')}</p>
+              {data.diagnostic && <div role="status">
+                <p className="font-semibold">{t('testCases', { passed: data.diagnostic.passed, total: data.diagnostic.total, protocol: data.diagnostic.protocol })}</p>
+                {data.diagnostic.status !== 'ready' && <p className="text-tone-warning-fg">{t('diagnosticError')}</p>}
+              </div>}
+            </div>
+            <button className={button} disabled={busy} onClick={() => request({ op: 'diagnose' })}>{t('diagnose')}</button>
+          </div>}
         </div>}
         <form key={data.revision} className="space-y-4" onSubmit={event => {
           event.preventDefault()

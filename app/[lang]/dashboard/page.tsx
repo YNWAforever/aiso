@@ -2,6 +2,9 @@ import { cookies } from 'next/headers'
 import { getTranslations } from 'next-intl/server'
 import { redirect } from 'next/navigation'
 import { requireAuth } from '@/lib/auth'
+import { isFeatureEnabled } from '@/lib/flags'
+import { resolveCommercialEntitlement } from '@/lib/tier'
+import { enterpriseRole } from '@/lib/enterprise/guard'
 import { isLifecycleInAppMasterEnabled } from '@/lib/lifecycle/in-app'
 import { loadOwnedPortfolio } from '@/lib/workspace/load-owned-portfolio'
 import { buildPortfolio } from '@/lib/view-models/portfolio'
@@ -49,11 +52,15 @@ export default async function DashboardPage({ params, searchParams }: {
     redirect(`/${lang}/dashboard/${encodeURIComponent(portfolio.clients[0]!.id)}`)
   }
   const activation = await readActivation(profile.account_id).catch(() => null)
+  const weeklyCustomersEnabled = isFeatureEnabled('weekly_review') && isFeatureEnabled('enterprise_os') &&
+    resolveCommercialEntitlement(profile.accounts).features.enterprise_workflows &&
+    await enterpriseRole(profile.account_id, profile.id).catch(() => null) === 'manager'
   const savedScanId = portfolio.capacity.count === 0 && typeof scan === 'string'
     ? portfolio.history.data?.find(entry => entry.id === scan)?.id
     : undefined
   return <PortfolioView key={profile.id} portfolio={portfolio} lang={lang} creationControl={creationControl}
     weeklyFocusEnabled={isLifecycleInAppMasterEnabled()}
+    weeklyCustomersEnabled={weeklyCustomersEnabled}
     activation={buildActivationProgress(activation)} firstRunScanId={savedScanId ?? await pendingClaimScanId()}
     destination={view === 'brands' ? readOperatingPickerDestination(destination) : undefined}/>
 }

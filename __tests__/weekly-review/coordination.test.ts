@@ -1,0 +1,157 @@
+import { beforeAll, afterAll, beforeEach, expect, it } from 'vitest'
+import { ids } from '../enterprise/fixture'
+import { call, editor, otherBrand, path, report, resetActor, route, seed, session, settings } from './fixture'
+import { pastWork } from './past-work'
+import { GET } from '@/app/api/dashboard/weekly-reviews/route'
+import type { Monitor } from '@/lib/integrations/weekly-review/types'
+
+let revision = 0, workId = ''
+const read = async (): Promise<Monitor> => (await route(new Request('http://localhost' + path + '?monitor=1'))).json()
+const send = (op: string, expectedRevision: number, input = {}) =>
+  call({ op, workId, revision, expectedRevision, version: 2, ...input })
+beforeAll(async () => { await seed() })
+afterAll(async () => { await session.pg?.close() })
+beforeEach(async () => {
+  resetActor()
+  revision = (await (await call()).json()).revision
+  revision = (await (await call({ op: 'grant', revision, settings: { ...settings, simulate: false } })).json()).revision
+  const release = { ...await report(), revision }
+  await call({ ...release, op: 'request' })
+  session.user = ids.admin
+  await call({ ...release, op: 'decide', decision: 'accept', version: 1 })
+  session.user = ids.manager
+  workId = (await (await call({ ...release, op: 'createWork', version: 2 })).json()).workId
+})
+
+it('lets a manager revise an open deadline once with a durable audit entry', async () => {
+  const before = await read()
+  expect(before.manager).toBe(true)
+  const plan = { ownerId: ids.manager, due: before.today }
+  const results = await Promise.all([send('assignWork', 1, plan), send('assignWork', 1, plan)])
+  expect(results.map(res => res.status).sort()).toEqual([200,409])
+  const after = (await read()).items[0]
+  expect(after).toMatchObject({ due: before.today, revision: 2, overdue: false })
+  expect(after.changes).toHaveLength(1)
+})
+
+const customers = (query = '') => GET(new Request('http://localhost/api/dashboard/weekly-reviews' + query))
+
+it('allows only managers to run fixed diagnostic cases without creating any review jobs', async () => {
+  const pg = session.pg!
+  const before = await pg.query('select id from weekly_reviews order by id')
+  expect((await call({ op: 'diagnose', workId })).status).toBe(400)
+  expect((await (await call({ op: 'diagnose' })).json()).diagnostic).toMatchObject({ passed: 4, status: 'ready' })
+  expect((await pg.query('select id from weekly_reviews order by id')).rows).toEqual(before.rows)
+  session.user = editor
+  expect((await call({ op: 'diagnose' })).status).toBe(403)
+})
+
+it('rejects arbitrary, inactive, viewer and foreign owners and invalid dates', async () => {
+  const { assignees, today } = await read()
+  expect(assignees.map(p => p.id).sort()).toEqual([editor,ids.manager].sort())
+  for (const ownerId of [ids.admin,ids.outsider,ids.request]) {
+    expect((await send('assignWork', 1, { ownerId, due: today })).status).toBe(409)
+  }
+  for (const due of ['2026-02-30','January','2026-12-01T00:00:00Z']) {
+    expect((await send('assignWork', 1, { ownerId: editor, due })).status).toBe(400)
+  }
+  for (const due of ['2000-01-01','2099-01-01']) {
+    expect((await send('assignWork', 1, { ownerId: editor, due })).status).toBe(409)
+  }
+  await session.pg!.query('reset role')
+  await session.pg!.query('update profiles set deactivated_at=now() where id=$1', [editor])
+  await session.pg!.exec('set role aeo_app')
+  expect((await send('assignWork', 1, { ownerId: editor, due: today })).status).toBe(409)
+  await session.pg!.exec("reset role; update profiles set deactivated_at=null; set role aeo_app")
+})
+
+it('requires an assigned editor or manager to advance, and a manager to acknowledge', async () => {
+  const { today } = await read()
+  session.user = editor
+  expect((await read()).assignees).toEqual([])
+  expect((await send('startWork', 1)).status).toBe(409)
+  expect((await send('assignWork', 1, { ownerId: editor, due: today })).status).toBe(403)
+  session.user = ids.manager
+  expect((await send('assignWork', 1, { ownerId: editor, due: today })).status).toBe(200)
+  session.user = editor
+  expect((await send('startWork', 2)).status).toBe(200)
+  expect((await send('escalateWork', 3)).status).toBe(200)
+  expect((await send('escalateWork', 4)).status).toBe(409)
+  expect((await send('acknowledgeWork', 4)).status).toBe(403)
+  session.user = ids.manager
+  expect((await read()).items[0]).toMatchObject({ owner: 'Alex Chan', attention: 'requested' })
+  const page = await (await customers()).json()
+  expect(page.rows[0]).toMatchObject({ clientId: ids.client, open: 1, escalations: 1 })
+  expect((await send('acknowledgeWork', 4)).status).toBe(200)
+  expect((await send('acknowledgeWork', 5)).status).toBe(409)
+  const ack = (await read()).items[0]
+  expect(ack.attention).toBe('acknowledged')
+  expect(ack.changes.map(c => c.kind)).toEqual(['acknowledged','escalated','assigned'])
+  expect((await send('completeWork', 5)).status).toBe(200)
+  expect((await send('assignWork', 6, { ownerId: ids.manager, due: today })).status).toBe(409)
+  expect((await read()).items[0].attention).toBeNull()
+  expect((await session.pg!.query('select * from enterprise_deliveries')).rows).toHaveLength(0)
+})
+
+it('derives overdue escalation without a sender, then reopens it for a disabled owner', async () => {
+  const pg = session.pg!
+  const { today } = await read()
+  await send('assignWork', 1, { ownerId: editor, due: today })
+  await pg.query('update evidence_work_items set due_at=current_date-1 where id=$1', [workId])
+  expect((await read()).items[0]).toMatchObject({ overdue: true, attention: 'overdue' })
+  expect((await send('acknowledgeWork', 2)).status).toBe(200)
+  expect((await read()).items[0].attention).toBe('acknowledged')
+  await pg.exec('reset role')
+  await pg.query('update profiles set deactivated_at=now() where id=$1', [editor])
+  await pg.exec('set role aeo_app')
+  expect((await read()).items[0].attention).toBe('unavailable')
+  expect((await send('assignWork', 3, { ownerId: ids.manager, due: today })).status).toBe(200)
+  expect((await read()).items[0].attention).toBeNull()
+  await pg.exec('reset role; update profiles set deactivated_at=null; set role aeo_app')
+})
+
+it('scopes the customer dashboard to active owned brands and never exposes job payloads', async () => {
+  const response = await customers()
+  expect(response.status).toBe(200)
+  expect(response.headers.get('cache-control')).toBe('no-store')
+  const page = await response.json()
+  expect(page.rows.map((row: { clientId: string }) => row.clientId).sort()).toEqual([ids.client,otherBrand].sort())
+  expect(JSON.stringify(page)).not.toMatch(/actor|artifact|accountId|lightweight|grant_revision|ownerId|hash|reference|Alex Chan/)
+  expect((await customers('?accountId=other')).status).toBe(400)
+  expect((await customers('?page=0&page=1')).status).toBe(400)
+  await call({ op: 'revoke', revision })
+  const hidden = (await (await customers()).json()).rows.find((row: { clientId: string }) => row.clientId === ids.client)
+  expect(hidden).toMatchObject({ state: 'inactive', open: 0, escalations: 0 })
+  expect((await send('escalateWork', 1)).status).toBe(409)
+  session.user = ids.admin
+  expect((await customers()).status).toBe(403)
+  session.user = null
+  expect((await customers()).status).toBe(401)
+  resetActor()
+  process.env.FEATURE_WEEKLY_REVIEW = '0'
+  expect((await customers()).status).toBe(404)
+})
+
+it('appends one later week to two existing outcomes, retaining gaps and rejecting duplicates', async () => {
+  workId = await pastWork(revision, true)
+  const get = async () => (await read()).items.find(row => row.id === workId)!
+  const old = (await get()).measurements
+  expect(old).toHaveLength(2)
+  const updates = await Promise.all([send('measureWork', 3), send('measureWork', 3)])
+  expect(updates.map(res => res.status).sort()).toEqual([200,409])
+  const measured = await get()
+  expect(measured.measurements.slice(0,2)).toEqual(old)
+  expect(measured.measurements.map(m => m.facts.conversions)).toEqual([34,31,36])
+  expect((await send('measureWork', 4)).status).toBe(409)
+  expect((await get()).measurements).toHaveLength(3)
+})
+
+it('marks expiring grants and hides all work when access expires', async () => {
+  const pg = session.pg!
+  await pg.exec("update weekly_review_grants set expires_at=now()+interval '3 days'")
+  const get = async () => (await (await customers()).json()).rows.find((row: { clientId: string }) => row.clientId === ids.client)
+  expect(await get()).toMatchObject({ state: 'expiring', open: 1 })
+  await pg.exec('update weekly_review_grants set expires_at=now()')
+  expect(await get()).toMatchObject({ state: 'expired', open: 0, escalations: 0, measured: 0 })
+  expect((await read()).items).toHaveLength(0)
+})

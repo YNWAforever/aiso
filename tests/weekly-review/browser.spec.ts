@@ -1,9 +1,10 @@
-import { beforeAll, afterAll, expect, it, vi } from 'vitest'
+import { beforeAll, afterAll, beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { chromium, type Browser } from '@playwright/test'
 import { build } from 'vite'
 import { resolve } from 'node:path'
 import { mkdirSync } from 'node:fs'
-import { pages, path, report, resetActor, route, scope, seed, session } from '../../__tests__/weekly-review/fixture'
+import { editor, pages, path, report, resetActor, route, scope, seed, session } from '../../__tests__/weekly-review/fixture'
+import { GET as customers } from '@/app/api/dashboard/weekly-reviews/route'
 import { readEnterpriseArtifact } from '@/lib/enterprise/store'
 import { offlineReview } from '@/lib/integrations/weekly-review/creative-max'
 import { ids } from '../../__tests__/enterprise/fixture'
@@ -11,12 +12,11 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s3'
+const output = 'artifacts/weekly-review-s4'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
   mkdirSync(output, { recursive: true })
-  await seed()
   const bundle = await build({
     configFile: false, logLevel: 'error',
     resolve: { alias: { '@': resolve('.') } },
@@ -35,7 +35,15 @@ beforeAll(async () => {
     args: ['--log-file=' + resolve(output, 'chromium.log')],
   })
 })
-afterAll(async () => { await browser?.close(); await session.pg?.close() })
+beforeEach(async () => {
+  const pg = await seed()
+  await pg.exec('reset role')
+  await pg.query("update clients set brand_name=case when id=$1 then 'Harbour Bags' else 'Trail Essentials' end where account_id=$2",
+    [ids.client, ids.account])
+  await pg.exec('set role aeo_app')
+})
+afterEach(async () => { await session.pg?.close() })
+afterAll(async () => { await browser?.close() })
 
 // Browser requests go straight to the real route functions with an isolated test session and PGlite.
 // No web server, remote service, storage state or test login path is exposed.
@@ -55,13 +63,14 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
       errors.push(url.origin)
       return intercept.abort()
     }
-    if (url.pathname === path) {
-      const response = await route(new Request(req.url(), { method: req.method(), headers: req.headers(), body: req.postData() }))
+    if (url.pathname === path || url.pathname === '/api/dashboard/weekly-reviews') {
+      const request = new Request(req.url(), { method: req.method(), headers: req.headers(), body: req.postData() })
+      const response = url.pathname === path ? await route(request) : await customers(request)
       return intercept.fulfill({ status: response.status, contentType: 'application/json', body: await response.text() })
     }
     if (url.pathname === '/app.js') return intercept.fulfill({ contentType: 'text/javascript', body: js })
     if (url.pathname === '/app.css') return intercept.fulfill({ contentType: 'text/css', body: css })
-    if (!['/connections','/report','/' + lang + '/dashboard/' + ids.client + '/actions'].includes(url.pathname)) return intercept.abort()
+    if (!['/connections','/report','/' + lang + '/dashboard', '/' + lang + '/dashboard/' + ids.client + '/actions'].includes(url.pathname)) return intercept.abort()
     return intercept.fulfill({ contentType: 'text/html', body: `<!doctype html>
       <html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
       <link rel="stylesheet" href="/app.css"></head><body data-client-id="${ids.client}"
@@ -71,6 +80,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
   })
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const capture = async (name: string, panel = 'weekly-panel') => {
+    expect(await page.getByTestId(panel).innerText()).not.toContain('weeklyReview.')
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.getByTestId(panel).screenshot({ path: output + '/' + name + '-' + lang + '.png' })
   }
@@ -82,6 +92,8 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await button(t.revoke).waitFor()
     await button(t.checkAgain).click()
     await page.getByText(t.checks.ready).waitFor()
+    await button(t.diagnose).click()
+    await page.getByText(/MCP 2025-06-18/).waitFor()
     await capture('permissions')
     await page.goto('http://localhost/report')
     await button(t.ready).click()
@@ -130,6 +142,37 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await capture('handoff')
     await button(t.createWork).click()
     await page.getByRole('link', { name: t.openWork }).click()
+    await button(t.managePlan).click()
+    await page.getByLabel(t.assignedTo).selectOption(editor)
+    const due = new Date(Date.now()+3*86400000).toISOString().slice(0,10)
+    await page.getByLabel(t.deadline).fill(due)
+    await capture('assignment', 'weekly-monitor')
+    await button(t.savePlan).click()
+    await page.getByText(/Alex Chan/).first().waitFor()
+    await page.getByText(t.changes).click()
+    await button(t.myWork).click()
+    await page.getByText(t.noMine).waitFor()
+    session.user = editor
+    await page.reload()
+    await button(t.myWork).click()
+    await button(t.escalateWork).click()
+    await page.getByText(t.queueNotice.requested, { exact: true }).waitFor()
+    expect(await button(t.acknowledgeWork).count()).toBe(0)
+    session.user = ids.manager
+    await page.reload()
+    await button(t.acknowledgeWork).waitFor()
+    await page.getByText(t.changes).click()
+    expect(await page.locator('details').innerText()).toContain(t.assignmentEvent.escalated.replace('{actor}', 'Alex Chan'))
+    await capture('escalation', 'weekly-monitor')
+    await page.getByRole('link', { name: t.viewCustomers }).click()
+    await page.getByRole('link', { name: t.openQueue }).waitFor()
+    await capture('customers', 'weekly-customers')
+    await page.setViewportSize({ width: 375, height: 812 })
+    await capture('customers-mobile', 'weekly-customers')
+    await page.setViewportSize({ width: 1080, height: 920 })
+    await page.getByRole('link', { name: t.openQueue }).click()
+    await button(t.acknowledgeWork).click()
+    await page.getByText(t.queueNotice.acknowledged, { exact: true }).waitFor()
     await button(t.startWork).click()
     await button(t.completeWork).waitFor()
     await page.reload()
@@ -139,13 +182,20 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await button(t.measureWork).click()
     await page.getByText(t.notReady).waitFor()
     const grant = (await session.pg!.query<{ revision: number }>('select revision from weekly_review_grants')).rows[0]
-    const past = await pastWork(grant.revision)
+    const past = await pastWork(grant.revision, true)
     await page.reload()
-    await page.locator('#weekly-' + past).getByRole('button', { name: t.measureWork }).click()
-    await page.getByText(t.outcome, { exact: true }).waitFor()
+    const series = page.locator('#weekly-' + past)
+    await series.getByRole('button', { name: t.captureNext }).click()
+    await series.getByRole('cell', { name: t.pp.replace('{value}', '+10'), exact: true }).waitFor()
     await page.reload()
     await page.getByText(t.outcome, { exact: true }).waitFor()
     expect(await page.locator('table').innerText()).toContain('+10')
+    const weeks = series.locator('button[aria-pressed]')
+    expect(await weeks.count()).toBe(3)
+    await weeks.nth(1).click()
+    expect(await page.locator('table').innerText()).toContain('14 / 30')
+    await weeks.last().click()
+    expect(await page.locator('table').innerText()).toContain('18 / 30')
     await capture('outcomes', 'weekly-monitor')
     await page.setViewportSize({ width: 375, height: 812 })
     await capture('outcomes-mobile', 'weekly-monitor')

@@ -1,11 +1,32 @@
 import { expect, it, vi, afterEach } from 'vitest'
 import { checkCreativeMaxMapping, creativeMaxPreview, decodeStructuredResult, offlineMapping } from '@/lib/integrations/weekly-review/creative-max'
 import { simulation } from '@/lib/integrations/weekly-review/adapter'
-import { fixtureExchange, preflight, type OfflineExchange } from '@/lib/integrations/weekly-review/creative-max'
+import { diagnoseFixture, fixtureExchange, preflight, type OfflineExchange } from '@/lib/integrations/weekly-review/creative-max'
 
 vi.mock('server-only', () => ({}))
 afterEach(() => { vi.restoreAllMocks() })
 const valid = { present: 18, classified: 30, unknown: 2, included: 32, available: 32 }
+
+it('checks all four actions with a bounded in-process diagnostic and omits receipts and input', async () => {
+  expect(await diagnoseFixture()).toEqual({ status: 'ready', passed: 4, total: 4, protocol: '2025-06-18' })
+  const corrupt: OfflineExchange = async message => message.method === 'tools/call' && message.params.name === 'offline_weekly_read'
+    ? { jsonrpc: '2.0', id: message.id, result: { structuredContent: { reference: 'foreign', status: 'done' } } }
+    : fixtureExchange(message)
+  expect(await diagnoseFixture(corrupt)).toMatchObject({ status: 'proposal', passed: 0 })
+  const wrongEnvelope: OfflineExchange = async message => ({ ...await fixtureExchange(message) as object, extra: true })
+  expect(await diagnoseFixture(wrongEnvelope)).toMatchObject({ status: 'protocol', passed: 0 })
+})
+
+it('times out an unresponsive transport before any submission', async () => {
+  vi.useFakeTimers()
+  try {
+    const exchange = vi.fn<OfflineExchange>(() => new Promise(() => {}))
+    const result = diagnoseFixture(exchange)
+    await vi.advanceTimersByTimeAsync(1501)
+    expect((await result).status).toBe('unavailable')
+    expect(exchange).toHaveBeenCalledOnce()
+  } finally { vi.useRealTimers() }
+})
 
 it('negotiates and pins tools before each fixture call, with no private report fields', async () => {
   const exchange = vi.fn(fixtureExchange)

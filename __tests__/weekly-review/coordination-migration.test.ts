@@ -1,0 +1,27 @@
+import { readFileSync } from 'node:fs'
+import { expect, it } from 'vitest'
+import { call, path, report, route, seed, settings } from './fixture'
+import { pastWork } from './past-work'
+
+it('preserves the Sprint 3 measurement, rejects a second entry for that week, and appends a later one', async () => {
+  const pg = await seed({ sprint3: true })
+  try {
+    await call({ op: 'grant', revision: 0, settings })
+    const workId = await pastWork(1, 'legacy')
+    const first = (await pg.query("select facts, report_id from weekly_review_work_events where kind='measured'")).rows
+    expect(first).toHaveLength(1)
+    await pg.exec('reset role')
+    await pg.exec(readFileSync('supabase/migrations/134_weekly_review_coordination.sql', 'utf8'))
+    await pg.exec('set role aeo_app')
+    expect((await pg.query("select facts, report_id from weekly_review_work_events where kind='measured'")).rows).toEqual(first)
+    await expect(pg.exec(`insert into weekly_review_work_events(account_id,client_id,job_id,work_item_id,grant_revision,
+      decision_version,actor_id,kind,report_id,report_hash,facts)
+      select account_id,client_id,job_id,work_item_id,grant_revision,decision_version,actor_id,kind,report_id,report_hash,facts
+      from weekly_review_work_events where kind='measured'`)).rejects.toThrow(/unique constraint/)
+    await report()
+    const result = await call({ op: 'measureWork', workId, revision: 1, version: 2, expectedRevision: 3 })
+    expect(result.status).toBe(200)
+    const monitor = await route(new Request('http://localhost' + path + '?monitor=1'))
+    expect((await monitor.json()).items[0].measurements).toHaveLength(2)
+  } finally { await pg.close() }
+})

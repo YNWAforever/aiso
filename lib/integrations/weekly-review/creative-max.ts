@@ -1,8 +1,8 @@
 import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { approvedInput, readiness, simulation, type ReviewAdapter } from './adapter'
-import { fields, type Counts } from './project'
+import { approvedInput, observe, readiness, receipt, simulation, type ReviewAdapter } from './adapter'
+import { fields, recommend, type Counts, type Proposal } from './project'
 
 /**
  * Normalized local requirements for a future CreativeMax MCP connection.
@@ -89,12 +89,12 @@ export const fixtureExchange: OfflineExchange = async message => {
 function resultOf(response: unknown, id: string) {
   if (!response || typeof response !== 'object' || Array.isArray(response)) return null
   const rpc = response as Record<string, unknown>
-  if (rpc.jsonrpc !== '2.0' || rpc.id !== id || Object.hasOwn(rpc, 'error') ||
+  if (rpc.jsonrpc !== '2.0' || rpc.id !== id || Object.keys(rpc).some(key => !['id','jsonrpc','result'].includes(key)) ||
     !rpc.result || typeof rpc.result !== 'object' || Array.isArray(rpc.result)) return null
   return rpc.result as Record<string, unknown>
 }
 
-export async function preflight(exchange: OfflineExchange = fixtureExchange, entries: unknown = [offlineMapping]): Promise<Preflight> {
+async function negotiate(exchange: OfflineExchange, entries: unknown): Promise<Preflight> {
   const mapping = checkCreativeMaxMapping(entries, simulation)
   if (mapping !== 'ready') return mapping === 'budget' ? 'allowance' : 'catalogue'
   try {
@@ -111,6 +111,15 @@ export async function preflight(exchange: OfflineExchange = fixtureExchange, ent
     // Reject partial pages, ambiguous names, new parameters and additional capabilities.
     return isDeepStrictEqual(catalogue, { tools: offlineMapping.tools }) ? 'ready' : 'catalogue'
   } catch { return 'unavailable' }
+}
+
+export async function preflight(exchange: OfflineExchange = fixtureExchange, entries: unknown = [offlineMapping]): Promise<Preflight> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([negotiate(exchange, entries), new Promise<'unavailable'>(resolve => {
+      timer = setTimeout(() => resolve('unavailable'), 1500)
+    })])
+  } finally { clearTimeout(timer) }
 }
 
 /** Never parse a model response out of descriptive text or use an MCP error as a receipt. */
@@ -149,3 +158,47 @@ export function creativeMaxPreview(entries: unknown, exchange: OfflineExchange =
 }
 
 export const offlineReview = creativeMaxPreview([structuredClone(offlineMapping)])
+
+const examples: [Counts, Proposal['action']][] = [
+  [{ present: null, classified: 0, unknown: 3, included: 3, available: 3 }, 'CHECK_CLASSIFICATION'],
+  [{ present: 2, classified: 4, unknown: 0, included: 4, available: 8 }, 'CHECK_SAMPLE'],
+  [{ present: 3, classified: 5, unknown: 1, included: 6, available: 6 }, 'REVIEW_UNMENTIONED_ANSWERS'],
+  [{ present: 4, classified: 4, unknown: 0, included: 4, available: 4 }, 'REVIEW_CITATION_EVIDENCE'],
+]
+export type Diagnostic = {
+  status: Preflight | 'receipt' | 'proposal'; passed: number; total: number; protocol: string
+}
+
+/** An offline conformance check. The route never passes a tenant, release, provider or custom input. */
+export async function diagnoseFixture(exchange: OfflineExchange = fixtureExchange): Promise<Diagnostic> {
+  let passed = 0
+  const result = (status: Diagnostic['status']): Diagnostic => ({ status, passed, total: examples.length, protocol })
+  let closed = false
+  const guarded: OfflineExchange = message => {
+    if (closed) throw Error('CHECK_ENDED')
+    return exchange(message)
+  }
+  async function check() {
+    const status = await preflight(guarded)
+    if (status !== 'ready') return result(status)
+    const adapter = creativeMaxPreview([structuredClone(offlineMapping)], guarded)
+    if (!adapter) return result('catalogue')
+    const seen = new Set<string>()
+    for (const [input, action] of examples) {
+      const ref = receipt(await adapter.submit(input))
+      if (!ref || seen.has(ref)) return result('receipt')
+      seen.add(ref)
+      const verdict = observe(await adapter.read(ref), ref, recommend(input), 1)
+      if (verdict.state !== 'draft' || verdict.proposal.action !== action) return result('proposal')
+      passed++
+    }
+    return result('ready')
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([check(), new Promise<Diagnostic>(resolve => {
+      timer = setTimeout(() => resolve(result('unavailable')), 4000)
+    })])
+  } catch { return result('unavailable') }
+  finally { closed = true; clearTimeout(timer) }
+}
