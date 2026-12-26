@@ -13,6 +13,7 @@ import { WeeklyRanking, WeeklyForecast, WeeklyResponse } from '@/components/ente
 import { WeeklySchedule, ScheduleControl, SlotSuggestions } from '@/components/enterprise/WeeklySchedule'
 import { WeeklyAccuracy, WeeklyPrevention } from '@/components/enterprise/WeeklyInsights'
 import { AllocationEfficiency, RankingPolicy } from './WeeklyOptimisation'
+import { useWeeklyRequest } from './useWeeklyRequest'
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60'
 const link = 'inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline underline-offset-4'
@@ -122,25 +123,25 @@ function WorkCard({ item, clientId, data, busy, advance }: {
 }
 
 export function WeeklyMonitor({ clientId }: { clientId: string }) {
+  return <MonitorPanel key={clientId} clientId={clientId}/>
+}
+
+function MonitorPanel({clientId}:{clientId:string}) {
   const t = useTranslations('weeklyReview'), lang = useLocale()
   const [data, setData] = useState<Monitor>()
   const [error, setError] = useState<'notReady' | 'workConflict' | 'error' | 'capacityFull' | 'slotConflict' | 'batchConflict'>()
-  const [busy, setBusy] = useState(false)
   const [mine, setMine] = useState(false)
   const [saved, setSaved] = useState<'limitSaved' | 'policySaved' | 'targetSaved' | 'voteSaved' | 'batchBooked' | 'moveSaved' | 'allocationSaved' | 'optimiseSaved'>()
-  const active = useRef(false)
   const anchored = useRef(false)
-  const load = useCallback(async (body?: { op: string; [field: string]: unknown }) => {
-    if (active.current) return
-    active.current = true
-    setBusy(true)
+  const send = useCallback(async (signal: AbortSignal, body?: { op: string; [field: string]: unknown }) => {
     setSaved(undefined)
     try {
       const response = await fetch('/api/dashboard/clients/' + encodeURIComponent(clientId) + '/weekly-review' + (body ? '' : '?monitor=1'), {
-        cache: 'no-store', redirect: 'error',
+        cache: 'no-store', redirect: 'error', signal,
         ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
       })
       const result = await response.json()
+      if (signal.aborted) return
       if (!response.ok) {
         if (result.error === 'FOLLOWUP_NOT_READY') { setError('notReady'); return }
         if (result.error === 'WEEKLY_CAPACITY_REACHED') { setError('capacityFull'); return }
@@ -158,16 +159,9 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
       if (body?.op === 'rankFeedback') setSaved('voteSaved')
       if (body?.op === 'setPolicy' || body?.op === 'setCapacity') setSaved(body.op === 'setPolicy' ? 'policySaved' : 'limitSaved')
       setError(undefined)
-    } catch { setData(undefined); setError('error') }
-    finally { setBusy(false); active.current = false }
+    } catch { if (!signal.aborted) {setData(undefined);setError('error')} }
   }, [clientId])
-  useEffect(() => {
-    const refresh = () => { if (!document.hidden) void load() }
-    refresh()
-    const timer = window.setInterval(refresh, 60000)
-    window.addEventListener('focus', refresh)
-    return () => { clearInterval(timer); window.removeEventListener('focus', refresh) }
-  }, [load])
+  const { busy, request: load } = useWeeklyRequest(send)
   useEffect(() => {
     if (anchored.current || !data) return
     const item = data.items.find(row => '#weekly-' + row.id === window.location.hash)

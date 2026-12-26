@@ -17,7 +17,8 @@ export async function buildExecutiveSnapshot(scope:OutcomeScope,window:{start:st
  const [clients,scans,search,analytics,observations,connector]=await Promise.all([
   sql`select brand_name,domain from clients where account_id=${scope.accountId}::uuid and id=${scope.clientId}::uuid`,
   sql`select score,created_at,results->'evidence' as evidence from scans where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and created_at<${window.end}::date+1 order by created_at desc,id desc limit 1`,
-  sql`select sum(clicks)::float8 as clicks,sum(impressions)::float8 as impressions,sum(position*impressions)/nullif(sum(impressions),0) as position,count(*)::int as days,max(date) as through
+  // Preserve the calendar day. Some drivers turn DATE into local midnight, which shifts the UTC day.
+  sql`select sum(clicks)::float8 as clicks,sum(impressions)::float8 as impressions,sum(position*impressions)/nullif(sum(impressions),0) as position,count(*)::int as days,to_char(max(date),'YYYY-MM-DD') as through
     from search_console_daily where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and scope='property'
     and date>=${window.start}::date and date<=${window.end}::date and synced_at>=${boundAt}::timestamptz
     and exists(select 1 from search_console_bindings where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and bound_at=${boundAt}::timestamptz)`,

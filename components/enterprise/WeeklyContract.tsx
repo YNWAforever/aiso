@@ -148,7 +148,9 @@ export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Con
           onClick={()=>downloadJson(report,'weekly-compatibility-result.json')}>{t('compatExport')}</button>
       </>}
       {proof && <div data-testid="sandbox-conformance" className="space-y-2 rounded-xl border border-border p-3">
-        <h6 className="font-semibold">{t('conformanceTitle')} · {t(proof.passed?'validationYes':'validationNo')}</h6>
+        <h6 className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+          {t('conformanceTitle')} <span className="whitespace-nowrap">{t(proof.passed?'validationYes':'validationNo')}</span>
+        </h6>
         <p className="text-xs text-muted-foreground">{t('conformanceScope')}</p>
         <dl className="grid gap-2 text-xs sm:grid-cols-2">
           {Object.entries(proof.checks).map(([key,ok])=><div className="flex justify-between gap-2 rounded-lg bg-muted/60 p-2" key={key}>

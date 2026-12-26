@@ -210,10 +210,14 @@ export function WeeklyCustomers() {
     const initial = !flight.current ? setTimeout(check, 0) : undefined
     const timer = setInterval(check, 60000)
     window.addEventListener('focus', check)
+    window.addEventListener('pageshow', check)
+    document.addEventListener('visibilitychange', check)
     return () => {
       clearTimeout(initial)
       clearInterval(timer)
       window.removeEventListener('focus', check)
+      window.removeEventListener('pageshow', check)
+      document.removeEventListener('visibilitychange', check)
       flight.current?.abort()
     }
   }, [page, group, refresh])

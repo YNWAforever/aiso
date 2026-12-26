@@ -1,6 +1,6 @@
 # Private weekly reviews
 
-Sprint 19 follows ranking decisions through subsequent measurement, identifies sustained improvements and returning signals, compares transfer plans and offers a small forecast correction for review. CreativeMax conformance checks run on local copies. Providers remain disabled.
+Sprint 20 completes the automated offline acceptance pass. The [release checklist](weekly-review-release.md) covers the fixes, human review and conditions for a future connected pilot. All providers remain off.
 
 ## Access and setup
 
@@ -499,9 +499,9 @@ After a compatible offline file passes, the browser uses separate in-memory copi
 
 This is a test of the local validators. Live vendor behaviour, network transport and hosted authentication require separately authorised verification.
 
-## Suggested finish line
+## Offline acceptance
 
-The handover specifies a first sprint without a fixed total. For a local-only milestone, use one further acceptance sprint to complete the following checks and fix findings. Defer new analytics until user feedback identifies a gap.
+The local acceptance round is Sprint 20. Use the [evidence and ownership checklist](weekly-review-release.md) to record operator feedback before adding further analytics.
 
 - Walk the full connection, report, approval, action, outcome and revocation flow with representative English and zh-HK users using disposable data.
 - Check keyboard navigation, mobile layouts, stale-state recovery and role changes. Review the trial, transfer and forecast thresholds with operators.
@@ -516,14 +516,14 @@ Use Node 24.x and the locked dependencies. Set `CI=1` for the network guard. The
 
 ```sh
 node node_modules/vitest/vitest.mjs run __tests__/weekly-review --maxWorkers=2
-node node_modules/vitest/vitest.mjs run --config tests/weekly-review/vitest.config.ts
+node node_modules/vitest/vitest.mjs run --config tests/weekly-review/vitest.config.ts --testTimeout=600000 --hookTimeout=180000
 npm run typecheck
 npm run lint
 npm run audit:text
-npm run test:unit -- --maxWorkers=4
+node node_modules/vitest/vitest.mjs run --exclude '__tests__/integration/**' --maxWorkers=6 --testTimeout=120000 --hookTimeout=120000
 ```
 
-Install Playwright Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to a local executable. The browser harness bundles the application panels and report body, routes browser requests to the real handlers, and executes captured post-response callbacks with test sessions and in-memory PostgreSQL. It writes screenshots to `artifacts/weekly-review-s19/`. Each locale checks ranking outcomes, individual recovery checkpoints, transfer advice, confirmed recalibration and saved results, local conformance, the decision reason after reload, action durability, per-strategy outcomes, drift across four closed windows, offline compatibility with unique and reused receipts, the paired trial results, portfolio action outcomes, schedule comparison, method accuracy, sandbox validation and download, the onboarding package and a changed example, ranking trial restoration, action completion and reload, owner alternatives, range confidence, the sandbox return and acceptance decisions, ranking history and reuse, recovery advice, owner outcomes, forecast reliability, the ranking preview and saved setting, forecast persistence, transfer completion, signal analysis, rehearsal history, the sandbox rehearsal, rank gains, grouped allocations, recovery comparisons, adaptive estimates, offline release readiness before and after diagnostics, follow-up ownership, confirmed transfers, forecast validation, ranked pairs, recovery acceptance, relapse watch and checkpoint persistence, booking utilisation, ranking sensitivity, repeated comparisons, claim capacity previews, reconnect drift, the readiness download, compact scheduling, batch confirmation and persistence, ranking confidence, recovery checkpoints, early warnings, first-claim trends, local contract and transcript comparison, four-scenario replay and receipt download, feedback persistence, capacity scenarios, workload transfer, UTC booking and rescheduling, escalation, health snapshots, recovery filters and batch results, response targets and work completion. Prior health observations, ranked starts, measurements and historical claims use synthetic fixtures. The browser harness includes a separate fixture step for illustrating historical comparisons. The harness does not establish hosted sign-in, multi-connection PostgreSQL contention, a deployed scheduler or live provider compatibility.
+Install Playwright Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to a local executable. The browser harness bundles the application panels and report body, routes browser requests to the real handlers, and executes captured post-response callbacks with test sessions and in-memory PostgreSQL. It writes screenshots to `artifacts/weekly-review-s20/`. Each locale checks keyboard confirmation, stale permissions, evidence retry and rollback, ranking outcomes, individual recovery checkpoints, transfer advice, confirmed recalibration and saved results, local conformance, the decision reason after reload, action durability, per-strategy outcomes, drift across four closed windows, offline compatibility with unique and reused receipts, the paired trial results, portfolio action outcomes, schedule comparison, method accuracy, sandbox validation and download, the onboarding package and a changed example, ranking trial restoration, action completion and reload, owner alternatives, range confidence, the sandbox return and acceptance decisions, ranking history and reuse, recovery advice, owner outcomes, forecast reliability, the ranking preview and saved setting, forecast persistence, transfer completion, signal analysis, rehearsal history, the sandbox rehearsal, rank gains, grouped allocations, recovery comparisons, adaptive estimates, offline release readiness before and after diagnostics, follow-up ownership, confirmed transfers, forecast validation, ranked pairs, recovery acceptance, relapse watch and checkpoint persistence, booking utilisation, ranking sensitivity, repeated comparisons, claim capacity previews, reconnect drift, the readiness download, compact scheduling, batch confirmation and persistence, ranking confidence, recovery checkpoints, early warnings, first-claim trends, local contract and transcript comparison, four-scenario replay and receipt download, feedback persistence, capacity scenarios, workload transfer, UTC booking and rescheduling, escalation, health snapshots, recovery filters and batch results, response targets and work completion. Prior health observations, ranked starts, measurements and historical claims use synthetic fixtures. The browser harness includes a separate fixture step for illustrating historical comparisons. The separate disposable PostgreSQL test covers concurrent connections. Hosted sign-in, a deployed scheduler and vendor interoperability remain unverified.
 
 ## Rollback
 

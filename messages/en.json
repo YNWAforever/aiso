@@ -1,5 +1,13 @@
 {
   "weeklyReview": {
+    "offlineTools": "Offline checks and CreativeMax MCP",
+    "replaceTitle": "Replace these permissions?",
+    "revokeTitle": "Revoke access to weekly reviews?",
+    "permissionImpact": "Pending reviews will stop. Existing drafts and linked work will no longer be available under this permission. Approved reports will remain unchanged.",
+    "confirmReplace": "Confirm replacement",
+    "confirmRevoke": "Confirm revocation",
+    "retryAnswers": "Retry answers",
+    "answerLoadFailed": "We couldn’t load this page of answers. Try again.",
     "rankOutcomesTitle": "Results after the ranking decision",
     "outcomesTrial": "Started during the trial",
     "outcomesAfter": "Started under the decision",

@@ -1,0 +1,170 @@
+// Opt-in Linux-container acceptance only. Never consume a connection string or run against an existing database.
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { setTimeout as delay } from 'node:timers/promises'
+import { readFileSync, readdirSync } from 'node:fs'
+import { it, expect, vi, afterEach } from 'vitest'
+import { call, seed, scope, session, settings, report, resetActor, period } from '../../__tests__/weekly-review/fixture'
+import { pastWork } from '../../__tests__/weekly-review/past-work'
+import { ids } from '../../__tests__/enterprise/fixture'
+import { changeGrant } from '@/lib/integrations/weekly-review/store'
+import { processJob } from '@/lib/integrations/weekly-review/worker'
+import { simulation } from '@/lib/integrations/weekly-review/adapter'
+
+type PgClient={
+  query:(query:string,values?:unknown[])=>Promise<{rows:Record<string,unknown>[]}>
+  release:()=>void
+}
+type PgPool={connect:()=>Promise<PgClient>;end:()=>Promise<void>}
+const {Pool}=createRequire(import.meta.url)('pg') as {Pool:new (config:object)=>PgPool}
+const context='desktop-linux'
+const docker=(...args:string[])=>execFileSync('docker',['--context',context,...args],{
+  encoding:'utf8',timeout:45000,windowsHide:true,stdio:['ignore','pipe','pipe'],
+  env:{...process.env,POSTGRES_PASSWORD:password},
+}).trim()
+
+const password=randomUUID()
+const label='weekly-review.disposable='+randomUUID()
+let container=''
+let pool:PgPool|undefined
+let control:PgClient|undefined
+const backends=new Set<number>()
+let peak=0,active=0
+
+async function disposable() {
+  if (container || docker('context','inspect','--format','{{.Endpoints.docker.Host}}',context)!=='npipe:////./pipe/dockerDesktopLinuxEngine') {
+    throw Error('Expected a fresh, local Docker Desktop session')
+  }
+  const database='sprint20_'+randomUUID().replaceAll('-','')
+  container=docker('run','--pull=never','--detach','--rm','--label',label,
+    '--tmpfs','/var/lib/postgresql/data:rw','--publish','127.0.0.1::5432',
+    '--env','POSTGRES_PASSWORD','--env','POSTGRES_DB='+database,'postgres:16')
+  if (!/^[0-9a-f]{64}$/.test(container)) throw Error('Expected a new container')
+  const address=docker('port',container,'5432/tcp').match(/^127\.0\.0\.1:(\d+)$/)
+  if (!address) throw Error('Expected a loopback-only binding')
+  for (let i=0;i<40;i++) {
+    try { docker('exec',container,'pg_isready','-h','127.0.0.1','-U','postgres','-d',database);break }
+    catch { if (i===39) throw Error('Disposable database was not ready');await delay(500) }
+  }
+  pool=new Pool({host:'127.0.0.1',port:Number(address[1]),user:'postgres',password,database,ssl:false,
+    max:9,connectionTimeoutMillis:10000,statement_timeout:20000,options:'-c timezone=UTC'})
+  const db=control=await pool.connect()
+  const check=await db.query("select current_database() as name,current_setting('server_version_num')::int as version,to_regclass('public.accounts') as existing")
+  expect(check.rows[0]).toEqual({name:database,version:expect.any(Number),existing:null})
+  expect(Math.floor(Number(check.rows[0].version)/10000)).toBe(16)
+  let restricted=false
+  return {
+    async exec(text:string) {
+      const result=await db.query(text)
+      if (text==='set role aeo_app') restricted=true
+      if (text==='reset role') restricted=false
+      return result
+    },
+    async query(text:string,params:unknown[]) {
+      if (!restricted) return db.query(text,params)
+      const client=await pool!.connect()
+      try {
+        await client.query('set role aeo_app')
+        return await client.query(text,params)
+      } finally { client.release() }
+    },
+    async transaction(body:(tx:PgClient)=>Promise<unknown>) {
+      const client=await pool!.connect()
+      try {
+        await client.query('begin isolation level read committed')
+        await client.query('set local role aeo_app')
+        backends.add(Number((await client.query('select pg_backend_pid() as pid')).rows[0].pid))
+        peak=Math.max(peak,++active)
+        try {
+          const result=await body(client)
+          await client.query('commit')
+          return result
+        } finally {active--}
+      } catch (e) {await client.query('rollback');throw e}
+      finally {client.release()}
+    },
+  }
+}
+
+// Reuse the existing fixture schema, auth, tagged SQL, migrations and real application handlers.
+vi.mock('@electric-sql/pglite',()=>({PGlite:{create:()=>disposable()}}))
+
+afterEach(async()=>{
+  try {
+    control?.release()
+    await pool?.end()
+  } finally {
+    if (/^[0-9a-f]{64}$/.test(container)) {
+      const owner=docker('inspect','--format','{{index .Config.Labels "weekly-review.disposable"}}',container)
+      if ('weekly-review.disposable='+owner!==label) throw Error('Unexpected container owner')
+      docker('stop','--time','5',container)
+      expect(docker('ps','--all','--quiet','--filter','id='+container)).toBe('')
+    }
+    session.pg=null
+    control=undefined
+    pool=undefined
+    container=''
+    resetActor()
+    backends.clear()
+    peak=active=0
+  }
+})
+
+it('installs 131–146 and serialises duplicate requests, worker claims, decisions and rollback across connections',async()=>{
+  const pg=await seed()
+  const {revision}=await (await call({op:'grant',revision:0,settings})).json()
+  const release=await report()
+  const key={...scope,actor:ids.manager,domain:'example.com',...release,revision}
+  const summary=await pg.query("select payload->'outcomes'->'search' as search from enterprise_artifacts where account_id=$1 and client_id=$2 and id=$3",[ids.account,ids.client,release.artifactId])
+  expect(summary.rows).toMatchObject([{search:{through:period.end,days:7,clicks:480}}])
+  expect(await (await call(undefined,release)).json()).toMatchObject({hold:null,status:'ready'})
+  const adapter={...simulation,submit:vi.fn(simulation.submit),read:vi.fn(simulation.read)}
+  const parallel=(work:()=>Promise<unknown>)=>Promise.all(Array.from({length:6},work))
+  const responses=await parallel(()=>call({op:'request',...release,revision},undefined,ids.client,adapter))
+  expect(responses.every(r=>(r as Response).ok)).toBe(true)
+  await parallel(()=>processJob(key,adapter))
+  expect(adapter.submit).toHaveBeenCalledTimes(1)
+  await pg.query('update weekly_reviews set next_read=now() where account_id=$1 and client_id=$2 and artifact_id=$3',
+    [ids.account,ids.client,release.artifactId])
+  await parallel(()=>processJob(key,adapter))
+  expect(adapter.read).toHaveBeenCalledTimes(1)
+  expect((await pg.query('select state from weekly_reviews where account_id=$1 and client_id=$2',[ids.account,ids.client])).rows)
+    .toEqual([{state:'draft'}])
+  session.user=ids.admin
+  const decisions=await parallel(async()=> (await call({op:'decide',decision:'accept',version:1,...release,revision})).status)
+  expect(decisions.filter(n=>n===200)).toHaveLength(1)
+  expect(decisions.filter(n=>n===409)).toHaveLength(5)
+  session.user=ids.manager
+  const work=await parallel(async()=> (await (await call({op:'createWork',version:2,...release,revision})).json()).workId)
+  expect(new Set(work).size).toBe(1)
+  expect(work[0]).toBeTruthy()
+  process.env.FEATURE_WEEKLY_REVIEW='0'
+  expect((await call(undefined,release)).status).toBe(404)
+  process.env.FEATURE_WEEKLY_REVIEW='1'
+  expect(await (await call(undefined,release)).json()).toMatchObject({version:2,workId:work[0]})
+  expect((await call({op:'revoke',revision})).ok).toBe(true)
+  expect(await (await call(undefined,release)).json()).toMatchObject({hold:'changed'})
+  expect(peak).toBeGreaterThan(1)
+  expect(backends.size).toBeGreaterThan(1)
+  console.log('PostgreSQL 16 simultaneous transactions',peak,'distinct write sessions',backends.size)
+})
+
+it('upgrades a populated 133 fixture through 146 and preserves the historical measurement',async()=>{
+  const pg=await seed({sprint3:true})
+  await changeGrant({...scope,actor:ids.manager,domain:'example.com'},0,settings)
+  const id=await pastWork(1,'legacy')
+  const read=async()=> (await pg.query("select facts,report_id from weekly_review_work_events where account_id=$1 and client_id=$2 and work_item_id=$3 and kind='measured'",[ids.account,ids.client,id])).rows
+  const before=await read()
+  expect(before).toHaveLength(1)
+  await pg.exec('reset role')
+  const migrations=readdirSync('supabase/migrations').filter(path=>/^(13[4-9]|14[0-6])_weekly_review_.*\.sql$/.test(path)).sort()
+  expect(migrations).toHaveLength(13)
+  for(const path of migrations) await pg.exec(readFileSync('supabase/migrations/'+path,'utf8'))
+  await pg.exec('set role aeo_app')
+  expect(await read()).toEqual(before)
+  const release=await report()
+  expect(await (await call(undefined,release)).json()).toMatchObject({hold:null,status:'ready'})
+  expect((await call({op:'measureWork',revision:1,version:2,expectedRevision:3,workId:id})).status).toBe(200)
+  expect(await read()).toHaveLength(2)
+})

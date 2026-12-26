@@ -1,5 +1,6 @@
 import { beforeAll, afterAll, beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { chromium, type Browser } from '@playwright/test'
+import axe from 'axe-core'
 import { build } from 'vite'
 import { resolve } from 'node:path'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -19,7 +20,7 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s19'
+const output = 'artifacts/weekly-review-s20'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -54,19 +55,23 @@ afterAll(async () => { await browser?.close() })
 
 // Browser requests go straight to the real route functions with an isolated test session and PGlite.
 // No web server, remote service, storage state or test login path is exposed.
-it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', async lang => {
+it.each(['en','zh-HK'])('offline acceptance for keyboard, access changes and rollback in %s',lang=>exercise(lang,true))
+it.each(['en','zh-HK'])('manages a grant and reviews a persisted draft in %s',lang=>exercise(lang,false))
+
+async function exercise(lang:string,acceptance:boolean) {
   resetActor()
   let { artifactId, hash } = await report()
   const loadSnapshot = async () => JSON.stringify((await readEnterpriseArtifact(scope, artifactId))!.payload).replaceAll('<', '\\u003c')
   let snapshot = await loadSnapshot()
   const t = (lang === 'en' ? en : zh).weeklyReview
   const page = await browser.newPage({ locale: lang, viewport: { width: 1200, height: 940 } })
-  page.setDefaultTimeout(12000)
+  page.setDefaultTimeout(18000)
   const errors: string[] = []
   let posted = 0
   const onboardingBodies:string[]=[]
   const comparisonBodies:string[]=[]
   let failSnapshot = false
+  let failAnswers = false
   page.on('pageerror', err => errors.push(err.message))
   await page.route('**/*', async intercept => {
     const req = intercept.request(), url = new URL(req.url())
@@ -75,6 +80,10 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
       return intercept.abort()
     }
     if (url.pathname === path || url.pathname === '/api/dashboard/weekly-reviews') {
+      if (failAnswers && url.searchParams.has('group') && url.pathname===path) {
+        failAnswers=false
+        return intercept.fulfill({status:503,contentType:'application/json',body:'{}'})
+      }
       if (req.method() === 'POST') posted++
       if (req.method()==='POST' && req.postDataJSON()?.op==='prepareOnboarding') onboardingBodies.push(req.postData()!)
       if (req.method()==='POST' && req.postDataJSON()?.op==='prepareCompatibility') comparisonBodies.push(req.postData()!)
@@ -106,12 +115,110 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.getByTestId(panel).screenshot({ path: output + '/' + name + '-' + lang + '.png' })
   }
+  const audit=async (view:string,selector:string)=>{
+    await page.addScriptTag({content:axe.source})
+    const result=await page.evaluate(async selector=>{
+      const engine=(window as unknown as {axe:typeof axe}).axe
+      const {passes,violations,incomplete}=await engine.run(selector,{
+        runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']},
+      })
+      return {passed:passes.map(row=>row.id),incomplete:incomplete.map(row=>row.id),
+        violations:violations.map(row=>({id:row.id,impact:row.impact,targets:row.nodes.map(n=>n.target)}))}
+    },selector)
+    writeFileSync(output+'/axe-'+view+'-'+lang+'.json',JSON.stringify(result,null,2))
+    expect(result.violations).toEqual([])
+  }
+  const openChecks=async()=>page.getByTestId('weekly-checks').locator('summary').first().click()
   try {
     await page.goto('http://localhost/connections')
     await page.getByLabel(t.pages).fill(pages.join('\n'))
     await page.getByLabel(t.consent).check()
     await button(t.save).click()
     await button(t.revoke).waitFor()
+    if (acceptance) {
+      await page.setViewportSize({width:320,height:780})
+      const panel=page.getByTestId('weekly-panel')
+      const initial=posted
+      await button(t.revoke).focus()
+      await page.keyboard.press('Enter')
+      expect(posted).toBe(initial)
+      const confirm=page.getByTestId('permission-confirm')
+      await confirm.waitFor()
+      expect(await confirm.evaluate(el=>el.contains(document.activeElement))).toBe(true)
+      await capture('revoke-confirm','permission-confirm')
+      await page.keyboard.press('Escape')
+      expect(await button(t.revoke).evaluate(el=>el===document.activeElement)).toBe(true)
+      await button(t.renew).click()
+      await confirm.getByRole('button').first().click()
+      expect(posted).toBe(initial)
+      await capture('permission-mobile')
+      await audit('permission','[data-testid="weekly-panel"]')
+      const refresh=async()=>page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+      session.user=editor
+      await refresh()
+      await panel.getByText(t.manager).waitFor()
+      expect(await button(t.revoke).count()).toBe(0)
+      expect(await page.getByLabel(t.pages).isDisabled()).toBe(true)
+      await capture('permission-readonly')
+      session.user=ids.manager
+      await refresh()
+      await button(t.revoke).waitFor()
+      await button(t.renew).click()
+      const grant=await (await call()).json()
+      expect((await call({op:'grant',revision:grant.revision,settings:grant.settings})).ok).toBe(true)
+      await confirm.getByRole('button').last().click()
+      await panel.getByRole('alert').waitFor()
+      await capture('permission-conflict')
+      await button(t.refresh).click()
+      await button(t.revoke).waitFor()
+      const release={artifactId,hash,revision:grant.revision+1}
+      await call({op:'request',...release})
+      await session.tasks.shift()!()
+      session.user=ids.admin
+      await page.goto('http://localhost/report')
+      await button(t.accept).waitFor()
+      await button(t.answers).focus()
+      failAnswers=true
+      await page.keyboard.press('Space')
+      const answers=page.getByTestId('weekly-answers')
+      await answers.getByText(t.answerLoadFailed).waitFor()
+      expect(await answers.getByText(t.answerUnavailable).count()).toBe(0)
+      await capture('answers-retry','weekly-answers')
+      for (let tab=0;tab<4;tab++) await page.keyboard.press('Tab')
+      expect(await button(t.retryAnswers).evaluate(el=>el===document.activeElement)).toBe(true)
+      await page.keyboard.press('Enter')
+      await answers.getByText(/lightweight/).first().waitFor()
+      await capture('answers-narrow','weekly-answers')
+      await audit('draft','[data-testid="weekly-panel"]')
+      session.user=null
+      await refresh()
+      await panel.getByRole('alert').waitFor()
+      expect(await answers.count()).toBe(0)
+      expect(await button(t.accept).count()).toBe(0)
+      await capture('access-lost')
+      session.user=ids.admin
+      await button(t.refresh).click()
+      await button(t.accept).waitFor()
+      process.env.FEATURE_WEEKLY_REVIEW='0'
+      await refresh()
+      await panel.getByRole('alert').waitFor()
+      expect(await button(t.accept).count()).toBe(0)
+      expect(await page.getByTestId('executive-report-body').isVisible()).toBe(true)
+      process.env.FEATURE_WEEKLY_REVIEW='1'
+      await button(t.refresh).click()
+      await button(t.accept).waitFor()
+      expect(await (await call(undefined,{artifactId,hash})).json()).toMatchObject({status:'draft'})
+      session.user=ids.manager
+      await page.goto('http://localhost/'+lang+'/dashboard/'+ids.client+'/actions')
+      await page.getByTestId('weekly-monitor').locator('dl').first().waitFor()
+      await audit('monitor','[data-testid="weekly-monitor"]')
+      await page.goto('http://localhost/'+lang+'/dashboard')
+      await page.getByText('Harbour Bags',{exact:true}).first().waitFor()
+      await audit('portfolio','[data-testid="weekly-customers"]')
+      expect(errors).toEqual([])
+      return
+    }
+    await openChecks()
     await button(t.checkAgain).click()
     await page.getByText(t.checks.ready).waitFor()
     await button(t.reviewRelease).click()
@@ -121,6 +228,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await button(t.diagnose).click()
     await page.getByText(/MCP 2025-06-18/).waitFor()
     await page.reload()
+    await openChecks()
     await page.getByText(t.guards.replace('{passed}', '3')).waitFor()
     await page.getByText(t.rehearsal.replace('{passed}','8').replace('{total}','8')).waitFor()
     const beforeReceipt = posted
@@ -173,6 +281,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.getByText(t.runsRepeated).waitFor()
     await page.getByText(t.verdictStale).waitFor()
     await page.reload()
+    await openChecks()
     await page.getByText(t.runsRepeated).waitFor()
     expect(await page.getByTestId('sandbox-history').locator('li').count()).toBe(2)
     expect(await button(t.runsDownload).count()).toBe(0)
@@ -193,6 +302,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await button(t.downloadVerdict).waitFor()
     expect(posted).toBe(beforeAccept+1)
     await page.reload()
+    await openChecks()
     expect(await decisionPanel.getByRole('status').innerText()).toBe(t.localVerdict.accept)
     expect(await button(t.downloadVerdict).count()).toBe(0)
     await button(t.reviewRelease).click()
@@ -980,6 +1090,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await capture('decision-outcomes','ranking-outcomes-4')
     await page.goto('http://localhost/connections')
     await button(t.revoke).click()
+    await button(t.confirmRevoke).click()
     await button(t.save).waitFor()
     await page.goto('http://localhost/report')
     await page.getByText(t.hold.changed).waitFor()
@@ -988,8 +1099,8 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
   } catch (error) {
     console.error(errors, await page.locator('body').innerText())
     throw error
-  } finally { vi.restoreAllMocks(); await page.close() }
-})
+  } finally { resetActor();vi.restoreAllMocks(); await page.close() }
+}
 
 /** Historical test data only. The browser checks timing across weeks and first vs latest outcomes. */
 async function seedHistory(revision: number, higher: string) {

@@ -1,5 +1,13 @@
 {
   "weeklyReview": {
+    "offlineTools": "離線檢查及 CreativeMax MCP",
+    "replaceTitle": "取代現有權限？",
+    "revokeTitle": "撤銷每週覆核權限？",
+    "permissionImpact": "待處理的覆核將會停止。現有草稿及相關工作將無法再透過此權限查閱。已批准的報告會維持不變。",
+    "confirmReplace": "確認取代",
+    "confirmRevoke": "確認撤銷",
+    "retryAnswers": "重新載入回答",
+    "answerLoadFailed": "未能載入此頁的回答，請重試。",
     "rankOutcomesTitle": "排序決定後的成效",
     "outcomesTrial": "試行期間開始",
     "outcomesAfter": "決定生效後開始",
