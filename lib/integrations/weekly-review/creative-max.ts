@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { approvedInput, observe, readiness, receipt, simulation, type ReviewAdapter } from './adapter'
 import { recommend, type Counts, type Proposal } from './project'
 
-import { offlineMapping, protocol, validCounts } from './contract'
+import { clientHello, serverHello, offlineMapping, protocol, validCounts } from './contract'
 export { offlineMapping, protocol, type OfflineMapping } from './contract'
 
 export function checkCreativeMaxMapping(entries: unknown, port: ReviewAdapter) {
@@ -57,12 +57,9 @@ async function negotiate(exchange: OfflineExchange, entries: unknown): Promise<P
   if (mapping !== 'ready') return mapping === 'budget' ? 'allowance' : 'catalogue'
   try {
     const hello = randomUUID()
-    const handshake = resultOf(await exchange({ jsonrpc: '2.0', id: hello, method: 'initialize', params: {
-      protocolVersion: protocol, capabilities: {}, clientInfo: { name: 'weekly-review', version: '1' },
-    } }), hello)
-    if (!isDeepStrictEqual(handshake, { protocolVersion:protocol,
-      capabilities:{ tools:{ listChanged:false } }, serverInfo:{ name:'weekly-offline',version:'1' } })) return 'protocol'
-    await exchange({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    const handshake = resultOf(await exchange({ jsonrpc:'2.0', id:hello, method:'initialize', params:structuredClone(clientHello) }), hello)
+    if (!isDeepStrictEqual(handshake,serverHello)) return 'protocol'
+    if (await exchange({ jsonrpc:'2.0', method:'notifications/initialized' }) !== undefined) return 'protocol'
     const list = randomUUID()
     const catalogue = resultOf(await exchange({ jsonrpc: '2.0', id: list, method: 'tools/list', params: {} }), list)
     // Reject partial pages, ambiguous names, new parameters and additional capabilities.

@@ -4,7 +4,7 @@ import { useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { Connection } from '@/lib/integrations/weekly-review/types'
 import { contractBytes, inspectContract, template } from '@/lib/integrations/weekly-review/contract'
-import { exampleReplay, exampleSuite, inspectSuite, replayTranscript, suiteBytes } from '@/lib/integrations/weekly-review/replay'
+import { exampleReplay, exampleSuite, exampleSession, inspectSession, inspectSuite, replayTranscript, suiteBytes } from '@/lib/integrations/weekly-review/replay'
 
 function downloadJson(value: object, name: string) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }))
@@ -72,20 +72,21 @@ function OfflineSuite() {
   </details>
 }
 
-function FileCheck({ replay }: { replay: boolean }) {
+function FileCheck({ mode }: { mode: 'contract' | 'replay' | 'session' }) {
   const t = useTranslations('weeklyReview')
-  const [result, setResult] = useState<ReturnType<typeof inspectContract> | ReturnType<typeof replayTranscript>>()
+  const [result, setResult] = useState<{ status:string; session?:ReturnType<typeof inspectSession> }>()
   const selection = useRef(0)
   function download() {
-    downloadJson(replay ? exampleReplay : template, replay ? 'weekly-review-offline-replay.json' : 'weekly-review-offline-contract.json')
+    downloadJson({ replay:exampleReplay, contract:template, session:exampleSession }[mode],
+      'weekly-review-offline-'+mode+'.json')
   }
-  return <details className="w-full border-t border-border text-sm">
-    <summary className="cursor-pointer py-3 font-semibold">{t(replay ? 'replayTitle' : 'contractReview')}</summary>
-    <p className="text-muted-foreground">{t(replay ? 'replayInfo' : 'contractInfo')}</p>
+  return <details data-testid={'weekly-'+mode} className="w-full border-t border-border text-sm">
+    <summary className="cursor-pointer py-3 font-semibold">{t(mode==='contract' ? 'contractReview' : mode+'Title')}</summary>
+    <p className="text-muted-foreground">{t(mode+'Info')}</p>
     <div className="flex flex-wrap gap-3 py-2">
-      <button type="button" onClick={download} className="min-h-11 font-semibold text-primary-accessible underline">{t(replay ? 'replayDownload' : 'contractDownload')}</button>
+      <button type="button" onClick={download} className="min-h-11 font-semibold text-primary-accessible underline">{t(mode+'Download')}</button>
       <label className="relative inline-flex min-h-11 cursor-pointer items-center rounded-lg border border-border px-3 font-semibold focus-within:ring-2">
-        {t(replay ? 'replayPick' : 'contractPick')}
+        {t(mode+'Pick')}
         <input type="file" className="absolute inset-0 w-full cursor-pointer opacity-0" accept="application/json,.json"
           onChange={async event => {
             const id = ++selection.current
@@ -93,20 +94,29 @@ function FileCheck({ replay }: { replay: boolean }) {
             event.currentTarget.value = ''
             setResult(undefined)
             if (!file) return
-            if (file.size > contractBytes) return setResult('size')
+            if (file.size > (mode==='session' ? suiteBytes : contractBytes)) return setResult({status:'size'})
             try {
-              const code = (replay ? replayTranscript : inspectContract)(await file.text())
-              if (selection.current === id) setResult(code)
-            } catch { if (selection.current === id) setResult('invalid') }
+              const text = await file.text()
+              if (selection.current !== id) return
+              if (mode==='session') {
+                const session = inspectSession(text)
+                setResult({status:session.status,session})
+              } else setResult({status:(mode==='replay' ? replayTranscript : inspectContract)(text)})
+            } catch { if (selection.current === id) setResult({status:mode==='session' ? 'format' : 'invalid'}) }
           }} />
       </label>
     </div>
-    {result && <p role="status" className={result === 'matched' ? 'text-tone-success-fg' : 'text-tone-warning-fg'}>
-      {t((replay ? 'replayResult.' : 'contractResult.') + result)}
+    {result && <p role="status" className={result.status === 'matched' ? 'text-tone-success-fg' : 'text-tone-warning-fg'}>
+      {t(mode+'Result.' + result.status)}
     </p>}
+    {result?.session && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/60 px-3">
+      <span>{t('sessionChecks',{n:result.session.checked})}</span>
+      <button type="button" className="min-h-11 font-semibold text-primary-accessible underline"
+        onClick={() => downloadJson(result.session!,'weekly-session-result.json')}>{t('sessionSave')}</button>
+    </div>}
   </details>
 }
 
 export function WeeklyContract() {
-  return <><FileCheck replay={false} /><FileCheck replay /><OfflineSuite /></>
+  return <><FileCheck mode="contract" /><FileCheck mode="replay" /><OfflineSuite /><FileCheck mode="session" /></>
 }

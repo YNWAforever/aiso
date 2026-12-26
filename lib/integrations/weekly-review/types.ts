@@ -45,12 +45,14 @@ export type ReviewPolicy = { version: number; autoMeasure: boolean; reminderDays
 export type Workload = { id: string; name: string; open: number; overdue: number; dueSoon: number; escalations: number
   limit: number | null; capacityVersion: number; forecast: import('./planning').Forecast }
 export type ReviewException = {
-  late: boolean; hours: number
+  late: boolean; hours: number; respondBy: string | null
   history: { kind: 'take' | 'release'; actor: string; at: string }[]
   artifactId: string; state: Status | 'measurement'; updated: string; owner: string | null; mine: boolean
   caseVersion: number; jobId: string; occurrence: string
 }
 export type ExceptionSummary = {
+  approaching: number
+  warnings: { artifactId: string; risk: 'polls' | 'delay' | 'draft'; deadline: string }[]
   trend: { week: string; coverage: 'none' | 'partial' | 'full'; claims: number
     timed: number; timely: number; minutes: number | null }[]
   target: number; targetVersion: number; minutes: number | null; oldest: number | null
@@ -86,6 +88,7 @@ export type Monitor = {
   attention: ReviewException[]
 }
 export type CustomerRow = {
+  durability: DurabilityPoint[]
   group: RecoveryGroup
   recovery: RecoveryRecord | null; revision: number | null
   direction: 'unknown' | 'improving' | 'worsening' | 'stable'
@@ -108,7 +111,11 @@ export type HealthPoint = {
   exceptions: number; blocked: number; unmeasured: number
 }
 export type RecoveryGroup = 'all' | 'start' | 'active' | 'due' | 'recovered'
+export type DurabilityState = 'sustained' | 'relapsed' | 'pending' | 'unknown'
+export type DurabilityPoint = { days: number; state: DurabilityState; opens: string; closes: string }
+export type DurabilityTotals = Record<DurabilityState,number> & { days: number }
 export type Customers = { rows: CustomerRow[]; more: boolean; summary: Record<RecoveryGroup,number> & {
+  durability: DurabilityTotals[]
   episodes: number; resolved: number; repeats: number
   withinWeek: number; meanMinutes: number | null; sustained: number; relapsed: number; unobserved: number
 } }

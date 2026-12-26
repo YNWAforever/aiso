@@ -65,30 +65,50 @@ export async function customerPage(accountId: string, actorId: string, page: num
       from weekly_review_recovery_events e join portfolio p on p.id=e.client_id and p.grant_revision=e.grant_revision
       where e.account_id=${accountId}::uuid and p.state in ('active','expiring')
       group by e.client_id,e.grant_revision,e.episode
-    ), outcomes as (
-      select p.*,case when p.verified is null then null
-        when p.next_start<=coalesce(f.captured_at,least(now(),p.verified+interval '336 hours'))
+    ), windows as (
+      select p.*,d.days,p.verified+d.days*interval '24 hours' as opens,
+        p.verified+(d.days+7)*interval '24 hours' as closes
+      from periods p cross join (values (7),(14),(21)) d(days)
+      where p.opened is not null and p.verified is not null
+    ), checkpoints as (
+      select w.*,f.health,
+        coalesce(w.next_start<=coalesce(f.captured_at,now()) and w.next_start<w.closes,false)
           or exists(select 1 from weekly_review_health_history h
-            where h.account_id=${accountId}::uuid and h.client_id=p.client_id and h.grant_revision=p.grant_revision
-              and h.captured_at>p.verified and h.captured_at<=coalesce(f.captured_at,least(now(),p.verified+interval '336 hours'))
-              and h.health in ('attention','watch')) then 'relapsed'
-        when f.health='clear' then 'sustained' else 'unobserved' end as outcome
-      from periods p left join lateral (
+            where h.account_id=${accountId}::uuid and h.client_id=w.client_id and h.grant_revision=w.grant_revision
+              and h.captured_at>w.verified and h.captured_at<=coalesce(f.captured_at,now()) and h.captured_at<w.closes
+              and h.health in ('attention','watch')) as setback
+      from windows w left join lateral (
         select h.captured_at,h.health from weekly_review_health_history h
-        where h.account_id=${accountId}::uuid and h.client_id=p.client_id and h.grant_revision=p.grant_revision
-          and h.captured_at>=p.verified+interval '168 hours' and h.captured_at<p.verified+interval '336 hours'
-          and h.captured_at<=now() order by h.captured_at,h.week_start limit 1
-      ) f on true where p.opened is not null
+        where h.account_id=${accountId}::uuid and h.client_id=w.client_id and h.grant_revision=w.grant_revision
+          and h.captured_at>=w.opens and h.captured_at<w.closes and h.captured_at<=now()
+        order by h.captured_at,h.week_start limit 1
+      ) f on true
+    ), durability as (
+      select c.*,case when setback then 'relapsed'
+        when bool_or(health='quiet' or (health is null and closes<=now())) over chain then 'unknown'
+        when health is null then 'pending' else 'sustained' end as state
+      from checkpoints c window chain as (partition by client_id,grant_revision,episode order by days)
+    ), milestones as (
+      select days,count(*) filter(where state='sustained') as sustained,
+        count(*) filter(where state='relapsed') as relapsed,count(*) filter(where state='unknown') as unknown,
+        count(*) filter(where state='pending') as pending
+      from durability group by days
     ), episodes as (
       select jsonb_build_object('episodes',count(*),'resolved',count(verified),
         'repeats',count(*) filter(where episode>1),
         'withinWeek',count(*) filter(where verified-opened<=interval '168 hours'),
         'meanMinutes',round(avg(extract(epoch from verified-opened)/60))::int,
-        'sustained',count(*) filter(where outcome='sustained'),
-        'relapsed',count(*) filter(where outcome='relapsed'),
-        'unobserved',count(*) filter(where outcome='unobserved')) as totals from outcomes
+        'sustained',coalesce((select sustained from milestones where days=7),0),
+        'relapsed',coalesce((select relapsed from milestones where days=7),0),
+        'unobserved',coalesce((select pending+unknown from milestones where days=7),0),
+        'durability',coalesce((select jsonb_agg(m order by days) from milestones m),'[]'::jsonb))
+        as totals from periods where opened is not null
     )
-    select (select coalesce(jsonb_agg(s),'[]'::jsonb) from selected s) as items,
+    select (select coalesce(jsonb_agg(to_jsonb(s) || jsonb_build_object('durability',coalesce((
+      select jsonb_agg(jsonb_build_object('days',d.days,'state',d.state,'opens',d.opens,'closes',d.closes) order by d.days)
+      from durability d where d.client_id=s.id and d.grant_revision=s.grant_revision
+        and d.episode=(s.record->>'episode')::int and s.record->>'state'='recovered'
+    ),'[]'::jsonb))),'[]'::jsonb) from selected s) as items,
       jsonb_build_object('all',count(*),'start',count(*) filter(where bucket='start'),
         'active',count(*) filter(where bucket='active'),'due',count(*) filter(where bucket='due'),
         'recovered',count(*) filter(where bucket='recovered')) || (select totals from episodes) as summary
@@ -97,7 +117,7 @@ export async function customerPage(accountId: string, actorId: string, page: num
   return {
     more: rows.length > 50, summary: result[0].summary,
     rows: rows.slice(0, 50).map((row): CustomerRow => ({
-      group: row.bucket, history: row.points ?? [], recovery: row.record ?? null, revision: row.grant_revision,
+      group: row.bucket, durability: row.durability, history: row.points ?? [], recovery: row.record ?? null, revision: row.grant_revision,
       direction: healthDirection({ health: row.health, history: row.points ?? [] }, row.previous_week),
       health: row.health, unmeasured: row.unmeasured, dueSoon: row.due_soon, blocked: row.blocked,
       automation: !!row.automated && ['active','expiring'].includes(row.state),

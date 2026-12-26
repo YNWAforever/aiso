@@ -1,7 +1,8 @@
 'use client'
 
 import { useLocale, useTranslations } from 'next-intl'
-import type { Customers, ExceptionSummary, Monitor, RecoveryRecord } from '@/lib/integrations/weekly-review/types'
+import { guidedExecutiveReportHref } from '@/lib/operating-loop/links'
+import type { Customers, DurabilityPoint, ExceptionSummary, Monitor, RecoveryRecord } from '@/lib/integrations/weekly-review/types'
 
 function duration(minutes: number, t: ReturnType<typeof useTranslations>) {
   if (minutes < 60) return t('minutesShort',{ n:minutes })
@@ -14,6 +15,8 @@ export function WeeklyAccuracy({ stats }: { stats: Monitor['accuracy'] }) {
   const lang = useLocale()
   if (!stats.tracked) return null
   const decisive = stats.correct + stats.reversed
+  const { wins,sample,range,signal } = stats.confidence
+  const percent = new Intl.NumberFormat(lang,{ style:'percent',maximumFractionDigits:1 })
   return <section data-testid="weekly-accuracy" className="space-y-3 rounded-xl border border-border p-4">
     <h3 className="font-semibold">{t('accuracyTitle')}</h3>
     <div className="grid gap-2 sm:grid-cols-3">
@@ -31,6 +34,23 @@ export function WeeklyAccuracy({ stats }: { stats: Monitor['accuracy'] }) {
           ? row.improved + ' / ' + row.measured : t('notComparable')}</p>
       </div>)}
     </div>
+    <div data-testid="weekly-confidence" className="space-y-2 rounded-lg border border-border p-3">
+      <div className="flex flex-wrap justify-between gap-1 text-sm font-semibold">
+        <h4>{t('confidenceTitle')}</h4>
+        {range && <span className="tabular-nums">{percent.format(range.lower)} – {percent.format(range.upper)}</span>}
+      </div>
+      {range && <>
+        <div className="relative h-2 rounded-full bg-muted" aria-hidden>
+          <div className="absolute h-2 rounded-full bg-primary/50" style={{ left:range.lower*100+'%',width:(range.upper-range.lower)*100+'%' }} />
+          <div className="absolute -top-1 left-1/2 h-4 border-l border-foreground" />
+        </div>
+        <div className="flex justify-between text-xs text-muted-foreground" aria-hidden>
+          {[0,0.5,1].map(n => <span key={n}>{percent.format(n)}</span>)}
+        </div>
+        <p className="text-sm">{t('samplePairs',{ wins,sample })}</p>
+      </>}
+      <p className="text-xs text-muted-foreground">{t('confidenceState.'+signal)}</p>
+    </div>
     <p className="text-sm">{t('rankTracking', { tracked:stats.tracked, awaiting:stats.awaiting, missing:stats.inconclusive })}</p>
     {stats.votesHelped + stats.votesHurt > 0 && <p className="text-sm">{t('voteImpact',{
       improved:stats.votesHelped, worse:stats.votesHurt,
@@ -39,6 +59,41 @@ export function WeeklyAccuracy({ stats }: { stats: Monitor['accuracy'] }) {
       <p>{t('pairExplanation')}</p>
       <p>{t('excludedPairs',{ pending:stats.pending, tied:stats.tied, missing:stats.insufficient })}</p>
     </div>
+  </section>
+}
+
+export function WeeklyPrevention({ data, clientId, showAll }: {
+  data: Monitor; clientId: string; showAll: () => void
+}) {
+  const t = useTranslations('weeklyReview'), lang = useLocale()
+  if (!data.manager || !data.exceptions) return null
+  const { approaching,warnings } = data.exceptions
+  const tomorrow = new Date(Date.parse(data.today)+86400000).toISOString().slice(0,10)
+  const unbooked = data.items.filter(item => item.stage !== 'done' && item.due>=data.today && item.due<=tomorrow &&
+    (!item.scheduledAt || Date.parse(item.scheduledAt)+1800000<=Date.parse(data.asOf))).sort((a,b)=>a.due.localeCompare(b.due))
+  if (!approaching && !warnings.length && !unbooked.length) return null
+  const action = 'inline-flex min-h-11 items-center font-semibold text-primary-accessible underline'
+  return <section data-testid="weekly-prevention" className="rounded-xl border border-border p-4 text-sm">
+    <h3 className="font-semibold">{t('preventTitle')}</h3>
+    <ul className="divide-y divide-border">
+      {approaching>0 && <li className="flex flex-wrap items-center justify-between gap-x-3 py-1">
+        <span className="text-tone-warning-fg">{t('claimRisk',{count:approaching})}</span>
+        <a className={action} href="#weekly-exceptions">{t('reviewCases')}</a>
+      </li>}
+      {warnings.map(warning => <li key={warning.artifactId} className="flex flex-wrap items-center justify-between gap-x-3 py-2">
+        <div>
+          <p>{t('risk.'+warning.risk)}</p>
+          <time className="text-xs text-muted-foreground" dateTime={warning.deadline}>
+            {t(warning.risk==='draft' ? 'reviewUntil':'delayAt',{time:new Date(warning.deadline).toLocaleString(lang)})}
+          </time>
+        </div>
+        <a href={guidedExecutiveReportHref(lang,clientId,warning.artifactId)} className={action}>{t('sourceReport')}</a>
+      </li>)}
+      {unbooked.length>0 && <li className="flex flex-wrap items-center justify-between gap-x-3 py-1">
+        <span>{t('nearDeadline',{count:unbooked.length})}</span>
+        <a href={'#weekly-'+unbooked[0].id} onClick={showAll} className={action}>{t('reviewSoonest')}</a>
+      </li>}
+    </ul>
   </section>
 }
 
@@ -72,23 +127,46 @@ export function RecoveryOutcomes({ summary }: { summary: Customers['summary'] })
     <h3 className="font-semibold">{t('recoveryOutcomes')}</h3>
     <p>{t('episodeTotals', { resolved:summary.resolved, episodes:summary.episodes, repeats:summary.repeats })}</p>
     {summary.meanMinutes !== null && <>
-      <dl className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        {(['meanMinutes','withinWeek','sustained','relapsed','unobserved'] as const).map(key =>
-          <div key={key}><dt className="text-xs text-muted-foreground">{t('recoveryMeasure.' + key)}</dt>
-            <dd className="mt-1 font-semibold tabular-nums">{key === 'meanMinutes'
-              ? duration(summary.meanMinutes!,t) : summary[key] + ' / ' + summary.resolved}</dd></div>)}
+      <dl className="flex flex-wrap gap-x-8 gap-y-2">
+        <div><dt className="text-xs text-muted-foreground">{t('recoveryMeasure.meanMinutes')}</dt>
+          <dd className="font-semibold tabular-nums">{duration(summary.meanMinutes,t)}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">{t('recoveryMeasure.withinWeek')}</dt>
+          <dd className="font-semibold tabular-nums">{summary.withinWeek} / {summary.resolved}</dd></div>
       </dl>
-      <p className="text-xs text-muted-foreground">{t('followupRule')}</p>
+      <h4 className="font-semibold">{t('durabilityTitle')}</h4>
+      <div className="grid gap-2 sm:grid-cols-3" data-testid="durability">
+        {summary.durability.map(point => <div key={point.days} className="space-y-2 rounded-lg bg-card p-3">
+          <h5 className="font-semibold">{t('dayMark',{ days:point.days })}</h5>
+          <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-1 lg:grid-cols-2">
+            {(['sustained','relapsed','pending','unknown'] as const).map(key =>
+              <div key={key} className="flex flex-wrap justify-between gap-x-1">
+                <dt className="text-muted-foreground">{t('durable.' + key)}</dt>
+                <dd className="font-semibold tabular-nums">{point[key]}</dd>
+              </div>)}
+          </dl>
+        </div>)}
+      </div>
+      <p className="text-xs text-muted-foreground">{t('durabilityRule')}</p>
     </>}
   </section>
 }
 
-export function RecoverySignals({ plan }: { plan: RecoveryRecord }) {
+export function RecoverySignals({ plan, checkpoints }: { plan: RecoveryRecord; checkpoints: DurabilityPoint[] }) {
   const t = useTranslations('weeklyReview')
+  const next = checkpoints.find(point=>point.state==='pending')
   const labels = { overdue:'overdue',escalations:'escalations',exceptions:'exceptions',blocked:'blockedMeasures',
     unmeasured:'unmeasured',awaiting:'counts.drafts',dueSoon:'dueSoon' }
   return <div className="space-y-1 py-1 text-xs">
     <p>{t('checksSinceStart',{ n:plan.checks,time:duration(plan.elapsedMinutes,t) })}</p>
+    {checkpoints.length > 0 && <ol className="flex flex-wrap gap-2 pt-1">
+      {checkpoints.map(point => <li key={point.days} className="rounded-md bg-card px-2 py-1">
+        {t('dayMark',{ days:point.days })} · <strong>{t('durable.'+point.state)}</strong>
+      </li>)}
+    </ol>}
+    {next && <p className="text-muted-foreground">
+      {t('nextWindow',{ start:new Date(next.opens).toISOString().slice(0,16).replace('T',' '),
+        end:new Date(next.closes).toISOString().slice(0,16).replace('T',' ') })}
+    </p>}
     {plan.checks > 0 && <ul className="flex flex-wrap gap-x-4 gap-y-1">
       {(Object.keys(labels) as (keyof typeof labels)[]).map(key => {
         const [a,b] = plan.signals[key]

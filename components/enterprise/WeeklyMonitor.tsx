@@ -11,7 +11,7 @@ import { WeeklyTeam } from '@/components/enterprise/WeeklyTeam'
 import { WeeklyEffectiveness } from '@/components/enterprise/WeeklyEffectiveness'
 import { WeeklyRanking, WeeklyForecast, WeeklyResponse } from '@/components/enterprise/WeeklyPlanning'
 import { WeeklySchedule, ScheduleControl, SlotSuggestions } from '@/components/enterprise/WeeklySchedule'
-import { WeeklyAccuracy } from '@/components/enterprise/WeeklyInsights'
+import { WeeklyAccuracy, WeeklyPrevention } from '@/components/enterprise/WeeklyInsights'
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60'
 const link = 'inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline underline-offset-4'
@@ -123,10 +123,10 @@ function WorkCard({ item, clientId, data, busy, advance }: {
 export function WeeklyMonitor({ clientId }: { clientId: string }) {
   const t = useTranslations('weeklyReview'), lang = useLocale()
   const [data, setData] = useState<Monitor>()
-  const [error, setError] = useState<'notReady' | 'workConflict' | 'error' | 'capacityFull' | 'slotConflict'>()
+  const [error, setError] = useState<'notReady' | 'workConflict' | 'error' | 'capacityFull' | 'slotConflict' | 'batchConflict'>()
   const [busy, setBusy] = useState(false)
   const [mine, setMine] = useState(false)
-  const [saved, setSaved] = useState<'limitSaved' | 'policySaved' | 'targetSaved' | 'voteSaved'>()
+  const [saved, setSaved] = useState<'limitSaved' | 'policySaved' | 'targetSaved' | 'voteSaved' | 'batchBooked'>()
   const active = useRef(false)
   const anchored = useRef(false)
   const load = useCallback(async (body?: { op: string; [field: string]: unknown }) => {
@@ -144,10 +144,12 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
         if (result.error === 'FOLLOWUP_NOT_READY') { setError('notReady'); return }
         if (result.error === 'WEEKLY_CAPACITY_REACHED') { setError('capacityFull'); return }
         setData(undefined)
-        setError(response.status === 409 ? body?.op === 'scheduleWork' ? 'slotConflict' : 'workConflict' : 'error')
+        setError(response.status !== 409 ? 'error' : body?.op === 'bookSlots' ? 'batchConflict'
+          : body?.op === 'scheduleWork' ? 'slotConflict' : 'workConflict')
         return
       }
       setData(result)
+      if (body?.op === 'bookSlots') setSaved('batchBooked')
       if (body?.op === 'setTarget') setSaved('targetSaved')
       if (body?.op === 'rankFeedback') setSaved('voteSaved')
       if (body?.op === 'setPolicy' || body?.op === 'setCapacity') setSaved(body.op === 'setPolicy' ? 'policySaved' : 'limitSaved')
@@ -188,6 +190,7 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
         </div>)}
       </dl>
       {data.counts.stuck > 0 && <p className="text-xs text-muted-foreground">{t('countsHelp')}</p>}
+      <WeeklyPrevention data={data} clientId={clientId} showAll={() => setMine(false)} />
       <WeeklyRanking data={data} clientId={clientId} showAll={() => setMine(false)} busy={busy}
         rate={(item, vote) => load({ op: 'rankFeedback', revision: data.revision, jobId: item.jobId,
           version: item.decisionVersion, voteVersion: item.votes.version, vote })} />
@@ -199,12 +202,14 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
       {saved && <p role="status" className="text-sm text-tone-success-fg">{t(saved)}</p>}
       {data.manager && data.assignees.length > 0 && <WeeklyForecast members={data.assignees} />}
       <WeeklySchedule data={data} showAll={() => setMine(false)} />
-      <SlotSuggestions data={data} busy={busy} book={(item,start) => load({ op:'scheduleWork',
+      <SlotSuggestions data={data} busy={busy}
+        batch={(window,slots) => load({ op:'bookSlots',revision:data.revision,window,slots })}
+        book={(item,start) => load({ op:'scheduleWork',
         workId:item.id, revision:data.revision, version:item.version, expectedRevision:item.revision, start })} />
       {data.exceptions && <WeeklyResponse key={data.revision + '-' + data.exceptions.targetVersion}
         summary={data.exceptions} busy={busy} save={hours => load({ op:'setTarget', revision:data.revision,
           hours, targetVersion:data.exceptions?.targetVersion })} />}
-      {data.attention.length > 0 && <div>
+      {data.attention.length > 0 && <div id="weekly-exceptions" className="scroll-mt-20">
         <h3 className="font-semibold">{t('attention')}</h3>
         {data.manager && <p className="text-xs text-muted-foreground">{t('exceptionHelp')}</p>}
         <ul className="divide-y divide-border">{data.attention.map(job => <li key={job.jobId + job.occurrence}
@@ -214,6 +219,9 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
             <time className="text-xs text-muted-foreground" dateTime={job.updated}>{new Date(job.updated).toLocaleString(lang)}</time>
             {data.manager && <span className="text-xs"> · {t('caseTarget', { hours: job.hours })}</span>}
             {job.late && <p className="text-xs font-semibold text-tone-warning-fg">{t('responseLate')}</p>}
+            {!job.late && data.manager && job.respondBy && <p className="text-xs font-semibold text-tone-warning-fg">
+              {t('claimBy',{time:new Date(job.respondBy).toLocaleString(lang)})}
+            </p>}
             <p className="my-1 font-medium">{job.owner ? t('exceptionOwner', { name: job.owner }) : t('exceptionOpen')}</p>
             {job.history.length > 0 && <details className="py-2">
               <summary className="cursor-pointer">{t('exceptionHistory')}</summary>

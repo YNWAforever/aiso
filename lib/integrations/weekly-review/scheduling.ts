@@ -14,41 +14,52 @@ export function parseStart(value: unknown) {
 
 type Schedule = { workId: string; revision: number; version: number; expectedRevision: number; start: string | null }
 
-/** The account lock serializes slot checks across all of the member's brands. */
-export async function scheduleReview(scope: Actor, command: Schedule) {
+/** One account lock and one statement for both single edits and atomic booking batches. */
+export async function scheduleReview(scope: Actor, command: Schedule | Schedule[]) {
   const sql = db()
   const { accountId, clientId, actor } = scope
-  const { workId, revision, version, expectedRevision, start } = command
+  const batch = Array.isArray(command)
+  const entries = batch ? command : [command]
   const rows = await enterpriseWrite(scope, sql`
-    with available as materialized (
-      select w.id,w.account_id,w.client_id,w.owner_id,w.revision,g.expires_at,w.due_at,
-        ${start}::timestamptz as requested
-      from evidence_work_items w
+    with requests as materialized (
+      select * from jsonb_to_recordset(${JSON.stringify(entries)}::jsonb)
+        as r("workId" uuid,revision int,version int,"expectedRevision" int,start timestamptz)
+    ), slots as materialized (
+      select * from weekly_active_schedule(${accountId}::uuid,${actor}::uuid)
+    ), eligible as materialized (
+      select w.id,w.account_id,w.client_id,w.owner_id,w.revision,r.start as requested,
+        e.grant_revision,e.decision_version
+      from requests r join evidence_work_items w on w.id=r."workId" and w.revision=r."expectedRevision"
       join weekly_review_work_events e on e.account_id=w.account_id and e.client_id=w.client_id
         and e.work_item_id=w.id and e.job_id=w.source_id and e.kind='created'
       join weekly_review_grants g on g.account_id=e.account_id and g.client_id=e.client_id and g.revision=e.grant_revision
-      where w.account_id=${accountId}::uuid and w.client_id=${clientId}::uuid and w.id=${workId}::uuid
-        and w.revision=${expectedRevision} and w.operation_status<>'done' and w.source_kind='agent-recommendation'
-        and e.decision_version=${version} and e.grant_revision=${revision}
+      where w.account_id=${accountId}::uuid and w.client_id=${clientId}::uuid
+        and w.operation_status<>'done' and w.source_kind='agent-recommendation'
+        and e.decision_version=r.version and e.grant_revision=r.revision
         and (enterprise_active_member_role(w.account_id,${actor}::uuid)='manager'
           or (w.owner_id=${actor}::uuid and enterprise_active_member_role(w.account_id,${actor}::uuid)='editor'))
-        and (${start === null} or enterprise_active_member_role(w.account_id,w.owner_id) in ('editor','manager'))
         and weekly_work_allowed(w.account_id,w.client_id,${actor}::uuid,w.source_id,e.grant_revision,e.decision_version)
-    ), slots as materialized (
-      select * from weekly_active_schedule(${accountId}::uuid,${actor}::uuid)
+        and case when r.start is null then not ${batch}::boolean and exists(
+          select 1 from slots s where s.client_id=w.client_id and s.work_item_id=w.id)
+        else enterprise_active_member_role(w.account_id,w.owner_id) in ('editor','manager')
+          and r.start>clock_timestamp() and r.start+interval '30 minutes'<=g.expires_at
+          and (r.start at time zone 'UTC')::date<=w.due_at
+          and not exists(select 1 from slots s where s.owner_id=w.owner_id and s.starts_at=r.start)
+          and (not ${batch}::boolean or not exists(select 1 from slots s where s.client_id=w.client_id
+            and s.work_item_id=w.id and s.starts_at+interval '30 minutes'>clock_timestamp())) end
+      order by w.id for update of w
+    ), valid as (
+      select 1 from eligible having count(distinct id)=${entries.length}
+        and count(distinct (owner_id,requested))=${entries.length}
     ), updated as (
       update evidence_work_items w set revision=w.revision+1,updated_by=${actor}::uuid,updated_at=clock_timestamp()
-      from available a where w.account_id=a.account_id and w.client_id=a.client_id and w.id=a.id and w.revision=a.revision
-        and case when a.requested is null then exists(
-          select 1 from slots s where s.client_id=a.client_id and s.work_item_id=a.id)
-        else a.requested>clock_timestamp() and a.requested+interval '30 minutes'<=a.expires_at
-          and (a.requested at time zone 'UTC')::date<=a.due_at
-          and not exists(select 1 from slots s where s.owner_id=a.owner_id and s.starts_at=a.requested) end
-      returning w.*
+      from eligible a cross join valid
+      where w.account_id=a.account_id and w.client_id=a.client_id and w.id=a.id and w.revision=a.revision
+      returning w.*,a.grant_revision,a.decision_version,a.requested
     )
     insert into weekly_review_schedule_events(account_id,client_id,job_id,work_item_id,grant_revision,
       decision_version,work_revision,owner_id,actor_id,starts_at)
-    select account_id,client_id,source_id,id,${revision},${version},revision,owner_id,updated_by,${start}::timestamptz
+    select account_id,client_id,source_id,id,grant_revision,decision_version,revision,owner_id,updated_by,requested
       from updated returning work_item_id`)
-  if (!rows.length) conflict()
+  if (rows.length !== entries.length) conflict()
 }

@@ -37,9 +37,9 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
         count(*) filter(where state='draft' and disposition is null)::int drafts,
         (select jsonb_agg(x) from (select ex.artifact_id as "artifactId",ex.state,ex.changed_at as updated,
           ex.job_id as "jobId",ex.occurrence,ex.version as "caseVersion",ex.owner_name as owner,
-          weekly_response_hours(${accountId}::uuid,${clientId}::uuid,ex.grant_revision,ex.changed_at) as hours,
-          ex.version=0 and ex.changed_at<now()-interval '1 hour'*
-            weekly_response_hours(${accountId}::uuid,${clientId}::uuid,ex.grant_revision,ex.changed_at) as late,
+          target.hours,ex.version=0 and ex.changed_at+target.hours*interval '1 hour'<now() as late,
+          case when ex.version=0 and ex.changed_at+target.hours*interval '45 minutes'<=now()
+            then ex.changed_at+target.hours*interval '1 hour' end as "respondBy",
           coalesce((select jsonb_agg(audit) from (
             select h.kind,coalesce(nullif(p.display_name,''),left(p.id::text,8)) as actor,h.recorded_at as at
             from weekly_review_exception_events h join profiles p on p.account_id=h.account_id and p.id=h.actor_id
@@ -49,8 +49,10 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
             order by h.version desc limit 5) audit),'[]'::jsonb) as history,
           coalesce(ex.claimed_by=${actor}::uuid,false) as mine
           from weekly_open_exceptions(${accountId}::uuid,${clientId}::uuid,${actor}::uuid) ex
+          cross join lateral (select weekly_response_hours(${accountId}::uuid,${clientId}::uuid,
+            ex.grant_revision,ex.changed_at) as hours) target
           where ex.grant_revision=${revision}
-          order by (ex.claimed_by is null) desc,ex.changed_at,ex.job_id limit 10) x) attention
+          order by (ex.claimed_by is null) desc,"respondBy" nulls last,ex.changed_at,ex.job_id limit 10) x) attention
       from visible`,
     sql`
       select w.id,w.revision,w.operation_status,w.due_at::text as due,w.due_at<(now() at time zone 'UTC')::date

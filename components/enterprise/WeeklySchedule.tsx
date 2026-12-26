@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { Monitor, TrackedWork } from '@/lib/integrations/weekly-review/types'
-import { planSlots } from '@/lib/integrations/weekly-review/optimizer'
+import { bookingLimit, previewBookings, type Booking, type WorkingHours } from '@/lib/integrations/weekly-review/optimizer'
 
 const control = 'min-h-11 rounded-lg border border-border bg-card px-3 text-sm font-medium disabled:opacity-60'
 const times = Array.from({ length: 48 }, (_, i) =>
@@ -34,18 +34,30 @@ export function WeeklySchedule({ data, showAll }: { data: Monitor; showAll: () =
   </section>
 }
 
-export function SlotSuggestions({ data, busy, book }: {
+export function SlotSuggestions({ data, busy, book, batch }: {
   data: Monitor; busy: boolean; book: (item: TrackedWork, start: string) => void
+  batch: (hours: WorkingHours, slots: Booking[]) => void
 }) {
   const t = useTranslations('weeklyReview')
-  const [hours, setHours] = useState({ start:1, end:10, weekends:false })
-  const suggestions = planSlots(data,hours)
+  const [hours, setHours] = useState({ start:1, end:10, weekends:false, compact:false })
+  const [reviewed, review] = useState('')
+  const { suggestions,slots,blocks } = previewBookings(data,hours)
+  const bundle = slots.slice(0,bookingLimit)
+  const signature = JSON.stringify([data.revision,hours,bundle])
+  const confirming = reviewed === signature
   const work = new Map(data.items.map(item => [item.id,item]))
   if (!suggestions.length) return null
   return <details data-testid="weekly-suggestions" className="rounded-xl border border-border px-4 py-1 text-sm">
     <summary className="cursor-pointer py-3 font-semibold">{t('slotSuggestions')}</summary>
-    <p className="text-xs text-muted-foreground">{t('suggestionRule')}</p>
+    <p className="text-xs text-muted-foreground">{t(hours.compact ? 'compactRule' : 'suggestionRule')}</p>
     <div className="flex flex-wrap items-end gap-3 py-3">
+      <label className="grid gap-1">{t('slotStrategy')}
+        <select className={control} value={hours.compact ? 'compact' : 'spread'} disabled={busy}
+          onChange={e => setHours({ ...hours,compact:e.target.value === 'compact' })}>
+          <option value="spread">{t('spread')}</option>
+          <option value="compact">{t('compact')}</option>
+        </select>
+      </label>
       {(['start','end'] as const).map(key => <label className="grid gap-1" key={key}>
         {t(key === 'start' ? 'windowFrom' : 'windowUntil')}
         <select className={control} value={hours[key]} disabled={busy}
@@ -59,8 +71,20 @@ export function SlotSuggestions({ data, busy, book }: {
           onChange={e => setHours({ ...hours, weekends:e.target.checked })} />{t('weekends')}
       </label>
     </div>
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/60 p-3">
+      <p>{confirming ? t('reviewBatch',{count:bundle.length}) :
+        t('slotSummary',{ count:slots.length, total:suggestions.length, blocks, minutes:slots.length*30 })}</p>
+      {bundle.length>1 && <div className="flex flex-wrap gap-2">
+        {confirming && <button disabled={busy} className={control} onClick={() => review('')}>{t('cancel')}</button>}
+        <button disabled={busy} className={control+' text-primary-accessible'} onClick={() => {
+          if (!confirming) return review(signature)
+          review('')
+          batch(hours,bundle)
+        }}>{t(confirming ? 'confirmSlots' : 'reviewSlots',{count:bundle.length})}</button>
+      </div>}
+    </div>
     <ul className="max-h-96 divide-y divide-border overflow-auto">
-      {suggestions.map(suggestion => {
+      {suggestions.filter(s => !confirming || bundle.some(slot=>slot.workId===s.id)).map(suggestion => {
         const item = work.get(suggestion.id)!
         const { start } = suggestion
         return <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
@@ -70,8 +94,8 @@ export function SlotSuggestions({ data, busy, book }: {
           </div>
           {start ? <div className="flex flex-wrap items-center gap-3">
             <time className="tabular-nums" dateTime={start}>{display(start)}</time>
-            <button className={control + ' text-primary-accessible'} disabled={busy}
-              onClick={() => book(item,start)}>{t('useSuggestion')}</button>
+            {!confirming && <button className={control + ' text-primary-accessible'} disabled={busy}
+              onClick={() => book(item,start)}>{t('useSuggestion')}</button>}
           </div> : <p className="text-xs text-tone-warning-fg">{t('noSuggestion.' + suggestion.reason)}</p>}
         </li>
       })}

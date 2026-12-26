@@ -1,4 +1,5 @@
 import 'server-only'
+import { isDeepStrictEqual } from 'node:util'
 import { authorizeEnterprise, enterpriseHeaders, enterpriseErrorResponse } from '@/lib/enterprise/guard'
 import { conflict, missing } from '@/lib/enterprise/store'
 import { canonicalOutcomeUrl, object, OutcomeError, text, uuid } from '@/lib/outcome-integrations/input'
@@ -18,6 +19,7 @@ import { setCapacity, setTarget, triage } from './management'
 import { reviewRecovery } from './customers'
 import { recordFeedback } from './calibration'
 import { scheduleReview, parseStart } from './scheduling'
+import { bookingLimit, previewBookings } from './optimizer'
 import { preflight } from './creative-max'
 import { diagnosticView, recordDiagnostic } from './diagnostics'
 import { readAnswers } from './evidence'
@@ -69,7 +71,29 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
       const raw = await readOutcomeJson(request)
       const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls','workId','expectedRevision','ownerId','due',
         'autoMeasure','reminderDays','policyVersion','memberId','limit','capacityVersion','jobId','occurrence','caseVersion','recoveryVersion',
-        'start','vote','voteVersion','hours','targetVersion'])
+        'start','vote','voteVersion','hours','targetVersion','slots','window'])
+      if (op === 'bookSlots') {
+        if (!editor) throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
+        const body = object(raw,['op','revision','slots','window'])
+        const grant = revision(body.revision)
+        const hours = object(body.window,['start','end','weekends','compact'])
+        const start = revision(hours.start), end = revision(hours.end)
+        if (start >= end || end > 24 || typeof hours.weekends !== 'boolean' || typeof hours.compact !== 'boolean'
+          || !Array.isArray(body.slots) || body.slots.length < 2 || body.slots.length > bookingLimit) invalid()
+        const slots = body.slots.map(value => {
+          const s = object(value,['workId','version','expectedRevision','start'])
+          return { workId:uuid(s.workId), version:revision(s.version), expectedRevision:revision(s.expectedRevision),
+            start:parseStart(s.start) }
+        })
+        if (new Set(slots.map(s => s.workId)).size !== slots.length) invalid()
+        const data = await monitor(actor,editor)
+        const proposed = previewBookings(data,{ start,end,weekends:hours.weekends,compact:hours.compact })
+        if (data.revision !== grant || !isDeepStrictEqual(slots,proposed.slots.slice(0,bookingLimit))) {
+          return conflict()
+        }
+        await scheduleReview(actor,slots.map(slot => ({ ...slot,revision:grant })))
+        return json(await monitor(actor,editor))
+      }
       if (op === 'rankFeedback') {
         if (!editor) throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
         const body = object(raw, ['op','revision','jobId','version','voteVersion','vote'])

@@ -210,7 +210,7 @@ export function WeeklyCustomers() {
                 <h4 className="font-semibold">{t('recoveryTitle')}</h4>
                 {plan && <>
                   <p>{t('recoveryOwner', { owner: plan.owner, date: date.format(new Date(plan.started)) })}</p>
-                  <RecoverySignals plan={plan} />
+                  <RecoverySignals plan={plan} checkpoints={row.durability} />
                   {plan.initial !== plan.lastHealth && <p>{t('recoveryChange', {
                     before: t('health.' + plan.initial), now: t('health.' + plan.lastHealth),
                   })}</p>}

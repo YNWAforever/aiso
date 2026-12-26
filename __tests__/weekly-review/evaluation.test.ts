@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { freezeRank, rankingAccuracy } from '@/lib/integrations/weekly-review/accuracy'
+import { confidenceRange, freezeRank, rankingAccuracy } from '@/lib/integrations/weekly-review/accuracy'
 import { rankRecommendations, type Candidate } from '@/lib/integrations/weekly-review/planning'
 import { planSlots } from '@/lib/integrations/weekly-review/optimizer'
 
@@ -11,6 +11,19 @@ const ranking = rankRecommendations([item,{ ...item,id:'b',counts:{...counts,pre
 const observed = (id:string,present:number | null) => ({
   id, action:item.action, baseline:counts, latest:present === null ? null : { ...counts,present },
   rank:freezeRank(ranking,id),
+})
+
+it('reports a bounded Wilson interval and does not reuse work in its sample', () => {
+  expect(confidenceRange(0,0)).toBeNull()
+  expect(confidenceRange(1,1)?.lower).toBeCloseTo(0.20655,4)
+  expect(confidenceRange(5,10)?.upper).toBeCloseTo(0.76341,4)
+  expect(confidenceRange(0,10)?.upper).toBeLessThan(0.5)
+  expect(confidenceRange(10,10)?.lower).toBeGreaterThan(0.5)
+  const first = observed('a',4)
+  first.rank!.peers.push({id:'c',position:4,reversedByVotes:false})
+  const stats = rankingAccuracy([first,observed('b',0),observed('c',1)])
+  expect(stats).toMatchObject({correct:2,confidence:{sample:1,wins:1,signal:'uncertain'}})
+  expect(rankingAccuracy([first]).confidence).toMatchObject({sample:0,range:null,signal:'none'})
 })
 
 it('records only comparable pending peers, with no retroactive prediction for older work or drafts', () => {
@@ -62,6 +75,14 @@ it('respects deadlines before rank, spreads bookings, and leaves occupied work u
   expect(planSlots({ ...input,items:[...input.items].reverse() },hours)).toEqual(planned)
   expect(input.schedule).toHaveLength(1)
   expect(planSlots({ ...input,items:[{ ...work,scheduledAt:'2026-12-07T01:00Z' }] },hours)).toEqual([])
+})
+
+it('packs adjacent reviews and fills a gap without sacrificing an earlier deadline', () => {
+  const compact = planSlots(input,{...hours,end:4,compact:true})
+  expect(compact.map(s=>s.start)).toEqual(['2026-12-07T01:30Z','2026-12-07T02:00Z','2026-12-07T02:30Z'])
+  const gap = { ...input, items:[work], schedule:[{ownerId:'one',start:'2026-12-08T01:00Z'},
+    {ownerId:'one',start:'2026-12-08T02:00Z'}] }
+  expect(planSlots(gap,{...hours,end:3,compact:true})[0].start).toBe('2026-12-08T01:30Z')
 })
 
 it('offers only editable work and prevents an overrun, duplicate bookings and suggestions for unavailable owners', () => {

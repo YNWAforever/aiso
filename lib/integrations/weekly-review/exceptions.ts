@@ -18,6 +18,21 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
       where g.account_id=${accountId}::uuid and g.client_id=${clientId}::uuid and g.revision=${revision}
         and g.enabled and g.expires_at>now() and enterprise_active_member_role(g.account_id,g.owner_id)='manager'
         and enterprise_active_member_role(g.account_id,${actor}::uuid)='manager'
+    ), warnings as (
+      select j.artifact_id as "artifactId",
+        case when j.state='draft' then 'draft' when j.polls>=5 then 'polls' else 'delay' end as risk,
+        case when j.state='draft' then (a.payload->>'generatedAt')::timestamptz+interval '72 hours'
+          else j.updated_at+interval '2 minutes' end as deadline
+      from weekly_reviews j cross join permission p
+      join enterprise_artifacts a on a.account_id=j.account_id and a.client_id=j.client_id
+        and a.id=j.artifact_id and a.content_hash=j.content_hash
+      where j.account_id=${accountId}::uuid and j.client_id=${clientId}::uuid and j.grant_revision=${revision}
+        and weekly_review_allowed(j.account_id,j.client_id,${actor}::uuid,j.artifact_id,j.content_hash,j.grant_revision)
+        and ((j.state in ('waiting','queued') and j.updated_at>=now()-interval '2 minutes'
+          and (j.updated_at<=now()-interval '1 minute' or j.polls>=5))
+          or (j.state='draft' and j.disposition is null
+            and (a.payload->>'generatedAt')::timestamptz<=now()-interval '48 hours'))
+      order by deadline,j.artifact_id limit 5
     ), first_claims as (
       -- Historical timing aggregates use the claim ledger, never expired report contents.
       select distinct on (e.job_id,e.occurrence) e.recorded_at,
@@ -81,6 +96,8 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
       from cases group by category
     )
     select count(*) filter(where active)::int as open,
+      count(*) filter(where waiting between hours*45 and hours*60)::int as approaching,
+      coalesce((select jsonb_agg(w order by deadline,"artifactId") from warnings w),'[]'::jsonb) as warnings,
       count(*) filter(where active and claimed_by is null)::int as unassigned,
       count(*) filter(where waiting>hours*60)::int as overdue,
       count(recorded_at)::int as claimed,count(opened_at)::int as timed,

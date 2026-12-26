@@ -1,4 +1,4 @@
-import { contractBytes, matches, record, template, validCounts } from './contract'
+import { clientHello, contractBytes, matches, record, serverHello, template, validCounts } from './contract'
 import { fields, recommend, type Counts } from './project'
 
 const example = { present: 18, classified: 30, unknown: 2, included: 32, available: 32 }
@@ -85,6 +85,63 @@ export function replayTranscript(text: string) {
 }
 
 export const suiteBytes = contractBytes * suiteCases.length
+
+function negotiation(helloId: number, listId: number) {
+  return {
+    hello: {
+      request:{ jsonrpc:'2.0',id:helloId,method:'initialize',params:clientHello },
+      response:{ jsonrpc:'2.0',id:helloId,result:serverHello },
+    },
+    initialized:{ jsonrpc:'2.0',method:'notifications/initialized' },
+    catalogue:{
+      request:{ jsonrpc:'2.0',id:listId,method:'tools/list',params:{} },
+      response:{ jsonrpc:'2.0',id:listId,result:{ tools:template.tools } },
+    },
+  }
+}
+
+export const exampleSession = {
+  format:'weekly-session.v1',mode:'offline',maxUnits:0,
+  connections:exampleReplay.exchanges.map((call,i) => ({
+    ...negotiation(100+i*2,101+i*2),call,
+  })),
+}
+
+type Failure = 'size' | 'format' | 'id' | 'handshake' | 'catalogue' | 'workflow'
+
+/** A normalized session replays the pinned negotiation before every operation, including reconnects. */
+export function inspectSession(text: string) {
+  const receipt = (status: Failure | 'matched', checked = 0) => ({
+    format:'weekly-session-result.v1',mode:'offline',protocol:template.protocol,
+    liveVerified:false,externalSpend:0,status,checked,
+  })
+  if (new TextEncoder().encode(text).length > suiteBytes) return receipt('size')
+  try {
+    const value: unknown = JSON.parse(text)
+    if (!exact(value,['format','mode','maxUnits','connections']) || value.format !== exampleSession.format ||
+        value.mode !== 'offline' || value.maxUnits !== 0 || !Array.isArray(value.connections) ||
+        value.connections.length < 2 || value.connections.length > 7) return receipt('format')
+    const ids = new Set<number>()
+    const exchanges = []
+    for (const [index,entry] of value.connections.entries()) {
+      if (!exact(entry,['hello','initialized','catalogue','call'])) return receipt('format',index)
+      const keys: number[] = []
+      for (const step of [entry.hello,entry.catalogue,entry.call]) {
+        if (!exact(step,['request','response']) || !record(step.request) || !record(step.response)) return receipt('format',index)
+        const id = step.request.id
+        if (typeof id !== 'number' || !Number.isSafeInteger(id) || id !== step.response.id || ids.has(id)) return receipt('id',index)
+        ids.add(id)
+        keys.push(id)
+      }
+      const expected = negotiation(keys[0],keys[1])
+      if (!matches(expected.hello,entry.hello) || !matches(expected.initialized,entry.initialized)) return receipt('handshake',index)
+      if (!matches(expected.catalogue,entry.catalogue)) return receipt('catalogue',index)
+      exchanges.push(entry.call)
+    }
+    const result = replayTranscript(JSON.stringify({ contract:template, exchanges }))
+    return receipt(result === 'matched' ? 'matched' : 'workflow',exchanges.length)
+  } catch { return receipt('format') }
+}
 
 /** Only fixed labels and verdicts cross the boundary into the downloadable receipt. */
 export function inspectSuite(text: string) {

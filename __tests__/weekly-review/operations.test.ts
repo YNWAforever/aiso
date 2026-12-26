@@ -3,6 +3,8 @@ import { ids } from '../enterprise/fixture'
 import { call, editor, otherBrand, path, report, resetActor, route, seed, seedEvidence, session, settings } from './fixture'
 import { GET as portfolio } from '@/app/api/dashboard/weekly-reviews/route'
 import type { Monitor } from '@/lib/integrations/weekly-review/types'
+import { previewBookings } from '@/lib/integrations/weekly-review/optimizer'
+import { scheduleReview } from '@/lib/integrations/weekly-review/scheduling'
 
 const read = async (): Promise<Monitor> => {
   const res = await route(new Request('http://localhost' + path + '?monitor=1'))
@@ -31,6 +33,43 @@ async function create(clientId = ids.client, grant = revision) {
 const nextDay = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0,10)
 const book = (workId: string, expectedRevision = 1, start = nextDay(1) + 'T09:00Z') =>
   call({ op: 'scheduleWork', revision, version: 2, workId, expectedRevision, start })
+
+it('commits the exact booking preview once, refusing stale, edited, repeated or unauthorized groups', async () => {
+  await create()
+  await create()
+  const window = { start:1,end:10,weekends:true,compact:true }
+  const { slots,blocks } = previewBookings(await read(),window)
+  expect(slots).toHaveLength(2)
+  expect(blocks).toBeLessThanOrEqual(2)
+  const command = { op:'bookSlots',slots,window,revision }
+  expect((await call({ ...command,slots:[slots[0],slots[0]] })).status).toBe(400)
+  expect((await call({ ...command,slots:[slots[0],{...slots[1],expectedRevision:42}] })).status).toBe(409)
+  expect((await call({ ...command,window:{...window,weekends:'true'} })).status).toBe(400)
+  expect((await call(command,undefined,otherBrand)).status).toBe(409)
+  session.user=ids.admin
+  expect((await call(command)).status).toBe(403)
+  session.user=editor
+  expect((await call(command)).status).toBe(409)
+  resetActor()
+  expect((await read()).schedule).toEqual([])
+  const results = await Promise.all([call(command),call(command)])
+  expect(results.map(response=>response.status).sort()).toEqual([200,409])
+  expect((await read()).schedule).toHaveLength(2)
+  expect((await read()).items.every(w=>w.revision===2)).toBe(true)
+})
+
+it('rejects every member of a group under the lock when any slot or revision conflicts', async () => {
+  const a = await create(), b = await create()
+  const scope = { accountId:ids.account,clientId:ids.client,actor:ids.manager,domain:'example.com' }
+  const request = { workId:a,version:2,revision,expectedRevision:1,start:nextDay(2)+'T09:00Z' }
+  await expect(scheduleReview(scope,[request,{...request,workId:b}])).rejects.toThrow()
+  await expect(scheduleReview(scope,[request,{...request,workId:b,start:nextDay(2)+'T10:00Z',expectedRevision:7}])).rejects.toThrow()
+  expect((await read()).items.every(w=>w.revision===1 && !w.scheduledAt)).toBe(true)
+  await book(b)
+  await expect(scheduleReview(scope,[request,{...request,workId:b,start:nextDay(2)+'T10:00Z',expectedRevision:2}])).rejects.toThrow()
+  expect((await read()).schedule).toHaveLength(1)
+  expect((await read()).items.find(w=>w.id===a)?.revision).toBe(1)
+})
 
 it('reserves an owner’s time once across simultaneous requests', async () => {
   const a = await create(), b = await create()
@@ -162,6 +201,31 @@ it('freezes server order on start, uses only first outcomes and drops inaccessib
   expect((await read()).accuracy.tracked).toBe(0)
 })
 
+it('warns managers before delay and first-claim deadlines and clears the risks after a claim or revocation',async () => {
+  const pg = session.pg!
+  const release=await report()
+  await call({ ...release,revision,op:'request' })
+  await pg.query(`update weekly_reviews set state='queued',action=null,updated_at=now()-interval '75 seconds'
+    where artifact_id=$1`,[release.artifactId])
+  const before = await read()
+  expect(before.exceptions?.warnings).toMatchObject([{ artifactId:release.artifactId,risk:'delay' }])
+  expect(before.counts.stuck).toBe(0)
+  expect(before.attention).toEqual([])
+  session.user=editor
+  expect((await read()).exceptions).toBeNull()
+  resetActor()
+  await pg.query("update weekly_reviews set state='reconcile',updated_at=now()-interval '19 hours' where artifact_id=$1",
+    [release.artifactId])
+  const urgent = await read()
+  expect(urgent.exceptions).toMatchObject({ warnings:[],approaching:1,overdue:0 })
+  const first = urgent.attention[0]
+  expect(first.respondBy).toBeTruthy()
+  await call({op:'takeException',revision,caseVersion:0,jobId:first.jobId,occurrence:first.occurrence})
+  expect((await read()).exceptions?.approaching).toBe(0)
+  await call({op:'revoke',revision})
+  expect((await read()).exceptions).toBeNull()
+})
+
 it('applies a changed first-response target prospectively and separates exception categories',async () => {
   const make = async (state:string) => {
     const release = await report()
@@ -215,6 +279,7 @@ it('counts verified recovery episodes and filters the portfolio without admittin
   const result = await get('recovered')
   expect(result.summary).toMatchObject({resolved:1,recovered:1,episodes:1,withinWeek:1,unobserved:1,sustained:0,relapsed:0})
   expect(result.rows[0].recovery).toMatchObject({checks:1,signals:{escalations:[1,0]}})
+  expect(result.rows[0].durability.map((row:{state:string})=>row.state)).toEqual(['pending','pending','pending'])
   expect((await portfolio(new Request('http://localhost/customers?group=other'))).status).toBe(400)
   await call({op:'revoke',revision})
   expect((await get('all')).summary.episodes).toBe(0)
@@ -243,6 +308,33 @@ it('separates sustained, quiet and relapsed plans and counts unresolved episodes
     kind,health,recorded_at,overdue,escalations,exceptions,blocked,unmeasured,awaiting,due_soon)
     values($1,$2,$3,$4,3,3,'started','watch',now()-interval '5 days',0,0,0,0,1,0,0)`,[ids.account,ids.client,revision,ids.manager])
   expect(await portfolioSummary()).toMatchObject({episodes:2,resolved:1,repeats:1,sustained:0,relapsed:1,unobserved:0})
+})
+
+it('requires an unbroken series of clear snapshots for three durable weeks and preserves earlier results', async () => {
+  const pg=session.pg!
+  const milestones=async()=> (await (await portfolio(new Request('http://localhost/customers'))).json()).summary.durability
+  await pg.query(`insert into weekly_review_recovery_events(account_id,client_id,grant_revision,actor_id,
+    version,episode,kind,health,recorded_at,overdue,escalations,exceptions,blocked,unmeasured,awaiting,due_soon)
+    select $1,$2,$3,$4,v,1,case v when 1 then 'started' else 'recovered' end,
+      case v when 1 then 'watch' else 'clear' end,now()-(28-v)*interval '24 hours',0,0,0,0,0,0,0
+    from generate_series(1,2) v`,[ids.account,ids.client,revision,ids.manager])
+  const point=async(days:number,health:string)=>pg.query(`insert into weekly_review_health_history(account_id,client_id,
+    grant_revision,actor_id,week_start,captured_at,health,open_count,overdue,escalations,exceptions,unmeasured,blocked,automatic)
+    values($1,$2,$3,$4,date_trunc('week', (now()-$5*interval '24 hours') at time zone 'UTC')::date,
+      now()-$5*interval '24 hours',$6,0,0,0,0,0,0,true)`,[ids.account,ids.client,revision,ids.manager,days,health])
+  await point(18,'clear')
+  await point(4,'clear')
+  expect(await milestones()).toMatchObject([{days:7,sustained:1},{days:14,unknown:1},{days:21,unknown:1}])
+  await point(11,'clear')
+  expect(await milestones()).toMatchObject([{sustained:1},{sustained:1},{sustained:1}])
+  await pg.exec('reset role')
+  await pg.query(`update weekly_review_health_history set health='watch' where account_id=$1 and client_id=$2
+    and grant_revision=$3 and captured_at between now()-interval '12 days' and now()-interval '10 days'`,
+    [ids.account,ids.client,revision])
+  await pg.exec('set role aeo_app')
+  expect(await milestones()).toMatchObject([{sustained:1},{relapsed:1},{relapsed:1}])
+  await call({op:'revoke',revision})
+  expect(await milestones()).toEqual([])
 })
 
 it('blocks an occupied time across brands, hides the other work and frees it on revocation', async () => {

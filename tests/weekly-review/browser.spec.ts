@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { POST as approve } from '@/app/api/clients/[clientId]/enterprise/[action]/route'
 import { GET as customers, POST as snapshotHealth } from '@/app/api/dashboard/weekly-reviews/route'
 import { template } from '@/lib/integrations/weekly-review/contract'
-import { exampleReplay, exampleSuite, inspectSuite } from '@/lib/integrations/weekly-review/replay'
+import { exampleReplay, exampleSuite, exampleSession, inspectSession, inspectSuite } from '@/lib/integrations/weekly-review/replay'
 import { readEnterpriseArtifact, saveEnterpriseArtifact, decideEnterpriseArtifact } from '@/lib/enterprise/store'
 import { offlineReview } from '@/lib/integrations/weekly-review/creative-max'
 import { ids } from '../../__tests__/enterprise/fixture'
@@ -16,7 +16,7 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s9'
+const output = 'artifacts/weekly-review-s10'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -150,6 +150,24 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(JSON.parse(readFileSync(await download.path(), 'utf8'))).toEqual(inspectSuite(JSON.stringify(exampleSuite)))
     expect(posted).toBe(beforeFile)
     await capture('suite', 'weekly-suite')
+    await page.getByText(t.sessionTitle).click()
+    const replaySession = (sample: object) => page.getByLabel(t.sessionPick).setInputFiles({
+      name:'session.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(sample)),
+    })
+    const changed = structuredClone(exampleSession)
+    Object.assign(changed.connections[1].catalogue.response.result,{ nextCursor:'private-value' })
+    await replaySession(changed)
+    await page.getByText(t.sessionResult.catalogue).waitFor()
+    expect(await page.getByTestId('weekly-session').innerText()).not.toContain('private-value')
+    await capture('session-drift','weekly-session')
+    await replaySession(exampleSession)
+    await page.getByText(t.sessionResult.matched).waitFor()
+    const [sessionFile] = await Promise.all([page.waitForEvent('download'),button(t.sessionSave).click()])
+    const sessionResult = JSON.parse(readFileSync(await sessionFile.path(),'utf8'))
+    expect(sessionResult).toEqual(inspectSession(JSON.stringify(exampleSession)))
+    writeFileSync(output+'/session-result-'+lang+'.json',JSON.stringify(sessionResult,null,2))
+    expect(posted).toBe(beforeFile)
+    await capture('session','weekly-session')
     await page.goto('http://localhost/report')
     await button(t.ready).click()
     await page.getByText(t.status.queued).waitFor()
@@ -248,7 +266,20 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.getByLabel(t.weekends).check()
     expect(await button(t.useSuggestion).count()).toBe(2)
     await capture('suggestions', 'weekly-suggestions')
-    await page.getByText(t.slotSuggestions).click()
+    const beforeBooking = posted
+    await page.getByLabel(t.slotStrategy).selectOption('compact')
+    const times = await page.getByTestId('weekly-suggestions').locator('time').allInnerTexts()
+    await capture('compact','weekly-suggestions')
+    await button(t.reviewSlots.replace('{count}','2')).click()
+    await capture('batch-review','weekly-suggestions')
+    expect(posted).toBe(beforeBooking)
+    await button(t.confirmSlots.replace('{count}','2')).click()
+    await page.getByText(t.batchBooked).waitFor()
+    expect(posted).toBe(beforeBooking+1)
+    await page.reload()
+    await page.getByTestId('weekly-schedule').waitFor()
+    expect(await page.getByTestId('weekly-schedule').locator('time').allInnerTexts()).toEqual([...times].sort())
+    await capture('batch-booked','weekly-schedule')
     await page.getByText(t.forecastTitle, { exact: true }).click()
     await page.getByLabel(t.forecastExtra).selectOption('1')
     await page.getByText(t.forecastExcess.replace('{count}','3'), { exact: true }).first().waitFor()
@@ -354,9 +385,14 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await batch.click()
     await page.getByText(t.batchReport.replace('{saved}','1').replace('{stale}','0').replace('{failed}','0')).waitFor()
     await page.getByText(t.recoveryDone.split('{date}')[0]).waitFor()
-    await page.getByText(t.recoveryMeasure.unobserved).waitFor()
+    await page.getByText(t.recoveryMeasure.withinWeek).waitFor()
+    expect(await page.getByTestId('durability').getByText(t.durable.pending,{ exact:true }).count()).toBe(3)
     expect(await page.getByTestId('customer-recovery').innerText()).toContain('1 → 0')
     await capture('recovery-outcomes','recovery-outcomes')
+    expect(await page.getByTestId('durability').innerText()).toContain(t.dayMark.replace('{days}','21'))
+    await page.setViewportSize({width:375,height:812})
+    await capture('durability-mobile','recovery-outcomes')
+    await page.setViewportSize({width:1080,height:920})
     await capture('recovered', 'weekly-customers')
     const past = await pastWork(grant.revision, true)
     await page.goto('about:blank')
@@ -399,16 +435,31 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await button(t.ready).click()
     await page.getByText(t.status.queued).waitFor()
     const read = vi.spyOn(offlineReview!, 'read').mockImplementationOnce(async reference => ({ reference, status: 'unknown' }))
+    await session.pg!.query("update weekly_reviews set updated_at=now()-interval '70 seconds' where artifact_id=$1",[artifactId])
+    await page.goto('http://localhost/' + lang + '/dashboard/' + ids.client + '/actions')
+    await page.getByText(t.risk.delay).waitFor()
+    await capture('early-warning','weekly-prevention')
+    expect(read).not.toHaveBeenCalled()
     await session.tasks.shift()!()
+    await page.goto('http://localhost/report')
     await button(t.checkReceipt).waitFor()
     await capture('recovery')
+    await session.pg!.exec('reset role')
+    await session.pg!.query("update weekly_review_response_targets set recorded_at=now()-interval '9 hours' where account_id=$1 and client_id=$2",
+      [ids.account,ids.client])
+    await session.pg!.query("update weekly_reviews set updated_at=now()-interval '7 hours' where artifact_id=$1",[artifactId])
+    await session.pg!.exec('set role aeo_app')
     await page.goto('http://localhost/' + lang + '/dashboard/' + ids.client + '/actions')
     const openJob = page.getByRole('link', { name: t.openJob })
     await openJob.waitFor()
     await page.getByText(t.caseTarget.replace('{hours}','8'), { exact:false }).waitFor()
     expect(await openJob.getAttribute('href')).toContain(artifactId)
+    await page.getByRole('link',{name:t.reviewCases}).click()
+    expect(page.url()).toContain('#weekly-exceptions')
+    await capture('prevention','weekly-prevention')
     await button(t.takeException).click()
     await button(t.releaseException).waitFor()
+    expect(await page.getByTestId('weekly-prevention').count()).toBe(0)
     await page.reload()
     await button(t.releaseException).waitFor()
     await page.getByText(t.exceptionHistory).click()
@@ -436,6 +487,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(await trend.locator('li').count()).toBe(4)
     expect(await trend.innerText()).toContain('1 / 3')
     expect(await page.getByTestId('weekly-accuracy').innerText()).toContain('1 / 1')
+    await page.getByTestId('weekly-confidence').getByText(t.confidenceState.uncertain).waitFor()
     await capture('trend','weekly-response')
     await capture('accuracy','weekly-accuracy')
     await page.setViewportSize({ width:1080, height:920 })

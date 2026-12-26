@@ -9,7 +9,7 @@ import type { Connection } from './types'
 import { rehearseRecovery, rehearsalSize } from './rehearsal'
 
 // Version the approved, local contract, never a customer request or receipt.
-const contract = createHash('sha256').update(JSON.stringify([offlineMapping, protocol, 'guards.v2',rehearsalSize])).digest('hex')
+const contract = createHash('sha256').update(JSON.stringify([offlineMapping, protocol, 'guards.v3',rehearsalSize])).digest('hex')
 
 /** Negative cases run only against the built-in simulator. No request-selectable transport. */
 export async function checkGuards() {

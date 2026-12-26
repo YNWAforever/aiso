@@ -1,6 +1,12 @@
 import { fields, type Counts } from './project'
 
 export const protocol = '2025-06-18'
+export const clientHello = {
+  protocolVersion:protocol, capabilities:{}, clientInfo:{ name:'weekly-review', version:'1' },
+}
+export const serverHello = {
+  protocolVersion:protocol, capabilities:{ tools:{ listChanged:false } }, serverInfo:{ name:'weekly-offline',version:'1' },
+}
 export function validCounts(v: Counts) {
   const count = (n: number) => Number.isSafeInteger(n) && n >= 0
   return [v.classified, v.unknown, v.included, v.available].every(count) &&

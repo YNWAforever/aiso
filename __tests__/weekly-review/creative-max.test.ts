@@ -46,6 +46,13 @@ it('rehearses bounded failure and recovery paths without resubmission, networkin
   expect(JSON.stringify(failed)).not.toContain('private message')
 })
 
+it('stops before catalogue discovery on a response to the initialized notification', async () => {
+  const exchange = vi.fn<OfflineExchange>(async message => message.method === 'notifications/initialized'
+    ? { result:{} } : fixtureExchange(message))
+  expect(await preflight(exchange)).toBe('protocol')
+  expect(exchange).toHaveBeenCalledTimes(2)
+})
+
 it('times out an unresponsive transport before any submission', async () => {
   vi.useFakeTimers()
   try {
