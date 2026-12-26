@@ -1,5 +1,6 @@
 import { beforeAll, afterAll, beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { chromium, type Browser } from '@playwright/test'
+import { checkWorksheet } from './worksheet-check'
 import axe from 'axe-core'
 import { build } from 'vite'
 import { resolve } from 'node:path'
@@ -20,7 +21,7 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s20'
+const output = 'artifacts/weekly-review-s21'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -53,6 +54,8 @@ beforeEach(async () => {
 afterEach(async () => { await session.pg?.close() })
 afterAll(async () => { await browser?.close() })
 
+it('validates and exports names in the offline mapping worksheet',async()=>checkWorksheet(browser,output))
+
 // Browser requests go straight to the real route functions with an isolated test session and PGlite.
 // No web server, remote service, storage state or test login path is exposed.
 it.each(['en','zh-HK'])('offline acceptance for keyboard, access changes and rollback in %s',lang=>exercise(lang,true))
@@ -70,6 +73,7 @@ async function exercise(lang:string,acceptance:boolean) {
   let posted = 0
   const onboardingBodies:string[]=[]
   const comparisonBodies:string[]=[]
+  const pilotBodies:string[]=[]
   let failSnapshot = false
   let failAnswers = false
   page.on('pageerror', err => errors.push(err.message))
@@ -87,6 +91,7 @@ async function exercise(lang:string,acceptance:boolean) {
       if (req.method() === 'POST') posted++
       if (req.method()==='POST' && req.postDataJSON()?.op==='prepareOnboarding') onboardingBodies.push(req.postData()!)
       if (req.method()==='POST' && req.postDataJSON()?.op==='prepareCompatibility') comparisonBodies.push(req.postData()!)
+      if (req.method()==='POST' && req.postDataJSON()?.op==='preparePilot') pilotBodies.push(req.postData()!)
       if (failSnapshot && url.pathname==='/api/dashboard/weekly-reviews' && req.method()==='POST') {
         failSnapshot=false
         return intercept.fulfill({ status:500,contentType:'application/json',body:'{}' })
@@ -357,6 +362,7 @@ async function exercise(lang:string,acceptance:boolean) {
     await compareExport(compatText.replaceAll('sample-run-1','example-1'))
     await page.getByText(t.compatStatus.mismatch).waitFor()
     await capture('compatibility-rejected','sandbox-compatibility')
+    expect(await page.getByTestId('weekly-pilot').count()).toBe(0)
     expect(await page.getByTestId('sandbox-conformance').count()).toBe(0)
     await compareExport(compatText.replaceAll('sample-run-1','private-local-receipt'))
     await page.getByText(t.compatStatus.compatible).waitFor()
@@ -382,6 +388,61 @@ async function exercise(lang:string,acceptance:boolean) {
     await capture('compatibility-mobile','sandbox-compatibility')
     await capture('conformance-mobile','sandbox-conformance')
     await page.setViewportSize({width:1200,height:940})
+    {
+      const pilot=page.getByTestId('weekly-pilot')
+      await pilot.getByText(t.pilotHold).waitFor()
+      expect(await button(t.pilotExport).count()).toBe(0)
+      const pilotFile=async(name:string)=>{
+        const [file]=await Promise.all([page.waitForEvent('download'),button(name).click()])
+        return readFileSync(await file.path(),'utf8')
+      }
+      const loadPilot=(name:string,text:string)=>page.getByLabel(name).setInputFiles({
+        name:'mapping.json',mimeType:'application/json',buffer:Buffer.from(text),
+      })
+      const mapping=await pilotFile(t.profileTemplate)
+      writeFileSync(output+'/profile-'+lang+'.json',mapping)
+      await loadPilot(t.profilePick,mapping.replace('sample_status','sample_start'))
+      await pilot.getByRole('alert').waitFor()
+      expect(await button(t.pilotSample).isDisabled()).toBe(true)
+      await capture('mapping-rejected','weekly-pilot')
+      const edited=mapping.replace('sample_start','local_start').replace('mentions','local_mention_count')
+      await loadPilot(t.profilePick,edited)
+      await pilot.getByText(t.profileLoaded).click()
+      expect(await pilot.innerText()).toContain('local_mention_count')
+      await capture('mapping','pilot-aliases')
+      await pilot.getByText(t.profileLoaded).click()
+      const mappedText=await pilotFile(t.pilotSample)
+      const kit=JSON.parse(mappedText)
+      expect(kit.packet.contract.tools[0].name).toBe('local_start')
+      expect(kit.packet.session.connections[0].call.request.params.arguments)
+        .toEqual({local_mention_count:18,labelled:30,unlabelled:2,sample_size:32,population:32})
+      expect(mappedText).not.toMatch(/accountId|clientId|actorId|example\.com|https?:/i)
+      writeFileSync(output+'/mapped-'+lang+'.json',mappedText)
+      kit.packet.session.connections[1].catalogue.response.result.nextCursor='private-catalogue'
+      await loadPilot(t.pilotCompare,JSON.stringify(kit))
+      await pilot.getByText(t.mappingStatus.reconnect).waitFor()
+      await capture('pilot-drift','weekly-pilot')
+      const rejected=JSON.parse(await pilotFile(t.pilotExport))
+      expect(rejected).toMatchObject({localReview:'fixMapping',pilot:'hold',mapping:{status:'reconnect',passed:false}})
+      await loadPilot(t.pilotCompare,mappedText.replaceAll('sample-run-1','handoff-reference'))
+      await pilot.getByText(t.mappingStatus.matched).waitFor()
+      const readiness=await pilotFile(t.pilotExport)
+      expect(JSON.parse(readiness)).toMatchObject({pilot:'hold',humanSignoff:'pending',vendorContractVerified:false,
+        sandboxVerified:false,vendorConnected:false,liveVerified:false,liveRelease:'blocked',externalSpend:0,
+        mapping:{passed:true,actions:4,controls:8,extraHolds:3,recovery:8},queueClear:true,localReview:'complete'})
+      expect(readiness).not.toMatch(/local_start|local_mention_count|handoff-reference|private-catalogue|packet|accountId|clientId|https?:/i)
+      writeFileSync(output+'/pilot-readiness-'+lang+'.json',readiness)
+      await capture('pilot','weekly-pilot')
+      await page.setViewportSize({width:375,height:812})
+      await capture('pilot-mobile','weekly-pilot')
+      await audit('pilot','[data-testid="weekly-pilot"]')
+      await page.setViewportSize({width:1200,height:940})
+      await button(t.profileReset).click()
+      expect(await button(t.pilotExport).count()).toBe(0)
+      expect(pilotBodies).toHaveLength(5)
+      for(const value of pilotBodies) expect(Object.keys(JSON.parse(value)).sort()).toEqual(
+        ['diagnosticAt','op','reviewVersion','revision','runVersion','validationVersion'])
+    }
     await page.getByText(t.contractReview).click()
     const beforeFile = posted
     const compare = async (value: object) => page.getByLabel(t.contractPick).setInputFiles({

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>CreativeMax MCP · Contract mapping</title>
+<style>
+*{box-sizing:border-box}body{background:#f0f4f8;color:#142e47;font:16px/1.48 "Segoe UI","Microsoft JhengHei",sans-serif;margin:0}
+header{background:#112b44;color:white}main,header>div{max-width:1120px;margin:auto;padding:26px clamp(16px,4vw,46px)}
+nav,.tools,.bar{display:flex;flex-wrap:wrap;align-items:center;gap:9px}nav{justify-content:space-between}
+strong{font-size:13px;letter-spacing:.08em}h1{font-size:clamp(25px,3vw,37px);letter-spacing:-.02em;line-height:1.16;margin:24px 0 8px}
+header p{color:#d2e6f0;margin:8px 0;max-width:820px}button,.file{display:inline-flex;align-items:center;min-height:43px;font:600 14px "Segoe UI",sans-serif;background:white;color:#1c3a52;border:1px solid #98adbc;border-radius:9px;cursor:pointer;padding:9px 15px}
+nav button{color:white;background:transparent}nav button[aria-pressed=true]{background:#d9fbef;color:#064e4c}
+button:focus-visible,.file:focus-within,input:focus-visible{outline:3px solid #2888d7;outline-offset:2px}
+#save{background:#00655d;color:white;border-color:#00655d}#save:disabled{background:#d5dde3;color:#486178;border-color:#bdcbd9;cursor:default}
+.file{position:relative;overflow:hidden}.file input{position:absolute;inset:0;height:100%;width:100%;opacity:0;cursor:pointer}
+section,aside{background:white;padding:20px clamp(14px,3vw,28px);margin:0 0 15px;border:1px solid #d4e0e9;border-radius:14px;break-inside:avoid}
+h2{font-size:18px;white-space:pre-wrap;margin:0 0 7px}p{font-size:15px;color:#465f76;margin:4px 0 17px}
+section label{display:grid;align-items:center;gap:8px;grid-template-columns:1fr 1.2fr;padding:8px 0;border-top:1px solid #e6edf2}
+code{font:14px/1.45 Consolas,monospace;overflow-wrap:anywhere}
+input[type=text]{background:#f7faff;border:1px solid #c3d2df;border-radius:7px;min-width:0;padding:11px;font:15px Consolas,monospace;color:#142e47}
+aside{background:#fff8eb;border-color:#eddbb2;color:#704410}aside ul{display:grid;grid-template-columns:1fr 1fr;gap:8px 26px;padding-left:18px;font-size:14px;margin:10px 0}
+.bar{justify-content:space-between;padding:12px 0;background:#f0f4f8;position:sticky;top:0;z-index:1}
+#feedback{color:#026459;font-weight:650;font-size:14px}#feedback[data-invalid=true]{color:#a73721}
+section[data-invalid=true]{border:2px solid #bc4c35}#rules{margin:8px 0 16px}footer{font-size:14px;color:#4b6176}
+@media(max-width:690px){section label,aside ul{grid-template-columns:1fr}.bar{position:static}button,.file{padding:8px 11px}header>div,main{padding:16px}}
+@media print{.bar,nav span{display:none}body{background:white}header{background:white;color:#112b44}header p{color:#345}}
+</style></head>
+<body>
+<header><div>
+<nav><strong>AISO × FIMMICK AIP　/　MCP 2025-06-18</strong><span class="tools">
+<button id="english">English</button><button id="chinese" lang="zh-HK">繁體中文</button></span></nav>
+<h1 data-en="CreativeMax mapping worksheet" data-zh="CreativeMax 對應工作表"></h1>
+<p data-en="Edit the proposed names on the right. The starting values are examples. Use only public schema labels. Never enter credentials, URLs, customer data or real job references." data-zh="請編輯右方的建議名稱。初始值只作示範。只可使用公開結構標籤，切勿輸入憑證、網址、客戶資料或實際工作編號。"></p>
+<p data-en="No network, no saved session, no tool registration. Download your profile before closing." data-zh="不會連接網絡、保留工作階段或登記工具。關閉前請下載對應檔。"></p>
+</div></header>
+<main>
+<aside><h2 data-en="Pilot on hold · Six open decisions" data-zh="試行暫緩 · 六項待確認事項"></h2><ul id="blockers"></ul></aside>
+<div class="bar"><div class="tools">
+<label class="file"><span data-en="Open profile" data-zh="開啟對應檔"></span><input id="file" type="file" accept=".json,application/json"></label>
+<button id="reset" data-en="Reset examples" data-zh="重設範例"></button>
+<button id="save" data-en="Download profile" data-zh="下載對應檔" disabled></button>
+</div><output id="feedback" aria-live="polite"></output></div>
+<p id="rules"></p><div id="groups"></div>
+<footer data-en="In the private connections panel, complete the offline validation and conformance checks, then load the profile to rehearse it. This worksheet cannot validate vendor behaviour or grant live access." data-zh="在私人連接設定完成離線驗證與合規檢查後，載入對應檔進行演練。此工作表無法驗證供應商行為或授予實際連線權限。"></footer>
+<script>/* WORKSHEET */</script></main></body></html>

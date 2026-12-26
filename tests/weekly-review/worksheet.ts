@@ -1,0 +1,135 @@
+import {aliasGroups,inspectProfile,profileLimit,sampleProfile,type AliasGroup,type MappingProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
+import {pilotGates} from '@/lib/integrations/weekly-review/pilot'
+type Copy=Pick<typeof import('@/messages/en.json')['weeklyReview'],'pilotTitle'|'pilotGate'|'aliasGroup'|'profileRules'>
+declare const WORKSHEET_COPY:[Copy,Copy]
+
+// Local file only. No API, storage, credentials, customer data or recorded acceptance.
+type Pair=[string,string]
+const labels:Record<AliasGroup,Pair>={
+  tools:['One submission, then reads of the same job. These names never select a transport.',
+    '只提交一次，其後讀取同一工作。名稱不會用於選取實際連線。'],
+  counts:['Nonnegative integers. Present is null only when classified is zero. Classified + unknown = included ≤ available. Include at most 500.',
+    '只用非負整數。已判讀為零時，提及數必須為空值。已判讀加未判讀等於納入數，且不超過可用數。最多納入 500 個。'],
+  lookup:['Read by the original opaque reference only. Never submit again on a timeout.',
+    '只可用原有收據編號查詢。逾時後切勿再次提交。'],
+  reply:['The receipt must match the job. Only a completed response can carry a proposal.',
+    '收據須與工作吻合。只有完成的回應可附帶建議。'],
+  proposal:['The action must agree with the local rule. Evidence stays visibility and the owner stays search_editor.',
+    '行動須符合本機規則。依據固定為 visibility，負責人固定為 search_editor。'],
+  states:['Accepted and running wait for a read. Unknown results require reconciliation. The four allowance states stop processing.',
+    '接納及處理中須等待查詢。未知結果須核對。四種開支限制狀態均會停止處理。'],
+  actions:['Four controlled cases cover missing classification, a partial sample, omissions and citation review.',
+    '四個指定案例涵蓋欠缺分類、部分樣本、未提及品牌及引用覆核。'],
+}
+
+const byId=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T
+const box=byId<HTMLDivElement>('groups')
+const save=byId<HTMLButtonElement>('save')
+const file=byId<HTMLInputElement>('file')
+const feedback=byId('feedback')
+let lang:0|1=0
+let current:MappingProfile=structuredClone(sampleProfile)
+let loadError:string|null=null
+let importId=0
+
+const copy=()=>WORKSHEET_COPY[lang]
+const tr=(a:string,b:string)=>lang?b:a
+function validate() {
+  const {issue,profile}=inspectProfile(JSON.stringify(current))
+  const problem=loadError??issue
+  save.disabled=!!problem
+  feedback.dataset.invalid=String(!!problem)
+  feedback.textContent=problem ? tr('Check mapping · ','請檢查對應 · ')+
+    copy().aliasGroup[problem as keyof Copy['aliasGroup']]
+    :tr('27 names checked locally','已在本機檢查 27 個名稱')
+  for(const group of aliasGroups) {
+    const panel=byId(group)
+    panel.dataset.invalid=String(problem===group)
+    panel.querySelectorAll('input').forEach(input=>input.setAttribute('aria-invalid',String(problem===group)))
+  }
+  return problem ? null : profile
+}
+
+function render(){
+  const t=copy()
+  document.documentElement.lang=lang?'zh-HK':'en'
+  document.title=t.pilotTitle
+  document.querySelectorAll<HTMLElement>('[data-en]').forEach(el=>{
+    el.textContent=(lang?el.dataset.zh:el.dataset.en)??''
+  })
+  byId('english').setAttribute('aria-pressed',String(!lang))
+  byId('chinese').setAttribute('aria-pressed',String(!!lang))
+  byId('rules').textContent=t.profileRules
+  byId('blockers').replaceChildren(...pilotGates.map(gate=>{
+    const item=document.createElement('li')
+    item.textContent=t.pilotGate[gate]
+    return item
+  }))
+  box.replaceChildren()
+  for(const [i,group] of aliasGroups.entries()){
+    const section=document.createElement('section')
+    section.id=group
+    const heading=document.createElement('h2')
+    heading.textContent='0'+(i+1)+'   '+t.aliasGroup[group]
+    const paragraph=document.createElement('p')
+    paragraph.textContent=labels[group][lang]
+    section.append(heading,paragraph)
+    const entries:Record<string,string>=current.aliases[group]
+    for(const key of Object.keys(sampleProfile.aliases[group])){
+      const row=document.createElement('label')
+      const name=document.createElement('code')
+      name.textContent=key
+      const input=document.createElement('input')
+      input.type='text'
+      input.value=entries[key]
+      input.setAttribute('aria-label',t.aliasGroup[group]+' · '+key)
+      input.id=group+'-'+key
+      input.autocomplete='off'
+      input.spellcheck=false
+      input.oninput=()=>{
+        ++importId
+        loadError=null
+        entries[key]=input.value
+        validate()
+      }
+      row.append(name,input)
+      section.append(row)
+    }
+    box.append(section)
+  }
+  validate()
+}
+byId('english').onclick=()=>{lang=0;render()}
+byId('chinese').onclick=()=>{lang=1;render()}
+byId('reset').onclick=()=>{
+  ++importId
+  current=structuredClone(sampleProfile)
+  loadError=null
+  render()
+}
+file.onchange=async()=>{
+  const source=file.files?.[0]
+  file.value=''
+  if(!source) return
+  const id=++importId
+  save.disabled=true
+  loadError='format'
+  try {
+    const result=inspectProfile(source.size>profileLimit ? null : await source.text())
+    if(id!==importId) return
+    if(result.profile) current=result.profile
+    loadError=result.issue
+  } catch { if(id!==importId) return }
+  render()
+}
+save.onclick=()=>{
+  const profile=validate()
+  if(!profile) return
+  const url=URL.createObjectURL(new Blob([JSON.stringify(profile,null,2)],{type:'application/json'}))
+  const link=document.createElement('a')
+  link.href=url
+  link.download='weekly-mapping-profile.json'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+render()

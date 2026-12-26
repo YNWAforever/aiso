@@ -1,0 +1,84 @@
+import {readFileSync,writeFileSync} from 'node:fs'
+import {resolve} from 'node:path'
+import {pathToFileURL} from 'node:url'
+import type {Browser} from '@playwright/test'
+import {build} from 'vite'
+import {expect} from 'vitest'
+import axe from 'axe-core'
+import {inspectProfile,sampleProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
+import en from '@/messages/en.json'
+import zh from '@/messages/zh-HK.json'
+
+/** Standalone preparatory worksheet. No approval binding, server, storage or mock pilot session. */
+export async function checkWorksheet(browser:Browser,output:string) {
+  const labels=({pilotTitle,pilotGate,aliasGroup,profileRules}:typeof en.weeklyReview)=>
+    ({pilotTitle,pilotGate,aliasGroup,profileRules})
+  const result=await build({
+    configFile:false,logLevel:'error',resolve:{alias:{'@':resolve('.')}},
+    define:{WORKSHEET_COPY:JSON.stringify([labels(en.weeklyReview),labels(zh.weeklyReview)])},
+    build:{write:false,lib:{entry:'tests/weekly-review/worksheet.ts',name:'MappingWorksheet',formats:['iife']}},
+  })
+  let code=''
+  for(const item of Array.isArray(result)?result:[result]) {
+    if('output' in item) for(const part of item.output) if(part.type==='chunk') code=part.code
+  }
+  expect(code.length).toBeGreaterThan(0)
+  const html=readFileSync('tests/weekly-review/worksheet.html','utf8')
+    .replace('/* WORKSHEET */',()=>code.replace(/<\/script/gi,'<\\/script'))
+  const filename=resolve(output,'Mapping-worksheet.html')
+  writeFileSync(filename,html)
+  const profile=JSON.stringify(sampleProfile,null,2)+'\n'
+  writeFileSync(output+'/weekly-mapping-profile.json',profile)
+  const page=await browser.newPage({offline:true,viewport:{width:1280,height:960}})
+  const errors:string[]=[]
+  page.on('request',r=>{if(!r.url().startsWith('file:') && !r.url().startsWith('blob:')) errors.push('external request')})
+  page.on('pageerror',e=>errors.push(e.message))
+  try {
+    await page.goto(pathToFileURL(filename).href)
+    expect(await page.locator('section input').count()).toBe(27)
+    expect(await page.locator('#blockers li').count()).toBe(6)
+    await page.screenshot({path:output+'/worksheet-en.png'})
+    const save=page.locator('#save')
+    const submit=page.locator('#tools-submit')
+    await submit.fill('sample_status')
+    expect(await save.isDisabled()).toBe(true)
+    await submit.fill('local_start')
+    await page.locator('#counts-present').fill('local_mention_count')
+    await page.locator('#chinese').click()
+    expect(await submit.inputValue()).toBe('local_start')
+    expect(await save.isEnabled()).toBe(true)
+    await page.screenshot({path:output+'/worksheet-zh-HK.png'})
+    const [download]=await Promise.all([page.waitForEvent('download'),save.click()])
+    const edited=readFileSync(await download.path(),'utf8')
+    expect(inspectProfile(edited).profile?.aliases.tools.submit).toBe('local_start')
+    writeFileSync(output+'/example-edited-profile.json',edited)
+    await page.locator('#reset').click()
+    expect(await submit.inputValue()).toBe(sampleProfile.aliases.tools.submit)
+    const load=(text:string)=>page.locator('#file').setInputFiles({name:'labels.json',mimeType:'application/json',buffer:Buffer.from(text)})
+    await load('{"url":"private-address"}')
+    await page.locator('#feedback[data-invalid="true"]').waitFor()
+    expect(await save.isDisabled()).toBe(true)
+    expect(await page.locator('body').innerText()).not.toContain('private-address')
+    await load(edited)
+    await page.locator('#feedback[data-invalid="false"]').waitFor()
+    expect(await submit.inputValue()).toBe('local_start')
+    await page.addScriptTag({content:axe.source})
+    for(const [id,lang] of [['english','en'],['chinese','zh-HK']]){
+      await page.locator('#'+id).click()
+      await page.setViewportSize({width:375,height:812})
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+      const checks=await page.evaluate(async()=>{
+        const report=await (window as unknown as {axe:typeof axe}).axe.run(document,{
+          runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}})
+        return {violations:report.violations.map(v=>[v.id,v.nodes.map(n=>n.target)]),
+          incomplete:report.incomplete.map(v=>v.id),passed:report.passes.length}
+      })
+      writeFileSync(output+'/axe-worksheet-'+lang+'.json',JSON.stringify(checks,null,2))
+      expect(checks.violations).toEqual([])
+      expect(checks.incomplete).toEqual([])
+      await page.evaluate(()=>window.scrollTo(0,0))
+      await page.screenshot({path:output+'/worksheet-mobile-'+lang+'.png'})
+    }
+    expect(errors).toEqual([])
+  } finally {await page.close()}
+}

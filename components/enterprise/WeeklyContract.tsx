@@ -9,6 +9,7 @@ import { exampleReplay, exampleSuite, exampleSession, inspectSession, inspectSui
 import { onboardingPacket, verifyOnboarding, onboardingBytes, type PacketBinding } from '@/lib/integrations/weekly-review/onboarding'
 import { compatibilitySample, type CompatibilityBinding } from '@/lib/integrations/weekly-review/compatibility'
 import { inspectConformance } from '@/lib/integrations/weekly-review/conformance'
+import { WeeklyPilot } from './WeeklyPilot'
 
 function downloadJson(value: object, name: string) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }))
@@ -25,7 +26,7 @@ export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Con
   const [stale,setStale]=useState(false)
   const [result,setResult]=useState<ReturnType<typeof verifyOnboarding>>()
   const [saved,setSaved]=useState<SandboxValidation[]>([])
-  const [comparison,setComparison]=useState<{version:number} & ReturnType<typeof inspectConformance>>()
+  const [comparison,setComparison]=useState<{version:number;binding:CompatibilityBinding} & ReturnType<typeof inspectConformance>>()
   const sequence=useRef(0)
   useEffect(()=>()=>{sequence.current++},[])
   const decision=data.diagnostic?.decisions?.[0]
@@ -64,7 +65,7 @@ export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Con
         if (!file) downloadJson(compatibilitySample(binding),'weekly-compatibility-sample.json')
         else {
           const text=file.size>onboardingBytes ? null : await file.text()
-          if (sequence.current===current) setComparison({version:binding.validationVersion,...inspectConformance(text,binding)})
+          if (sequence.current===current) setComparison({version:binding.validationVersion,binding,...inspectConformance(text,binding)})
         }
         return
       }
@@ -163,6 +164,9 @@ export function SandboxOnboarding({clientId,data,busy}:{clientId:string;data:Con
       </div>}
       <p className="text-xs text-muted-foreground">{t('compatLimit')}</p>
     </section>}
+    {proof?.passed && comparison && !stale && <WeeklyPilot key={comparison.version} binding={comparison.binding}
+      clientId={clientId} revision={data.revision} diagnosticAt={data.diagnostic.checkedAt}
+      busy={busy || working} download={downloadJson}/>}
     <p className="text-xs font-medium text-tone-warning-fg">{t('onboardBlocked')}</p>
   </section>
 }

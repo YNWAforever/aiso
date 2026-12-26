@@ -106,7 +106,7 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
         return json(await trackRecovery(actor,revision(body.revision),revision(body.actionVersion),
           revision(body.recoveryVersion),body.kind,body.step))
       }
-      if (op==='prepareOnboarding' || op==='validateSandbox' || op==='prepareCompatibility') {
+      if (op==='prepareOnboarding' || op==='validateSandbox' || op==='prepareCompatibility' || op==='preparePilot') {
         if (role!=='manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
         const body=object(raw,['op','revision','reviewVersion','runVersion','diagnosticAt',
           ...(op!=='prepareOnboarding'?['validationVersion']:[])])
@@ -115,7 +115,7 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
         if (readiness(adapter)!=='ready' || await preflight()!=='ready') return conflict()
         const current=await connection(actor)
         if (!current.manager || !current.active || grant!==current.revision) return conflict()
-        const diagnostic=await diagnosticView(actor,current)
+        const diagnostic=await diagnosticView(actor,current,op==='preparePilot')
         const release=reviewRelease({...current,diagnostic,preflight:'ready'})
         const decision=diagnostic?.decisions[0]
         if (!release.offlinePassed || !release.validUntil || !diagnostic || diagnostic.checkedAt!==body.diagnosticAt ||
@@ -127,8 +127,13 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
         if (op==='prepareOnboarding') return json(binding)
         const version=revision(body.validationVersion)
         if ((diagnostic.validations[0]?.version ?? 0)!==version) return conflict()
-        if (op==='prepareCompatibility') {
+        if (op==='prepareCompatibility' || op==='preparePilot') {
           if (!diagnostic.validations[0]?.passed) return conflict()
+          if (op==='preparePilot') {
+            if (!diagnostic.activity || Date.parse(binding.validUntil)<=Date.now()) return conflict()
+            return json({binding:{...binding,validationVersion:version},activity:diagnostic.activity,
+              humanSignoff:'pending',liveRelease:'blocked',vendorConnected:false,externalSpend:0})
+          }
           return json({...binding,validationVersion:version})
         }
         const result=await validateSandbox(binding,release)

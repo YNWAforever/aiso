@@ -33,11 +33,21 @@ export async function checkGuards() {
   return passed
 }
 
-export async function diagnosticView(scope: Actor, current: Connection) {
+export async function diagnosticView(scope: Actor, current: Connection, includeActivity=false) {
   if (!current.manager) return
   const sql = db()
   const [row] = await sql`
     select status,passed,guards,recovery_passed,checked_at,contract_version=${contract} as matches,
+      -- A pilot check includes unresolved jobs even if their original report has since aged out.
+      -- Read counts and the evidence versions in the same statement. Never select job contents.
+      case when ${includeActivity}::boolean and weekly_manager_allowed(d.account_id,d.client_id,${scope.actor}::uuid,d.grant_revision)
+        then (select jsonb_build_object(
+          'pending',count(*) filter(where j.state in ('queued','submitting','waiting','reading')),
+          'reconcile',count(*) filter(where j.state='reconcile'),
+          'blocked',count(*) filter(where j.state in ('held','failed','budget')),
+          'drafts',count(*) filter(where j.state='draft' and j.disposition is null))
+        from weekly_reviews j where j.account_id=d.account_id and j.client_id=d.client_id
+          and j.grant_revision=d.grant_revision) end as activity,
       (select coalesce(jsonb_agg(s order by version desc),'[]'::jsonb) from (
         select r.version,r.recorded_at as "recordedAt",r.passed,r.submissions,r.reads,r.negotiations
         from weekly_review_sandbox_runs r where r.account_id=d.account_id and r.client_id=d.client_id
@@ -70,7 +80,7 @@ export async function diagnosticView(scope: Actor, current: Connection) {
   const validations=latest?.eligible && latest.decision==='accept' && latest.runVersion===row.runs[0]?.version
     ? row.validations.filter((entry:{decision:number})=>entry.decision===latest.version) : []
   return { status: row.status, passed: row.passed, total: 4, guards: row.guards, matches: row.matches,
-    validations,
+    validations,...(includeActivity && {activity:row.activity}),
     recoveryPassed: row.recovery_passed, recoveryTotal: rehearsalSize,
     checkedAt: new Date(row.checked_at).toISOString(), runs:row.runs, decisions:row.decisions, protocol }
 }

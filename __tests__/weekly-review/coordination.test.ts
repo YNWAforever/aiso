@@ -148,6 +148,8 @@ it('records a human sandbox decision once for the exact latest pair of runs and 
   await expect(pg.exec('delete from weekly_review_sandbox_decisions')).rejects.toThrow(/permission denied/)
   const validation={...prepare,op:'validateSandbox',validationVersion:0}
   const compatibility={...validation,op:'prepareCompatibility',validationVersion:1}
+  const pilot={...compatibility,op:'preparePilot'}
+  expect((await call(pilot)).status).toBe(409)
   expect((await call(compatibility)).status).toBe(409)
   expect((await call({...validation,passed:true})).status).toBe(400)
   expect((await call({...validation,settings:{endpoint:'remote'}})).status).toBe(400)
@@ -165,21 +167,63 @@ it('records a human sandbox decision once for the exact latest pair of runs and 
   expect(JSON.stringify(proof)).not.toContain(binding.packet)
   expect((await (await call()).json()).diagnostic.validations).toEqual(proof.validations)
   expect(await (await call(compatibility)).json()).toEqual({...binding,validationVersion:1})
+  const seen=async()=> (await pg.query(`select
+    (select count(*) from weekly_reviews where account_id=$1 and client_id=$2) as jobs,
+    (select count(*) from weekly_review_events where account_id=$1 and client_id=$2) as events,
+    (select count(*) from weekly_review_sandbox_validations where account_id=$1 and client_id=$2) as validations`,
+    [ids.account,ids.client])).rows
+  const before=await seen()
+  const context=await (await call(pilot)).json()
+  expect(context).toMatchObject({binding:{...binding,validationVersion:1},activity:{pending:0,blocked:0,reconcile:0,drafts:0},
+    humanSignoff:'pending',liveRelease:'blocked',vendorConnected:false,externalSpend:0})
+  expect(JSON.stringify(context)).not.toMatch(/example\.com|clientId|accountId|actorId|requested_by|workId|https?:/i)
+  expect((await call({...pilot,choice:{tools:[]}})).status).toBe(400)
+  expect((await call({...pilot,humanSignoff:'accepted'})).status).toBe(400)
+  expect((await call({...pilot,diagnosticAt:'2000-01-01T00:00:00Z'})).status).toBe(409)
+  expect((await call(pilot,undefined,otherBrand)).status).toBe(409)
+  expect((await call(pilot,undefined,ids.client,null)).status).toBe(409)
+  expect(await seen()).toEqual(before)
+  const next=await report()
+  expect((await call({op:'request',revision,...next})).ok).toBe(true)
+  expect((await (await call(pilot)).json()).activity.drafts).toBe(1)
   expect((await call({...compatibility,settings:{}})).status).toBe(400)
   session.user=editor
   expect((await call(compatibility)).status).toBe(403)
+  expect((await call(pilot)).status).toBe(403)
   resetActor()
   expect((await call({...validation,validationVersion:1})).status).toBe(200)
+  expect((await call(pilot)).status).toBe(409)
   expect((await call(compatibility)).status).toBe(409)
   await expect(pg.exec('delete from weekly_review_sandbox_validations')).rejects.toThrow(/permission denied/)
   await call({...run,runVersion:2,diagnosticAt:first.checkedAt})
   expect((await call({...validation,validationVersion:2})).status).toBe(409)
+  expect((await call({...pilot,validationVersion:2})).status).toBe(409)
   expect((await (await call()).json()).diagnostic.validations).toEqual([])
   expect((await call(prepare)).status).toBe(409)
   expect((await call({...accept,reviewVersion:2,decision:'return'})).status).toBe(409)
   await call({op:'diagnose'})
   expect((await (await call()).json()).diagnostic.decisions).toEqual([])
   expect((await call(accept)).status).toBe(409)
+})
+
+it('denies a fresh pilot export after revocation or flag rollback without changing earlier evidence',async()=>{
+  await call({op:'diagnose'})
+  const first=await (await call({op:'rehearseSandbox',revision})).json()
+  const diagnosticAt=first.diagnostic.checkedAt
+  await call({op:'rehearseSandbox',revision,diagnosticAt,runVersion:1})
+  const base={revision,diagnosticAt,runVersion:2}
+  await call({...base,op:'decideSandbox',reviewVersion:0,decision:'accept'})
+  await call({...base,op:'validateSandbox',reviewVersion:1,validationVersion:0})
+  const input={...base,op:'preparePilot',reviewVersion:1,validationVersion:1}
+  expect((await call(input)).status).toBe(200)
+  process.env.FEATURE_WEEKLY_REVIEW='0'
+  expect((await call(input)).status).toBe(404)
+  resetActor()
+  expect((await call(input)).status).toBe(200)
+  await call({op:'revoke',revision})
+  expect((await call(input)).status).toBe(409)
+  expect((await session.pg!.query(`select version from weekly_review_sandbox_validations
+    where account_id=$1 and client_id=$2 and grant_revision=$3`,[ids.account,ids.client,revision])).rows).toHaveLength(1)
 })
 
 it('invalidates acceptance on a failed recheck, stale diagnostic or loss of permission',async()=>{
