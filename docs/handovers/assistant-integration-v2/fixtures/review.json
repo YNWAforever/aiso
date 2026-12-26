@@ -1,0 +1,98 @@
+{
+  "asOf": "2026-12-24T04:30:00Z",
+  "binding": {
+    "installation": "demo-store",
+    "active": true,
+    "permitted": true,
+    "entitled": true,
+    "grantVersion": 3,
+    "expiresAt": "2027-01-01T00:00:00Z",
+    "approvedWorkflow": "weekly-review-v1",
+    "expectedDomain": "shop.example",
+    "expectedPaths": [
+      "/hk/bags",
+      "/hk/travel"
+    ],
+    "currency": "HKD",
+    "agreedWindow": {
+      "start": "2026-12-14",
+      "end": "2026-12-20"
+    },
+    "maxAgeHours": 72
+  },
+  "request": {
+    "installation": "demo-store",
+    "grantVersion": 3,
+    "workflow": "weekly-review-v1"
+  },
+  "event": {
+    "id": "ef80354e-fda9-49a4-9b6f-0fa53bd961ed",
+    "type": "workflow.decided",
+    "version": "v1",
+    "occurredAt": "2026-12-24T04:10:00Z",
+    "data": {
+      "artifactId": "51e7edc1-ed64-479f-8297-314d79a9a501",
+      "decision": "approved",
+      "contentHash": "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3"
+    }
+  },
+  "exactRead": {
+    "version": "v1",
+    "report": {
+      "id": "51e7edc1-ed64-479f-8297-314d79a9a501",
+      "kind": "executive_report",
+      "content_hash": "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3",
+      "decision": "approved",
+      "payload": {
+        "version": "executive-report.v1",
+        "generatedAt": "2026-12-24T04:00:00Z",
+        "locale": "zh-HK",
+        "window": {
+          "start": "2026-12-14",
+          "end": "2026-12-20"
+        },
+        "client": {
+          "domain": "shop.example",
+          "name": "DEMO STORE — private"
+        },
+        "branding": {
+          "title": "DO NOT FORWARD"
+        },
+        "outcomes": {
+          "search": {
+            "clicks": 480,
+            "impressions": 12000,
+            "days": 7,
+            "through": "2026-12-20"
+          },
+          "analyticsByCurrency": [
+            {
+              "currency": "HKD",
+              "sessions": 1200,
+              "conversions": 36,
+              "revenue_minor": 1830000,
+              "events": 14
+            }
+          ]
+        },
+        "visibility": {
+          "observations": 32,
+          "availableObservations": 32,
+          "classified": 30,
+          "unknown": 2,
+          "answerPresence": 0.6,
+          "provenance": "accepted-provider-ledger"
+        },
+        "limitations": [
+          "technical-readiness-is-not-observed-retrieval",
+          "stored-outcomes-may-have-reporting-lag",
+          "currency-not-converted",
+          "latest-500-observations-within-window",
+          "search-annotation-order-not-ranking",
+          "no-ranking-or-inclusion-guarantees",
+          "association-not-causation"
+        ]
+      }
+    }
+  }
+}

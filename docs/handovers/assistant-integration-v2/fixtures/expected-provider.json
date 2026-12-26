@@ -1,0 +1,28 @@
+{
+  "mode": "OFFLINE",
+  "request": {
+    "operation": "demo.submit",
+    "estimatedUnits": 3,
+    "arguments": {
+      "capabilityId": "sample-capability",
+      "input": {
+        "summary": "{\"present\":18,\"classified\":30,\"unknown\":2,\"available\":32,\"included\":32}"
+      }
+    }
+  },
+  "accepted": {
+    "state": "WAITING"
+  },
+  "readOperation": "demo.read",
+  "finished": {
+    "state": "DRAFT_FOR_REVIEW",
+    "proposal": {
+      "action": "REVIEW_UNMENTIONED_ANSWERS",
+      "owner": "search_editor",
+      "evidence": [
+        "visibility"
+      ]
+    }
+  },
+  "externalSpend": 0
+}

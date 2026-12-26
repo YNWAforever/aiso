@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Weekly review agent proposal v1",
+  "type": "object",
+  "required": [
+    "action",
+    "evidence",
+    "owner"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "CHECK_CLASSIFICATION",
+        "CHECK_SAMPLE",
+        "REVIEW_UNMENTIONED_ANSWERS",
+        "REVIEW_CITATION_EVIDENCE"
+      ]
+    },
+    "evidence": {
+      "const": [
+        "visibility"
+      ]
+    },
+    "owner": {
+      "const": "search_editor"
+    }
+  }
+}

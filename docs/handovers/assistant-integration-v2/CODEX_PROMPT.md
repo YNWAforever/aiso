@@ -1,0 +1,15 @@
+# Codex start prompt · Implement the private weekly review
+
+Work in `YNWAforever/aiso` from `codex/aiso-weekly-review-handover-20261226`. The handover is in `docs/handovers/assistant-integration-v2/` and the application baseline is `18e7847550c80521b2dba9d08e133611ac076ac4`. Keep any newer work intact. Implement the first sprint locally, including its tests. Begin with the existing code and a failing acceptance test.
+
+1. Read `AGENTS.md`, `CLAUDE.md`, `ARCHITECTURE.md`, `docs/development.md`, the relevant Next.js guides under `node_modules/next/dist/docs/` and this folder's implementation plan, adapter contract and checklist. Check branch and worktree status. Use Node.js 24.x for the project.
+2. From the handover folder run `node --test demo/bridge.test.mjs demo/provider.test.mjs` and both demos. Treat the fixtures as examples. They are never the production data source.
+3. Implement a disabled-by-default feature for a private weekly review next to an approved executive report. Reuse the existing auth, entitlement, report ownership and approval logic. Bind every write and read to the authenticated account, client, approved artifact and exact version. Recheck access before each action. Preserve the immutable report and existing print and sharing behaviour.
+4. Implement the local recommendation and server-side adapter boundary. Keep the adapter fake and injected. Only the five allowed visibility counts may enter its review input. All provider names, method names, prices and statuses in this folder are illustrative. Keep the local path useful with no provider configured.
+5. Add one durable review per approved version, safe duplicate handling, a bounded asynchronous status path and versioned reviewer decisions. Use existing storage conventions. If necessary, prepare a new forward-only migration. Test database work only against an independently verified disposable local environment. Never apply changes to shared or hosted data.
+6. Add English and zh-HK controls on the existing report and connection surfaces. Show dates, denominators, unknowns, owner, evidence link, held states and accept for review, return or dismiss. Confirm persistence after reload. Keep public shares, print output and the scanner unchanged.
+7. Add application tests for the checklist. Run targeted tests, then safe repository checks described in `CHECKLIST.md`. If an isolated dependency is unavailable, finish the independently testable work and describe the missing evidence.
+
+Keep execution local. Do not use live MCP, HTTP providers, webhooks, models, remote databases, real credentials or customer data. No publishing, external messages, deployments, pushes, merges or paid actions. No replication of private service contracts. Do not change unrelated features or create a second general-purpose MCP server.
+
+Return changed paths, test commands and results, before/after behaviour, any migration and rollback notes, remaining blockers and both-language UI evidence when possible. Clearly distinguish the 67 standalone checks from tests of application code.
