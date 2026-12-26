@@ -34,6 +34,9 @@ async function create() {
 
 it('enforces the final open slot atomically across competing transfers', async () => {
   const first = await create(), second = await create()
+  const queue = await read()
+  expect(queue.ranking).toHaveLength(2)
+  expect(queue.assignees.find(row => row.id === ids.manager)?.forecast.finishes).toEqual([2,2,2])
   const version = (await read()).assignees.find(p => p.id === editor)!.capacityVersion
   expect((await capacity(1,version)).status).toBe(200)
   const { today } = await read()
@@ -119,6 +122,7 @@ it('restricts exception ownership to live occurrences and only the current manag
   const claims = await Promise.all([call(command),call(command)])
   expect(claims.map(res => res.status).sort()).toEqual([200,409])
   expect((await read()).attention[0]).toMatchObject({ owner:'Manager', mine:true, caseVersion:1 })
+  expect((await read()).exceptions).toMatchObject({open:1, claimed:1, timed:1, timely:1, verified:0, closed:0})
   await pg.query("select enterprise_set_role($1,$2,$3,'manager',1,$4,'Another manager')",
     [ids.account,ids.manager,editor,randomUUID()])
   session.user = editor
@@ -129,8 +133,58 @@ it('restricts exception ownership to live occurrences and only the current manag
   await pg.query("update weekly_reviews set state='failed',updated_at=clock_timestamp() where artifact_id=$1",[release.artifactId])
   expect((await call({...command,caseVersion:2})).status).toBe(409)
   expect((await read()).attention[0]).toMatchObject({owner:null,caseVersion:0})
+  expect((await read()).exceptions?.verified).toBe(0)
   await pg.query("select enterprise_set_role($1,$2,$3,'editor',2,$4,'Return to editor')",
     [ids.account,ids.manager,editor,randomUUID()])
+})
+
+it('checks a live recovery against the account health signals and fences stale versions', async () => {
+  const workId = await create()
+  const command = { workId, revision, expectedRevision:1, version:2, op:'escalateWork' }
+  const begin = { op: 'startRecovery', revision, recoveryVersion:0 }
+  const check = { op:'checkRecovery', revision, recoveryVersion:1 }
+  const row = async () => (await customers()).find((c: {clientId:string})=>c.clientId===ids.client)
+  expect((await call(begin)).status).toBe(409)
+  await call(command)
+  session.user = editor
+  expect((await call(begin)).status).toBe(403)
+  resetActor()
+  expect((await call({ ...begin, health:'clear' })).status).toBe(400)
+  expect((await call(begin,undefined,otherBrand)).status).toBe(409)
+  const attempts = await Promise.all([call(begin),call(begin)])
+  expect(attempts.map(r=>r.status).sort()).toEqual([200,409])
+  expect((await row()).recovery).toMatchObject({ state:'started', initial:'attention', owner:'Manager' })
+  expect((await call(check)).status).toBe(409)
+  expect((await call({...command,op:'acknowledgeWork',expectedRevision:2})).status).toBe(200)
+  expect((await call(check)).status).toBe(200)
+  expect((await row()).recovery.state).toBe('recovered')
+  expect((await call(check)).status).toBe(409)
+  await call({op:'revoke',revision})
+  expect((await row()).recovery).toBeNull()
+})
+
+it('reports late ownership and a closed unresolved exception without crediting a verified result', async () => {
+  const release = await report()
+  await call({ ...release, revision, op:'request' })
+  await session.pg!.query("update weekly_reviews set state='reconcile',action=null,updated_at=now()-interval '25 hours' where artifact_id=$1",[release.artifactId])
+  const before = await read()
+  expect(before.exceptions).toMatchObject({ open:1, overdue:1 })
+  const entry = before.attention[0]
+  await call({op:'takeException',revision,jobId:entry.jobId,occurrence:entry.occurrence,caseVersion:0})
+  expect((await call({...release,revision,op:'close',polls:0})).status).toBe(200)
+  expect((await read()).exceptions).toMatchObject({ claimed:1, timed:1, timely:0, verified:0, closed:1 })
+})
+
+it('ranks only still-current recommendations and excludes changed evidence and dismissals',async () => {
+  const release = await report()
+  await call({ ...release, revision, op:'request' })
+  expect((await read()).ranking).toMatchObject([{id:release.artifactId, stage:'review',reason:'omissions'}])
+  await session.pg!.exec('reset role; update outcome_events set sessions=sessions+1; set role aeo_app')
+  expect((await read()).ranking).toHaveLength(0)
+  await session.pg!.exec('reset role; update outcome_events set sessions=sessions-1; set role aeo_app')
+  session.user=ids.admin
+  await call({...release,revision,op:'decide',decision:'dismiss',version:1})
+  expect((await read()).ranking).toHaveLength(0)
 })
 
 it('counts the latest result once per completed item, separately from pending items',async () => {
@@ -139,4 +193,16 @@ it('counts the latest result once per completed item, separately from pending it
   const result = await read()
   expect(result.effectiveness).toEqual([{ action:'REVIEW_UNMENTIONED_ANSWERS', completed:2,
     pending:1, lower:1, higher:0, unchanged:0, insufficient:0 }])
+})
+
+it('uses complete UTC weeks, counts distinct intake and keeps overdue work in the forecast', async () => {
+  const id = await create()
+  const pg = session.pg!
+  await pg.exec("reset role; update weekly_review_grants set updated_at=date_trunc('week',now())-interval '23 days'")
+  await pg.query("update weekly_review_work_events set recorded_at=date_trunc('week',now())-interval '2 days' where work_item_id=$1", [id])
+  await pg.query("update evidence_work_items set due_at=current_date-1 where id=$1", [id])
+  await pg.exec('set role aeo_app')
+  const team = (await read()).assignees
+  expect(team.find(m => m.id === ids.manager)?.forecast).toEqual({weeks:3, arrivals:1, finishes:[0,0,0]})
+  expect(team.find(m => m.id === editor)?.forecast.arrivals).toBe(0)
 })

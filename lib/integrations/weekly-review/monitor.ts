@@ -2,6 +2,9 @@ import 'server-only'
 import { db } from '@/lib/db'
 import { connection, type Actor } from './store'
 import { summarizeRecommendations } from './effectiveness'
+import { actionableDrafts } from './recommendations'
+import { exceptionSummary } from './exceptions'
+import { rankRecommendations, type Candidate } from './planning'
 import type { Measurement, Monitor } from './types'
 
 const iso = (v: string | Date | null) => v ? new Date(v).toISOString() : null
@@ -13,9 +16,9 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
   const lastDue = expires?.slice(0, 10) ?? today
   const empty = { pending: 0, stuck: 0, reconcile: 0, blocked: 0, drafts: 0 }
   if (!active) return { revision, active, canManage: false, manager, policy, today, lastDue, assignees: [], items: [], more: false,
-    counts: empty, attention: [], effectiveness: [] }
+    counts: empty, attention: [], effectiveness: [], ranking: [], exceptions: null }
   const sql = db()
-  const [jobs, work, members, completed] = await Promise.all([
+  const [jobs, work, members, completed, drafts, exceptions] = await Promise.all([
     sql`
       with visible as (
         select j.artifact_id,j.state,j.updated_at,j.disposition,
@@ -31,6 +34,7 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
         count(*) filter(where state='draft' and disposition is null)::int drafts,
         (select jsonb_agg(x) from (select ex.artifact_id as "artifactId",ex.state,ex.changed_at as updated,
           ex.job_id as "jobId",ex.occurrence,ex.version as "caseVersion",ex.owner_name as owner,
+          ex.version=0 and ex.changed_at<now()-interval '24 hours' as late,
           coalesce((select jsonb_agg(audit) from (
             select h.kind,coalesce(nullif(p.display_name,''),left(p.id::text,8)) as actor,h.recorded_at as at
             from weekly_review_exception_events h join profiles p on p.account_id=h.account_id and p.id=h.actor_id
@@ -41,7 +45,7 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
           coalesce(ex.claimed_by=${actor}::uuid,false) as mine
           from weekly_open_exceptions(${accountId}::uuid,${clientId}::uuid,${actor}::uuid) ex
           where ex.grant_revision=${revision}
-          order by (ex.claimed_by is null) desc,ex.changed_at desc,ex.job_id limit 10) x) attention
+          order by (ex.claimed_by is null) desc,ex.changed_at,ex.job_id limit 10) x) attention
       from visible`,
     sql`
       select w.id,w.revision,w.operation_status,w.due_at::text as due,w.due_at<(now() at time zone 'UTC')::date
@@ -89,9 +93,11 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
         (w.operation_status<>'done') desc,w.updated_at desc,w.id limit 51`,
     manager ? sql`
       select p.id,coalesce(nullif(p.display_name,''),left(p.id::text,8)) as name,
-        load.open_count,load.overdue,load.due_soon,load.escalations,load.maximum,load.capacity_version
+        load.open_count,load.overdue,load.due_soon,load.escalations,load.maximum,load.capacity_version,
+        forecast.week_count,forecast.arrivals,forecast.due7,forecast.due14,forecast.due28
       from profiles p join clients c on c.account_id=p.account_id
       cross join lateral weekly_member_load(p.account_id,${actor}::uuid,p.id) load
+      cross join lateral weekly_member_forecast(p.account_id,${actor}::uuid,p.id) forecast
       where p.account_id=${accountId}::uuid and c.id=${clientId}::uuid and c.status='active'
         and enterprise_active_member_role(p.account_id,${actor}::uuid)='manager'
         and enterprise_active_member_role(p.account_id,p.id) in ('editor','manager')
@@ -113,15 +119,23 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
       ) m on true
       where e.account_id=${accountId}::uuid and e.client_id=${clientId}::uuid and e.grant_revision=${revision}
         and e.kind='created' and weekly_work_allowed(e.account_id,e.client_id,${actor}::uuid,e.job_id,e.grant_revision,e.decision_version)`,
+    actionableDrafts(scope, revision),
+    manager ? exceptionSummary(scope, revision) : null,
   ])
   const { attention, ...counts } = jobs[0]
+  const effectiveness = summarizeRecommendations(completed.map(row => ({
+    action: row.action, baseline: row.baseline, latest: row.latest,
+  })))
+  const open: Candidate[] = work.slice(0, 50).filter(row => row.operation_status !== 'done').map(row => ({
+    id: row.id, action: row.action, stage: row.operation_status, date: row.due, overdue: row.overdue,
+    escalated: !!row.attention && row.attention !== 'acknowledged', counts: row.baseline.visibility,
+  }))
   return {
-    effectiveness: summarizeRecommendations(completed.map(row => ({
-      action: row.action, baseline: row.baseline, latest: row.latest,
-    }))),
+    effectiveness, exceptions, ranking: rankRecommendations([...drafts, ...open], effectiveness).slice(0, 5),
     revision, active, canManage, manager, policy, today, lastDue, assignees: members.map(row => ({
       id: row.id, name: row.name, open: row.open_count, overdue: row.overdue, dueSoon: row.due_soon, escalations: row.escalations,
       limit: row.maximum, capacityVersion: row.capacity_version,
+      forecast: { weeks: row.week_count, arrivals: row.arrivals, finishes: [row.due7,row.due14,row.due28] },
     })),
     counts: counts as Monitor['counts'], attention: attention ?? [], more: work.length > 50,
     items: work.slice(0, 50).map(row => {

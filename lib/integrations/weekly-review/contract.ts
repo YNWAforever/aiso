@@ -1,6 +1,12 @@
-import { fields } from './project'
+import { fields, type Counts } from './project'
 
 export const protocol = '2025-06-18'
+export function validCounts(v: Counts) {
+  const count = (n: number) => Number.isSafeInteger(n) && n >= 0
+  return [v.classified, v.unknown, v.included, v.available].every(count) &&
+    v.included <= 500 && v.included <= v.available && v.classified + v.unknown === v.included &&
+    (v.classified === 0 ? v.present === null : v.present !== null && count(v.present) && v.present <= v.classified)
+}
 /**
  * Normalized local requirements for a future CreativeMax MCP connection.
  * These identifiers describe our port, not a vendor catalogue or wire protocol.
@@ -42,13 +48,13 @@ export const offlineMapping: OfflineMapping = {
 export const template = { protocol, ...offlineMapping }
 export const contractBytes = 32 * 1024
 
-function record(v: unknown): v is Record<string,unknown> {
+export function record(v: unknown): v is Record<string,unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v)
 }
 
 // Traverse only the fields in the local template. A candidate cannot add a tool,
 // authorize spending, supply a destination or change the runtime mapping.
-function matches(expected: unknown, candidate: unknown): boolean {
+export function matches(expected: unknown, candidate: unknown): boolean {
   if (Array.isArray(expected)) return Array.isArray(candidate) && expected.length === candidate.length &&
     expected.every((item, index) => matches(item, candidate[index]))
   if (!record(expected)) return expected === candidate

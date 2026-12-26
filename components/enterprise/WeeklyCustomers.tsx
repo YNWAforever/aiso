@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowUpRight, RefreshCw } from 'lucide-react'
-import type { Customers } from '@/lib/integrations/weekly-review/types'
+import type { CustomerRow, Customers } from '@/lib/integrations/weekly-review/types'
 import { guidedActionsHref, guidedExecutiveReportHref } from '@/lib/operating-loop/links'
 
 const button = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-60'
@@ -15,6 +15,7 @@ export function WeeklyCustomers() {
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [captured, setCaptured] = useState<number>()
+  const [conflict, setConflict] = useState(false)
   const saving = useRef(false)
   const flight = useRef<AbortController | null>(null)
   const refresh = useCallback(async (index: number) => {
@@ -22,6 +23,7 @@ export function WeeklyCustomers() {
     flight.current?.abort()
     const controller = new AbortController()
     flight.current = controller
+    setConflict(false)
     setBusy(true)
     try {
       const res = await fetch('/api/dashboard/weekly-reviews?page=' + index,
@@ -36,6 +38,29 @@ export function WeeklyCustomers() {
       if (!controller.signal.aborted) { setData(undefined); setFailed(true) }
     } finally { if (!controller.signal.aborted) setBusy(false) }
   }, [])
+  async function recover(row: CustomerRow, start: boolean) {
+    if (saving.current || busy) return
+    saving.current = true
+    setBusy(true)
+    setCaptured(undefined)
+    let stale = false
+    try {
+      const res = await fetch('/api/dashboard/clients/' + encodeURIComponent(row.clientId) + '/weekly-review', {
+        method: 'POST', cache: 'no-store', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: start ? 'startRecovery' : 'checkRecovery', revision: row.revision,
+          recoveryVersion: row.recovery?.version ?? 0 }),
+      })
+      stale = res.status === 409
+      if (!res.ok && !stale) throw Error()
+    } catch {
+      setData(undefined)
+      setFailed(true)
+      setBusy(false)
+      return
+    } finally { saving.current = false }
+    await refresh(page)
+    setConflict(stale)
+  }
   async function capture() {
     if (saving.current || busy) return
     saving.current = true
@@ -75,11 +100,15 @@ export function WeeklyCustomers() {
     {captured !== undefined && !failed && <p role="status" className="text-sm text-muted-foreground">
       {captured ? t('healthSaved', { count: captured }) : t('healthUnchanged')}
     </p>}
+    {conflict && !failed && <p role="status" className="text-sm text-tone-warning-fg">{t('recoveryConflict')}</p>}
     {failed ? <p role="alert">{t('error')}</p> : !data ? <p role="status">{t('loading')}</p> : <>
       {!data.rows.length && <p>{t('emptyCustomers')}</p>}
       <ul className="divide-y divide-border border-y border-border">
         {data.rows.map(row => {
           const connected = row.state === 'active' || row.state === 'expiring'
+          const plan = row.recovery
+          const ongoing = plan && plan.state !== 'recovered'
+          const needsPlan = row.health === 'attention' || row.health === 'watch'
           return <li key={row.clientId} className="grid items-center gap-3 py-4 lg:grid-cols-[1.2fr_3fr_auto]">
             <div>
               <h3 className="mb-1 font-semibold">{row.name}</h3>
@@ -146,6 +175,24 @@ export function WeeklyCustomers() {
               href={connected ? guidedActionsHref(lang, row.clientId) + '#weekly-monitor' : guidedExecutiveReportHref(lang, row.clientId)}>
               {t(connected ? 'openQueue' : 'manage')}<ArrowUpRight aria-hidden size={16} />
             </a>
+            {connected && (plan || needsPlan) && <section data-testid="customer-recovery"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/60 p-4 text-sm lg:col-span-3">
+              <div className="max-w-2xl space-y-1">
+                <h4 className="font-semibold">{t('recoveryTitle')}</h4>
+                {plan && <>
+                  <p>{t('recoveryOwner', { owner: plan.owner, date: date.format(new Date(plan.started)) })}</p>
+                  {plan.initial !== plan.lastHealth && <p>{t('recoveryChange', {
+                    before: t('health.' + plan.initial), now: t('health.' + plan.lastHealth),
+                  })}</p>}
+                  {ongoing ? <p className={plan.overdue ? 'font-semibold text-tone-warning-fg' : ''}>
+                    {t('recoveryNext', { date: plan.due })}</p> :
+                    <p className="font-semibold text-tone-success-fg">{t('recoveryDone', { date: date.format(new Date(plan.lastCheck)) })}</p>}
+                </>}
+                {(ongoing || needsPlan) && <p className="text-xs text-muted-foreground">{t('recoveryNote')}</p>}
+              </div>
+              {(ongoing || needsPlan) && <button disabled={busy} className={button + ' bg-card'}
+                onClick={() => recover(row, !ongoing)}>{t(ongoing ? 'checkRecovery' : 'startRecovery')}</button>}
+            </section>}
           </li>
         })}
       </ul>

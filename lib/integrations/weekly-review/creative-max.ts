@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { approvedInput, observe, readiness, receipt, simulation, type ReviewAdapter } from './adapter'
 import { recommend, type Counts, type Proposal } from './project'
 
-import { offlineMapping, protocol } from './contract'
+import { offlineMapping, protocol, validCounts } from './contract'
 export { offlineMapping, protocol, type OfflineMapping } from './contract'
 
 export function checkCreativeMaxMapping(entries: unknown, port: ReviewAdapter) {
@@ -12,13 +12,6 @@ export function checkCreativeMaxMapping(entries: unknown, port: ReviewAdapter) {
     return 'unavailable'
   }
   return readiness(port)
-}
-
-function validCounts(v: Counts) {
-  const count = (n: number) => Number.isSafeInteger(n) && n >= 0
-  return [v.classified, v.unknown, v.included, v.available].every(count) &&
-    v.included <= 500 && v.included <= v.available && v.classified + v.unknown === v.included &&
-    (v.classified === 0 ? v.present === null : v.present !== null && count(v.present) && v.present <= v.classified)
 }
 
 // Typed tools/call parameters for the in-process fixture. A read takes only the

@@ -38,8 +38,8 @@ export async function triage(scope: Actor, body: Record<string, unknown>) {
   const kind = body.op === 'takeException' ? 'take' : 'release'
   const sql = db()
   const rows = await enterpriseWrite(scope, sql`
-    insert into weekly_review_exception_events(account_id,client_id,job_id,grant_revision,occurrence,version,actor_id,kind)
-    select ${accountId}::uuid,${clientId}::uuid,x.job_id,x.grant_revision,x.occurrence,x.version+1,${actor}::uuid,${kind}
+    insert into weekly_review_exception_events(account_id,client_id,job_id,grant_revision,occurrence,version,actor_id,kind,opened_at)
+    select ${accountId}::uuid,${clientId}::uuid,x.job_id,x.grant_revision,x.occurrence,x.version+1,${actor}::uuid,${kind},x.changed_at
     from weekly_open_exceptions(${accountId}::uuid,${clientId}::uuid,${actor}::uuid) x
     where enterprise_active_member_role(${accountId}::uuid,${actor}::uuid)='manager'
       and x.grant_revision=${revision} and x.version=${expected} and x.job_id=${uuid(body.jobId)}::uuid

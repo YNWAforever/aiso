@@ -1,0 +1,41 @@
+import type { Counts, Proposal } from './project'
+import type { ActionSummary } from './effectiveness'
+
+export type Candidate = {
+  id: string; action: Proposal['action']; stage: 'review' | 'accepted' | 'todo' | 'in_progress'
+  date: string; overdue: boolean; escalated: boolean; counts: Counts
+}
+export type Ranked = ReturnType<typeof rankRecommendations>[number]
+
+/** Transparent ordering, never a predicted probability or automatic decision. */
+export function rankRecommendations(candidates: Candidate[], history: ActionSummary[]) {
+  const byAction = new Map(history.map(row => [row.action, row]))
+  return candidates.map(({ counts, ...row }) => {
+    const past = byAction.get(row.action)
+    const comparable = past ? past.higher + past.lower + past.unchanged : 0
+    const trend = past && comparable >= 3 ? (past.higher - past.lower) / comparable : 0
+    const reason = row.escalated ? 'escalation' : row.overdue ? 'overdue'
+      : row.action === 'CHECK_CLASSIFICATION' ? 'classification' : row.action === 'CHECK_SAMPLE' ? 'sample'
+      : row.action === 'REVIEW_UNMENTIONED_ANSWERS' ? 'omissions' : 'citations'
+    const priority = row.escalated ? 0 : row.overdue ? 1 :
+      reason === 'classification' || reason === 'sample' ? 2 : 3
+    const coverage = counts.available ? counts.classified / counts.available : 0
+    const gap = row.action === 'REVIEW_UNMENTIONED_ANSWERS' && counts.present !== null && counts.classified
+      ? (counts.classified - counts.present) / counts.classified : 0
+    return { ...row, reason, priority, coverage, gap, trend, comparable,
+      higher: past?.higher ?? 0, lower: past?.lower ?? 0, classified: counts.classified, available: counts.available }
+  }).sort((a,b) => a.priority - b.priority || b.trend - a.trend || b.coverage - a.coverage ||
+    b.gap - a.gap || a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
+}
+
+export type Forecast = { weeks: number; arrivals: number; finishes: number[] }
+
+/** Freeze current due dates, carry overdue work forward, round expected incoming work up. */
+export function projectLoad(load: Forecast & { open: number; limit: number | null }, extra = 0) {
+  const weekly = (load.weeks > 0 ? load.arrivals / load.weeks : 0) + extra
+  return [1,2,4].map((weeks, index) => {
+    const incoming = Math.ceil(weekly * weeks)
+    const projected = Math.max(0,load.open - load.finishes[index]) + incoming
+    return { days: weeks * 7, incoming, projected, excess: load.limit === null ? null : Math.max(0,projected - load.limit) }
+  })
+}

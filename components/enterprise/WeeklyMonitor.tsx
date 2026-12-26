@@ -9,6 +9,7 @@ import type { Coordination, Monitor, TrackedWork, WeeklySnapshot, WorkAction } f
 import { WeeklyAssignment } from '@/components/enterprise/WeeklyAssignment'
 import { WeeklyTeam } from '@/components/enterprise/WeeklyTeam'
 import { WeeklyEffectiveness } from '@/components/enterprise/WeeklyEffectiveness'
+import { WeeklyRanking, WeeklyForecast, WeeklyResponse } from '@/components/enterprise/WeeklyPlanning'
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60'
 const link = 'inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline underline-offset-4'
@@ -180,11 +181,15 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
         </div>)}
       </dl>
       {data.counts.stuck > 0 && <p className="text-xs text-muted-foreground">{t('countsHelp')}</p>}
+      <WeeklyRanking data={data} clientId={clientId} showAll={() => setMine(false)} />
       {data.manager && data.active && <WeeklyTeam data={data} busy={busy}
         setLimit={(memberId, capacityVersion, limit) => load({ op: 'setCapacity', revision: data.revision, memberId, capacityVersion, limit })}
         save={policy => load({ op: 'setPolicy', revision: data.revision, policyVersion: policy.version,
           autoMeasure: policy.autoMeasure, reminderDays: policy.reminderDays })} />}
       {saved && <p role="status" className="text-sm text-tone-success-fg">{t(saved)}</p>}
+      {data.manager && data.assignees.length > 0 && <WeeklyForecast members={data.assignees} />}
+      {data.exceptions && (data.exceptions.open > 0 || data.exceptions.claimed > 0) &&
+        <WeeklyResponse summary={data.exceptions} />}
       {data.attention.length > 0 && <div>
         <h3 className="font-semibold">{t('attention')}</h3>
         {data.manager && <p className="text-xs text-muted-foreground">{t('exceptionHelp')}</p>}
@@ -193,6 +198,7 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
           <div className="text-sm">
             <p>{t(job.state === 'measurement' ? 'measurementHeld' : ['queued','submitting','waiting','reading'].includes(job.state) ? 'delayed' : 'status.' + job.state)}</p>
             <time className="text-xs text-muted-foreground" dateTime={job.updated}>{new Date(job.updated).toLocaleString(lang)}</time>
+            {job.late && <p className="text-xs font-semibold text-tone-warning-fg">{t('responseLate')}</p>}
             <p className="my-1 font-medium">{job.owner ? t('exceptionOwner', { name: job.owner }) : t('exceptionOpen')}</p>
             {job.history.length > 0 && <details className="py-2">
               <summary className="cursor-pointer">{t('exceptionHistory')}</summary>
