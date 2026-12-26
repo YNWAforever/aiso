@@ -17,7 +17,7 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s13'
+const output = 'artifacts/weekly-review-s14'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -151,6 +151,21 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.setViewportSize({width:375,height:812})
     await capture('sandbox-mobile','weekly-sandbox')
     await page.setViewportSize({width:1200,height:940})
+    await button(t.sandboxRun).click()
+    await page.getByText(t.runsRepeated).waitFor()
+    await page.reload()
+    await page.getByText(t.runsRepeated).waitFor()
+    expect(await page.getByTestId('sandbox-history').locator('li').count()).toBe(2)
+    expect(await button(t.runsDownload).count()).toBe(0)
+    await button(t.reviewRelease).click()
+    const [historyFile]=await Promise.all([page.waitForEvent('download'),button(t.runsDownload).click()])
+    const historyText=readFileSync(await historyFile.path(),'utf8')
+    expect(JSON.parse(historyText)).toMatchObject({format:'weekly-sandbox-history.v1',repeated:true,
+      liveRelease:'blocked',externalSpend:0,vendorConnected:false,liveVerified:false,
+      runs:[{version:2,passed:true},{version:1,passed:true}]})
+    expect(historyText).not.toMatch(/accountId|actor|receipt|reference|clientId|http/i)
+    writeFileSync(output+'/sandbox-history-'+lang+'.json',historyText)
+    await capture('sandbox-history','sandbox-history')
     await page.getByText(t.contractReview).click()
     const beforeFile = posted
     const compare = async (value: object) => page.getByLabel(t.contractPick).setInputFiles({
@@ -318,6 +333,22 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(await raise.getAttribute('aria-pressed')).toBe('true')
     expect(await page.getByTestId('weekly-ranking').locator('li').first().innerText()).toContain(t.rankReason.classification)
     await capture('ranking', 'weekly-ranking')
+    const profile=page.getByTestId('rank-policy')
+    const beforePolicy=posted
+    await profile.locator('summary').click()
+    await page.getByLabel(t.optimiseLabel).selectOption('reduced')
+    await button(t.optimiseReview).click()
+    await capture('policy-preview','rank-policy')
+    expect(posted).toBe(beforePolicy)
+    await button(t.optimiseConfirm).click()
+    await page.getByText(t.optimiseSaved).waitFor()
+    await page.reload()
+    await profile.locator('summary').click()
+    expect(await page.getByLabel(t.optimiseLabel).inputValue()).toBe('reduced')
+    await page.setViewportSize({width:375,height:812})
+    await capture('policy-mobile','rank-policy')
+    await page.setViewportSize({width:1080,height:920})
+    await profile.locator('summary').click()
     const beforeStability = posted
     await page.getByText(t.sensitivityTitle).click()
     expect(await page.getByTestId('ranking-sensitivity').innerText()).toContain(t.positionUnchanged)
@@ -522,6 +553,9 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await effectiveness.getByText(t.cohortOwned,{exact:true}).waitFor()
     expect(await effectiveness.innerText()).toContain('1 / 1')
     await capture('effectiveness-groups','recovery-outcomes')
+    await page.getByText(t.causeTitle).click()
+    expect(await page.getByTestId('recovery-causes').innerText()).toContain(t.escalations)
+    await capture('cause-analysis','recovery-outcomes')
     const past = await pastWork(grant.revision, true)
     await page.goto('about:blank')
     session.user = ids.admin
@@ -649,8 +683,19 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await capture('adaptive','adaptive-forecast')
     await page.getByLabel(t.demandCapacity).fill('12')
     await page.getByText(t.demandCovered).waitFor()
+    await page.getByText(t.calibrationTitle).click()
+    await capture('forecast-preview','forecast-calibration')
+    await button(t.calibrationSave).click()
+    await page.getByText(t.calibrationRecorded).waitFor()
     await page.reload()
     expect(await page.getByLabel(t.demandCapacity).inputValue()).toBe('')
+    await page.getByText(t.calibrationTitle).click()
+    await page.getByText(t.calibrationRecorded).waitFor()
+    expect(await button(t.calibrationSave).count()).toBe(0)
+    await capture('calibration','forecast-calibration')
+    await page.setViewportSize({width:375,height:812})
+    await capture('calibration-mobile','forecast-calibration')
+    await page.setViewportSize({width:1080,height:920})
     // Exercise confirmation separately from the earlier same-owner batch workflow.
     await page.goto('about:blank')
     const addWork=async()=>{
@@ -701,6 +746,15 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await booked.waitFor()
     expect(await booked.locator('time').count()).toBe(3)
     await capture('allocated','weekly-schedule')
+    const transferred=page.locator((await booked.locator('a').first().getAttribute('href'))!)
+    await transferred.getByRole('button',{name:t.startWork,exact:true}).click()
+    await transferred.getByRole('button',{name:t.completeWork,exact:true}).click()
+    await transferred.getByRole('button',{name:t.measureWork,exact:true}).waitFor()
+    await page.reload()
+    await page.getByTestId('allocation-efficiency').locator('summary').click()
+    await page.getByText(t.allocationEfficiency.replace('{n}','3')).waitFor()
+    expect(await page.getByTestId('allocation-efficiency').innerText()).toContain('1 / 1')
+    await capture('transfer-results','allocation-efficiency')
     await page.goto('http://localhost/connections')
     await button(t.revoke).click()
     await button(t.save).waitFor()
@@ -728,6 +782,12 @@ async function seedHistory(revision: number, higher: string) {
     [ids.account,ids.client,higher,lower,JSON.stringify({position:1,priority:3,score:0.1,peers:[{ id:lower,position:2,reversedByVotes:true,baselineTied:false }]}),
       JSON.stringify({position:2,priority:3,score:0,peers:[]})])
   await pg.exec('set role aeo_app')
+  // Two frozen historical predictions. The UI must keep a new forecast pending, even with zero claims so far.
+  await pg.query(`insert into weekly_review_forecasts(account_id,client_id,grant_revision,actor_id,
+    recorded_at,starts_on,method,predicted,samples,radius)
+    select $1,$2,$3,$4,now()-(i+1)*interval '24 hours',(now() at time zone 'UTC')::date-i,
+      'mean',case when i=7 then 2 else 4 end,4,2 from generate_series(7,14,7) i`,
+    [ids.account,ids.client,revision,ids.manager])
   await pg.query(`insert into weekly_review_work_events(account_id,client_id,job_id,work_item_id,grant_revision,
     decision_version,actor_id,kind,report_id,report_hash,facts)
     select e.account_id,e.client_id,e.job_id,e.work_item_id,e.grant_revision,e.decision_version,e.actor_id,

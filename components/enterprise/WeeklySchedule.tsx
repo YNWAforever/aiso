@@ -49,6 +49,11 @@ export function SlotSuggestions({ data, busy, book, batch, transfer }: {
   const choice=allocation[0]
   const groupId=JSON.stringify([data.revision,hours,allocation])
   const allocating=allocation.length>1 && reviewed===groupId
+  const loads=data.assignees.map(member=>{
+    const change=allocation.filter(a=>a.ownerId===member.id).length-allocation.filter(a=>a.previousOwner===member.id).length
+    return { ...member,after:member.open+change }
+  })
+  const spread=(numbers:number[])=>Math.max(...numbers)-Math.min(...numbers)
   const transferId=JSON.stringify([data.revision,hours,choice])
   const moving=!!choice && reviewed===transferId
   const bundle = slots.slice(0,bookingLimit)
@@ -83,12 +88,13 @@ export function SlotSuggestions({ data, busy, book, batch, transfer }: {
     <WeeklyUtilisation data={data} hours={hours} slots={allocating ? allocation : moving ? [choice] : confirming ? bundle : slots} showTitle={suggestions.length>0} />
     {allocating && <section data-testid="allocation" className="space-y-3 rounded-xl border border-border p-4">
       <h4 className="font-semibold">{t('allocationTitle',{n:allocation.length})}</h4>
+      <p className="text-xs">{t('allocationSpread',{before:spread(loads.map(row=>row.open)),after:spread(loads.map(row=>row.after)),
+        placed:allocation.filter(move=>!slots.some(slot=>slot.workId===move.workId)).length})}</p>
       <dl className="flex flex-wrap gap-3">
-        {data.assignees.map(member=>{
-          const change=allocation.filter(a=>a.ownerId===member.id).length-allocation.filter(a=>a.previousOwner===member.id).length
-          return change!==0 && <div key={member.id} className="rounded-lg bg-muted/60 p-2">
+        {loads.map(member=>{
+          return member.open!==member.after && <div key={member.id} className="rounded-lg bg-muted/60 p-2">
             <dt className="text-xs">{member.name}</dt>
-            <dd className="font-semibold">{member.open} → {member.open+change} {t('openCount')}</dd>
+            <dd className="font-semibold">{t('openCount')} · {member.open} → {member.after}</dd>
           </div>
         })}
       </dl>

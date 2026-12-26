@@ -1,13 +1,14 @@
 import { evaluateRecommendation, type Evaluation, type Result } from './effectiveness'
-import { compareSignals, type Ranked } from './planning'
+import { compareSignals, type Ranked, type RankPolicy, type RankProfile } from './planning'
 
 export type StartRank = {
+  policy?:RankPolicy
   position: number; priority: number; score: number
   peers: { id: string; position: number; reversedByVotes: boolean; baselineTied?: boolean }[]
 }
 
 /** Only compare work that had not started when the order was observed. */
-export function freezeRank(ranking: Ranked[], id: string): StartRank | null {
+export function freezeRank(ranking: Ranked[], id: string,policy?:RankPolicy): StartRank | null {
   const pos = ranking.findIndex(item => item.id === id && item.stage === 'todo')
   if (pos < 0) return null
   const item = ranking[pos]
@@ -15,7 +16,7 @@ export function freezeRank(ranking: Ranked[], id: string): StartRank | null {
     other.stage === 'todo' && other.priority === item.priority && other.id !== id && compareSignals(item,other) !== 0
       ? [{ id:other.id,position:i+1,baselineTied:compareSignals(item,other,false)===0,
           reversedByVotes:compareSignals(item,other)*compareSignals(item,other,false)<0 }] : [])
-  return { position:pos+1, priority:item.priority, score:item.calibrated, peers }
+  return { position:pos+1, priority:item.priority, score:item.calibrated, peers, ...(policy && {policy}) }
 }
 
 type Observation = Evaluation & { id: string; rank: StartRank | null
@@ -49,7 +50,7 @@ export function confidenceRange(successes: number, n: number) {
 }
 
 /** Each input includes only its first measured result. Keep ties and missing evidence out of the denominator. */
-export function rankingAccuracy(observations: Observation[]) {
+export function rankingAccuracy(observations: Observation[],active:RankProfile='standard') {
   const results = new Map(observations.map(item => [item.id, evaluateRecommendation(item)]))
   const byId = new Map(observations.map(item => [item.id,item]))
   const later = { consistent:0,changed:0,tied:0,inconclusive:0,waiting:0 }
@@ -59,6 +60,8 @@ export function rankingAccuracy(observations: Observation[]) {
   const validation = { matched:0, ranked:0, baseline:0, gained:0, lost:0, legacy:0, neutral:0, differentWeek:0, overlap:0 }
   const cohorts = new Map<string,{week:string;matched:number;gained:number;lost:number}>()
   const retested = { gained:0,lost:0,tied:0,waiting:0,inconclusive:0 }
+  const profileWeeks = new Set<string>()
+  const impact = { gains:0,losses:0,laterGains:0,laterLosses:0 }
   let wins = 0
   const stats = { correct:0, reversed:0, tied:0, pending:0, insufficient:0, votesHelped:0, votesHurt:0 }
   const bands = [{ first:true, improved:0, measured:0 }, { first:false, improved:0, measured:0 }]
@@ -110,6 +113,14 @@ export function rankingAccuracy(observations: Observation[]) {
             if (next==='consistent' || next==='changed') {
               retested[correct===(next==='consistent') ? 'gained':'lost']++
             } else retested[next]++
+            // Before profiles were introduced, all comparable orders used the standard weight.
+            if ((rank.policy?.profile ?? 'standard')===active) {
+              profileWeeks.add(week)
+              impact[correct?'gains':'losses']++
+              if (next==='consistent' || next==='changed') {
+                impact[correct===(next==='consistent')?'laterGains':'laterLosses']++
+              }
+            }
           }
           cohorts.set(week,cohort)
         }
@@ -130,5 +141,11 @@ export function rankingAccuracy(observations: Observation[]) {
   const gains = { net,changed,rate:validation.matched ? net/validation.matched : null,
     changedInterval:confidenceRange(validation.gained,changed),retested,
     weeks:[...cohorts.values()].sort((a,b)=>b.week.localeCompare(a.week)) }
-  return { tracked, awaiting, inconclusive, bands, ...stats, later, validation, gains, confidence:{ sample,wins,range,signal } }
+  const affected=impact.gains+impact.losses
+  const benefit=confidenceRange(impact.gains,affected)
+  const reduce=affected>=5 && profileWeeks.size>=2 && benefit && benefit.upper<0.5 &&
+    impact.laterGains+impact.laterLosses>=2 && impact.laterLosses>impact.laterGains
+  const suggestion:RankProfile|null=reduce && active!=='evidence' ? active==='standard'?'reduced':'evidence' : null
+  const optimisation={...impact,weeks:profileWeeks.size,suggestion}
+  return { tracked, awaiting, inconclusive, bands, ...stats, later, validation, gains,optimisation,confidence:{ sample,wins,range,signal } }
 }

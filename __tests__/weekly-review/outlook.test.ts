@@ -37,6 +37,19 @@ it('validates votes only against a frozen decisive baseline on disjoint same-wee
   expect(reversal.gains).toMatchObject({rate:1,net:1,retested:{gained:0,lost:1}})
 })
 
+it('suggests a smaller weight only for repeated harm under the active profile with later corroboration',()=>{
+  const observations=Array.from({length:5},(_,n)=>[true,false].map(first=>({
+    id:n+(first?'a':'b'),action:base.action,baseline:counts,latest:{...counts,present:first?0:4},
+    firstWeek:n<3?'2026-12-07':'2026-12-14',weeks:{'2026-12-21':{...counts,present:first?0:4}},
+    rank:first?{position:1,priority:3,score:0.1,peers:[{id:n+'b',position:2,reversedByVotes:true,baselineTied:false}]}:null,
+  }))).flat()
+  expect(rankingAccuracy(observations).optimisation).toMatchObject({losses:5,weeks:2,laterLosses:5,suggestion:'reduced'})
+  expect(rankingAccuracy(observations,'reduced').optimisation.suggestion).toBeNull()
+  expect(rankingAccuracy(observations.slice(0,8)).optimisation.suggestion).toBeNull()
+  expect(rankingAccuracy(observations.map(row=>({...row,weeks:{}}))).optimisation.suggestion).toBeNull()
+  expect(rankingAccuracy(observations.map(row=>({...row,firstWeek:'2026-12-07'}))).optimisation.suggestion).toBeNull()
+})
+
 it('compares only the last later week in common without rewriting first outcomes',()=>{
   const a = {id:'a',action:base.action,baseline:counts,latest:{...counts,present:3},firstWeek:'2026-12-07',
     weeks:{'2026-12-14':{...counts,present:4},'2026-12-21':{...counts,present:0}},

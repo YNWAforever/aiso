@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
-import type { Connection } from '@/lib/integrations/weekly-review/types'
+import type { Connection, SandboxRun } from '@/lib/integrations/weekly-review/types'
 import { contractBytes, inspectContract, template } from '@/lib/integrations/weekly-review/contract'
 import { acceptanceBytes, acceptanceExample, inspectAcceptance } from '@/lib/integrations/weekly-review/acceptance'
 import { exampleReplay, exampleSuite, exampleSession, inspectSession, inspectSuite, replayTranscript, suiteBytes } from '@/lib/integrations/weekly-review/replay'
@@ -29,11 +29,12 @@ export function ReadinessReceipt({ check }: { check: NonNullable<Connection['dia
     onClick={() => downloadJson(receipt,'weekly-readiness.json')}>{t('readinessReceipt')}</button>
 }
 
-export function ReleaseReview({ report,busy,run,sandbox,rehearse }:{
+export function ReleaseReview({ report,busy,run,sandbox,rehearse,runs }:{
   report:Connection['releaseReview']; busy:boolean; run:()=>void
-  sandbox:Connection['sandbox']; rehearse:()=>void
+  sandbox:Connection['sandbox']; rehearse:()=>void; runs:SandboxRun[]
 }) {
   const t=useTranslations('weeklyReview')
+  const repeated=runs.length>=2 && runs[0].passed && runs[1].passed
   return <section data-testid="weekly-release" className="w-full space-y-2 border-t border-border py-3 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h4 className="font-semibold">{t('releaseTitle')}</h4>
@@ -75,6 +76,25 @@ export function ReleaseReview({ report,busy,run,sandbox,rehearse }:{
         </>}
       </section>}
     </>}
+    {runs.length>0 && <section data-testid="sandbox-history" className="space-y-2 rounded-xl bg-muted/60 p-3">
+      <h5 className="font-semibold">{t('runsTitle')}</h5>
+      <p>{t(repeated?'runsRepeated':'runsSingle')}</p>
+      <ol className="divide-y divide-border">
+        {runs.map(entry=><li key={entry.version} className="flex flex-wrap justify-between gap-2 py-2 text-xs">
+          <time dateTime={entry.recordedAt}>{t('runTimestamp',{n:entry.version,
+            date:new Date(entry.recordedAt).toISOString().slice(0,19).replace('T',' ')})}</time>
+          <span>{t('sandboxTotals',{submissions:entry.submissions,reads:entry.reads,negotiations:entry.negotiations})}</span>
+          <strong>{t(entry.passed?'releaseOK':'releaseMissing')}</strong>
+        </li>)}
+      </ol>
+      <p className="text-xs text-muted-foreground">{t('runsHelp')}</p>
+      {report?.offlinePassed && <button type="button" className="min-h-11 font-semibold text-primary-accessible underline"
+        onClick={()=>downloadJson({format:'weekly-sandbox-history.v1',protocol:report.protocol,
+          reviewedAt:report.reviewedAt,validUntil:report.validUntil,mode:'in-process',vendorConnected:false,
+          externalSpend:0,liveVerified:false,liveRelease:'blocked',repeated,runs},'weekly-sandbox-history.json')}>
+        {t('runsDownload')}
+      </button>}
+    </section>}
     <p className="text-xs font-semibold text-tone-warning-fg">{t('releaseBlocked')}</p>
   </section>
 }

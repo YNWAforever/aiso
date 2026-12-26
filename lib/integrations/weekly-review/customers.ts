@@ -148,6 +148,33 @@ export async function customerPage(accountId: string, actorId: string, page: num
       select days,assigned,count(*)::int as total,count(*) filter(where state='sustained')::int as sustained,
         count(*) filter(where state='relapsed')::int as relapsed,count(*) filter(where state='unknown')::int as unknown
       from durability where closes<=now() group by days,assigned
+    ), signals as (
+      -- Each episode can start with multiple signals. Missing or quiet observations provide no repeat evidence.
+      select p.opened,p.verified,x.signal,d.state,history.repeated
+      from periods p join weekly_review_recovery_events e
+        on e.account_id=${accountId}::uuid and e.client_id=p.client_id and e.grant_revision=p.grant_revision
+          and e.version=p.episode and e.kind='started'
+      cross join lateral (values ('overdue',e.overdue),('escalations',e.escalations),('exceptions',e.exceptions),
+        ('blocked',e.blocked),('unmeasured',e.unmeasured),('awaiting',e.awaiting),('dueSoon',e.due_soon),
+        ('other',case when e.overdue+e.escalations+e.exceptions+e.blocked+e.unmeasured+e.awaiting+e.due_soon=0
+          then 1 else 0 end)) x(signal,n)
+      left join durability d on d.client_id=p.client_id and d.grant_revision=p.grant_revision and d.episode=p.episode
+        and d.days=7 and d.closes<=now()
+      left join lateral (
+        select bool_or((case x.signal when 'overdue' then h.overdue when 'escalations' then h.escalations
+          when 'exceptions' then h.exceptions when 'blocked' then h.blocked when 'unmeasured' then h.unmeasured end)>0) as repeated
+        from weekly_review_health_history h where h.account_id=${accountId}::uuid and h.client_id=p.client_id
+          and h.grant_revision=p.grant_revision and h.captured_at>p.verified and h.captured_at<d.closes
+          and h.health<>'quiet'
+      ) history on true
+      where x.n>0
+    ), causes as (
+      select s.signal,count(*) as started,count(s.verified) as verified,
+        round(avg(extract(epoch from s.verified-s.opened)/60))::int as minutes,
+        count(s.state) as elapsed,count(*) filter(where s.state='sustained') as sustained,
+        count(*) filter(where s.state='relapsed') as relapsed,count(*) filter(where s.state='unknown') as unknown,
+        count(s.repeated) as observed,case when count(s.repeated)>0 then count(*) filter(where s.repeated) end as repeated
+      from signals s group by s.signal
     ), episodes as (
       select jsonb_build_object('episodes',count(*),'resolved',count(verified),
         'repeats',count(*) filter(where episode>1),
@@ -157,6 +184,7 @@ export async function customerPage(accountId: string, actorId: string, page: num
         'relapsed',coalesce((select relapsed from milestones where days=7),0),
         'unobserved',coalesce((select pending+unknown from milestones where days=7),0),
         'durability',coalesce((select jsonb_agg(m order by days) from milestones m),'[]'::jsonb),
+        'causes',coalesce((select jsonb_agg(x order by started desc,signal) from causes x),'[]'::jsonb),
         'effectiveness',coalesce((select jsonb_agg(e order by days,assigned desc) from effectiveness e),'[]'::jsonb))
         as totals from periods where opened is not null
     )

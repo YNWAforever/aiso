@@ -4,9 +4,10 @@ import { connection, type Actor } from './store'
 import { summarizeRecommendations } from './effectiveness'
 import { actionableDrafts } from './recommendations'
 import { exceptionSummary } from './exceptions'
-import { currentFeedback } from './calibration'
+import { currentFeedback, rankPolicy } from './calibration'
 import { rankingAccuracy } from './accuracy'
-import { assessOrder, type Candidate } from './planning'
+import { allocationResults } from './allocation-results'
+import { assessOrder, rankOptions, type Candidate } from './planning'
 import type { Measurement, Monitor } from './types'
 
 const iso = (v: string | Date | null) => v ? new Date(v).toISOString() : null
@@ -19,9 +20,9 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
   const empty = { pending: 0, stuck: 0, reconcile: 0, blocked: 0, drafts: 0 }
   if (!active) return { revision, active, canManage: false, manager, policy, today, lastDue, assignees: [], items: [], more: false,
     counts: empty, attention: [], effectiveness: [], ranking: [], exceptions: null, schedule: [], scheduleUntil: null,
-    asOf, accuracy: rankingAccuracy([]) }
+    asOf, accuracy: rankingAccuracy([]),rankPolicy:{profile:'standard',version:0},rankOptions:[],allocationResults:null }
   const sql = db()
-  const [jobs, work, members, observations, drafts, exceptions, feedback, slots] = await Promise.all([
+  const [jobs, work, members, observations, drafts, exceptions, feedback, rankingPolicy, results, slots] = await Promise.all([
     sql`
       with visible as (
         select j.artifact_id,j.state,j.updated_at,j.disposition,
@@ -139,6 +140,8 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
     actionableDrafts(scope, revision),
     manager ? exceptionSummary(scope, revision) : null,
     currentFeedback(scope, revision),
+    rankPolicy(scope,revision),
+    manager ? allocationResults(scope,revision) : null,
     sql`
       select s.owner_id,coalesce(nullif(p.display_name,''),left(p.id::text,8)) as name,s.starts_at,
         s.starts_at+interval '30 minutes'<=now() as elapsed,
@@ -153,7 +156,7 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
   const accuracy = rankingAccuracy(observations.map(row => ({
     id: row.id, action: row.action, rank: row.rank_at_start, baseline: row.baseline, latest: row.first_result,
     firstWeek:row.first_week, weeks:row.weeks,
-  })))
+  })),rankingPolicy.profile)
   const effectiveness = summarizeRecommendations(observations.filter(row => row.completed).map(row => ({
     action: row.action, baseline: row.baseline, latest: row.latest,
   })))
@@ -166,8 +169,9 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
     ownerId: row.owner_id, name: row.name, workId: row.work_id, start: iso(row.starts_at)!, elapsed: row.elapsed,
   }))
   return {
-    asOf, schedule, scheduleUntil: expires, accuracy, effectiveness, exceptions,
-    ranking: assessOrder([...drafts, ...open], effectiveness, feedback),
+    asOf, schedule, scheduleUntil: expires, accuracy, effectiveness, exceptions,allocationResults:results,
+    rankPolicy:rankingPolicy,rankOptions:manager ? rankOptions([...drafts,...open],effectiveness,feedback,rankingPolicy.profile) : [],
+    ranking: assessOrder([...drafts, ...open], effectiveness, feedback,rankingPolicy.profile),
     revision, active, canManage, manager, policy, today, lastDue, assignees: members.map(row => ({
       id: row.id, name: row.name, open: row.open_count, overdue: row.overdue, dueSoon: row.due_soon, escalations: row.escalations,
       limit: row.maximum, capacityVersion: row.capacity_version,

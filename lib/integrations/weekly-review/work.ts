@@ -96,6 +96,8 @@ export async function advanceWork(scope: Actor, cmd: WorkCommand, automation?: {
       where w.account_id=${accountId}::uuid and w.client_id=${clientId}::uuid and w.id=${workId}::uuid
         and w.source_kind='agent-recommendation' and w.source_id=e.job_id and w.revision=${expectedRevision}
         and w.operation_status=${from} and e.account_id=w.account_id and e.client_id=w.client_id
+        and (${!rank?.policy}::boolean or coalesce((select max(p.version) from weekly_review_rank_policies p
+          where p.account_id=w.account_id and p.client_id=w.client_id and p.grant_revision=${revision}),0)=${rank?.policy?.version ?? 0})
         and e.work_item_id=w.id and e.kind='created' and e.grant_revision=${revision} and e.decision_version=${version}
         and (enterprise_active_member_role(w.account_id,${actor}::uuid)='manager'
           or (enterprise_active_member_role(w.account_id,${actor}::uuid)='editor' and w.owner_id=${actor}::uuid))

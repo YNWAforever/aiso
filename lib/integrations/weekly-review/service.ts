@@ -17,12 +17,14 @@ import { savePolicy } from './automation'
 import { allocate, coordinate, parsePlan } from './coordination'
 import { setCapacity, setTarget, triage } from './management'
 import { captureCheckpoint, manageFollowup, reviewRecovery } from './customers'
-import { recordFeedback } from './calibration'
+import { recordFeedback, setRankPolicy } from './calibration'
 import { scheduleReview, parseStart } from './scheduling'
 import { bookingLimit, previewBookings, proposeAllocation, proposeTransfer } from './optimizer'
 import { preflight } from './creative-max'
-import { diagnosticView, recordDiagnostic } from './diagnostics'
+import { diagnosticView, recordDiagnostic, recordSandbox } from './diagnostics'
 import { reviewRelease } from './release'
+import { calibratedForecast } from './outlook'
+import { exceptionSummary, recordForecast } from './exceptions'
 import { rehearseSandbox } from './sandbox'
 import { readAnswers } from './evidence'
 import { resolveCommercialEntitlement } from '@/lib/tier'
@@ -54,7 +56,7 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
     if (request.method === 'GET' && params.size === 1 && params.get('monitor') === '1') {
       return json(await monitor(actor, editor))
     }
-    const connectionView = async (reviewRevision?:number, sandbox=false) => {
+    const connectionView = async (reviewRevision?:number, sandbox?:{version:number;checkedAt?:unknown}) => {
       const status = readiness(adapter)
       const current = await connection(actor)
       const view = { ...current, diagnostic: await diagnosticView(actor, current), preflight: status === 'ready' ? await preflight()
@@ -63,12 +65,15 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
       if (!current.manager || reviewRevision!==current.revision) return conflict()
       const releaseReview=reviewRelease(view)
       if (!sandbox || !releaseReview.offlinePassed) return json({ ...view,releaseReview })
+      if (!view.diagnostic || (view.diagnostic.runs[0]?.version ?? 0)!==sandbox.version ||
+        (sandbox.checkedAt!==undefined && sandbox.checkedAt!==view.diagnostic.checkedAt)) return conflict()
       const report=await rehearseSandbox(releaseReview)
       const after=await connection(actor)
       if (!weeklyEnabled() || !after.manager || !after.active || after.revision!==reviewRevision) return conflict()
+      await recordSandbox(actor,reviewRevision,view.diagnostic.checkedAt,sandbox.version,report)
       const diagnostic=await diagnosticView(actor,after)
       if (!diagnostic?.matches || diagnostic.checkedAt!==view.diagnostic?.checkedAt) return conflict()
-      return json({ ...view,releaseReview,sandbox:report })
+      return json({ ...view,diagnostic,releaseReview,sandbox:report })
     }
     if (request.method === 'GET' && !params.size) return await connectionView()
     let input: Record<string, unknown>
@@ -83,7 +88,25 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
       const raw = await readOutcomeJson(request)
       const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls','workId','expectedRevision','ownerId','due',
         'autoMeasure','reminderDays','policyVersion','memberId','limit','capacityVersion','jobId','occurrence','caseVersion','recoveryVersion',
-        'start','vote','voteVersion','hours','targetVersion','slots','window','days','followupVersion','choice'])
+        'start','vote','voteVersion','hours','targetVersion','slots','window','days','followupVersion','choice','profile','rankVersion',
+        'runVersion','diagnosticAt'])
+      if (op==='recordForecast') {
+        if (role!=='manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
+        const body=object(raw,['op','revision','choice'])
+        const grant=revision(body.revision)
+        const summary=await exceptionSummary(actor,grant)
+        const forecast=calibratedForecast(summary)
+        if (!summary.canRecord || !forecast || !isDeepStrictEqual(forecast,body.choice)) return conflict()
+        await recordForecast(actor,grant,forecast)
+        return json(await monitor(actor,editor))
+      }
+      if (op==='setRankPolicy') {
+        if (role!=='manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
+        const body=object(raw,['op','revision','rankVersion','profile'])
+        if (body.profile!=='standard' && body.profile!=='reduced' && body.profile!=='evidence') invalid()
+        await setRankPolicy(actor,revision(body.revision),revision(body.rankVersion),body.profile)
+        return json(await monitor(actor,editor))
+      }
       if (op === 'bookSlots' || op === 'transferAndBook' || op==='allocateTeam') {
         if (!editor || (op!=='bookSlots' && role!=='manager')) throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
         const body = object(raw,['op','revision',op==='bookSlots'?'slots':'choice','window'])
@@ -179,8 +202,11 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
       }
       if (op === 'reviewRelease' || op === 'rehearseSandbox') {
         if (role !== 'manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
-        const body=object(raw,['op','revision'])
-        return await connectionView(revision(body.revision),op==='rehearseSandbox')
+        if (op==='reviewRelease') return await connectionView(revision(object(raw,['op','revision']).revision))
+        const body=object(raw,['op','revision','runVersion','diagnosticAt'])
+        const version=revision(body.runVersion===undefined ? 0 : body.runVersion)
+        if (version>0 && typeof body.diagnosticAt!=='string') invalid()
+        return await connectionView(revision(body.revision),{version,checkedAt:body.diagnosticAt})
       }
       if (op === 'diagnose') {
         object(raw, ['op'])
@@ -201,7 +227,8 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
         const body = object(raw, ['op','workId','revision','version','expectedRevision'])
         const command = { op, workId: uuid(body.workId), revision: revision(body.revision),
           version: revision(body.version), expectedRevision: revision(body.expectedRevision) } as const
-        const rank = op === 'startWork' ? freezeRank((await monitor(actor, editor)).ranking, command.workId) : null
+        const current = op === 'startWork' ? await monitor(actor,editor) : null
+        const rank = current ? freezeRank(current.ranking,command.workId,current.rankPolicy) : null
         await advanceWork(actor, command, undefined, rank)
         return json(await monitor(actor, editor))
       }

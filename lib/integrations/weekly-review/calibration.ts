@@ -2,7 +2,34 @@ import 'server-only'
 import { db } from '@/lib/db'
 import { conflict, enterpriseWrite } from '@/lib/enterprise/store'
 import type { Actor } from './store'
-import type { Feedback, Vote } from './planning'
+import type { Feedback, Vote, RankPolicy, RankProfile } from './planning'
+
+export async function rankPolicy(scope:Actor,revision:number): Promise<RankPolicy> {
+  const sql=db()
+  const [row]=await sql`
+    select profile,version from weekly_review_rank_policies
+    where account_id=${scope.accountId}::uuid and client_id=${scope.clientId}::uuid and grant_revision=${revision}
+      and enterprise_active_member_role(account_id,${scope.actor}::uuid) is not null
+    order by version desc limit 1`
+  return {profile:row?.profile ?? 'standard',version:row?.version ?? 0}
+}
+
+export async function setRankPolicy(scope:Actor,revision:number,version:number,profile:RankProfile) {
+  const {accountId,clientId,actor}=scope
+  const sql=db()
+  const rows=await enterpriseWrite(scope,sql`
+    insert into weekly_review_rank_policies(account_id,client_id,grant_revision,version,actor_id,profile)
+    select g.account_id,g.client_id,g.revision,${version+1},${actor}::uuid,${profile}
+    from weekly_review_grants g left join lateral (
+      select profile,version from weekly_review_rank_policies p where p.account_id=g.account_id
+        and p.client_id=g.client_id and p.grant_revision=g.revision order by version desc limit 1
+    ) prior on true
+    where g.account_id=${accountId}::uuid and g.client_id=${clientId}::uuid and g.revision=${revision}
+      and weekly_manager_allowed(g.account_id,g.client_id,${actor}::uuid,g.revision)
+      and coalesce(prior.version,0)=${version} and coalesce(prior.profile,'standard')<>${profile}
+    on conflict do nothing returning version`)
+  if (!rows.length) conflict()
+}
 
 export async function currentFeedback(scope: Actor, revision: number) {
   const sql = db()

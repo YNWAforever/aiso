@@ -1,6 +1,7 @@
 'use client'
 
 import { useLocale, useTranslations } from 'next-intl'
+import { RecoveryCauses } from './WeeklyOptimisation'
 import { guidedExecutiveReportHref } from '@/lib/operating-loop/links'
 import type { Customers, DurabilityPoint, ExceptionSummary, Monitor, RecoveryRecord } from '@/lib/integrations/weekly-review/types'
 
@@ -175,6 +176,7 @@ export function RecoveryOutcomes({ summary }: { summary: Customers['summary'] })
   return <section data-testid="recovery-outcomes" className="space-y-3 rounded-xl bg-muted/60 p-4 text-sm">
     <h3 className="font-semibold">{t('recoveryOutcomes')}</h3>
     <p>{t('episodeTotals', { resolved:summary.resolved, episodes:summary.episodes, repeats:summary.repeats })}</p>
+    <RecoveryCauses rows={summary.causes} />
     {summary.meanMinutes !== null && <>
       <dl className="flex flex-wrap gap-x-8 gap-y-2">
         <div><dt className="text-xs text-muted-foreground">{t('recoveryMeasure.meanMinutes')}</dt>

@@ -4,7 +4,8 @@ import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { adaptiveOutlook, utilisation } from '@/lib/integrations/weekly-review/outlook'
 import type { Booking, WorkingHours } from '@/lib/integrations/weekly-review/optimizer'
-import type { ExceptionSummary, Monitor } from '@/lib/integrations/weekly-review/types'
+import type { ClaimForecast, ExceptionSummary, Monitor } from '@/lib/integrations/weekly-review/types'
+import { ForecastCalibration } from './WeeklyOptimisation'
 
 function LoadBar({ reserved, suggested, capacity }: { reserved:number; suggested:number; capacity:number }) {
   return <div aria-hidden className="flex h-2 overflow-hidden rounded-full bg-border">
@@ -50,7 +51,7 @@ export function WeeklyUtilisation({ data,hours,slots,showTitle }: {
   </section>
 }
 
-export function ExceptionForecast({ summary }: { summary:ExceptionSummary }) {
+export function ExceptionForecast({ summary,busy,record }: { summary:ExceptionSummary; busy:boolean; record:(choice:ClaimForecast)=>void }) {
   const t=useTranslations('weeklyReview')
   const locale=useLocale()
   const value=new Intl.NumberFormat(locale,{maximumFractionDigits:2})
@@ -105,6 +106,7 @@ export function ExceptionForecast({ summary }: { summary:ExceptionSummary }) {
         <p>{t('demandRule')}</p>
       </div>
     </>}
+    <ForecastCalibration summary={summary} busy={busy} save={record} />
     <details className="border-t border-border" data-testid="forecast-validation">
       <summary className="cursor-pointer py-3 font-semibold">{t('forecastValidation')}</summary>
       {validation ? <div className="space-y-3">

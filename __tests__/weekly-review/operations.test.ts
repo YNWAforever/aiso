@@ -6,6 +6,7 @@ import { GET as portfolio } from '@/app/api/dashboard/weekly-reviews/route'
 import type { Monitor } from '@/lib/integrations/weekly-review/types'
 import { previewBookings, proposeAllocation, proposeTransfer } from '@/lib/integrations/weekly-review/optimizer'
 import { allocate } from '@/lib/integrations/weekly-review/coordination'
+import { calibratedForecast, observedCalibration } from '@/lib/integrations/weekly-review/outlook'
 import { scheduleReview } from '@/lib/integrations/weekly-review/scheduling'
 
 const read = async (): Promise<Monitor> => {
@@ -62,6 +63,100 @@ it('allocates the exact group once, balancing open counts without collisions or 
   expect(after.schedule).toHaveLength(2)
   expect(after.items.filter(w=>w.ownerId===editor && w.revision===2 && w.changes.length===1)).toHaveLength(2)
   expect(proposeAllocation(after,window)).toEqual([])
+  expect(after.allocationResults).toMatchObject({total:2,pending:2,replanned:0,elapsed:0})
+  const [a,b]=choice
+  const first={revision,workId:a.workId,version:a.version}
+  await call({...first,op:'startWork',expectedRevision:2})
+  await call({...first,op:'completeWork',expectedRevision:3})
+  await call({op:'assignWork',workId:b.workId,version:b.version,expectedRevision:2,revision,ownerId:ids.manager,due:b.due})
+  expect((await read()).allocationResults).toMatchObject({total:2,onTime:1,reassigned:1,replanned:1,pending:0})
+  session.user=editor
+  expect((await read()).allocationResults).toBeNull()
+})
+
+it('counts starts against elapsed transfer slots and excludes ordinary bookings',async()=>{
+  await create()
+  await create()
+  const window={start:1,end:10,weekends:true,compact:true}
+  const choice=proposeTransfer(await read(),window)!
+  await call({op:'transferAndBook',revision,window,choice})
+  await call({op:'startWork',workId:choice.workId,revision,version:choice.version,expectedRevision:2})
+  const other=(await read()).items.find(row=>row.id!==choice.workId)!
+  await book(other.id)
+  const pg=session.pg!
+  await pg.exec('reset role')
+  await pg.query(`update weekly_review_schedule_events set starts_at=date_trunc('hour',now())-interval '1 hour'
+    where work_item_id=$1`,[choice.workId])
+  await pg.exec('set role aeo_app')
+  expect((await read()).allocationResults).toMatchObject({total:1,elapsed:1,started:0})
+  await pg.exec('reset role')
+  await pg.query(`update weekly_review_work_events set recorded_at=date_trunc('hour',now())-interval '45 minutes'
+    where work_item_id=$1 and kind='started'`,[choice.workId])
+  await pg.exec('set role aeo_app')
+  expect((await read()).allocationResults).toMatchObject({total:1,elapsed:1,started:1})
+  await call({op:'revoke',revision})
+  expect((await read()).allocationResults).toBeNull()
+})
+
+it('keeps rankings at their original policy and protects changes by active grant, role and version',async()=>{
+  await create()
+  await create()
+  const before=await read()
+  expect(before.rankPolicy).toEqual({profile:'standard',version:0})
+  const [a,b]=before.ranking
+  await call({op:'rankFeedback',revision,jobId:b.jobId,version:2,voteVersion:0,vote:'raise'})
+  expect((await read()).ranking[0].id).toBe(b.id)
+  expect((await read()).rankOptions.find(r=>r.profile==='evidence')!.rows[0].id).toBe(a.id)
+  const cmd={op:'setRankPolicy',revision,rankVersion:0,profile:'evidence'}
+  session.user=editor
+  expect((await call(cmd)).status).toBe(403)
+  expect((await read()).rankOptions).toEqual([])
+  resetActor()
+  expect((await call({...cmd,profile:'custom'})).status).toBe(400)
+  expect((await call(cmd,undefined,otherBrand)).status).toBe(409)
+  expect((await Promise.all([call(cmd),call(cmd)])).map(r=>r.status).sort()).toEqual([200,409])
+  const saved=await read()
+  expect(saved.ranking[0].id).toBe(a.id)
+  expect(saved.ranking[1].adjustment).toBe(0)
+  await call({op:'startWork',revision,workId:a.id,version:2,expectedRevision:1})
+  await call({...cmd,rankVersion:1,profile:'reduced'})
+  const [event]=(await session.pg!.query<{rank_at_start:{policy:unknown}}>(
+    "select rank_at_start from weekly_review_work_events where work_item_id=$1 and kind='started'",[a.id])).rows
+  expect(event.rank_at_start.policy).toEqual({profile:'evidence',version:1})
+  expect((await read()).ranking.find(row=>row.id===b.id)!.adjustment).toBeCloseTo(0.125/3)
+  await expect(session.pg!.exec('delete from weekly_review_rank_policies')).rejects.toThrow(/permission denied/)
+  await call({op:'revoke',revision})
+  expect((await call({...cmd,rankVersion:2})).status).toBe(409)
+  expect((await read()).rankPolicy).toEqual({profile:'standard',version:0})
+})
+
+it('records prospective first claims once per UTC day and scores only fully elapsed windows',async()=>{
+  const pg=session.pg!
+  const base={op:'recordForecast',revision}
+  expect((await call({...base,choice:{predicted:99}})).status).toBe(409)
+  await pg.exec('reset role')
+  await pg.query(`update weekly_review_grants set updated_at=now()-interval '25 days'
+    where account_id=$1 and client_id=$2`,[ids.account,ids.client])
+  await pg.exec('set role aeo_app')
+  const choice=calibratedForecast((await read()).exceptions!)!
+  expect(choice).toMatchObject({predicted:0,radius:0,startsOn:nextDay(1)})
+  session.user=editor
+  expect((await call({...base,choice})).status).toBe(403)
+  resetActor()
+  expect((await call({...base,choice:{...choice,predicted:9}})).status).toBe(409)
+  expect((await call({...base,choice},undefined,otherBrand)).status).toBe(409)
+  const writes=await Promise.all([call({...base,choice}),call({...base,choice})])
+  expect(writes.map(r=>r.status).sort()).toEqual([200,409])
+  expect((await read()).exceptions!.forecasts).toEqual([{...choice,actual:null}])
+  await expect(pg.exec('delete from weekly_review_forecasts')).rejects.toThrow(/permission denied/)
+  await pg.exec('reset role')
+  await pg.query(`update weekly_review_forecasts set starts_on=(now() at time zone 'UTC')::date-7,
+    recorded_at=now()-interval '8 days', predicted=2,radius=1 where account_id=$1 and client_id=$2 and grant_revision=$3`,
+    [ids.account,ids.client,revision])
+  await pg.exec('set role aeo_app')
+  expect(observedCalibration((await read()).exceptions!.forecasts)).toEqual({completed:1,mae:2,bias:2,covered:0,ranged:1})
+  await call({op:'revoke',revision})
+  expect((await call({...base,choice})).status).toBe(409)
 })
 
 it('prevents a group from consuming the final member slot twice even with a fresh revision',async()=>{
@@ -364,6 +459,30 @@ const watchlist = async () => {
   return response.json()
 }
 
+it('separates missing repeat evidence from zero and groups overlapping opening signals by original episode',async()=>{
+  await recovered(16)
+  const pg=session.pg!
+  const params=[ids.account,ids.client,revision]
+  await pg.exec('reset role')
+  await pg.query(`update weekly_review_recovery_events set escalations=1,overdue=1,awaiting=1
+    where account_id=$1 and client_id=$2 and grant_revision=$3 and kind='started'`,params)
+  await pg.exec('set role aeo_app')
+  const first=await watchlist()
+  expect(first.summary.episodes).toBe(1)
+  expect(first.summary.causes).toHaveLength(3)
+  expect(first.summary.causes[0]).toMatchObject({elapsed:1,observed:0,repeated:null,unknown:1})
+  await pg.query(`insert into weekly_review_health_history(account_id,client_id,grant_revision,actor_id,
+    health,open_count,overdue,escalations,exceptions,unmeasured,blocked,automatic,captured_at,week_start)
+    values($1,$2,$3,$4,'attention',1,1,0,0,0,0,false,now()-interval '8 days',
+      date_trunc('week',(now()-interval '8 days') at time zone 'UTC')::date)`,[...params,ids.manager])
+  const observed=await watchlist()
+  expect(observed.summary.causes).toMatchObject([
+    {signal:'awaiting',repeated:null,observed:0},
+    {signal:'escalations',repeated:0,observed:1},
+    {signal:'overdue',repeated:1,observed:1,relapsed:1},
+  ])
+})
+
 it('measures elapsed recovery windows by recorded ownership before day seven, never retroactive ownership',async()=>{
   await recovered(17)
   const pg=session.pg!
@@ -382,6 +501,7 @@ it('measures elapsed recovery windows by recorded ownership before day seven, ne
     values($1,$2,$3,$4,'clear',1,0,0,0,0,0,false,now()-interval '8 days',
       date_trunc('week',(now()-interval '8 days') at time zone 'UTC')::date)`,[ids.account,ids.client,revision,ids.manager])
   expect(await metrics()).toMatchObject([{days:7,assigned:true,total:1,sustained:1}])
+  expect((await watchlist()).summary.causes).toMatchObject([{signal:'other',started:1,verified:1,elapsed:1,repeated:null}])
   await call({op:'revoke',revision})
   expect(await metrics()).toEqual([])
 })
@@ -489,6 +609,7 @@ it('counts verified recovery episodes and filters the portfolio without admittin
   expect((await portfolio(new Request('http://localhost/customers?group=other'))).status).toBe(400)
   await call({op:'revoke',revision})
   expect((await get('all')).summary.episodes).toBe(0)
+  expect((await get('all')).summary.causes).toEqual([])
 })
 
 it('separates sustained, quiet and relapsed plans and counts unresolved episodes only in the denominator', async () => {

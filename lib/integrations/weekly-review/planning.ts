@@ -2,6 +2,9 @@ import type { Counts, Proposal } from './project'
 import type { ActionSummary } from './effectiveness'
 
 export type Vote = 'raise' | 'right' | 'lower'
+export const voteWeights = { standard:0.25,reduced:0.125,evidence:0 } as const
+export type RankProfile = keyof typeof voteWeights
+export type RankPolicy = { profile:RankProfile; version:number }
 export type Feedback = { votes: number; net: number; mine: Vote | null; version: number }
 
 export type Candidate = {
@@ -18,7 +21,8 @@ export function compareSignals(a: Signals, b: Signals, includeVotes = true) {
 }
 
 /** Transparent ordering, never a predicted probability or automatic decision. */
-export function rankRecommendations(candidates: Candidate[], history: ActionSummary[], feedback = new Map<string,Feedback>()) {
+export function rankRecommendations(candidates: Candidate[], history: ActionSummary[], feedback = new Map<string,Feedback>(),
+  profile:RankProfile='standard') {
   const byAction = new Map(history.map(row => [row.action, row]))
   return candidates.map(({ counts, ...row }) => {
     const past = byAction.get(row.action)
@@ -26,7 +30,7 @@ export function rankRecommendations(candidates: Candidate[], history: ActionSumm
     const trend = past && comparable >= 3 ? (past.higher - past.lower) / comparable : 0
     const votes = feedback.get(row.jobId ?? row.id) ?? { votes: 0, net: 0, mine: null, version: 0 }
     // Two neutral observations damp individual feedback. It can never cross urgency bands.
-    const adjustment = 0.25 * votes.net / (votes.votes + 2)
+    const adjustment = voteWeights[profile] * votes.net / (votes.votes + 2)
     const historyScore = trend * comparable / (comparable + 3)
     const calibrated = historyScore + adjustment
     const reason = row.escalated ? 'escalation' : row.overdue ? 'overdue'
@@ -44,8 +48,9 @@ export function rankRecommendations(candidates: Candidate[], history: ActionSumm
 }
 
 /** Stress the current ranking without changing its scores, user feedback or urgency bands. */
-export function assessOrder(candidates: Candidate[], history: ActionSummary[], feedback: Map<string,Feedback>) {
-  const current = rankRecommendations(candidates,history,feedback)
+export function assessOrder(candidates: Candidate[], history: ActionSummary[], feedback: Map<string,Feedback>,
+  profile:RankProfile='standard') {
+  const current = rankRecommendations(candidates,history,feedback,profile)
   const positions = (rows: Ranked[]) => new Map(rows.map((row,i) => [row.id,i+1]))
   const noVotes = positions(rankRecommendations(candidates,history))
   const trials: Map<string,number>[] = []
@@ -56,7 +61,7 @@ export function assessOrder(candidates: Candidate[], history: ActionSummary[], f
       if (!group[key]) continue
       const omitted = history.map(row => row !== group ? row :
         { ...row, [key]:row[key]-1, completed:row.completed-1 })
-      trials.push(positions(rankRecommendations(candidates,omitted,feedback)))
+      trials.push(positions(rankRecommendations(candidates,omitted,feedback,profile)))
     }
   }
   return current.slice(0,5).map((row,i) => {
@@ -64,6 +69,16 @@ export function assessOrder(candidates: Candidate[], history: ActionSummary[], f
     const ranks = [i+1,withoutVotes,...trials.map(order=>order.get(row.id)!)]
     return { ...row, reliability:{ withoutVotes,best:Math.min(...ranks),worst:Math.max(...ranks),
       historyChecks:trials.length } }
+  })
+}
+
+export function rankOptions(candidates:Candidate[],history:ActionSummary[],feedback:Map<string,Feedback>,active:RankProfile) {
+  const before=rankRecommendations(candidates,history,feedback,active)
+  const positions=new Map(before.map((item,index)=>[item.id,index+1]))
+  return (Object.keys(voteWeights) as RankProfile[]).map(profile=>{
+    const rows=rankRecommendations(candidates,history,feedback,profile).slice(0,5)
+      .map(({id,action})=>({id,action,previous:positions.get(id)!}))
+    return {profile,rows}
   })
 }
 

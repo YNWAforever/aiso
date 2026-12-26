@@ -12,6 +12,7 @@ import { WeeklyEffectiveness } from '@/components/enterprise/WeeklyEffectiveness
 import { WeeklyRanking, WeeklyForecast, WeeklyResponse } from '@/components/enterprise/WeeklyPlanning'
 import { WeeklySchedule, ScheduleControl, SlotSuggestions } from '@/components/enterprise/WeeklySchedule'
 import { WeeklyAccuracy, WeeklyPrevention } from '@/components/enterprise/WeeklyInsights'
+import { AllocationEfficiency, RankingPolicy } from './WeeklyOptimisation'
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60'
 const link = 'inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline underline-offset-4'
@@ -126,7 +127,7 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
   const [error, setError] = useState<'notReady' | 'workConflict' | 'error' | 'capacityFull' | 'slotConflict' | 'batchConflict'>()
   const [busy, setBusy] = useState(false)
   const [mine, setMine] = useState(false)
-  const [saved, setSaved] = useState<'limitSaved' | 'policySaved' | 'targetSaved' | 'voteSaved' | 'batchBooked' | 'moveSaved' | 'allocationSaved'>()
+  const [saved, setSaved] = useState<'limitSaved' | 'policySaved' | 'targetSaved' | 'voteSaved' | 'batchBooked' | 'moveSaved' | 'allocationSaved' | 'optimiseSaved'>()
   const active = useRef(false)
   const anchored = useRef(false)
   const load = useCallback(async (body?: { op: string; [field: string]: unknown }) => {
@@ -153,6 +154,7 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
       if (body?.op === 'transferAndBook') setSaved('moveSaved')
       if (body?.op === 'allocateTeam') setSaved('allocationSaved')
       if (body?.op === 'setTarget') setSaved('targetSaved')
+      if (body?.op === 'setRankPolicy') setSaved('optimiseSaved')
       if (body?.op === 'rankFeedback') setSaved('voteSaved')
       if (body?.op === 'setPolicy' || body?.op === 'setCapacity') setSaved(body.op === 'setPolicy' ? 'policySaved' : 'limitSaved')
       setError(undefined)
@@ -197,6 +199,9 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
         rate={(item, vote) => load({ op: 'rankFeedback', revision: data.revision, jobId: item.jobId,
           version: item.decisionVersion, voteVersion: item.votes.version, vote })} />
       <WeeklyAccuracy stats={data.accuracy} />
+      {data.manager && data.active && <RankingPolicy data={data} busy={busy}
+        key={data.revision+'-'+data.rankPolicy.version}
+        save={profile=>load({op:'setRankPolicy',revision:data.revision,rankVersion:data.rankPolicy.version,profile})} />}
       {data.manager && data.active && <WeeklyTeam data={data} busy={busy}
         setLimit={(memberId, capacityVersion, limit) => load({ op: 'setCapacity', revision: data.revision, memberId, capacityVersion, limit })}
         save={policy => load({ op: 'setPolicy', revision: data.revision, policyVersion: policy.version,
@@ -204,12 +209,14 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
       {saved && <p role="status" className="text-sm text-tone-success-fg">{t(saved)}</p>}
       {data.manager && data.assignees.length > 0 && <WeeklyForecast members={data.assignees} />}
       <WeeklySchedule data={data} showAll={() => setMine(false)} />
+      <AllocationEfficiency results={data.allocationResults} />
       <SlotSuggestions data={data} busy={busy}
         transfer={(window,choice)=>load({op:Array.isArray(choice)?'allocateTeam':'transferAndBook',revision:data.revision,window,choice})}
         batch={(window,slots) => load({ op:'bookSlots',revision:data.revision,window,slots })}
         book={(item,start) => load({ op:'scheduleWork',
         workId:item.id, revision:data.revision, version:item.version, expectedRevision:item.revision, start })} />
       {data.exceptions && <WeeklyResponse key={data.revision + '-' + data.exceptions.targetVersion}
+        record={choice=>load({op:'recordForecast',revision:data.revision,choice})}
         summary={data.exceptions} busy={busy} save={hours => load({ op:'setTarget', revision:data.revision,
           hours, targetVersion:data.exceptions?.targetVersion })} />}
       {data.attention.length > 0 && <div id="weekly-exceptions" className="scroll-mt-20">

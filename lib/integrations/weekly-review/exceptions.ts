@@ -1,8 +1,9 @@
 import 'server-only'
 import { db } from '@/lib/db'
 import type { Actor } from './store'
-import type { ExceptionSummary } from './types'
+import type { ClaimForecast, ExceptionSummary } from './types'
 import { validateForecast } from './outlook'
+import { conflict, enterpriseWrite } from '@/lib/enterprise/store'
 
 /** A case leaving the queue does not establish resolution. Require a verified
  * draft, a measurement for that exact report or a recorded unresolved close. */
@@ -14,7 +15,7 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
       select date_trunc('week',now() at time zone 'UTC')::date-7*i as week
       from generate_series(0,3) i
     ), permission as (
-      select g.updated_at from weekly_review_grants g
+      select g.updated_at,g.expires_at from weekly_review_grants g
       join clients c on c.account_id=g.account_id and c.id=g.client_id and c.domain=g.domain and c.status='active'
       where g.account_id=${accountId}::uuid and g.client_id=${clientId}::uuid and g.revision=${revision}
         and g.enabled and g.expires_at>now() and enterprise_active_member_role(g.account_id,g.owner_id)='manager'
@@ -43,6 +44,13 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
       where e.account_id=${accountId}::uuid and e.client_id=${clientId}::uuid and e.grant_revision=${revision}
         and e.kind='take' and e.recorded_at>=p.updated_at and e.recorded_at<=now()
       order by e.job_id,e.occurrence,e.version
+    ), forecasts as (
+      select s.starts_on as "startsOn",s.method,s.predicted,s.samples,s.radius,
+        case when s.starts_on+7<=(now() at time zone 'UTC')::date then (
+          select count(*)::int from first_claims f where (f.recorded_at at time zone 'UTC')::date>=s.starts_on
+            and (f.recorded_at at time zone 'UTC')::date<s.starts_on+7) end as actual
+      from weekly_review_forecasts s cross join permission p
+      where s.account_id=${accountId}::uuid and s.client_id=${clientId}::uuid and s.grant_revision=${revision}
     ), daily as (
       select d.date,count(f.recorded_at)::int as claims
       from permission p cross join lateral (
@@ -103,6 +111,9 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
       from cases group by category
     )
     select count(*) filter(where active)::int as open,
+      ((now() at time zone 'UTC')::date+1)::text as tomorrow,
+      exists(select 1 from permission where expires_at>((now() at time zone 'UTC')::date+8)::timestamp at time zone 'UTC') as "canRecord",
+      coalesce((select jsonb_agg(s order by s."startsOn" desc) from forecasts s),'[]'::jsonb) as forecasts,
       coalesce((select jsonb_agg(d order by d.date) from daily d),'[]'::jsonb) as daily,
       (select jsonb_agg(b order by b.hours) from (
         select horizon.hours,count(*) filter(where c.waiting<=c.hours*60 and
@@ -127,4 +138,19 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
     from cases`
   const { daily,...summary } = row
   return { ...summary,validation:validateForecast(daily) } as ExceptionSummary
+}
+
+export async function recordForecast(scope:Actor,revision:number,forecast:ClaimForecast) {
+  const {accountId,clientId,actor}=scope
+  const sql=db()
+  const rows=await enterpriseWrite(scope,sql`
+    insert into weekly_review_forecasts(account_id,client_id,grant_revision,actor_id,starts_on,method,predicted,samples,radius)
+    select g.account_id,g.client_id,g.revision,${actor}::uuid,${forecast.startsOn}::date,
+      ${forecast.method},${forecast.predicted},${forecast.samples},${forecast.radius}::int
+    from weekly_review_grants g where g.account_id=${accountId}::uuid and g.client_id=${clientId}::uuid
+      and g.revision=${revision} and weekly_manager_allowed(g.account_id,g.client_id,${actor}::uuid,g.revision)
+      and ${forecast.startsOn}::date=(statement_timestamp() at time zone 'UTC')::date+1
+      and g.expires_at>((${forecast.startsOn}::date+7)::timestamp at time zone 'UTC')
+    on conflict do nothing returning starts_on`)
+  if (!rows.length) conflict()
 }

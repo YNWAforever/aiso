@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { guidedExecutiveReportHref } from '@/lib/operating-loop/links'
 import { projectLoad, type Ranked, type Vote } from '@/lib/integrations/weekly-review/planning'
-import type { ExceptionSummary, Monitor, Workload } from '@/lib/integrations/weekly-review/types'
+import type { ClaimForecast, ExceptionSummary, Monitor, Workload } from '@/lib/integrations/weekly-review/types'
 import { WeeklyTrend } from '@/components/enterprise/WeeklyInsights'
 import { ExceptionForecast } from './WeeklyOutlook'
 
@@ -16,7 +16,8 @@ export function WeeklyRanking({ data, clientId, showAll, busy, rate }: {
   if (!data.ranking.length) return null
   return <section className="space-y-2 rounded-xl border border-border p-4" data-testid="weekly-ranking">
     <h3 className="font-semibold">{t('rankTitle')}</h3>
-    <p className="text-xs text-muted-foreground">{t('rankInfo')}</p>
+    <p className="text-xs text-muted-foreground">{t(data.rankPolicy.profile==='evidence'?'optimiseEvidence':'rankInfo')}
+      {' · '}{t('profile.'+data.rankPolicy.profile)}</p>
     <details className="rounded-lg bg-muted/60 px-3 text-sm" data-testid="ranking-sensitivity">
       <summary className="cursor-pointer py-3 font-semibold">{t('sensitivityTitle')}</summary>
       <p className="text-xs text-muted-foreground">{t('sensitivityHelp')}</p>
@@ -112,7 +113,8 @@ export function WeeklyForecast({ members }: { members: Workload[] }) {
   </details>
 }
 
-export function WeeklyResponse({ summary, busy, save }: {
+export function WeeklyResponse({ summary, busy, save, record }: {
+  record:(choice:ClaimForecast)=>void
   summary: ExceptionSummary; busy: boolean; save: (hours: number) => void
 }) {
   const t = useTranslations('weeklyReview')
@@ -157,6 +159,6 @@ export function WeeklyResponse({ summary, busy, save }: {
       </li>)}
     </ul>}
     <WeeklyTrend rows={summary.trend} />
-    <ExceptionForecast summary={summary} />
+    <ExceptionForecast summary={summary} busy={busy} record={record} />
   </section>
 }

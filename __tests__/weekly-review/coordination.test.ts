@@ -91,6 +91,17 @@ it('requires fresh gated evidence for an isolated two-job rehearsal and accepts 
   expect(report).toMatchObject({passed:true,liveVerified:false,liveRelease:'blocked',vendorConnected:false,
     submissions:2,reads:4,negotiations:6,externalSpend:0})
   expect(Object.values(report.checks)).toEqual(Array(8).fill(true))
+  const diagnostic=(await (await call()).json()).diagnostic
+  expect(diagnostic.runs).toMatchObject([{version:1,passed:true,submissions:2,reads:4,negotiations:6}])
+  expect((await call(run)).status).toBe(409)
+  const repeat={...run,runVersion:1,diagnosticAt:diagnostic.checkedAt}
+  const writes=await Promise.all([call(repeat),call(repeat)])
+  expect(writes.map(r=>r.status).sort()).toEqual([200,409])
+  expect((await (await call()).json()).diagnostic.runs).toHaveLength(2)
+  await expect(pg.exec('delete from weekly_review_sandbox_runs')).rejects.toThrow(/permission denied/)
+  await call({op:'diagnose'})
+  expect((await (await call()).json()).diagnostic.runs).toEqual([])
+  expect((await call(repeat)).status).toBe(409)
   expect(JSON.stringify(report)).not.toMatch(/clientId|accountId|actor|receipt|reference|domain|prompt|tool|http/i)
   expect((await pg.query('select id from weekly_reviews order by id')).rows).toEqual(before.rows)
   await call({op:'revoke',revision})

@@ -1,4 +1,4 @@
-import type { ExceptionSummary, Monitor } from './types'
+import type { ClaimForecast, ExceptionSummary, Monitor, RecordedForecast } from './types'
 import type { Booking, WorkingHours } from './optimizer'
 
 const day = 86400000, halfHour = 1800000
@@ -91,6 +91,28 @@ export function adaptiveOutlook(summary: Pick<ExceptionSummary,'trend'|'validati
   if (!candidates.length || candidates[0].error===candidates[1]?.error) return fallback
   const method=candidates[0].method
   return { ...fallback,method,estimate:alternatives[method] }
+}
+
+/** Use the selected method's empirical absolute error. Never present it as a guaranteed coverage level. */
+export function calibratedForecast(summary:Pick<ExceptionSummary,'trend'|'validation'|'tomorrow'>):ClaimForecast|null {
+  const demand=adaptiveOutlook(summary)
+  if (!demand) return null
+  const errors=(summary.validation?.windows ?? []).map(w=>{
+    const predicted=demand.method==='mean' ? w.predicted : demand.method==='recent' ? w.baseline : w.weighted
+    return Math.abs(predicted-w.actual)
+  }).sort((a,b)=>a-b)
+  return {startsOn:summary.tomorrow,method:demand.method,predicted:demand.estimate,samples:errors.length,
+    radius:errors.length ? errors[Math.ceil(errors.length*0.8)-1] : null}
+}
+
+export function observedCalibration(forecasts:RecordedForecast[]) {
+  const completed=forecasts.filter((row):row is RecordedForecast & {actual:number}=>row.actual!==null)
+  const errors=completed.map(row=>row.predicted-row.actual)
+  const ranged=completed.filter(row=>row.radius!==null)
+  const covered=ranged.filter(row=>Math.abs(row.predicted-row.actual)<=row.radius!).length
+  return {completed:completed.length,covered,ranged:ranged.length,
+    mae:errors.length ? errors.reduce((n,e)=>n+Math.abs(e),0)/errors.length : null,
+    bias:errors.length ? errors.reduce((n,e)=>n+e,0)/errors.length : null}
 }
 
 /** Estimate first-claim demand only. Partial coverage is never interpreted as zero. */
