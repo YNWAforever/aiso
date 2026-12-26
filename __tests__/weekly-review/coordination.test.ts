@@ -77,6 +77,25 @@ it('suggests a transfer only when it reduces the workload gap and leaves the cho
   expect(suggestOwner(after.assignees, ids.manager)).toBeNull()
 })
 
+it('reviews the latest local evidence and never authorizes live release',async()=>{
+  const review={op:'reviewRelease',revision}
+  const assess=async()=> (await (await call(review)).json()).releaseReview
+  expect((await call({...review,live:true})).status).toBe(400)
+  expect((await call({...review,revision:revision-1})).status).toBe(409)
+  expect(await assess()).toMatchObject({offlinePassed:false,liveRelease:'blocked',checks:{diagnostic:false}})
+  await call({op:'diagnose'})
+  const passed=await assess()
+  expect(passed).toMatchObject({offlinePassed:true,liveRelease:'blocked',liveVerified:false,externalSpend:0})
+  expect(JSON.stringify(passed)).not.toMatch(/clientId|accountId|actor|receipt|reference|prompt|domain|hash/)
+  await session.pg!.exec("reset role; update weekly_review_diagnostics set checked_at=now()-interval '25 hours'; set role aeo_app")
+  expect(await assess()).toMatchObject({offlinePassed:false,checks:{recent:false},validUntil:null})
+  session.user=editor
+  expect((await call(review)).status).toBe(403)
+  resetActor()
+  await call({op:'revoke',revision})
+  expect((await call(review)).status).toBe(409)
+})
+
 it('allows only managers to run fixed diagnostic cases without creating any review jobs', async () => {
   const pg = session.pg!
   const before = await pg.query('select id from weekly_reviews order by id')

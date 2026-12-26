@@ -27,7 +27,7 @@ async function handle(request: Request) {
     const group = params.get('group') ?? 'all'
     if (params.size !== Number(params.has('page')) + Number(params.has('group')) ||
       !/^(0|[1-9]\d{0,4})$/.test(page) || (group !== 'all' && group !== 'start' && group !== 'active' &&
-      group !== 'due' && group !== 'recovered' && group !== 'watch')) throw new OutcomeError('INVALID_WEEKLY_INPUT')
+      group !== 'due' && group !== 'recovered' && group !== 'watch' && group !== 'mine')) throw new OutcomeError('INVALID_WEEKLY_INPUT')
     return Response.json(await customerPage(profile.account_id, profile.id, Number(page), group), { headers: enterpriseHeaders })
   } catch (error) { return enterpriseErrorResponse(error) }
 }

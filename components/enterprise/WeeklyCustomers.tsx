@@ -11,6 +11,33 @@ const button = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border
 
 const planKey = (row: CustomerRow) => [row.clientId, row.revision, row.recovery?.version].join('/')
 const batchLimit = 10
+type RecoveryAction = { op:'startRecovery' } | { op:'checkRecovery'; batch?:boolean } |
+  { op:'captureCheckpoint'; days:number } | { op:'setFollowup'; hours:number|null }
+
+function FollowupControl({ followup,busy,save }:{
+  followup: NonNullable<CustomerRow['followup']>; busy:boolean; save:(hours:number|null)=>void
+}) {
+  const t=useTranslations('weeklyReview')
+  const [lead,setLead]=useState(followup.hours ?? 48)
+  return <div className="mt-2 space-y-1 border-t border-border pt-2" data-testid="followup-control">
+    <p className="font-medium">{followup.owner
+      ? t('followupOwned',{name:followup.owner,hours:followup.hours!}) : t('followupOpen')}</p>
+    {(!followup.owner || followup.mine) && <>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex flex-wrap items-center gap-2 text-xs">{t('leadLabel')}
+          <select className="min-h-11 rounded-lg border border-border bg-card px-2" disabled={busy}
+            value={lead} onChange={e=>setLead(Number(e.target.value))}>
+            {[24,48,72,120].map(hours=><option key={hours} value={hours}>{t('responseHours',{hours})}</option>)}
+          </select>
+        </label>
+        <button className={button+' bg-card'} disabled={busy || followup.hours===lead}
+          onClick={()=>save(lead)}>{t(followup.mine?'changeLead':'takeFollowup')}</button>
+        {followup.mine && <button className={button} disabled={busy} onClick={()=>save(null)}>{t('leaveFollowup')}</button>}
+      </div>
+      <p className="text-xs text-muted-foreground">{t('followupHelp')}</p>
+    </>}
+  </div>
+}
 
 export function WeeklyCustomers() {
   const t = useTranslations('weeklyReview'), lang = useLocale()
@@ -50,7 +77,7 @@ export function WeeklyCustomers() {
     setNotice('')
     void refresh(index, filter)
   }
-  async function recover(rows: CustomerRow[], start: boolean, batch = false, checkpoint?: number) {
+  async function recover(rows: CustomerRow[], action:RecoveryAction) {
     if (saving.current || busy || !rows.length || rows.length > batchLimit) return
     saving.current = true
     setBusy(true)
@@ -61,8 +88,9 @@ export function WeeklyCustomers() {
       try {
         const res = await fetch('/api/dashboard/clients/' + encodeURIComponent(row.clientId) + '/weekly-review', {
           method: 'POST', cache: 'no-store', redirect: 'error', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ op: checkpoint ? 'captureCheckpoint' : start ? 'startRecovery' : 'checkRecovery',
-            days:checkpoint, revision: row.revision, recoveryVersion: row.recovery?.version ?? 0 }),
+          body: JSON.stringify({ op:action.op, revision:row.revision,recoveryVersion:row.recovery?.version ?? 0,
+            ...(action.op==='captureCheckpoint' && {days:action.days}),
+            ...(action.op==='setFollowup' && {hours:action.hours,followupVersion:row.followup?.version}) }),
         })
         if (res.status === 409) counts.stale++
         else if (res.ok) counts.saved++
@@ -71,8 +99,11 @@ export function WeeklyCustomers() {
     }
     saving.current = false
     select([])
-    setNotice(batch ? t('batchReport', counts) : counts.failed ? t('error') :
-      checkpoint ? t(counts.stale ? 'checkpointConflict' : 'checkpointSaved') : counts.stale ? t('recoveryConflict') : '')
+    if (action.op==='checkRecovery' && action.batch) setNotice(t('batchReport',counts))
+    else if (counts.failed) setNotice(t('error'))
+    else if (action.op==='setFollowup') setNotice(t(counts.stale?'followupConflict':'followupSaved'))
+    else if (action.op==='captureCheckpoint') setNotice(t(counts.stale?'checkpointConflict':'checkpointSaved'))
+    else if (counts.stale) setNotice(t('recoveryConflict'))
     await refresh(page, group)
   }
   async function capture() {
@@ -119,17 +150,17 @@ export function WeeklyCustomers() {
     {notice && <p role="status" className="text-sm font-medium">{notice}</p>}
     {failed ? <p role="alert">{t('error')}</p> : !data ? <p role="status">{t('loading')}</p> : <>
       <div className="flex flex-wrap gap-2">
-        {(['all','start','active','due','recovered','watch'] as const).map(filter =>
+        {(['all','start','active','due','recovered','watch','mine'] as const).map(filter =>
           <button key={filter} aria-pressed={group === filter} disabled={busy}
             className={button + ' aria-pressed:bg-tone-info-soft aria-pressed:text-tone-info-fg aria-pressed:border-primary'}
             onClick={() => navigate(0, filter)}>
-            {t(filter==='watch' ? 'watchTitle' : 'portfolioGroup.' + filter)} <span className="tabular-nums">{data.summary[filter]}</span>
+            {t(filter==='mine'?'myFollowups':filter==='watch' ? 'watchTitle' : 'portfolioGroup.' + filter)} <span className="tabular-nums">{data.summary[filter]}</span>
           </button>)}
       </div>
       <RecoveryOutcomes summary={data.summary} />
       {selected.length > 0 && <div className="flex flex-wrap gap-2">
         <button disabled={busy} className={button + ' text-primary-accessible'}
-          onClick={() => recover(data.rows.filter(row => selected.includes(planKey(row))), false, true)}>
+          onClick={() => recover(data.rows.filter(row => selected.includes(planKey(row))), {op:'checkRecovery',batch:true})}>
           {t('checkSelected', { count: selected.length })}
         </button>
         <button disabled={busy} className={button} onClick={() => select([])}>{t('cancel')}</button>
@@ -222,6 +253,8 @@ export function WeeklyCustomers() {
                   {ongoing ? <p className={plan.overdue ? 'font-semibold text-tone-warning-fg' : ''}>
                     {t('recoveryNext', { date: plan.due })}</p> :
                     <p className="font-semibold text-tone-success-fg">{t('recoveryDone', { date: date.format(new Date(plan.lastCheck)) })}</p>}
+                  {row.followup && <FollowupControl key={row.followup.version} followup={row.followup} busy={busy}
+                    save={hours=>recover([row],{op:'setFollowup',hours})} />}
                 </>}
                 {(ongoing || needsPlan) && <p className="text-xs text-muted-foreground">{t('recoveryNote')}</p>}
               </div>
@@ -234,9 +267,9 @@ export function WeeklyCustomers() {
                   {t('selectBatch', { limit: batchLimit })}
                 </label>}
                 {due && <button disabled={busy} className={button + ' bg-card'}
-                  onClick={()=>recover([row],false,false,due.days)}>{t('saveCheckpoint',{days:due.days})}</button>}
+                  onClick={()=>recover([row],{op:'captureCheckpoint',days:due.days})}>{t('saveCheckpoint',{days:due.days})}</button>}
                 {(ongoing || needsPlan) && <button disabled={busy} className={button + ' bg-card'}
-                  onClick={() => recover([row], !ongoing)}>{t(ongoing ? 'checkRecovery' : 'startRecovery')}</button>}
+                  onClick={() => recover([row], {op:ongoing?'checkRecovery':'startRecovery'})}>{t(ongoing ? 'checkRecovery' : 'startRecovery')}</button>}
               </div>
             </section>}
           </li>

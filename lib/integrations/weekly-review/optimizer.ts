@@ -83,3 +83,35 @@ export function previewBookings(data: Monitor, hours: WorkingHours) {
   return { suggestions, slots, blocks }
 }
 export type Booking = ReturnType<typeof previewBookings>['slots'][number]
+
+/** Offer one move at a time. Keep every other tentative booking intact. */
+export function proposeTransfer(data:Monitor,hours:WorkingHours,preview=previewBookings(data,hours)) {
+  if (!data.manager || !data.active || !data.canManage) return null
+  const members=new Map(data.assignees.map(member=>[member.id,member]))
+  const tasks=new Map(data.items.map(item=>[item.id,item]))
+  const destinations=data.assignees.filter(m=>m.limit===null || m.open<m.limit)
+    .sort((a,b)=>a.open-b.open || a.overdue-b.overdue || a.dueSoon-b.dueSoon || a.id.localeCompare(b.id))
+  const schedule=[...data.schedule,...preview.slots.map(s=>({ ownerId:tasks.get(s.workId)!.ownerId,start:s.start }))]
+  // Address items with no feasible slot first, retaining the planner's deadline order within each group.
+  const ordered=[...preview.suggestions].sort((a,b)=>Number(!!a.start)-Number(!!b.start))
+  for (const row of ordered) {
+    const item=tasks.get(row.id)!
+    if (item.stage!=='todo' || item.overdue || row.reason==='deadline') continue
+    const source=members.get(item.ownerId)
+    const blocked=!source || row.reason==='unavailable'
+    const over=source && source.limit!==null && source.open>source.limit
+    for (const target of destinations) {
+      if (target.id===item.ownerId) continue
+      if (!blocked && !over && row.start && source.open-target.open<2) continue
+      const [proposal]=planSlots({...data,schedule,items:[{...item,ownerId:target.id,attention:null}]},hours)
+      if (!proposal?.start) continue
+      return { workId:item.id, version:item.version,expectedRevision:item.revision, due:item.due,
+        previousOwner:item.ownerId,ownerId:target.id,start:proposal.start,
+        sourceOpen:source?.open ?? null,sourceVersion:source?.capacityVersion ?? null,
+        targetOpen:target.open,targetVersion:target.capacityVersion,
+        reason:blocked?'unavailable':over?'capacity':!row.start?'window':'balance' }
+    }
+  }
+  return null
+}
+export type Transfer = NonNullable<ReturnType<typeof proposeTransfer>>

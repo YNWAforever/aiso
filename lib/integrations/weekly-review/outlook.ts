@@ -6,7 +6,7 @@ const day = 86400000, halfHour = 1800000
 /** Count only whole bookable slots in the active brand's permission window.
  * Slots on other brands occupy time, but contribute no work or client details. */
 export function utilisation(data: Pick<Monitor,'asOf'|'scheduleUntil'|'schedule'|'assignees'|'manager'|'canManage'|'items'>,
-  hours: WorkingHours, preview: Booking[]) {
+  hours: WorkingHours, preview: (Booking & {ownerId?:string})[]) {
   const now = Date.parse(data.asOf), until = Date.parse(data.scheduleUntil ?? '')
   if (!data.canManage || !Number.isFinite(now) || !Number.isFinite(until) || until<=now ||
     !Number.isInteger(hours.start) || hours.start<0 || !Number.isInteger(hours.end) || hours.end>24 || hours.start>=hours.end) return []
@@ -17,7 +17,7 @@ export function utilisation(data: Pick<Monitor,'asOf'|'scheduleUntil'|'schedule'
   }
   const tasks = new Map(data.items.map(row=>[row.id,row.ownerId]))
   const occupied = new Set(data.schedule.map(row=>row.ownerId+'/'+Date.parse(row.start)))
-  const proposed = new Set(preview.map(row=>tasks.get(row.workId)+'/'+Date.parse(row.start)))
+  const proposed = new Set(preview.map(row=>(row.ownerId ?? tasks.get(row.workId))+'/'+Date.parse(row.start)))
   const first = Math.floor(now/day)*day
   return [...owners.entries()].map(([id,name]) => {
     let available = 0, reserved = 0, suggested = 0
@@ -45,16 +45,39 @@ export function utilisation(data: Pick<Monitor,'asOf'|'scheduleUntil'|'schedule'
     .sort((a,b)=>a.free-b.free || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
 }
 
+const estimate = (counts:number[]) => Math.ceil(counts.reduce((sum,n)=>sum+n,0)/counts.length)
+
+/** Re-run the trailing-week rule at each eligible UTC midnight using only prior data. */
+export function validateForecast(days: { date:string; claims:number }[]) {
+  const windows = []
+  const ordered = [...days].sort((a,b)=>a.date.localeCompare(b.date))
+  if (ordered.some((row,i)=> !Number.isSafeInteger(row.claims) || row.claims<0 || !Number.isFinite(Date.parse(row.date)) ||
+      (i>0 && Date.parse(row.date)-Date.parse(ordered[i-1].date)!==day))) return null
+  const week = (start:number) => ordered.slice(start,start+7).reduce((sum,row)=>sum+row.claims,0)
+  for (let i=14;i+7<=ordered.length;i++) {
+    const baseline=week(i-7), prior=[baseline,week(i-14)]
+    if (i>=21) prior.push(week(i-21))
+    windows.push({ start:ordered[i].date,end:ordered[i+6].date,predicted:estimate(prior),baseline,actual:week(i) })
+  }
+  if (!windows.length) return null
+  const n=windows.length
+  const errors=windows.map(row=>row.predicted-row.actual)
+  const absolute = errors.reduce((sum,v)=>sum+Math.abs(v),0)
+  const actual = windows.reduce((sum,w)=>sum+w.actual,0)
+  return { windows,mae:absolute/n,bias:errors.reduce((sum,v)=>sum+v,0)/n,
+    baselineMae:windows.reduce((sum,w)=>sum+Math.abs(w.baseline-w.actual),0)/n,
+    wape:actual ? absolute/actual : null,under:errors.filter(v=>v<0).length }
+}
+
 /** Estimate first-claim demand only. Partial coverage is never interpreted as zero. */
 export function claimOutlook(trend: ExceptionSummary['trend']) {
   const weeks = trend.filter(row=>row.coverage==='full').sort((a,b)=>a.week.localeCompare(b.week))
   if (weeks.length<2) return null
   const counts = weeks.map(row=>row.claims)
-  const mean = (values:number[]) => values.reduce((sum,n)=>sum+n,0)/values.length
   const last = counts.at(-1)!
   const prior = counts.slice(0,-1)
   const timed = weeks.reduce((sum,row)=>sum+row.timed,0)
   const late = weeks.reduce((sum,row)=>sum+row.timed-row.timely,0)
-  return { weeks:counts.length, estimate:Math.ceil(mean(counts)), low:Math.min(...counts), high:Math.max(...counts),
-    timed,late,backtest:prior.length>=2 ? { estimate:Math.ceil(mean(prior)),observed:last } : null }
+  return { weeks:counts.length, estimate:estimate(counts), low:Math.min(...counts), high:Math.max(...counts),
+    timed,late,backtest:prior.length>=2 ? { estimate:estimate(prior),observed:last } : null }
 }

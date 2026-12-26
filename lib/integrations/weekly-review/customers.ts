@@ -83,7 +83,11 @@ export async function customerPage(accountId: string, actorId: string, page: num
         when health is null then 'pending' else 'sustained' end as state
       from checkpoints c window chain as (partition by client_id,grant_revision,episode order by days)
     ), reviewed as materialized (
-      select p.*,case when p.record->>'state'='recovered' then case
+      select p.*,case when p.record->>'state'='recovered' and (p.record->>'lastCheck')::timestamptz+interval '672 hours'>now()
+        then
+        jsonb_build_object('version',coalesce(owner.version,0),'owner',owner.name,
+          'hours',owner.hours,'mine',coalesce(owner.member=${actorId}::uuid,false)) end as followup,
+      case when p.record->>'state'='recovered' then case
         when p.health in ('watch','attention') then 'returned'
         when follow.setback then 'setback'
         when follow.gap then 'gap'
@@ -95,7 +99,7 @@ export async function customerPage(accountId: string, actorId: string, page: num
           then case when p.expires_at<=((date_trunc('week',now() at time zone 'UTC')+interval '7 days') at time zone 'UTC')
             then 'expiry' else 'nextWeek' end
         when follow.opens<=now() then 'due'
-        when follow.opens<=now()+interval '48 hours' then 'soon'
+        when follow.opens<=now()+coalesce(owner.hours,48)*interval '1 hour' then 'soon'
       end end as watch
       from portfolio p left join lateral (
         select min(d.opens) filter(where d.state='pending') as opens,
@@ -103,9 +107,19 @@ export async function customerPage(accountId: string, actorId: string, page: num
         from durability d where d.client_id=p.id and d.grant_revision=p.grant_revision
           and d.episode=(p.record->>'episode')::int
       ) follow on true
+      left join lateral (
+        select last_event.version,m.id as member,coalesce(nullif(m.display_name,''),left(m.id::text,8)) as name,
+          case when m.id is not null then last_event.lead_hours end as hours
+        from (select version,actor_id,lead_hours from weekly_review_followup_events
+          where account_id=${accountId}::uuid and client_id=p.id and grant_revision=p.grant_revision
+            and recovery_version=(p.record->>'version')::int order by version desc limit 1) last_event
+        left join profiles m on m.account_id=${accountId}::uuid and m.id=last_event.actor_id
+          and last_event.lead_hours is not null and enterprise_active_member_role(m.account_id,m.id)='manager'
+      ) owner on true
     ), selected as (
       select * from reviewed o where ${group}::text='all' or o.bucket=${group}
         or (${group}::text='watch' and o.watch is not null)
+        or (${group}::text='mine' and o.followup->>'mine'='true')
       order by (o.bucket='due') desc,coalesce(o.record->>'overdue'='true',false) desc,
         case o.watch when 'returned' then 0 when 'due' then 1 else 2 end,
         (o.health='attention') desc,o.escalations desc,o.exceptions desc,o.blocked desc,o.overdue desc,
@@ -134,14 +148,15 @@ export async function customerPage(accountId: string, actorId: string, page: num
     ),'[]'::jsonb))),'[]'::jsonb) from selected s) as items,
       jsonb_build_object('all',count(*),'start',count(*) filter(where bucket='start'),
         'active',count(*) filter(where bucket='active'),'due',count(*) filter(where bucket='due'),
-        'watch',count(*) filter(where watch is not null),
+        'watch',count(*) filter(where watch is not null),'mine',count(*) filter(where followup->>'mine'='true'),
         'recovered',count(*) filter(where bucket='recovered')) || (select totals from episodes) as summary
     from reviewed`
   const rows = result[0].items as typeof result
   return {
     more: rows.length > 50, summary: result[0].summary,
     rows: rows.slice(0, 50).map((row): CustomerRow => ({
-      group: row.bucket, watch: row.watch, durability: row.durability, history: row.points ?? [], recovery: row.record ?? null, revision: row.grant_revision,
+      group: row.bucket, watch: row.watch, followup:row.followup,
+      durability: row.durability, history: row.points ?? [], recovery: row.record ?? null, revision: row.grant_revision,
       direction: healthDirection({ health: row.health, history: row.points ?? [] }, row.previous_week),
       health: row.health, unmeasured: row.unmeasured, dueSoon: row.due_soon, blocked: row.blocked,
       automation: !!row.automated && ['active','expiring'].includes(row.state),
@@ -181,6 +196,34 @@ export async function reviewRecovery(scope: Actor, revision: number, version: nu
     on conflict do nothing returning version,kind`)
   if (!rows.length) conflict()
   return { version: rows[0].version, state: rows[0].kind }
+}
+
+/** A null lead releases ownership. Losing manager access also frees the next claim. */
+export async function manageFollowup(scope: Actor, revision:number, recovery:number, expected:number, hours:number|null) {
+  const {accountId,clientId,actor}=scope
+  const sql=db()
+  const rows=await enterpriseWrite(scope,sql`
+    insert into weekly_review_followup_events(account_id,client_id,grant_revision,recovery_version,version,actor_id,lead_hours)
+    select r.account_id,r.client_id,r.grant_revision,r.version,${expected+1},${actor}::uuid,${hours}::int
+    from weekly_customer_health(${accountId}::uuid) o
+    cross join lateral (
+      select * from weekly_review_recovery_events where account_id=${accountId}::uuid and client_id=o.id
+        and grant_revision=o.grant_revision order by version desc limit 1
+    ) r left join lateral (
+      select f.version,f.lead_hours,case when f.lead_hours is not null
+        and enterprise_active_member_role(f.account_id,f.actor_id)='manager' then f.actor_id end as member
+      from weekly_review_followup_events f where f.account_id=r.account_id and f.client_id=r.client_id
+        and f.grant_revision=r.grant_revision and f.recovery_version=r.version order by version desc limit 1
+    ) prior on true
+    where o.id=${clientId}::uuid and o.grant_revision=${revision} and o.state in ('active','expiring')
+      and enterprise_active_member_role(r.account_id,${actor}::uuid)='manager'
+      and r.kind='recovered' and r.version=${recovery} and r.recorded_at+interval '672 hours'>statement_timestamp()
+      and coalesce(prior.version,0)=${expected}
+      and case when ${hours}::int is null then prior.member=${actor}::uuid
+        else prior.member is null or (prior.member=${actor}::uuid and prior.lead_hours<>${hours}::int) end
+    on conflict do nothing returning version`)
+  if (!rows.length) conflict()
+  return {version:rows[0].version}
 }
 
 /** Record one due follow-up for the exact recovered episode. Never change the recovery decision. */

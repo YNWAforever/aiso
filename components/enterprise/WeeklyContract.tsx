@@ -29,6 +29,34 @@ export function ReadinessReceipt({ check }: { check: NonNullable<Connection['dia
     onClick={() => downloadJson(receipt,'weekly-readiness.json')}>{t('readinessReceipt')}</button>
 }
 
+export function ReleaseReview({ report,busy,run }:{
+  report:Connection['releaseReview']; busy:boolean; run:()=>void
+}) {
+  const t=useTranslations('weeklyReview')
+  return <section data-testid="weekly-release" className="w-full space-y-2 border-t border-border py-3 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h4 className="font-semibold">{t('releaseTitle')}</h4>
+      <button type="button" disabled={busy} className="min-h-11 rounded-lg border border-border px-3 font-semibold"
+        onClick={run}>{t('reviewRelease')}</button>
+    </div>
+    <p className="text-xs text-muted-foreground">{t('releaseRule')}</p>
+    {report && <>
+      <p className="font-semibold" role="status">{t(report.offlinePassed?'releasePassed':'releasePending')}</p>
+      <ul className="grid gap-2 sm:grid-cols-2">
+        {Object.entries(report.checks).map(([key,passed])=>
+          <li key={key} className="flex flex-wrap justify-between gap-2 rounded-lg bg-muted/60 p-2">
+            {t('releaseGate.'+key)}
+            <strong className={passed?'text-tone-success-fg':'text-tone-warning-fg'}>{t(passed?'releaseOK':'releaseMissing')}</strong>
+          </li>)}
+      </ul>
+      {report.validUntil && <p className="text-xs">{t('releaseValid',{date:report.validUntil.slice(0,16).replace('T',' ')})}</p>}
+      <button type="button" className="min-h-11 font-semibold text-primary-accessible underline"
+        onClick={()=>downloadJson(report,'weekly-release-review.json')}>{t('releaseSave')}</button>
+    </>}
+    <p className="text-xs font-semibold text-tone-warning-fg">{t('releaseBlocked')}</p>
+  </section>
+}
+
 function OfflineSuite({ recovery=false }: { recovery?: boolean }) {
   const t = useTranslations('weeklyReview')
   const [report, setReport] = useState<ReturnType<typeof inspectSuite> | ReturnType<typeof inspectAcceptance>>()

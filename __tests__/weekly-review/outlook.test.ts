@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { assessOrder, type Candidate } from '@/lib/integrations/weekly-review/planning'
-import { claimOutlook, utilisation } from '@/lib/integrations/weekly-review/outlook'
+import { claimOutlook, utilisation, validateForecast } from '@/lib/integrations/weekly-review/outlook'
 import { rankingAccuracy } from '@/lib/integrations/weekly-review/accuracy'
 import type { Monitor } from '@/lib/integrations/weekly-review/types'
 
@@ -18,6 +18,19 @@ it('recomputes positions without votes and with one result omitted without cross
   expect(history[0].lower).toBe(3)
 })
 
+it('validates votes only against a frozen decisive baseline on disjoint same-week pairs',()=>{
+  const point=(id:string,present:number,peer?:string,baselineTied?:boolean)=>({
+    id,action:base.action,baseline:counts,latest:{...counts,present},firstWeek:'2026-12-07',
+    rank:peer ? {position:1,priority:3,score:0.1,peers:[{id:peer,position:2,reversedByVotes:true,baselineTied}]} : null,
+  })
+  const stats=rankingAccuracy([
+    point('a',4,'b',false),point('b',0,'c',false),point('c',4),
+    point('d',1,'e',false),point('e',3),point('f',3,'g',true),point('g',0),
+    point('h',3,'i'),point('i',0),point('j',4,'k',false),{...point('k',0),firstWeek:'2026-12-14'},
+  ])
+  expect(stats.validation).toEqual({matched:2,ranked:1,baseline:1,gained:1,lost:1,neutral:1,legacy:1,differentWeek:1,overlap:1})
+})
+
 it('compares only the last later week in common without rewriting first outcomes',()=>{
   const a = {id:'a',action:base.action,baseline:counts,latest:{...counts,present:3},firstWeek:'2026-12-07',
     weeks:{'2026-12-14':{...counts,present:4},'2026-12-21':{...counts,present:0}},
@@ -33,6 +46,22 @@ it('compares only the last later week in common without rewriting first outcomes
 
 const week = (week:string,claims:number,coverage:'none'|'partial'|'full'='full') => ({
   week,claims,coverage,timed:claims,timely:Math.max(0,claims-1),minutes:null,
+})
+
+it('validates daily forecast origins without looking ahead and keeps the last-week benchmark separate',()=>{
+  const days=Array.from({length:28},(_,i)=>({
+    date:new Date(Date.UTC(2026,11,1+i)).toISOString().slice(0,10),claims:i%7 ? 0 : [2,4,6,0][i/7],
+  }))
+  const first=validateForecast(days.slice(0,21))!
+  expect(first).toMatchObject({mae:3,baselineMae:2,bias:-3,wape:0.5,under:1,
+    windows:[{start:'2026-12-15',end:'2026-12-21',predicted:3,baseline:4,actual:6}]})
+  const all=validateForecast([...days].reverse())!
+  expect(all.windows).toHaveLength(8)
+  expect(all.windows[0]).toEqual(first.windows[0])
+  expect(all.windows[7]).toMatchObject({predicted:4,baseline:6,actual:0})
+  expect(validateForecast(days.slice(0,20))).toBeNull()
+  expect(validateForecast(days.filter((_,i)=>i!==12))).toBeNull()
+  expect(validateForecast(days.map(row=>({...row,claims:0})))).toMatchObject({wape:null,mae:0,bias:0})
 })
 it('excludes partial and pre-grant weeks, retains observed zeroes and holds out the latest complete week',()=>{
   const rows=[week('2026-12-07',0),week('2026-12-14',3),week('2026-12-21',5)]

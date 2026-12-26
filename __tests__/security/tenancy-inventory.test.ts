@@ -58,6 +58,7 @@ const TENANT_TABLES: Record<string, string> = {
   weekly_review_rank_events: 'account_id + client_id + approved release + member (138)',
   weekly_review_schedule_events: 'account_id + client_id + work item (138)',
   weekly_review_response_targets: 'account_id + client_id + grant revision (138)',
+  weekly_review_followup_events: 'account_id + client_id + grant revision + verified recovery (140)',
   // Direct `account_id` column.
   outcome_integration_settings: 'account_id + client_id (071/072)',
   site_edit_jobs: 'account_id + client_id, composite FK onto the approved version (089)',

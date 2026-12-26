@@ -3,7 +3,7 @@ import { compareSignals, type Ranked } from './planning'
 
 export type StartRank = {
   position: number; priority: number; score: number
-  peers: { id: string; position: number; reversedByVotes: boolean }[]
+  peers: { id: string; position: number; reversedByVotes: boolean; baselineTied?: boolean }[]
 }
 
 /** Only compare work that had not started when the order was observed. */
@@ -13,7 +13,8 @@ export function freezeRank(ranking: Ranked[], id: string): StartRank | null {
   const item = ranking[pos]
   const peers = ranking.flatMap((other, i) =>
     other.stage === 'todo' && other.priority === item.priority && other.id !== id && compareSignals(item,other) !== 0
-      ? [{ id: other.id, position:i+1, reversedByVotes:compareSignals(item,other)*compareSignals(item,other,false)<0 }] : [])
+      ? [{ id:other.id,position:i+1,baselineTied:compareSignals(item,other,false)===0,
+          reversedByVotes:compareSignals(item,other)*compareSignals(item,other,false)<0 }] : [])
   return { position:pos+1, priority:item.priority, score:item.calibrated, peers }
 }
 
@@ -54,6 +55,8 @@ export function rankingAccuracy(observations: Observation[]) {
   const later = { consistent:0,changed:0,tied:0,inconclusive:0,waiting:0 }
   const pairs = new Set<string>()
   const used = new Set<string>()
+  const validated = new Set<string>()
+  const validation = { matched:0, ranked:0, baseline:0, gained:0, lost:0, legacy:0, neutral:0, differentWeek:0, overlap:0 }
   let wins = 0
   const stats = { correct:0, reversed:0, tied:0, pending:0, insufficient:0, votesHelped:0, votesHurt:0 }
   const bands = [{ first:true, improved:0, measured:0 }, { first:false, improved:0, measured:0 }]
@@ -83,6 +86,20 @@ export function rankingAccuracy(observations: Observation[]) {
         later[compareLater(byId.get(id)!,byId.get(peer.id)!,direction[current]>direction[other])]++
         stats[correct ? 'correct' : 'reversed']++
         if (peer.reversedByVotes) stats[correct ? 'votesHelped' : 'votesHurt']++
+        // Only test alternatives that had a real order at start. Never infer an old baseline from today's votes.
+        const week = byId.get(id)?.firstWeek
+        if (typeof peer.baselineTied !== 'boolean') validation.legacy++
+        else if (peer.baselineTied) validation.neutral++
+        else if (!week || week!==byId.get(peer.id)?.firstWeek) validation.differentWeek++
+        else if (validated.has(id) || validated.has(peer.id)) validation.overlap++
+        else {
+          validated.add(id)
+          validated.add(peer.id)
+          validation.matched++
+          if (correct) validation.ranked++
+          if (correct!==peer.reversedByVotes) validation.baseline++
+          if (peer.reversedByVotes) validation[correct ? 'gained':'lost']++
+        }
         // Keep all pairs for the descriptive count, but avoid counting one item as multiple trials.
         if (!used.has(id) && !used.has(peer.id)) {
           used.add(id)
@@ -95,5 +112,5 @@ export function rankingAccuracy(observations: Observation[]) {
   const sample = used.size/2
   const range = confidenceRange(wins,sample)
   const signal = !range ? 'none' : range.lower > 0.5 ? 'above' : range.upper < 0.5 ? 'below' : 'uncertain'
-  return { tracked, awaiting, inconclusive, bands, ...stats, later, confidence:{ sample,wins,range,signal } }
+  return { tracked, awaiting, inconclusive, bands, ...stats, later, validation, confidence:{ sample,wins,range,signal } }
 }

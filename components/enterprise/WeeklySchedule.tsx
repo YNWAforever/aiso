@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { Monitor, TrackedWork } from '@/lib/integrations/weekly-review/types'
-import { bookingLimit, previewBookings, type Booking, type WorkingHours } from '@/lib/integrations/weekly-review/optimizer'
+import { bookingLimit, previewBookings, proposeTransfer, type Booking, type WorkingHours, type Transfer } from '@/lib/integrations/weekly-review/optimizer'
 import { WeeklyUtilisation } from './WeeklyOutlook'
 
 const control = 'min-h-11 rounded-lg border border-border bg-card px-3 text-sm font-medium disabled:opacity-60'
@@ -35,14 +35,19 @@ export function WeeklySchedule({ data, showAll }: { data: Monitor; showAll: () =
   </section>
 }
 
-export function SlotSuggestions({ data, busy, book, batch }: {
+export function SlotSuggestions({ data, busy, book, batch, transfer }: {
   data: Monitor; busy: boolean; book: (item: TrackedWork, start: string) => void
   batch: (hours: WorkingHours, slots: Booking[]) => void
+  transfer:(hours:WorkingHours,choice:Transfer)=>void
 }) {
   const t = useTranslations('weeklyReview')
   const [hours, setHours] = useState({ start:1, end:10, weekends:false, compact:false })
   const [reviewed, review] = useState('')
-  const { suggestions,slots,blocks } = previewBookings(data,hours)
+  const preview = previewBookings(data,hours)
+  const { suggestions,slots,blocks } = preview
+  const choice=proposeTransfer(data,hours,preview)
+  const transferId=JSON.stringify([data.revision,hours,choice])
+  const moving=!!choice && reviewed===transferId
   const bundle = slots.slice(0,bookingLimit)
   const signature = JSON.stringify([data.revision,hours,bundle])
   const confirming = reviewed === signature
@@ -72,8 +77,28 @@ export function SlotSuggestions({ data, busy, book, batch }: {
           onChange={e => setHours({ ...hours, weekends:e.target.checked })} />{t('weekends')}
       </label>
     </div>
-    <WeeklyUtilisation data={data} hours={hours} slots={confirming ? bundle : slots} showTitle={suggestions.length>0} />
-    {suggestions.length>0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/60 p-3">
+    <WeeklyUtilisation data={data} hours={hours} slots={moving ? [choice] : confirming ? bundle : slots} showTitle={suggestions.length>0} />
+    {choice && !confirming && <div data-testid="capacity-move" className="mb-3 space-y-2 rounded-lg border border-border p-3">
+      <h4 className="font-semibold">{t('moveHeading')}</h4>
+      <p className="text-xs text-muted-foreground">{t('moveWhy.'+choice.reason)}</p>
+      <p>{t('workAction.'+work.get(choice.workId)!.action)} · {t('due',{date:choice.due})}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="font-semibold">{work.get(choice.workId)!.owner} → {data.assignees.find(m=>m.id===choice.ownerId)?.name}</p>
+          <time dateTime={choice.start} className="tabular-nums">{display(choice.start)}</time>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {moving && <button disabled={busy} className={control} onClick={()=>review('')}>{t('cancel')}</button>}
+          <button disabled={busy} className={control+' text-primary-accessible'} onClick={()=>{
+            if (!moving) return review(transferId)
+            review('')
+            transfer(hours,choice)
+          }}>{t(moving?'moveConfirm':'moveReview')}</button>
+        </div>
+      </div>
+      {moving && <p className="text-xs">{t('moveEffect',{before:choice.targetOpen,after:choice.targetOpen+1})}</p>}
+    </div>}
+    {!moving && suggestions.length>0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/60 p-3">
       <p>{confirming ? t('reviewBatch',{count:bundle.length}) :
         t('slotSummary',{ count:slots.length, total:suggestions.length, blocks, minutes:slots.length*30 })}</p>
       {bundle.length>1 && <div className="flex flex-wrap gap-2">
@@ -86,7 +111,7 @@ export function SlotSuggestions({ data, busy, book, batch }: {
       </div>}
     </div>}
     <ul className="max-h-96 divide-y divide-border overflow-auto">
-      {suggestions.filter(s => !confirming || bundle.some(slot=>slot.workId===s.id)).map(suggestion => {
+      {!moving && suggestions.filter(s => !confirming || bundle.some(slot=>slot.workId===s.id)).map(suggestion => {
         const item = work.get(suggestion.id)!
         const { start } = suggestion
         return <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">

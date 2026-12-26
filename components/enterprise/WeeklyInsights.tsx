@@ -15,6 +15,7 @@ export function WeeklyAccuracy({ stats }: { stats: Monitor['accuracy'] }) {
   const lang = useLocale()
   if (!stats.tracked) return null
   const decisive = stats.correct + stats.reversed
+  const validation = stats.validation
   const { wins,sample,range,signal } = stats.confidence
   const percent = new Intl.NumberFormat(lang,{ style:'percent',maximumFractionDigits:1 })
   return <section data-testid="weekly-accuracy" className="space-y-3 rounded-xl border border-border p-4">
@@ -52,6 +53,23 @@ export function WeeklyAccuracy({ stats }: { stats: Monitor['accuracy'] }) {
       <p className="text-xs text-muted-foreground">{t('confidenceState.'+signal)}</p>
     </div>
     <p className="text-sm">{t('rankTracking', { tracked:stats.tracked, awaiting:stats.awaiting, missing:stats.inconclusive })}</p>
+    {decisive>0 && <section data-testid="rank-validation" className="space-y-2 rounded-lg border border-border p-3">
+      <h4 className="text-sm font-semibold">{t('validationTitle')}</h4>
+      {validation.matched ? <>
+        <dl className="grid grid-cols-2 gap-3 text-xs">
+          {(['ranked','baseline'] as const).map(key=><div key={key}>
+            <dt>{t(key==='ranked'?'validationRanked':'validationBaseline')}</dt>
+            <dd className="my-1 text-base font-semibold tabular-nums">{validation[key]} / {validation.matched}</dd>
+            <div aria-hidden className="h-2 overflow-hidden rounded-full bg-border">
+              <div className="h-full bg-primary" style={{width:100*validation[key]/validation.matched+'%'}} />
+            </div>
+          </div>)}
+        </dl>
+        <p className="text-xs">{t('validationDelta',{gained:validation.gained,lost:validation.lost})}</p>
+      </> : <p className="text-sm">{t('validationEmpty')}</p>}
+      <p className="text-xs text-muted-foreground">{t('validationHelp')}</p>
+      <p className="text-xs text-muted-foreground">{t('validationExcluded',validation)}</p>
+    </section>}
     {decisive>0 && <section data-testid="ranking-repeat" className="space-y-2 rounded-lg bg-muted/60 p-3">
       <h4 className="text-sm font-semibold">{t('repeatTitle')}</h4>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5">

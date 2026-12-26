@@ -1,9 +1,10 @@
 import { beforeEach, beforeAll, afterAll, expect, it } from 'vitest'
+import { randomUUID } from 'node:crypto'
 import { ids } from '../enterprise/fixture'
 import { call, editor, otherBrand, path, report, resetActor, route, seed, seedEvidence, session, settings } from './fixture'
 import { GET as portfolio } from '@/app/api/dashboard/weekly-reviews/route'
 import type { Monitor } from '@/lib/integrations/weekly-review/types'
-import { previewBookings } from '@/lib/integrations/weekly-review/optimizer'
+import { previewBookings, proposeTransfer } from '@/lib/integrations/weekly-review/optimizer'
 import { scheduleReview } from '@/lib/integrations/weekly-review/scheduling'
 
 const read = async (): Promise<Monitor> => {
@@ -33,6 +34,45 @@ async function create(clientId = ids.client, grant = revision) {
 const nextDay = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0,10)
 const book = (workId: string, expectedRevision = 1, start = nextDay(1) + 'T09:00Z') =>
   call({ op: 'scheduleWork', revision, version: 2, workId, expectedRevision, start })
+
+it('requires the exact manager preview and commits reassignment, booking and history together once',async () => {
+  await create()
+  await create()
+  const window={start:1,end:10,weekends:true,compact:true}
+  const choice=proposeTransfer(await read(),window)!
+  expect(choice).toMatchObject({ownerId:editor,reason:'balance',sourceOpen:2,targetOpen:0})
+  const command={op:'transferAndBook',choice,revision,window}
+  session.user=editor
+  expect((await call(command)).status).toBe(403)
+  resetActor()
+  expect((await call({...command,choice:{...choice,ownerId:ids.outsider}})).status).toBe(409)
+  expect((await call(command,undefined,otherBrand)).status).toBe(409)
+  const results=await Promise.all([call(command),call(command)])
+  expect(results.map(r=>r.status).sort()).toEqual([200,409])
+  const data=await read()
+  expect(data.items.find(row=>row.id===choice.workId)).toMatchObject({
+    ownerId:editor,due:choice.due,revision:2,scheduledAt:new Date(choice.start).toISOString(),
+    changes:[{kind:'assigned',owner:'Alex Chan',previousOwner:'Manager'}],
+  })
+  expect(data.schedule).toHaveLength(1)
+  expect(proposeTransfer(data,window)).toBeNull()
+})
+
+it('does not transfer or schedule a review after a new capacity limit blocks the proposed owner',async()=>{
+  await create()
+  await create()
+  const window={start:1,end:10,weekends:true,compact:false}
+  const before=await read()
+  const choice=proposeTransfer(before,window)!
+  const capacityVersion=before.assignees.find(m=>m.id===editor)!.capacityVersion
+  expect((await call({op:'setCapacity',revision,memberId:editor,capacityVersion,limit:0})).status).toBe(200)
+  expect((await call({op:'transferAndBook',revision,choice,window})).status).toBe(409)
+  const changed=await read()
+  expect(proposeTransfer(changed,window)).toBeNull()
+  expect(changed.schedule).toEqual([])
+  expect(changed.items.every(row=>row.ownerId===ids.manager && row.revision===1)).toBe(true)
+  await call({op:'setCapacity',revision,memberId:editor,capacityVersion:capacityVersion+1,limit:null})
+})
 
 it('commits the exact booking preview once, refusing stale, edited, repeated or unauthorized groups', async () => {
   await create()
@@ -279,6 +319,47 @@ const watchlist = async () => {
   expect(response.status).toBe(200)
   return response.json()
 }
+
+it('reserves reminders per recovery, alters the lead window, and releases ownership without changing health',async()=>{
+  await recovered(3)
+  const mine=async()=> (await portfolio(new Request('http://localhost/customers?group=mine'))).json()
+  const cmd={op:'setFollowup',revision,recoveryVersion:2,followupVersion:0,hours:120}
+  expect((await watchlist()).summary.watch).toBe(0)
+  session.user=editor
+  expect((await call(cmd)).status).toBe(403)
+  resetActor()
+  expect((await call({...cmd,hours:999})).status).toBe(400)
+  expect((await call({...cmd,recoveryVersion:1})).status).toBe(409)
+  expect((await call(cmd,undefined,otherBrand)).status).toBe(409)
+  expect((await Promise.all([call(cmd),call(cmd)])).map(r=>r.status).sort()).toEqual([200,409])
+  const saved=await mine()
+  expect(saved.rows[0]).toMatchObject({watch:'soon',followup:{version:1,mine:true,owner:'Manager',hours:120}})
+  expect(saved.summary).toMatchObject({watch:1,mine:1,resolved:1})
+  expect((await call({...cmd,hours:24,followupVersion:1})).status).toBe(200)
+  expect((await mine()).summary).toMatchObject({mine:1,watch:0})
+  expect((await call({...cmd,hours:null,followupVersion:2})).status).toBe(200)
+  expect((await mine()).rows).toEqual([])
+  await expect(session.pg!.exec('delete from weekly_review_followup_events')).rejects.toThrow(/permission denied/)
+  await call({op:'revoke',revision})
+  expect((await call({...cmd,followupVersion:3})).status).toBe(409)
+})
+
+it('protects a current manager’s follow-up and permits takeover when they lose their role',async()=>{
+  const pg=session.pg!
+  await recovered(3)
+  const cmd={op:'setFollowup',revision,recoveryVersion:2,followupVersion:0,hours:120}
+  await pg.query("select enterprise_set_role($1,$2,$3,'manager',1,$4,'Second manager')",
+    [ids.account,ids.manager,editor,randomUUID()])
+  session.user=editor
+  expect((await call(cmd)).status).toBe(200)
+  resetActor()
+  expect((await call({...cmd,followupVersion:1,hours:null})).status).toBe(409)
+  expect((await call({...cmd,followupVersion:1})).status).toBe(409)
+  await pg.query("select enterprise_set_role($1,$2,$3,'editor',2,$4,'Restore editor')",
+    [ids.account,ids.manager,editor,randomUUID()])
+  expect((await call({...cmd,followupVersion:1})).status).toBe(200)
+  expect((await watchlist()).rows[0].followup).toMatchObject({mine:true,version:2})
+})
 
 it('captures a due checkpoint once and never accepts a supplied health label, stale version or other brand',async () => {
   await recovered(8)

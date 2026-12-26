@@ -17,7 +17,7 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s11'
+const output = 'artifacts/weekly-review-s12'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -105,6 +105,9 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await button(t.revoke).waitFor()
     await button(t.checkAgain).click()
     await page.getByText(t.checks.ready).waitFor()
+    await button(t.reviewRelease).click()
+    await page.getByText(t.releasePending).waitFor()
+    await capture('release-incomplete','weekly-release')
     await button(t.diagnose).click()
     await page.getByText(/MCP 2025-06-18/).waitFor()
     await page.reload()
@@ -119,6 +122,18 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(posted).toBe(beforeReceipt)
     writeFileSync(output + '/readiness-' + lang + '.json',JSON.stringify(receipt,null,2))
     await capture('permissions')
+    await button(t.reviewRelease).click()
+    await page.getByText(t.releasePassed).waitFor()
+    await page.getByText(t.releaseBlocked).waitFor()
+    const [releaseFile]=await Promise.all([page.waitForEvent('download'),button(t.releaseSave).click()])
+    const releaseText=readFileSync(await releaseFile.path(),'utf8')
+    const releaseReport=JSON.parse(releaseText)
+    expect(releaseReport).toMatchObject({format:'weekly-release-review.v1',offlinePassed:true,
+      liveRelease:'blocked',externalSpend:0,liveVerified:false})
+    expect(Object.values(releaseReport.checks)).toEqual(Array(8).fill(true))
+    expect(releaseText).not.toContain(ids.client)
+    writeFileSync(output+'/release-review-'+lang+'.json',releaseText)
+    await capture('release','weekly-release')
     await page.getByText(t.contractReview).click()
     const beforeFile = posted
     const compare = async (value: object) => page.getByLabel(t.contractPick).setInputFiles({
@@ -440,6 +455,18 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await capture('durability-mobile','recovery-outcomes')
     await page.setViewportSize({width:1080,height:920})
     await capture('recovered', 'weekly-customers')
+    await page.getByLabel(t.leadLabel).selectOption('120')
+    await button(t.takeFollowup).click()
+    await page.getByText(t.followupSaved).waitFor()
+    await button(t.myFollowups+' 1').click()
+    await page.getByText('Trail Essentials').waitFor({state:'hidden'})
+    await capture('my-followups','weekly-customers')
+    await page.reload()
+    await button(t.leaveFollowup).waitFor()
+    expect(await page.getByLabel(t.leadLabel).inputValue()).toBe('120')
+    await page.setViewportSize({width:375,height:812})
+    await capture('followup-mobile','customer-recovery')
+    await page.setViewportSize({width:1080,height:920})
     // Move the existing observations before the recovered episode to open its first follow-up window.
     const db=session.pg!
     await db.exec('reset role')
@@ -556,11 +583,16 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(await trend.innerText()).toContain('1 / 3')
     expect(await page.getByTestId('weekly-accuracy').innerText()).toContain('1 / 1')
     await page.getByTestId('weekly-confidence').getByText(t.confidenceState.uncertain).waitFor()
+    expect(await page.getByTestId('rank-validation').innerText()).toContain('1 / 1')
+    await capture('validation-mobile','rank-validation')
     expect(await page.getByTestId('ranking-repeat').getByText(t.repeatState.consistent,{exact:true})
       .locator('..').locator('dd').innerText()).toBe('1')
     const beforeDemand=posted
     await page.getByLabel(t.demandCapacity).fill('1')
     await page.getByText(t.demandShortfall.replace('{n}','2')).waitFor()
+    await page.getByText(t.forecastValidation).click()
+    await page.getByText(t.errorMetric.mae,{exact:true}).waitFor()
+    await capture('forecast-validation-mobile','forecast-validation')
     await capture('demand-mobile','weekly-demand')
     expect(posted).toBe(beforeDemand)
     await capture('trend','weekly-response')
@@ -569,10 +601,40 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await capture('trend-desktop','weekly-response')
     await capture('accuracy-desktop','weekly-accuracy')
     await capture('demand','weekly-demand')
+    await capture('forecast-validation','forecast-validation')
+    await capture('validation','rank-validation')
     await page.getByLabel(t.demandCapacity).fill('4')
     await page.getByText(t.demandCovered).waitFor()
     await page.reload()
     expect(await page.getByLabel(t.demandCapacity).inputValue()).toBe('')
+    // Exercise confirmation separately from the earlier same-owner batch workflow.
+    await page.goto('about:blank')
+    for (let i=0;i<2;i++) {
+      const next={...await report(),revision:grant.revision}
+      await call({...next,op:'request'})
+      await session.tasks.shift()!()
+      session.user=ids.admin
+      await call({...next,op:'decide',decision:'accept',version:1})
+      session.user=ids.manager
+      expect((await call({...next,op:'createWork',version:2})).status).toBe(200)
+    }
+    await page.goto('http://localhost/' + lang + '/dashboard/' + ids.client + '/actions')
+    await page.getByText(t.slotSuggestions).click()
+    const beforeMove=posted
+    await button(t.moveReview).click()
+    expect(await usage.locator('summary').filter({hasText:'Alex Chan'}).innerText()).toContain(t.utilPreview+' 1')
+    expect(await usage.locator('summary').filter({hasText:'Manager'}).innerText()).toContain(t.utilPreview+' 0')
+    const proposedTime=await page.getByTestId('capacity-move').locator('time').innerText()
+    await capture('move-review','weekly-suggestions')
+    expect(posted).toBe(beforeMove)
+    await button(t.moveConfirm).click()
+    await page.getByText(t.moveSaved).waitFor()
+    expect(posted).toBe(beforeMove+1)
+    await page.reload()
+    const booked=page.getByTestId('weekly-schedule')
+    await booked.getByText(proposedTime).waitFor()
+    expect(await booked.innerText()).toContain('Alex Chan')
+    await capture('move-booked','weekly-schedule')
     await page.goto('http://localhost/connections')
     await button(t.revoke).click()
     await button(t.save).waitFor()
@@ -597,7 +659,7 @@ async function seedHistory(revision: number, higher: string) {
     [ids.account,ids.client])
   await pg.query(`update weekly_review_work_events set rank_at_start=case when work_item_id=$3 then $5::jsonb else $6::jsonb end
     where account_id=$1 and client_id=$2 and work_item_id in ($3,$4) and kind='started'`,
-    [ids.account,ids.client,higher,lower,JSON.stringify({position:1,priority:3,score:0.1,peers:[{ id:lower,position:2,reversedByVotes:false }]}),
+    [ids.account,ids.client,higher,lower,JSON.stringify({position:1,priority:3,score:0.1,peers:[{ id:lower,position:2,reversedByVotes:false,baselineTied:false }]}),
       JSON.stringify({position:2,priority:3,score:0,peers:[]})])
   await pg.exec('set role aeo_app')
   await pg.query(`insert into weekly_review_work_events(account_id,client_id,job_id,work_item_id,grant_revision,

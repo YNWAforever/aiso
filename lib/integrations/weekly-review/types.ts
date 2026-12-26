@@ -4,6 +4,7 @@ export const decisions = ['accept', 'return', 'dismiss'] as const
 export type Decision = typeof decisions[number]
 export type GrantInput = { pages: string[]; currency: string; simulate: boolean }
 export type Connection = {
+  releaseReview?: ReturnType<typeof import('./release').reviewRelease>
   policy: ReviewPolicy
   preflight?: import('./creative-max').Preflight
   diagnostic?: { status: import('./creative-max').Diagnostic['status'] | 'guard'; protocol: string
@@ -51,6 +52,7 @@ export type ReviewException = {
   caseVersion: number; jobId: string; occurrence: string
 }
 export type ExceptionSummary = {
+  validation: ReturnType<typeof import('./outlook').validateForecast>
   deadlines: { hours:number; due:number }[]
   approaching: number
   warnings: { artifactId: string; risk: 'polls' | 'delay' | 'draft'; deadline: string }[]
@@ -89,6 +91,7 @@ export type Monitor = {
   attention: ReviewException[]
 }
 export type CustomerRow = {
+  followup: { version:number; owner:string|null; mine:boolean; hours:number|null } | null
   watch: 'returned' | 'quiet' | 'due' | 'soon' | 'nextWeek' | 'expiry' | 'gap' | 'setback' | null
   durability: DurabilityPoint[]
   group: RecoveryGroup
@@ -112,7 +115,7 @@ export type HealthPoint = {
   week: string; health: 'attention' | 'watch' | 'clear' | 'quiet'; open: number; overdue: number; escalations: number
   exceptions: number; blocked: number; unmeasured: number
 }
-export type RecoveryGroup = 'all' | 'start' | 'active' | 'due' | 'recovered' | 'watch'
+export type RecoveryGroup = 'all' | 'start' | 'active' | 'due' | 'recovered' | 'watch' | 'mine'
 export type DurabilityState = 'sustained' | 'relapsed' | 'pending' | 'unknown'
 export type DurabilityPoint = { days: number; state: DurabilityState; opens: string; closes: string }
 export type DurabilityTotals = Record<DurabilityState,number> & { days: number }

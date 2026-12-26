@@ -16,12 +16,13 @@ import { freezeRank } from './accuracy'
 import { savePolicy } from './automation'
 import { coordinate, parsePlan } from './coordination'
 import { setCapacity, setTarget, triage } from './management'
-import { captureCheckpoint, reviewRecovery } from './customers'
+import { captureCheckpoint, manageFollowup, reviewRecovery } from './customers'
 import { recordFeedback } from './calibration'
 import { scheduleReview, parseStart } from './scheduling'
-import { bookingLimit, previewBookings } from './optimizer'
+import { bookingLimit, previewBookings, proposeTransfer } from './optimizer'
 import { preflight } from './creative-max'
 import { diagnosticView, recordDiagnostic } from './diagnostics'
+import { reviewRelease } from './release'
 import { readAnswers } from './evidence'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 
@@ -52,11 +53,14 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
     if (request.method === 'GET' && params.size === 1 && params.get('monitor') === '1') {
       return json(await monitor(actor, editor))
     }
-    const connectionView = async () => {
+    const connectionView = async (reviewRevision?:number) => {
       const status = readiness(adapter)
       const current = await connection(actor)
-      return json({ ...current, diagnostic: await diagnosticView(actor, current), preflight: status === 'ready' ? await preflight()
-        : status === 'budget' ? 'allowance' : 'unavailable' })
+      const view = { ...current, diagnostic: await diagnosticView(actor, current), preflight: status === 'ready' ? await preflight()
+        : status === 'budget' ? 'allowance' as const : 'unavailable' as const }
+      if (reviewRevision===undefined) return json(view)
+      if (!current.manager || reviewRevision!==current.revision) return conflict()
+      return json({ ...view,releaseReview:reviewRelease(view) })
     }
     if (request.method === 'GET' && !params.size) return await connectionView()
     let input: Record<string, unknown>
@@ -71,15 +75,24 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
       const raw = await readOutcomeJson(request)
       const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls','workId','expectedRevision','ownerId','due',
         'autoMeasure','reminderDays','policyVersion','memberId','limit','capacityVersion','jobId','occurrence','caseVersion','recoveryVersion',
-        'start','vote','voteVersion','hours','targetVersion','slots','window','days'])
-      if (op === 'bookSlots') {
-        if (!editor) throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
-        const body = object(raw,['op','revision','slots','window'])
+        'start','vote','voteVersion','hours','targetVersion','slots','window','days','followupVersion','choice'])
+      if (op === 'bookSlots' || op === 'transferAndBook') {
+        if (!editor || (op==='transferAndBook' && role!=='manager')) throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
+        const body = object(raw,['op','revision',op==='bookSlots'?'slots':'choice','window'])
         const grant = revision(body.revision)
         const hours = object(body.window,['start','end','weekends','compact'])
         const start = revision(hours.start), end = revision(hours.end)
-        if (start >= end || end > 24 || typeof hours.weekends !== 'boolean' || typeof hours.compact !== 'boolean'
-          || !Array.isArray(body.slots) || body.slots.length < 2 || body.slots.length > bookingLimit) invalid()
+        if (start >= end || end > 24 || typeof hours.weekends !== 'boolean' || typeof hours.compact !== 'boolean') invalid()
+        const window={start,end,weekends:hours.weekends,compact:hours.compact}
+        if (op==='transferAndBook') {
+          const data=await monitor(actor,editor)
+          const choice=proposeTransfer(data,window)
+          if (!choice || data.revision!==grant || !isDeepStrictEqual(choice,body.choice)) return conflict()
+          const {workId,version,expectedRevision,ownerId,due}=choice
+          await coordinate(actor,{op:'assignWork',workId,revision:grant,version,expectedRevision,ownerId,due},choice)
+          return json(await monitor(actor,editor))
+        }
+        if (!Array.isArray(body.slots) || body.slots.length < 2 || body.slots.length > bookingLimit) invalid()
         const slots = body.slots.map(value => {
           const s = object(value,['workId','version','expectedRevision','start'])
           return { workId:uuid(s.workId), version:revision(s.version), expectedRevision:revision(s.expectedRevision),
@@ -87,7 +100,7 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
         })
         if (new Set(slots.map(s => s.workId)).size !== slots.length) invalid()
         const data = await monitor(actor,editor)
-        const proposed = previewBookings(data,{ start,end,weekends:hours.weekends,compact:hours.compact })
+        const proposed = previewBookings(data,window)
         if (data.revision !== grant || !isDeepStrictEqual(slots,proposed.slots.slice(0,bookingLimit))) {
           return conflict()
         }
@@ -112,6 +125,14 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
           version: revision(body.version), expectedRevision: revision(body.expectedRevision),
           start: op === 'scheduleWork' ? parseStart(body.start) : null })
         return json(await monitor(actor, editor))
+      }
+      if (op === 'setFollowup') {
+        if (role !== 'manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
+        const body=object(raw,['op','revision','recoveryVersion','followupVersion','hours'])
+        const hours=body.hours===null ? null : revision(body.hours)
+        if (hours!==null && ![24,48,72,120].includes(hours)) invalid()
+        return json(await manageFollowup(actor,revision(body.revision),revision(body.recoveryVersion),
+          revision(body.followupVersion),hours))
       }
       if (op === 'captureCheckpoint') {
         if (role !== 'manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
@@ -147,6 +168,11 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
         await savePolicy(actor, revision(body.revision), { version: revision(body.policyVersion),
           autoMeasure: body.autoMeasure, reminderDays })
         return json(await monitor(actor, editor))
+      }
+      if (op === 'reviewRelease') {
+        if (role !== 'manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
+        const body=object(raw,['op','revision'])
+        return await connectionView(revision(body.revision))
       }
       if (op === 'diagnose') {
         object(raw, ['op'])

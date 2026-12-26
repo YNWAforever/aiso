@@ -52,6 +52,9 @@ export function WeeklyUtilisation({ data,hours,slots,showTitle }: {
 
 export function ExceptionForecast({ summary }: { summary:ExceptionSummary }) {
   const t=useTranslations('weeklyReview')
+  const locale=useLocale()
+  const value=new Intl.NumberFormat(locale,{maximumFractionDigits:2})
+  const {validation}=summary
   const [capacity,setCapacity]=useState('')
   const demand=claimOutlook(summary.trend)
   const active=summary.deadlines.at(-1)?.due || summary.overdue
@@ -88,5 +91,26 @@ export function ExceptionForecast({ summary }: { summary:ExceptionSummary }) {
         <p>{t('demandRule')}</p>
       </div>
     </>}
+    <details className="border-t border-border" data-testid="forecast-validation">
+      <summary className="cursor-pointer py-3 font-semibold">{t('forecastValidation')}</summary>
+      {validation ? <div className="space-y-3">
+        <dl className="grid grid-cols-2 gap-2 md:grid-cols-4">
+          {(['mae','baselineMae','bias','wape'] as const).map(key=><div key={key} className="rounded-lg bg-muted/60 p-2">
+            <dt className="text-xs">{t('errorMetric.'+key)}</dt>
+            <dd className="mt-1 font-semibold tabular-nums">{key!=='wape' ? value.format(validation[key])
+              : validation.wape===null ? t('notComparable') : new Intl.NumberFormat(locale,
+                {style:'percent',maximumFractionDigits:1}).format(validation.wape)}</dd>
+          </div>)}
+        </dl>
+        <p>{t('forecastUnder',{n:validation.under,total:validation.windows.length})}</p>
+        <p className="text-xs text-muted-foreground">{t('forecastValidationHelp')}</p>
+        <dl className="max-h-56 divide-y divide-border overflow-auto text-xs tabular-nums">
+          {[...validation.windows].reverse().map(row=><div key={row.start} className="flex flex-wrap justify-between gap-1 py-2">
+            <dt>{row.start} – {row.end}</dt>
+            <dd>{t('forecastRow',row)}</dd>
+          </div>)}
+        </dl>
+      </div> : <p className="text-xs text-muted-foreground">{t('forecastNotReady')}</p>}
+    </details>
   </section>
 }

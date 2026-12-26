@@ -2,6 +2,7 @@ import 'server-only'
 import { db } from '@/lib/db'
 import type { Actor } from './store'
 import type { ExceptionSummary } from './types'
+import { validateForecast } from './outlook'
 
 /** A case leaving the queue does not establish resolution. Require a verified
  * draft, a measurement for that exact report or a recorded unresolved close. */
@@ -42,6 +43,12 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
       where e.account_id=${accountId}::uuid and e.client_id=${clientId}::uuid and e.grant_revision=${revision}
         and e.kind='take' and e.recorded_at>=p.updated_at and e.recorded_at<=now()
       order by e.job_id,e.occurrence,e.version
+    ), daily as (
+      select d.date,count(f.recorded_at)::int as claims
+      from permission p cross join lateral (
+        select (now() at time zone 'UTC')::date-i as date from generate_series(1,28) i
+      ) d left join first_claims f on (f.recorded_at at time zone 'UTC')::date=d.date
+      where (d.date::timestamp at time zone 'UTC')>=p.updated_at group by d.date
     ), trend as (
       select w.week,
         case when p.updated_at >= ((w.week+7)::timestamp at time zone 'UTC') then 'none'
@@ -96,6 +103,7 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
       from cases group by category
     )
     select count(*) filter(where active)::int as open,
+      coalesce((select jsonb_agg(d order by d.date) from daily d),'[]'::jsonb) as daily,
       (select jsonb_agg(b order by b.hours) from (
         select horizon.hours,count(*) filter(where c.waiting<=c.hours*60 and
           c.hours*60-c.waiting<=horizon.hours*60)::int as due
@@ -117,5 +125,6 @@ export async function exceptionSummary(scope: Actor, revision: number): Promise<
         and client_id=${clientId}::uuid and grant_revision=${revision}),0) as "targetVersion",
       coalesce((select jsonb_agg(b order by b.category) from breakdown b),'[]'::jsonb) as breakdown
     from cases`
-  return row as ExceptionSummary
+  const { daily,...summary } = row
+  return { ...summary,validation:validateForecast(daily) } as ExceptionSummary
 }
