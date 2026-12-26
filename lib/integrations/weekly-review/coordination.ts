@@ -24,7 +24,9 @@ export async function coordinate(scope: Actor, cmd: Coordination) {
       select w.id,w.account_id,w.client_id,w.owner_id,w.due_at,w.source_id,
         enterprise_active_member_role(w.account_id,${actor}::uuid) as actor_role,
         weekly_work_attention(w.account_id,w.client_id,w.id) as attention,
-        (g.expires_at at time zone 'UTC')::date as expires
+        (g.expires_at at time zone 'UTC')::date as expires,
+        exists(select 1 from weekly_member_load(w.account_id,${actor}::uuid,${plan?.ownerId ?? null}::uuid) l
+          where l.maximum is not null and l.open_count>=l.maximum) as at_limit
       from evidence_work_items w
       join weekly_review_work_events e on e.account_id=w.account_id and e.client_id=w.client_id
         and e.work_item_id=w.id and e.job_id=w.source_id and e.kind='created'
@@ -41,6 +43,7 @@ export async function coordinate(scope: Actor, cmd: Coordination) {
         and w.revision=${expectedRevision}
         and case ${kind}::text
           when 'assigned' then p.actor_role='manager'
+            and (not p.at_limit or p.owner_id=${plan?.ownerId ?? null}::uuid)
             and enterprise_active_member_role(p.account_id,${plan?.ownerId ?? null}::uuid) in ('editor','manager')
             and ${plan?.due ?? null}::date between (now() at time zone 'UTC')::date and p.expires
             and (p.owner_id is distinct from ${plan?.ownerId ?? null}::uuid or p.due_at is distinct from ${plan?.due ?? null}::date)
@@ -49,11 +52,14 @@ export async function coordinate(scope: Actor, cmd: Coordination) {
           when 'acknowledged' then p.actor_role='manager' and p.attention in ('requested','overdue','unavailable')
         end
       returning w.*,p.owner_id as old_owner,p.due_at as old_due,p.attention
-    )
+    ), logged as (
     insert into weekly_review_work_events(account_id,client_id,job_id,work_item_id,grant_revision,decision_version,
       actor_id,kind,work_revision,owner_id,due_at,previous_owner_id,previous_due_at,reason)
     select account_id,client_id,source_id,id,${revision},${version},updated_by,${kind},revision,owner_id,due_at,
       old_owner,old_due,case ${kind}::text when 'escalated' then 'requested' when 'acknowledged' then attention end
-    from changed returning work_item_id`)
+    from changed returning work_item_id)
+    select work_item_id from logged union all
+    select null::uuid from current_plan where at_limit and owner_id is distinct from ${plan?.ownerId ?? null}::uuid`)
   if (!rows.length) conflict()
+  if (!rows[0].work_item_id) throw new OutcomeError('WEEKLY_CAPACITY_REACHED',409)
 }

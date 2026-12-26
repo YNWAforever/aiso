@@ -15,6 +15,7 @@ it('preserves the Sprint 3 measurement, rejects a second entry for that week, an
     await pg.exec('reset role')
     await pg.exec(readFileSync('supabase/migrations/134_weekly_review_coordination.sql', 'utf8'))
     await pg.exec(readFileSync('supabase/migrations/135_weekly_review_automation.sql', 'utf8'))
+    await pg.exec(readFileSync('supabase/migrations/136_weekly_review_management.sql', 'utf8'))
     await pg.exec('set role aeo_app')
     expect((await pg.query("select facts, report_id from weekly_review_work_events where kind='measured'")).rows).toEqual(first)
     await expect(pg.exec(`insert into weekly_review_work_events(account_id,client_id,job_id,work_item_id,grant_revision,

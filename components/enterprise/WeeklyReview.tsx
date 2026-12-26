@@ -6,6 +6,7 @@ import { ArrowDown, Check, LockKeyhole, RefreshCw, RotateCcw, X } from 'lucide-r
 import { guidedActionsHref, guidedAssistantConnectionsHref, guidedExecutiveReportHref } from '@/lib/operating-loop/links'
 import { decisions, type Connection, type Release, type Review } from '@/lib/integrations/weekly-review/types'
 import { WeeklyAnswers } from '@/components/enterprise/WeeklyAnswers'
+import { WeeklyContract } from '@/components/enterprise/WeeklyContract'
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60'
 const primary = button + ' border-transparent bg-primary text-primary-foreground hover:bg-primary/90'
@@ -16,7 +17,7 @@ function useWeekly<T>(clientId: string, release?: Release) {
   const endpoint = '/api/dashboard/clients/' + encodeURIComponent(clientId) + '/weekly-review'
   const [data, setData] = useState<T>()
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<'invalid' | 'conflict' | 'forbidden' | 'error'>()
+  const [error, setError] = useState<'invalid' | 'conflict' | 'forbidden' | 'error' | 'capacityFull'>()
   const inFlight = useRef(false)
   const request = useCallback(async (body?: object) => {
     if (inFlight.current) return
@@ -29,6 +30,10 @@ function useWeekly<T>(clientId: string, release?: Release) {
         ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...release, ...body }) }),
       })
       if (!res.ok) {
+        if (res.status === 409 && (await res.json()).error === 'WEEKLY_CAPACITY_REACHED') {
+          setError('capacityFull')
+          return
+        }
         setError(res.status === 409 ? 'conflict' : res.status === 400 ? 'invalid' : res.status === 403 ? 'forbidden' : 'error')
         if (res.status !== 400) setData(undefined)
         return
@@ -55,7 +60,7 @@ function useWeekly<T>(clientId: string, release?: Release) {
 }
 
 function Frame({ title, label, error, children, refresh }: {
-  title: string; label?: string; error?: 'invalid' | 'conflict' | 'forbidden' | 'error'
+  title: string; label?: string; error?: 'invalid' | 'conflict' | 'forbidden' | 'error' | 'capacityFull'
   children: ReactNode; refresh: () => void
 }) {
   const t = useTranslations('weeklyReview')
@@ -116,6 +121,7 @@ export function WeeklyConnection({ clientId }: { clientId: string }) {
             </div>
             <button className={button} disabled={busy} onClick={() => request({ op: 'diagnose' })}>{t('diagnose')}</button>
           </div>}
+          {data.manager && <WeeklyContract />}
         </div>}
         <form key={data.revision} className="space-y-4" onSubmit={event => {
           event.preventDefault()

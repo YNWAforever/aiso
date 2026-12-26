@@ -1,32 +1,54 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
+import { useState } from 'react'
 import type { Monitor, ReviewPolicy } from '@/lib/integrations/weekly-review/types'
 
-export function WeeklyTeam({ data, busy, save }: {
+export function WeeklyTeam({ data, busy, save, setLimit }: {
   data: Monitor; busy: boolean; save: (policy: ReviewPolicy) => void
+  setLimit: (id: string, version: number, maximum: number | null) => void
 }) {
   const t = useTranslations('weeklyReview')
+  const [editing, edit] = useState(false)
   const { policy } = data
   const ranked = [...data.assignees].sort((a,b) => b.open - a.open || b.overdue - a.overdue)
   const maximum = Math.max(...ranked.map(person => person.open), 1)
   return <div className="grid items-start gap-4 lg:grid-cols-2">
     <section className="min-w-0 space-y-3">
-      <h3 className="font-semibold">{t('workload')}</h3>
-      <p className="text-xs text-muted-foreground">{t('teamScope')}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">{t('workload')}</h3>
+        <button onClick={() => edit(!editing)} aria-expanded={editing} className="min-h-11 text-sm font-semibold text-primary-accessible underline">
+          {t(editing ? 'cancel' : 'changeLimit')}
+        </button>
+      </div>
+      <p className="text-xs text-muted-foreground">{t(editing ? 'capacityHelp' : 'teamScope')}</p>
       <ul className="max-h-64 divide-y divide-border overflow-auto">
         {ranked.map(person => <li key={person.id} className="space-y-1.5 py-2 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-1">
             <span className="font-semibold">{person.name}</span>
-            <span className="tabular-nums">{t('openCount')} · {person.open}</span>
+            <span className="tabular-nums">{person.limit === null ? t('openCount') + ' · ' + person.open :
+              t('capacityUsed', { open: person.open, limit: person.limit })}</span>
           </div>
           <div aria-hidden className="flex h-1.5 overflow-hidden rounded-full bg-muted">
-            <span className="bg-amber-600" style={{ width: person.overdue / maximum * 100 + '%' }} />
-            <span className="bg-primary" style={{ width: (person.open - person.overdue) / maximum * 100 + '%' }} />
+            <span className="bg-amber-600" style={{ width: person.overdue / Math.max(1, person.open, person.limit ?? maximum) * 100 + '%' }} />
+            <span className="bg-primary" style={{ width: (person.open - person.overdue) / Math.max(1, person.open, person.limit ?? maximum) * 100 + '%' }} />
           </div>
           <p className="text-xs text-muted-foreground">
             {t('overdue')} {person.overdue} · {t('dueSoon')} {person.dueSoon} · {t('escalations')} {person.escalations}
           </p>
+          {person.limit !== null && person.open >= person.limit && <p className="text-xs font-semibold text-tone-warning-fg">
+            {t(person.open > person.limit ? 'limitOver' : 'limitReached')}
+          </p>}
+          {editing && <form key={person.capacityVersion} className="flex flex-wrap items-center gap-2" onSubmit={event => {
+            event.preventDefault()
+            const value = String(new FormData(event.currentTarget).get('maximum'))
+            const next = value === '' ? null : Number(value)
+            if (next !== person.limit) setLimit(person.id, person.capacityVersion, next)
+          }}>
+            <input type="number" min={0} max={10000} name="maximum" aria-label={t('capacityLabel', { name: person.name })}
+              className="min-h-11 w-24 rounded-md border border-border bg-background px-2" defaultValue={person.limit ?? ''} />
+            <button className="min-h-11 rounded-md border border-border px-3 text-sm font-semibold" disabled={busy}>{t('saveLimit')}</button>
+          </form>}
         </li>)}
       </ul>
     </section>

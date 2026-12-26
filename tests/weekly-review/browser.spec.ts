@@ -6,7 +6,8 @@ import { mkdirSync } from 'node:fs'
 import { call, editor, pages, path, report, resetActor, route, scope, seed, session } from '../../__tests__/weekly-review/fixture'
 import { randomUUID } from 'node:crypto'
 import { POST as approve } from '@/app/api/clients/[clientId]/enterprise/[action]/route'
-import { GET as customers } from '@/app/api/dashboard/weekly-reviews/route'
+import { GET as customers, POST as snapshotHealth } from '@/app/api/dashboard/weekly-reviews/route'
+import { template } from '@/lib/integrations/weekly-review/contract'
 import { readEnterpriseArtifact } from '@/lib/enterprise/store'
 import { offlineReview } from '@/lib/integrations/weekly-review/creative-max'
 import { ids } from '../../__tests__/enterprise/fixture'
@@ -14,7 +15,7 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s5'
+const output = 'artifacts/weekly-review-s6'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -58,6 +59,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
   const page = await browser.newPage({ locale: lang, viewport: { width: 1200, height: 940 } })
   page.setDefaultTimeout(12000)
   const errors: string[] = []
+  let posted = 0
   page.on('pageerror', err => errors.push(err.message))
   await page.route('**/*', async intercept => {
     const req = intercept.request(), url = new URL(req.url())
@@ -66,8 +68,10 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
       return intercept.abort()
     }
     if (url.pathname === path || url.pathname === '/api/dashboard/weekly-reviews') {
+      if (req.method() === 'POST') posted++
       const request = new Request(req.url(), { method: req.method(), headers: req.headers(), body: req.postData() })
-      const response = url.pathname === path ? await route(request) : await customers(request)
+      const response = url.pathname === path ? await route(request) :
+        await (req.method() === 'POST' ? snapshotHealth : customers)(request)
       return intercept.fulfill({ status: response.status, contentType: 'application/json', body: await response.text() })
     }
     if (url.pathname === '/app.js') return intercept.fulfill({ contentType: 'text/javascript', body: js })
@@ -99,6 +103,17 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.reload()
     await page.getByText(t.guards.replace('{passed}', '3')).waitFor()
     await capture('permissions')
+    await page.getByText(t.contractReview).click()
+    const beforeFile = posted
+    const compare = async (value: object) => page.getByLabel(t.contractPick).setInputFiles({
+      name: 'example.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(value)),
+    })
+    await compare({ ...template, maxUnits: 1 })
+    await page.getByText(t.contractResult.allowance).waitFor()
+    await compare(template)
+    await page.getByText(t.contractResult.matched).waitFor()
+    expect(posted).toBe(beforeFile)
+    await capture('contract')
     await page.goto('http://localhost/report')
     await button(t.ready).click()
     await page.getByText(t.status.queued).waitFor()
@@ -165,6 +180,15 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await button(t.policySave).waitFor()
     expect(await page.getByLabel(t.autoEnable).isChecked()).toBe(true)
     expect(await page.getByLabel(t.reminderDays).inputValue()).toBe('3')
+    await button(t.changeLimit).click()
+    const limit = page.getByLabel(t.capacityLabel.replace('{name}', 'Alex Chan'))
+    await limit.fill('1')
+    await limit.locator('..').getByRole('button', { name: t.saveLimit }).click()
+    await page.getByText(t.limitSaved).waitFor()
+    await capture('capacity', 'weekly-monitor')
+    await button(t.cancel).click()
+    await page.reload()
+    await page.getByText(t.capacityUsed.replace('{open}', '0').replace('{limit}', '1')).waitFor()
     await capture('balance', 'weekly-monitor')
     await currentItem.getByRole('button', { name: t.reviewTransfer }).click()
     expect(await page.getByLabel(t.assignedTo).inputValue()).toBe(editor)
@@ -192,8 +216,20 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.getByText(t.changes).click()
     expect(await page.locator('details').innerText()).toContain(t.assignmentEvent.escalated.replace('{actor}', 'Alex Chan'))
     await capture('escalation', 'weekly-monitor')
+    await session.pg!.query(`insert into weekly_review_health_history(account_id,client_id,grant_revision,week_start,
+      health,open_count,overdue,escalations,exceptions,unmeasured,blocked,actor_id,automatic)
+      select $1,$2,$3,date_trunc('week',now() at time zone 'UTC')::date-i*7,
+        case when i=1 then 'watch' when i=2 then 'clear' else 'attention' end,i,case when i=3 then 1 else 0 end,
+        0,case when i=3 then 1 else 0 end,0,0,$4,true from generate_series(1,3) i`,
+      [ids.account,ids.client,grant.revision,ids.manager])
     await page.getByRole('link', { name: t.viewCustomers }).click()
     await page.getByRole('link', { name: t.openQueue }).waitFor()
+    await button(t.healthSave).click()
+    await page.getByRole('status').first().waitFor()
+    await button(t.healthSave).click()
+    await page.getByText(t.healthUnchanged).waitFor()
+    await page.getByText(t.healthHistory, { exact: false }).click()
+    expect(await page.locator('details').innerText()).toContain(t.healthDirection.worsening)
     await capture('customers', 'weekly-customers')
     await page.setViewportSize({ width: 375, height: 812 })
     await capture('customers-mobile', 'weekly-customers')
@@ -233,6 +269,9 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(await page.locator('table').innerText()).toContain('14 / 30')
     await weeks.last().click()
     expect(await page.locator('table').innerText()).toContain('18 / 30')
+    await page.getByText(t.effectTitle).waitFor()
+    expect(await page.getByTestId('weekly-effectiveness').innerText()).toContain(t.effectState.higher)
+    await capture('effectiveness', 'weekly-effectiveness')
     await capture('outcomes', 'weekly-monitor')
     await page.setViewportSize({ width: 375, height: 812 })
     await capture('outcomes-mobile', 'weekly-monitor')
@@ -254,7 +293,15 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     const openJob = page.getByRole('link', { name: t.openJob })
     await openJob.waitFor()
     expect(await openJob.getAttribute('href')).toContain(artifactId)
+    await button(t.takeException).click()
+    await button(t.releaseException).waitFor()
+    await page.reload()
+    await button(t.releaseException).waitFor()
+    await page.getByText(t.exceptionHistory).click()
+    expect(await page.getByText(t.takenBy.replace('{name}', 'Manager'), { exact: false }).count()).toBe(1)
     await capture('attention', 'weekly-monitor')
+    await button(t.releaseException).click()
+    await button(t.takeException).waitFor()
     await page.goto('http://localhost/report')
     await button(t.checkReceipt).click()
     await button(t.answers).waitFor()

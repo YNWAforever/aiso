@@ -5,6 +5,7 @@ import type { Workload } from './types'
 export function suggestOwner(members: Workload[], ownerId: string) {
   const owner = members.find(person => person.id === ownerId)
   return members.filter(person => person.id !== ownerId && !person.overdue && !person.escalations &&
+    (person.limit === null || person.open < person.limit) &&
     (!owner || person.open + 2 <= owner.open))
     .sort((a, b) => a.open - b.open || a.dueSoon - b.dueSoon || a.id.localeCompare(b.id))[0] ?? null
 }

@@ -1,6 +1,7 @@
 import 'server-only'
 import { db } from '@/lib/db'
 import { connection, type Actor } from './store'
+import { summarizeRecommendations } from './effectiveness'
 import type { Measurement, Monitor } from './types'
 
 const iso = (v: string | Date | null) => v ? new Date(v).toISOString() : null
@@ -11,9 +12,10 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
   const today = new Date().toISOString().slice(0, 10)
   const lastDue = expires?.slice(0, 10) ?? today
   const empty = { pending: 0, stuck: 0, reconcile: 0, blocked: 0, drafts: 0 }
-  if (!active) return { revision, active, canManage: false, manager, policy, today, lastDue, assignees: [], items: [], more: false, counts: empty, attention: [] }
+  if (!active) return { revision, active, canManage: false, manager, policy, today, lastDue, assignees: [], items: [], more: false,
+    counts: empty, attention: [], effectiveness: [] }
   const sql = db()
-  const [jobs, work, members] = await Promise.all([
+  const [jobs, work, members, completed] = await Promise.all([
     sql`
       with visible as (
         select j.artifact_id,j.state,j.updated_at,j.disposition,
@@ -27,8 +29,19 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
         count(*) filter(where stuck)::int stuck,count(*) filter(where state='reconcile')::int reconcile,
         count(*) filter(where state in ('held','failed','budget'))::int blocked,
         count(*) filter(where state='draft' and disposition is null)::int drafts,
-        (select jsonb_agg(x) from (select artifact_id as "artifactId",state,updated_at as updated from visible
-          where state in ('reconcile','held','failed','budget') or stuck order by updated_at desc,artifact_id limit 10) x) attention
+        (select jsonb_agg(x) from (select ex.artifact_id as "artifactId",ex.state,ex.changed_at as updated,
+          ex.job_id as "jobId",ex.occurrence,ex.version as "caseVersion",ex.owner_name as owner,
+          coalesce((select jsonb_agg(audit) from (
+            select h.kind,coalesce(nullif(p.display_name,''),left(p.id::text,8)) as actor,h.recorded_at as at
+            from weekly_review_exception_events h join profiles p on p.account_id=h.account_id and p.id=h.actor_id
+            where h.account_id=${accountId}::uuid and h.client_id=${clientId}::uuid and h.job_id=ex.job_id
+              and h.occurrence=ex.occurrence and h.grant_revision=ex.grant_revision
+              and enterprise_active_member_role(h.account_id,${actor}::uuid)='manager'
+            order by h.version desc limit 5) audit),'[]'::jsonb) as history,
+          coalesce(ex.claimed_by=${actor}::uuid,false) as mine
+          from weekly_open_exceptions(${accountId}::uuid,${clientId}::uuid,${actor}::uuid) ex
+          where ex.grant_revision=${revision}
+          order by (ex.claimed_by is null) desc,ex.changed_at desc,ex.job_id limit 10) x) attention
       from visible`,
     sql`
       select w.id,w.revision,w.operation_status,w.due_at::text as due,w.due_at<(now() at time zone 'UTC')::date
@@ -76,29 +89,39 @@ export async function monitor(scope: Actor, canManage: boolean): Promise<Monitor
         (w.operation_status<>'done') desc,w.updated_at desc,w.id limit 51`,
     manager ? sql`
       select p.id,coalesce(nullif(p.display_name,''),left(p.id::text,8)) as name,
-        load.open_count,load.overdue,load.due_soon,load.escalations
+        load.open_count,load.overdue,load.due_soon,load.escalations,load.maximum,load.capacity_version
       from profiles p join clients c on c.account_id=p.account_id
-      cross join lateral (
-        select count(*)::int open_count,
-          count(*) filter(where w.due_at < (now() at time zone 'UTC')::date)::int overdue,
-          count(*) filter(where w.due_at between (now() at time zone 'UTC')::date and (now() at time zone 'UTC')::date+2)::int due_soon,
-          count(*) filter(where weekly_work_attention(w.account_id,w.client_id,w.id)
-            in ('unavailable','requested','overdue'))::int escalations
-        from evidence_work_items w join weekly_review_work_events e on e.account_id=w.account_id and e.client_id=w.client_id
-          and e.work_item_id=w.id and w.source_id=e.job_id and e.kind='created'
-        where w.account_id=p.account_id and w.owner_id=p.id and w.operation_status<>'done'
-          and w.source_kind='agent-recommendation'
-          and weekly_work_allowed(w.account_id,w.client_id,${actor}::uuid,e.job_id,e.grant_revision,e.decision_version)
-      ) load
+      cross join lateral weekly_member_load(p.account_id,${actor}::uuid,p.id) load
       where p.account_id=${accountId}::uuid and c.id=${clientId}::uuid and c.status='active'
         and enterprise_active_member_role(p.account_id,${actor}::uuid)='manager'
         and enterprise_active_member_role(p.account_id,p.id) in ('editor','manager')
       order by load.open_count,load.overdue,load.escalations,load.due_soon,name,p.id` : [],
+    sql`
+      select j.action,e.facts->'visibility' as baseline,m.facts->'visibility' as latest
+      from weekly_review_work_events e
+      join weekly_reviews j on j.account_id=e.account_id and j.client_id=e.client_id and j.id=e.job_id
+        and j.artifact_id=e.report_id and j.content_hash=e.report_hash
+      join evidence_work_items w on w.account_id=e.account_id and w.client_id=e.client_id and w.id=e.work_item_id
+        and w.source_id=j.id and w.source_kind='agent-recommendation' and w.operation_status='done'
+      join weekly_review_work_events done on done.account_id=e.account_id and done.client_id=e.client_id
+        and done.job_id=j.id and done.work_item_id=w.id and done.kind='completed'
+      left join lateral (
+        select f.facts from weekly_review_work_events f where f.account_id=e.account_id and f.client_id=e.client_id
+          and f.job_id=e.job_id and f.work_item_id=e.work_item_id and f.kind='measured'
+          and f.grant_revision=e.grant_revision and f.decision_version=e.decision_version
+        order by f.facts->>'start' desc limit 1
+      ) m on true
+      where e.account_id=${accountId}::uuid and e.client_id=${clientId}::uuid and e.grant_revision=${revision}
+        and e.kind='created' and weekly_work_allowed(e.account_id,e.client_id,${actor}::uuid,e.job_id,e.grant_revision,e.decision_version)`,
   ])
   const { attention, ...counts } = jobs[0]
   return {
+    effectiveness: summarizeRecommendations(completed.map(row => ({
+      action: row.action, baseline: row.baseline, latest: row.latest,
+    }))),
     revision, active, canManage, manager, policy, today, lastDue, assignees: members.map(row => ({
       id: row.id, name: row.name, open: row.open_count, overdue: row.overdue, dueSoon: row.due_soon, escalations: row.escalations,
+      limit: row.maximum, capacityVersion: row.capacity_version,
     })),
     counts: counts as Monitor['counts'], attention: attention ?? [], more: work.length > 50,
     items: work.slice(0, 50).map(row => {

@@ -8,6 +8,7 @@ import { compareWeeks } from '@/lib/integrations/weekly-review/outcomes'
 import type { Coordination, Monitor, TrackedWork, WeeklySnapshot, WorkAction } from '@/lib/integrations/weekly-review/types'
 import { WeeklyAssignment } from '@/components/enterprise/WeeklyAssignment'
 import { WeeklyTeam } from '@/components/enterprise/WeeklyTeam'
+import { WeeklyEffectiveness } from '@/components/enterprise/WeeklyEffectiveness'
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60'
 const link = 'inline-flex min-h-11 items-center text-sm font-semibold text-primary-accessible underline underline-offset-4'
@@ -116,17 +117,17 @@ function WorkCard({ item, clientId, data, busy, advance }: {
 export function WeeklyMonitor({ clientId }: { clientId: string }) {
   const t = useTranslations('weeklyReview'), lang = useLocale()
   const [data, setData] = useState<Monitor>()
-  const [error, setError] = useState<'notReady' | 'workConflict' | 'error'>()
+  const [error, setError] = useState<'notReady' | 'workConflict' | 'error' | 'capacityFull'>()
   const [busy, setBusy] = useState(false)
   const [mine, setMine] = useState(false)
-  const [policySaved, setPolicySaved] = useState(false)
+  const [saved, setSaved] = useState<'limitSaved' | 'policySaved'>()
   const active = useRef(false)
   const anchored = useRef(false)
   const load = useCallback(async (body?: { op: string; [field: string]: unknown }) => {
     if (active.current) return
     active.current = true
     setBusy(true)
-    setPolicySaved(false)
+    setSaved(undefined)
     try {
       const response = await fetch('/api/dashboard/clients/' + encodeURIComponent(clientId) + '/weekly-review' + (body ? '' : '?monitor=1'), {
         cache: 'no-store', redirect: 'error',
@@ -135,12 +136,13 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
       const result = await response.json()
       if (!response.ok) {
         if (result.error === 'FOLLOWUP_NOT_READY') { setError('notReady'); return }
+        if (result.error === 'WEEKLY_CAPACITY_REACHED') { setError('capacityFull'); return }
         setData(undefined)
         setError(response.status === 409 ? 'workConflict' : 'error')
         return
       }
       setData(result)
-      setPolicySaved(body?.op === 'setPolicy')
+      if (body?.op === 'setPolicy' || body?.op === 'setCapacity') setSaved(body.op === 'setPolicy' ? 'policySaved' : 'limitSaved')
       setError(undefined)
     } catch { setData(undefined); setError('error') }
     finally { setBusy(false); active.current = false }
@@ -179,20 +181,36 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
       </dl>
       {data.counts.stuck > 0 && <p className="text-xs text-muted-foreground">{t('countsHelp')}</p>}
       {data.manager && data.active && <WeeklyTeam data={data} busy={busy}
+        setLimit={(memberId, capacityVersion, limit) => load({ op: 'setCapacity', revision: data.revision, memberId, capacityVersion, limit })}
         save={policy => load({ op: 'setPolicy', revision: data.revision, policyVersion: policy.version,
           autoMeasure: policy.autoMeasure, reminderDays: policy.reminderDays })} />}
-      {policySaved && <p role="status" className="text-sm text-tone-success-fg">{t('policySaved')}</p>}
+      {saved && <p role="status" className="text-sm text-tone-success-fg">{t(saved)}</p>}
       {data.attention.length > 0 && <div>
         <h3 className="font-semibold">{t('attention')}</h3>
-        <ul className="divide-y divide-border">{data.attention.map(job => <li key={job.artifactId}
+        {data.manager && <p className="text-xs text-muted-foreground">{t('exceptionHelp')}</p>}
+        <ul className="divide-y divide-border">{data.attention.map(job => <li key={job.jobId + job.occurrence}
           className="flex flex-wrap items-center justify-between gap-x-4 py-2">
           <div className="text-sm">
-            <p>{t(['queued','submitting','waiting','reading'].includes(job.state) ? 'delayed' : 'status.' + job.state)}</p>
+            <p>{t(job.state === 'measurement' ? 'measurementHeld' : ['queued','submitting','waiting','reading'].includes(job.state) ? 'delayed' : 'status.' + job.state)}</p>
             <time className="text-xs text-muted-foreground" dateTime={job.updated}>{new Date(job.updated).toLocaleString(lang)}</time>
+            <p className="my-1 font-medium">{job.owner ? t('exceptionOwner', { name: job.owner }) : t('exceptionOpen')}</p>
+            {job.history.length > 0 && <details className="py-2">
+              <summary className="cursor-pointer">{t('exceptionHistory')}</summary>
+              {job.history.map(entry => <p key={entry.at} className="mt-1 text-xs text-muted-foreground">
+                {t(entry.kind === 'take' ? 'takenBy' : 'releasedBy', { name: entry.actor })} · {new Date(entry.at).toLocaleString(lang)}
+              </p>)}
+            </details>}
           </div>
-          <a className={link} href={guidedExecutiveReportHref(lang, clientId, job.artifactId)}>{t('openJob')}</a>
+          <div className="flex flex-wrap items-center gap-3">
+            {data.manager && (!job.owner || job.mine) && <button disabled={busy} className={button} onClick={() => load({
+              op: job.mine ? 'releaseException' : 'takeException', revision: data.revision,
+              jobId: job.jobId, occurrence: job.occurrence, caseVersion: job.caseVersion,
+            })}>{t(job.mine ? 'releaseException' : 'takeException')}</button>}
+            <a className={link} href={guidedExecutiveReportHref(lang, clientId, job.artifactId)}>{t('openJob')}</a>
+          </div>
         </li>)}</ul>
       </div>}
+      {data.effectiveness.length > 0 && <WeeklyEffectiveness groups={data.effectiveness} />}
       {data.items.length ? <>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold">{t('queue')}

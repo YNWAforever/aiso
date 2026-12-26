@@ -3,6 +3,7 @@ import { UUID } from '@/lib/outcome-integrations/input'
 import { weeklyEnabled } from '@/lib/integrations/weekly-review/policy'
 import { recoverDue } from '@/lib/integrations/weekly-review/background'
 import { collectOutcomes } from '@/lib/integrations/weekly-review/automation'
+import { captureHealth } from '@/lib/integrations/weekly-review/customers'
 import { offlineReview } from '@/lib/integrations/weekly-review/creative-max'
 
 export const dynamic = 'force-dynamic'
@@ -25,7 +26,8 @@ export async function GET(request: Request) {
     ])
     const summary = Object.values(outcomes).some(n => n > 0) ? { ...result, outcomes } : result
     const failed = result.failed || outcomes.failed
-    await finishCronRun(run, failed ? 'error' : 'ok', summary)
+    const healthSnapshots = Date.now() < deadline ? await captureHealth(accounts) : 0
+    await finishCronRun(run, failed ? 'error' : 'ok', { ...summary, healthSnapshots })
     return Response.json(summary, { status: failed ? 503 : 200 })
   } catch {
     await finishCronRun(run, 'error', {}, 'WEEKLY_REVIEW_UNAVAILABLE')

@@ -1,10 +1,10 @@
 # Private weekly reviews
 
-Sprint 5 adds automatic measurement, customer health indicators, workload suggestions, repeat escalations and recorded offline MCP checks. The application uses deterministic local rules or an in-process simulator. Neither mode makes a third-party request. Preparing a review, completing work and measuring outcomes leave the executive artifact unchanged. They do not publish, send messages or start a paid retest.
+Sprint 6 adds recommendation effectiveness, customer health history, team capacity limits, exception ownership and local contract comparison. The application uses deterministic local rules or an in-process simulator. Neither mode makes a third-party request. Preparing a review, completing work and measuring outcomes leave the executive artifact unchanged. They do not publish, send messages or start a paid retest.
 
 ## Access and setup
 
-- `FEATURE_ENTERPRISE_OS=1` and `FEATURE_WEEKLY_REVIEW=1` are both required. The weekly flag defaults off. The database dependencies are the existing enterprise, work-item and visibility schemas followed by migrations 131 through 135 in sequence. Migration `135_weekly_review_automation.sql` adds policy history, retry checkpoints, diagnostic results and a link from each automatic measurement to its authorizing policy. Existing measurements remain manual. These changes were exercised only in disposable PGlite databases.
+- `FEATURE_ENTERPRISE_OS=1` and `FEATURE_WEEKLY_REVIEW=1` are both required. The weekly flag defaults off. The database dependencies are the existing enterprise, work-item and visibility schemas followed by migrations 131 through 136 in sequence. Migration `136_weekly_review_management.sql` adds capacity events, weekly health history, exception events and their scoped read functions. These changes were exercised only in disposable PGlite databases.
 - An enterprise manager opens Assistant → Connections for an owned brand. When Assistant is unavailable, Executive reports exposes the same control. The manager specifies canonical daily analytics URLs and a single currency. A grant lasts 30 days. The five-count offline simulation needs a separate opt-in.
 - An editor or manager selects **Use last full week (UTC)** to fill the existing date fields. The report must pass its existing approval workflow. The review checks the owned artifact, stored hash, active approval, expected domain, preceding complete Monday–Sunday period at generation time, and 72-hour freshness limit.
 - Search Console must still be bound to the brand with seven property days. Analytics must reconcile against all approved business totals with one midnight UTC record per agreed page and day, including explicit zeroes. Missing, duplicated, shifted, changed or mixed-currency evidence holds the release.
@@ -22,6 +22,19 @@ The 72-hour gate applies to creating new work and choosing a new follow-up. An a
 
 The private path uses the reserved `agent-recommendation` source and `stored-recommendation.v1` rule on `evidence_work_items` and `work_item_sources`. Generic draft submission still rejects browser-supplied recommendation sources. The weekly queue owns those items separately from the site-edit and change-set flows. Migration 133 adds an append-only event ledger and narrows the existing visibility completion trigger to exclude weekly editorial work. Ordinary work retains its existing trigger behaviour. The private items are excluded from general task links, the platform work directory, and monthly report counts and titles.
 
+## Recommendation effectiveness
+
+The Actions summary covers completed recommendations that still pass the original acceptance, permission and membership checks. Each contributes once, regardless of the number of measurements or the number of cards displayed. The most recent measured reporting period is compared with the original baseline. The summary groups by action and separates higher, unchanged, lower, inconclusive and awaiting results. It does not establish causation.
+
+| Action | Measure |
+| --- | --- |
+| Review unmentioned answers | Brand mentions divided by classified answers, with full sample coverage in both weeks |
+| Check classification | Classified answers divided by included observations, with full sample coverage |
+| Check sample | Included observations divided by available observations |
+| Review citation evidence | Inconclusive because stored weekly totals do not measure citation quality |
+
+Missing denominators and invalid counts are inconclusive. Items with no follow-up remain pending. The individual work card retains its full sequence of weekly totals and links to the selected reports.
+
 ## Automatic measurement
 
 In **Actions → Weekly follow-up**, an enterprise manager can enable automatic outcomes for the current brand and grant revision. The default is off. **Save settings** records a new policy version under the account lock. Switching off automatic collection leaves manual measurement available. Replacing the grant resets the policy.
@@ -34,7 +47,9 @@ Manual and automatic paths share the candidate query, evidence reconciliation an
 
 Managers can change the owner and UTC deadline of open work in Actions. The assignee must be an active editor or manager from the same account. The deadline must be a calendar date between today and the original grant expiry date. Expiry still takes effect at its exact timestamp. Each assignment change advances the native item revision and appends the actor, time, previous owner and date, and new owner and date to the private ledger. A stale or unchanged submission returns a conflict.
 
-Managers see eligible teammates’ open reviews across all authorized brands in the account. The panel separately counts overdue items, items due today or within the next two UTC dates, and active escalations. **Review transfer** suggests an eligible teammate with at least two fewer open items or a replacement for an unavailable owner. People with overdue items or active escalations are excluded. Among the remainder, the suggestion favours fewer open items and then fewer imminent deadlines. A manager must confirm the assignment. The suggestion does not change work or impose a capacity cap.
+Managers see eligible teammates’ open reviews across all authorized brands in the account. The panel separately counts overdue items, items due today or within the next two UTC dates, and active escalations. **Review transfer** suggests an eligible teammate with at least two fewer open items or a replacement for an unavailable owner. People with overdue items, active escalations or no remaining capacity are excluded. Among the remainder, the suggestion favours fewer open items and then fewer imminent deadlines. A manager must confirm the assignment.
+
+**Team workload → Edit limits** sets the maximum open reviews per member across the account. The default is unlimited. Leave the field blank to remove a limit, enter zero to pause intake, or specify up to 10,000. Only an enterprise manager can save a limit for an eligible member. A lower limit preserves existing work and permits deadline adjustments. New items and transfers check capacity under the same account lock. Completed work frees a slot. Concurrent edits to the same limit require the current capacity version.
 
 An assigned editor or manager may request manager review. The queue also flags work automatically on the day after the deadline or when its owner loses the required role. These conditions are evaluated on read and need no scheduler. Acknowledgement suppresses an unresolved reason for 1, 2, 3 or 7 days, defaulting to 2 days. A different reason can surface sooner. A manager can change the interval without enabling outcome collection. Acknowledgement does not move the deadline or complete the work. No emails, messages or webhooks are sent.
 
@@ -56,7 +71,17 @@ The portfolio labels operational health using the first applicable row below. It
 | No recent activity | No open work, measurements or recent jobs |
 | On track | Active access and work with no conditions above |
 
-The existing dashboard endpoint accepts GET `?monitor=1` and the JSON operations `setPolicy`, `createWork`, `assignWork`, `escalateWork`, `acknowledgeWork`, `startWork`, `completeWork` and `measureWork`. The session determines account, actor and role. The monitor returns no adapter receipts, prompts, answer text or upstream responses.
+The manager can select **Save weekly snapshot** on the customer dashboard. POST `/api/dashboard/weekly-reviews` accepts only the `captureHealth` operation and records eligible brands across the account, independent of the displayed page. The authorized recovery sweep also captures health for its configured accounts when time remains. GET is read-only. The first observation for each UTC Monday week and grant revision wins. A repeated capture never overwrites it. Only active or expiring permissions qualify. History is not copied across grant changes.
+
+The portfolio shows up to eight previous observed weeks for the same permission. It compares live health with the immediately preceding UTC week. Only action needed, watch and on track are ordered. A gap, quiet week or first observation has no comparable trend. The current week’s saved observation first appears in history the following Monday.
+
+The existing dashboard endpoint accepts GET `?monitor=1` and the JSON operations `setPolicy`, `setCapacity`, `createWork`, `assignWork`, `escalateWork`, `acknowledgeWork`, `startWork`, `completeWork`, `measureWork`, `takeException` and `releaseException`. The session determines account, actor and role. The monitor returns no adapter receipts, prompts, answer text or upstream responses.
+
+### Exception ownership
+
+Managers may take an unassigned exception or release one they own. This includes failed, held, uncertain, delayed and budget-blocked jobs and active automatic measurement holds. Unassigned cases appear first. The queue shows up to ten current exceptions and the latest five ownership events per occurrence. The full event ledger remains private and append-only.
+
+Claiming a case does not acknowledge the underlying escalation, clear the alert, resubmit work or suppress a retry. The original job and report links remain available under the existing access rules. A new job state or a replacement measurement candidate starts a new occurrence. An inactive manager no longer occupies a claim. Concurrent claims and stale releases are rejected.
 
 ## Background execution and recovery
 
@@ -93,6 +118,8 @@ The connection panel runs an offline check on load and on demand. Before each op
 
 Managers can also select **Test offline workflow**. The `diagnose` operation takes no custom input. Four fixed examples check acknowledgements, unique references and the expected action. Three negative cases verify rejection of an additional tool, an expanded input and a mismatched response ID. Negotiation times out after 1.5 seconds and the four-case exercise after four seconds. The diagnostic creates no review jobs. Its private record retains only the actor, scope, timestamp, contract fingerprint, status and counts. Managers see the latest result for the same grant. A changed contract is flagged for retesting.
 
+**Compare a contract file** lets a manager download the normalized offline JSON template and compare a local file up to 32 KiB. The browser checks the protocol, offline mode, zero allowance, capability, output format and both ordered tool schemas. It shows a fixed result category, never the candidate contents. The file is neither uploaded nor saved. It cannot alter server configuration, enable a provider or grant access.
+
 An offline pass establishes compatibility with the fixture only. No external discovery, access token, paid budget or real CreativeMax tool contract has been configured or verified. A future connector will require a reviewed vendor catalogue, explicit identity mapping, allowance, retention policy and reconciliation contract.
 
 ## Local verification
@@ -108,7 +135,7 @@ npm run audit:text
 npm run test:unit -- --maxWorkers=4
 ```
 
-Install Playwright Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to a local executable. The browser harness bundles the application panels and report body, routes browser requests to the real handlers, and executes captured post-response callbacks with test sessions and in-memory PostgreSQL. It writes screenshots to `artifacts/weekly-review-s5/`. Each locale exercises the saved policy, workload suggestion, assignment, escalation, acknowledgement, customer monitoring and work completion. A separately seeded historical item starts with two measurements and automatically receives a third on approval while the dashboard is closed. The harness does not establish hosted sign-in, multi-connection PostgreSQL contention, a deployed scheduler or live provider compatibility.
+Install Playwright Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to a local executable. The browser harness bundles the application panels and report body, routes browser requests to the real handlers, and executes captured post-response callbacks with test sessions and in-memory PostgreSQL. It writes screenshots to `artifacts/weekly-review-s6/`. Each locale exercises local contract comparison, capacity limits, workload transfer, escalation, health snapshots, exception ownership and work completion. Three earlier health observations and two prior measurements use synthetic fixtures. The harness does not establish hosted sign-in, multi-connection PostgreSQL contention, a deployed scheduler or live provider compatibility.
 
 ## Rollback
 

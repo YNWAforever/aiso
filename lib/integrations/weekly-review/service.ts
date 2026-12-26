@@ -13,6 +13,7 @@ import { createWork, advanceWork } from './work'
 import { monitor } from './monitor'
 import { savePolicy } from './automation'
 import { coordinate, parsePlan } from './coordination'
+import { setCapacity, triage } from './management'
 import { preflight } from './creative-max'
 import { diagnosticView, recordDiagnostic } from './diagnostics'
 import { readAnswers } from './evidence'
@@ -63,7 +64,16 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
       if (params.size || request.headers.get('content-type')?.split(';')[0] !== 'application/json') invalid()
       const raw = await readOutcomeJson(request)
       const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls','workId','expectedRevision','ownerId','due',
-        'autoMeasure','reminderDays','policyVersion'])
+        'autoMeasure','reminderDays','policyVersion','memberId','limit','capacityVersion','jobId','occurrence','caseVersion'])
+      if (op === 'setCapacity' || op === 'takeException' || op === 'releaseException') {
+        if (role !== 'manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
+        if (op === 'setCapacity') {
+          await setCapacity(actor, object(raw, ['op','revision','memberId','limit','capacityVersion']))
+        } else {
+          await triage(actor, object(raw, ['op','revision','jobId','occurrence','caseVersion']))
+        }
+        return json(await monitor(actor, editor))
+      }
       if (op === 'setPolicy') {
         if (role !== 'manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN', 403)
         const body = object(raw, ['op','revision','autoMeasure','reminderDays','policyVersion'])

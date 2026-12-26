@@ -2,44 +2,10 @@ import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { approvedInput, observe, readiness, receipt, simulation, type ReviewAdapter } from './adapter'
-import { fields, recommend, type Counts, type Proposal } from './project'
+import { recommend, type Counts, type Proposal } from './project'
 
-/**
- * Normalized local requirements for a future CreativeMax MCP connection.
- * These identifiers describe our port, not a vendor catalogue or wire protocol.
- * There is intentionally no URL, token, discovery client or live transport here.
- */
-export type OfflineMapping = {
-  mode: 'offline'
-  capability: 'weekly-review-v1'
-  tools: readonly [
-    { name: 'offline_weekly_submit'; inputSchema: typeof countsSchema },
-    { name: 'offline_weekly_read'; inputSchema: typeof referenceSchema },
-  ]
-  output: 'weekly-proposal-v1'
-  maxUnits: 0
-}
-
-const count = { type: 'integer', minimum: 0 } as const
-const countsSchema = {
-  type: 'object', required: fields, additionalProperties: false,
-  properties: {
-    present: { anyOf: [count, { type: 'null' }] }, classified: count, unknown: count,
-    included: { ...count, maximum: 500 }, available: count,
-  },
-} as const
-const referenceSchema = {
-  type: 'object', required: ['reference'], additionalProperties: false,
-  properties: { reference: { type: 'string', minLength: 1, maxLength: 128 } },
-} as const
-export const offlineMapping: OfflineMapping = {
-  mode: 'offline', capability: 'weekly-review-v1',
-  tools: [
-    { name: 'offline_weekly_submit', inputSchema: countsSchema },
-    { name: 'offline_weekly_read', inputSchema: referenceSchema },
-  ],
-  output: 'weekly-proposal-v1', maxUnits: 0,
-}
+import { offlineMapping, protocol } from './contract'
+export { offlineMapping, protocol, type OfflineMapping } from './contract'
 
 export function checkCreativeMaxMapping(entries: unknown, port: ReviewAdapter) {
   if (!Array.isArray(entries) || entries.length !== 1 || !isDeepStrictEqual(entries[0], offlineMapping)) {
@@ -61,7 +27,6 @@ type OfflineCall =
   | { name: 'offline_weekly_submit'; arguments: Counts }
   | { name: 'offline_weekly_read'; arguments: { reference: string } }
 
-export const protocol = '2025-06-18'
 type Request = { jsonrpc: '2.0'; id: string } & (
   | { method: 'initialize'; params: { protocolVersion: string; capabilities: Record<string, never>; clientInfo: { name: string; version: string } } }
   | { method: 'tools/list'; params: Record<string, never> }

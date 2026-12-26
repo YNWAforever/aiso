@@ -14,8 +14,11 @@ export function WeeklyCustomers() {
   const [page, setPage] = useState(0)
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [captured, setCaptured] = useState<number>()
+  const saving = useRef(false)
   const flight = useRef<AbortController | null>(null)
   const refresh = useCallback(async (index: number) => {
+    if (saving.current) return
     flight.current?.abort()
     const controller = new AbortController()
     flight.current = controller
@@ -33,6 +36,20 @@ export function WeeklyCustomers() {
       if (!controller.signal.aborted) { setData(undefined); setFailed(true) }
     } finally { if (!controller.signal.aborted) setBusy(false) }
   }, [])
+  async function capture() {
+    if (saving.current || busy) return
+    saving.current = true
+    setBusy(true)
+    setCaptured(undefined)
+    try {
+      const res = await fetch('/api/dashboard/weekly-reviews', { method: 'POST', cache: 'no-store', redirect: 'error',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'captureHealth' }) })
+      if (!res.ok) throw Error()
+      setCaptured((await res.json()).captured)
+      setFailed(false)
+    } catch { setData(undefined); setFailed(true) }
+    finally { saving.current = false; setBusy(false) }
+  }
   useEffect(() => {
     const check = () => { if (!document.hidden) void refresh(page) }
     const initial = setTimeout(check, 0)
@@ -50,8 +67,14 @@ export function WeeklyCustomers() {
     className="scroll-mt-20 space-y-4 rounded-2xl border border-border bg-card p-4 sm:p-6 print:hidden">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-lg font-bold">{t('portfolio')}</h2>
-      <button className={button} disabled={busy} onClick={() => refresh(page)}><RefreshCw size={15} aria-hidden />{t('refresh')}</button>
+      <div className="flex flex-wrap gap-2">
+        {data && <button className={button} disabled={busy} onClick={capture}>{t('healthSave')}</button>}
+        <button className={button} disabled={busy} onClick={() => refresh(page)}><RefreshCw size={15} aria-hidden />{t('refresh')}</button>
+      </div>
     </header>
+    {captured !== undefined && !failed && <p role="status" className="text-sm text-muted-foreground">
+      {captured ? t('healthSaved', { count: captured }) : t('healthUnchanged')}
+    </p>}
     {failed ? <p role="alert">{t('error')}</p> : !data ? <p role="status">{t('loading')}</p> : <>
       {!data.rows.length && <p>{t('emptyCustomers')}</p>}
       <ul className="divide-y divide-border border-y border-border">
@@ -92,6 +115,32 @@ export function WeeklyCustomers() {
               {row.lastMeasurement && <p className="mt-2 text-xs text-muted-foreground">
                 {t('lastOutcome')} · {date.format(new Date(row.lastMeasurement))}
               </p>}
+              {row.history.length === 0 ? <p className="mt-2 text-xs text-muted-foreground">{t('healthFirst')}</p> :
+                <details className="mt-2 text-sm">
+                  <summary className="cursor-pointer py-2 font-medium">
+                    {t('healthHistory')} · {t('healthDirection.' + row.direction)}
+                  </summary>
+                  <ul className="divide-y divide-border sm:hidden">
+                    {row.history.map(point => <li key={point.week} className="space-y-1 py-2 text-xs tabular-nums">
+                      <div className="flex flex-wrap justify-between gap-1 font-semibold">
+                        <time dateTime={point.week}>{point.week}</time><span>{t('health.' + point.health)}</span>
+                      </div>
+                      <p>{t('overdue')} {point.overdue} · {t('escalations')} {point.escalations} · {t('exceptions')} {point.exceptions}</p>
+                    </li>)}
+                  </ul>
+                  <table className="hidden w-full text-right text-xs tabular-nums sm:table [&_th]:px-1 [&_td]:px-1">
+                    <thead><tr className="border-b border-border">
+                      <th className="w-[30%] py-2 text-left">{t('weekStart')}</th>
+                      <th className="text-left">{t('healthLabel')}</th>
+                      <th>{t('overdue')}</th><th>{t('escalations')}</th><th>{t('exceptions')}</th>
+                    </tr></thead>
+                    <tbody>{row.history.map(point => <tr key={point.week} className="border-b border-border">
+                      <td className="py-2 text-left">{point.week}</td>
+                      <td className="text-left">{t('health.' + point.health)}</td>
+                      <td>{point.overdue}</td><td>{point.escalations}</td><td>{point.exceptions}</td>
+                    </tr>)}</tbody>
+                  </table>
+                </details>}
             </div> : <div />}
             <a className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary-accessible underline"
               href={connected ? guidedActionsHref(lang, row.clientId) + '#weekly-monitor' : guidedExecutiveReportHref(lang, row.clientId)}>

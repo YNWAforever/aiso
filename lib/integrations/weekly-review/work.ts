@@ -27,7 +27,9 @@ export async function createWork(key: Key, job: Job, view: Ready, version: numbe
   const sql = db()
   const rows = await enterpriseWrite(key, sql`
     with eligible as (
-      select j.*, (g.expires_at at time zone 'UTC')::date as expires from weekly_reviews j
+      select j.*, (g.expires_at at time zone 'UTC')::date as expires,
+        (capacity.maximum is null or capacity.open_count<capacity.maximum) as has_room
+      from weekly_reviews j cross join lateral weekly_member_load(j.account_id,${actor}::uuid,${actor}::uuid) capacity
       join weekly_review_grants g on g.account_id=j.account_id and g.client_id=j.client_id and g.revision=j.grant_revision
       where j.account_id=${accountId}::uuid and j.client_id=${clientId}::uuid and j.id=${job.id}::uuid
         and j.artifact_id=${artifactId}::uuid and j.content_hash=${hash} and j.action=${view.proposal.action}
@@ -40,7 +42,7 @@ export async function createWork(key: Key, job: Job, view: Ready, version: numbe
       select account_id,client_id,${opportunity},'agent-recommendation',id,${rule},content_hash,${evidence}::jsonb,
         ${copy.workTitle},${copy.workAction[view.proposal.action]},${locale},${actor}::uuid,${actor}::uuid,${actor}::uuid,
         least((clock_timestamp() at time zone 'UTC')::date+7,expires),${copy.workCriteria}
-      from eligible on conflict(account_id,client_id,opportunity_key) do nothing returning *
+      from eligible where has_room on conflict(account_id,client_id,opportunity_key) do nothing returning *
     ), source as (
       insert into work_item_sources(account_id,client_id,work_item_id,opportunity_key,source_kind,source_id,rule_version,
         evidence_fingerprint,evidence_snapshot,attached_by)
@@ -56,8 +58,10 @@ export async function createWork(key: Key, job: Job, view: Ready, version: numbe
     select work_item_id from recorded union all
     select e.work_item_id from eligible j join weekly_review_work_events e
       on e.account_id=j.account_id and e.client_id=j.client_id and e.job_id=j.id
-      and e.decision_version=j.version and e.kind='created'`)
+      and e.decision_version=j.version and e.kind='created'
+    union all select null::uuid from eligible where not has_room`)
   if (!rows.length) conflict()
+  if (!rows[0].work_item_id) throw new OutcomeError('WEEKLY_CAPACITY_REACHED', 409)
 }
 
 async function followup(scope: Actor, cmd: WorkCommand) {

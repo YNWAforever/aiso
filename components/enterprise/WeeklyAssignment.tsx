@@ -46,8 +46,10 @@ export function WeeklyAssignment({ data, item, busy, save }: Props) {
         <label className="min-w-0 text-sm font-semibold">{t('assignedTo')}
           <select name="ownerId" required defaultValue={suggestedId ?? owner?.id ?? ''} className={field}>
             {!owner && <option value="" disabled>{t('unassigned')}</option>}
-            {data.assignees.map(person => <option key={person.id} value={person.id}>
+            {data.assignees.map(person => <option key={person.id} value={person.id}
+              disabled={person.id !== item.ownerId && person.limit !== null && person.open >= person.limit}>
               {t('memberLoad', { name: person.name, open: person.open })}
+              {person.limit !== null && person.open >= person.limit ? ' · ' + t('limitReached') : ''}
             </option>)}
           </select>
         </label>

@@ -41,7 +41,13 @@ export type Coordination = Omit<WorkCommand, 'op'> & (
 export type Attention = 'overdue' | 'unavailable' | 'requested' | 'acknowledged' | null
 export type Measurement = { reportId: string; facts: WeeklySnapshot; recordedAt: string; automatic: boolean }
 export type ReviewPolicy = { version: number; autoMeasure: boolean; reminderDays: number }
-export type Workload = { id: string; name: string; open: number; overdue: number; dueSoon: number; escalations: number }
+export type Workload = { id: string; name: string; open: number; overdue: number; dueSoon: number; escalations: number
+  limit: number | null; capacityVersion: number }
+export type ReviewException = {
+  history: { kind: 'take' | 'release'; actor: string; at: string }[]
+  artifactId: string; state: Status | 'measurement'; updated: string; owner: string | null; mine: boolean
+  caseVersion: number; jobId: string; occurrence: string
+}
 export type PlanChange = {
   kind: 'assigned' | 'escalated' | 'acknowledged'; actor: string; owner: string; due: string
   previousOwner: string | null; previousDue: string | null; recordedAt: string
@@ -55,16 +61,23 @@ export type TrackedWork = {
   unmeasured: boolean; held: boolean; reopened: boolean
 }
 export type Monitor = {
+  effectiveness: import('./effectiveness').ActionSummary[]
   manager: boolean; active: boolean; today: string; lastDue: string; assignees: Workload[]; policy: ReviewPolicy
   revision: number; canManage: boolean; items: TrackedWork[]; more: boolean
   counts: { pending: number; stuck: number; reconcile: number; blocked: number; drafts: number }
-  attention: { artifactId: string; state: Status; updated: string }[]
+  attention: ReviewException[]
 }
 export type CustomerRow = {
+  direction: 'unknown' | 'improving' | 'worsening' | 'stable'
+  history: HealthPoint[]
   health: 'attention' | 'watch' | 'clear' | 'setup' | 'quiet'
   unmeasured: number; dueSoon: number; blocked: number; automation: boolean
   clientId: string; name: string; state: 'active' | 'inactive' | 'expiring' | 'expired' | 'disconnected'
   expiry: string | null; open: number; overdue: number; escalations: number; exceptions: number
   awaiting: number; measured: number; lastMeasurement: string | null
+}
+export type HealthPoint = {
+  week: string; health: 'attention' | 'watch' | 'clear' | 'quiet'; open: number; overdue: number; escalations: number
+  exceptions: number; blocked: number; unmeasured: number
 }
 export type Customers = { rows: CustomerRow[]; more: boolean }
