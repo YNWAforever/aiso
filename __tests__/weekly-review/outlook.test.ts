@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { assessOrder, type Candidate } from '@/lib/integrations/weekly-review/planning'
-import { claimOutlook, utilisation, validateForecast } from '@/lib/integrations/weekly-review/outlook'
+import { adaptiveOutlook, claimOutlook, utilisation, validateForecast } from '@/lib/integrations/weekly-review/outlook'
 import { rankingAccuracy } from '@/lib/integrations/weekly-review/accuracy'
 import type { Monitor } from '@/lib/integrations/weekly-review/types'
 
@@ -29,6 +29,12 @@ it('validates votes only against a frozen decisive baseline on disjoint same-wee
     point('h',3,'i'),point('i',0),point('j',4,'k',false),{...point('k',0),firstWeek:'2026-12-14'},
   ])
   expect(stats.validation).toEqual({matched:2,ranked:1,baseline:1,gained:1,lost:1,neutral:1,legacy:1,differentWeek:1,overlap:1})
+  expect(stats.gains).toMatchObject({net:0,changed:2,rate:0,retested:{waiting:2},
+    weeks:[{week:'2026-12-07',matched:2,gained:1,lost:1}]})
+  expect(rankingAccuracy([]).gains.rate).toBeNull()
+  const late=(present:number)=>({'2026-12-14':{...counts,present}})
+  const reversal=rankingAccuracy([{...point('a',4,'b',false),weeks:late(0)},{...point('b',0),weeks:late(3)}])
+  expect(reversal.gains).toMatchObject({rate:1,net:1,retested:{gained:0,lost:1}})
 })
 
 it('compares only the last later week in common without rewriting first outcomes',()=>{
@@ -63,6 +69,17 @@ it('validates daily forecast origins without looking ahead and keeps the last-we
   expect(validateForecast(days.filter((_,i)=>i!==12))).toBeNull()
   expect(validateForecast(days.map(row=>({...row,claims:0})))).toMatchObject({wape:null,mae:0,bias:0})
 })
+it('adapts only when there is a sustained error improvement and never uses a partial week',()=>{
+  const days=Array.from({length:28},(_,i)=>({
+    date:new Date(Date.UTC(2026,11,1+i)).toISOString().slice(0,10),claims:Math.floor(i/7),
+  }))
+  const trend=[week('2026-12-07',7),week('2026-12-14',14),week('2026-12-21',21),week('2026-12-28',100,'partial')]
+  expect(adaptiveOutlook({trend,validation:validateForecast(days)})).toMatchObject({method:'recent',estimate:21,standard:14})
+  expect(adaptiveOutlook({trend,validation:validateForecast(days.slice(0,23))})).toMatchObject({method:'mean',estimate:14})
+  expect(adaptiveOutlook({trend,validation:validateForecast(days.map(d=>({...d,claims:0})))} )?.method).toBe('mean')
+  expect(adaptiveOutlook({trend:trend.slice(-2),validation:null})).toBeNull()
+})
+
 it('excludes partial and pre-grant weeks, retains observed zeroes and holds out the latest complete week',()=>{
   const rows=[week('2026-12-07',0),week('2026-12-14',3),week('2026-12-21',5)]
   expect(claimOutlook([rows[0],week('2026-12-28',20,'partial')])).toBeNull()

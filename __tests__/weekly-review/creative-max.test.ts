@@ -2,6 +2,9 @@ import { expect, it, vi, afterEach } from 'vitest'
 import { checkCreativeMaxMapping, creativeMaxPreview, decodeStructuredResult, offlineMapping } from '@/lib/integrations/weekly-review/creative-max'
 import { simulation } from '@/lib/integrations/weekly-review/adapter'
 import { rehearseRecovery } from '@/lib/integrations/weekly-review/rehearsal'
+import { rehearseSandbox } from '@/lib/integrations/weekly-review/sandbox'
+import { reviewRelease } from '@/lib/integrations/weekly-review/release'
+import type { Connection } from '@/lib/integrations/weekly-review/types'
 import { diagnoseFixture, fixtureExchange, preflight, type OfflineExchange } from '@/lib/integrations/weekly-review/creative-max'
 
 vi.mock('server-only', () => ({}))
@@ -51,6 +54,31 @@ it('stops before catalogue discovery on a response to the initialized notificati
     ? { result:{} } : fixtureExchange(message))
   expect(await preflight(exchange)).toBe('protocol')
   expect(exchange).toHaveBeenCalledTimes(2)
+})
+
+it('keeps a stale or failed rehearsal offline, bounded and redacted',async()=>{
+  const view={
+    manager:true,active:true,expires:new Date(Date.now()+3600000).toISOString(),preflight:'ready',
+    diagnostic:{status:'ready',passed:4,total:4,guards:3,recoveryPassed:8,recoveryTotal:8,matches:true,
+      checkedAt:new Date().toISOString(),protocol:'2025-06-18'},
+  } as Connection
+  const release=reviewRelease(view)
+  const fetch=vi.spyOn(globalThis,'fetch').mockRejectedValue(Error('Unexpected network'))
+  const submit=vi.spyOn(simulation,'submit')
+  expect((await rehearseSandbox({...release,validUntil:new Date(0).toISOString()})).passed).toBe(false)
+  expect(submit).not.toHaveBeenCalled()
+  submit.mockRejectedValueOnce(Error('private error'))
+  const failed=await rehearseSandbox(release)
+  expect(failed).toMatchObject({passed:false,submissions:1,reads:0,liveRelease:'blocked'})
+  expect(JSON.stringify(failed)).not.toContain('private error')
+  vi.useFakeTimers()
+  try {
+    submit.mockImplementationOnce(()=>new Promise(()=>{}))
+    const pending=rehearseSandbox(release)
+    await vi.advanceTimersByTimeAsync(4001)
+    expect(await pending).toMatchObject({passed:false,submissions:1,reads:0})
+    expect(fetch).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
 })
 
 it('times out an unresponsive transport before any submission', async () => {

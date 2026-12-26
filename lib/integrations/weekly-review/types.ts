@@ -4,6 +4,7 @@ export const decisions = ['accept', 'return', 'dismiss'] as const
 export type Decision = typeof decisions[number]
 export type GrantInput = { pages: string[]; currency: string; simulate: boolean }
 export type Connection = {
+  sandbox?: Awaited<ReturnType<typeof import('./sandbox').rehearseSandbox>>
   releaseReview?: ReturnType<typeof import('./release').reviewRelease>
   policy: ReviewPolicy
   preflight?: import('./creative-max').Preflight
@@ -119,7 +120,9 @@ export type RecoveryGroup = 'all' | 'start' | 'active' | 'due' | 'recovered' | '
 export type DurabilityState = 'sustained' | 'relapsed' | 'pending' | 'unknown'
 export type DurabilityPoint = { days: number; state: DurabilityState; opens: string; closes: string }
 export type DurabilityTotals = Record<DurabilityState,number> & { days: number }
+export type RecoveryCohort = { days:number; assigned:boolean; total:number; sustained:number; relapsed:number; unknown:number }
 export type Customers = { rows: CustomerRow[]; more: boolean; summary: Record<RecoveryGroup,number> & {
+  effectiveness: RecoveryCohort[]
   durability: DurabilityTotals[]
   episodes: number; resolved: number; repeats: number
   withinWeek: number; meanMinutes: number | null; sustained: number; relapsed: number; unobserved: number

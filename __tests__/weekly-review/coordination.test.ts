@@ -77,6 +77,26 @@ it('suggests a transfer only when it reduces the workload gap and leaves the cho
   expect(suggestOwner(after.assignees, ids.manager)).toBeNull()
 })
 
+it('requires fresh gated evidence for an isolated two-job rehearsal and accepts no external settings',async()=>{
+  const run={op:'rehearseSandbox',revision}
+  const pg=session.pg!
+  const before=await pg.query('select id from weekly_reviews order by id')
+  expect((await (await call(run)).json()).sandbox).toBeUndefined()
+  expect((await call({...run,endpoint:'remote'})).status).toBe(400)
+  session.user=editor
+  expect((await call(run)).status).toBe(403)
+  resetActor()
+  await call({op:'diagnose'})
+  const report=(await (await call(run)).json()).sandbox
+  expect(report).toMatchObject({passed:true,liveVerified:false,liveRelease:'blocked',vendorConnected:false,
+    submissions:2,reads:4,negotiations:6,externalSpend:0})
+  expect(Object.values(report.checks)).toEqual(Array(8).fill(true))
+  expect(JSON.stringify(report)).not.toMatch(/clientId|accountId|actor|receipt|reference|domain|prompt|tool|http/i)
+  expect((await pg.query('select id from weekly_reviews order by id')).rows).toEqual(before.rows)
+  await call({op:'revoke',revision})
+  expect((await call(run)).status).toBe(409)
+})
+
 it('reviews the latest local evidence and never authorizes live release',async()=>{
   const review={op:'reviewRelease',revision}
   const assess=async()=> (await (await call(review)).json()).releaseReview

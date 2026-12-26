@@ -17,7 +17,7 @@ import { pastWork } from '../../__tests__/weekly-review/past-work'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
-const output = 'artifacts/weekly-review-s12'
+const output = 'artifacts/weekly-review-s13'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -107,6 +107,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await page.getByText(t.checks.ready).waitFor()
     await button(t.reviewRelease).click()
     await page.getByText(t.releasePending).waitFor()
+    expect(await button(t.sandboxRun).count()).toBe(0)
     await capture('release-incomplete','weekly-release')
     await button(t.diagnose).click()
     await page.getByText(/MCP 2025-06-18/).waitFor()
@@ -134,6 +135,22 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(releaseText).not.toContain(ids.client)
     writeFileSync(output+'/release-review-'+lang+'.json',releaseText)
     await capture('release','weekly-release')
+    const beforeSandbox=posted
+    await button(t.sandboxRun).click()
+    await page.getByText(t.sandboxPassed).waitFor()
+    const [sandboxFile]=await Promise.all([page.waitForEvent('download'),button(t.sandboxSave).click()])
+    const sandboxText=readFileSync(await sandboxFile.path(),'utf8')
+    const sandbox=JSON.parse(sandboxText)
+    expect(sandbox).toMatchObject({passed:true,mode:'in-process',submissions:2,reads:4,negotiations:6,
+      vendorConnected:false,externalSpend:0,liveRelease:'blocked'})
+    expect(Object.values(sandbox.checks)).toEqual(Array(8).fill(true))
+    expect(sandboxText).not.toMatch(/clientId|accountId|receipt|reference|http/i)
+    expect(posted).toBe(beforeSandbox+1)
+    writeFileSync(output+'/sandbox-'+lang+'.json',sandboxText)
+    await capture('sandbox','weekly-sandbox')
+    await page.setViewportSize({width:375,height:812})
+    await capture('sandbox-mobile','weekly-sandbox')
+    await page.setViewportSize({width:1200,height:940})
     await page.getByText(t.contractReview).click()
     const beforeFile = posted
     const compare = async (value: object) => page.getByLabel(t.contractPick).setInputFiles({
@@ -488,6 +505,23 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await button(t.watchTitle+' 0').waitFor()
     expect(await page.getByTestId('durability').getByText(t.durable.sustained,{exact:true}).first().locator('..').innerText()).toContain('1')
     await capture('checkpoint','weekly-customers')
+    // Advance the fixture to a closed day-seven observation with an early owner.
+    await db.exec('reset role')
+    const params=[ids.account,ids.client,grant.revision]
+    await db.query(`update weekly_review_recovery_events set recorded_at=recorded_at-interval '8 days'
+      where account_id=$1 and client_id=$2 and grant_revision=$3`,params)
+    await db.query(`update weekly_review_followup_events set recorded_at=now()-interval '15 days'
+      where account_id=$1 and client_id=$2 and grant_revision=$3`,params)
+    await db.query(`update weekly_review_health_history set captured_at=now()-interval '8 days',
+      week_start=date_trunc('week',(now()-interval '8 days') at time zone 'UTC')::date
+      where account_id=$1 and client_id=$2 and grant_revision=$3 and captured_at>now()-interval '1 day'`,params)
+    await db.exec('set role aeo_app')
+    await page.reload()
+    await page.getByText(t.cohortTitle).click()
+    const effectiveness=page.getByTestId('recovery-effectiveness')
+    await effectiveness.getByText(t.cohortOwned,{exact:true}).waitFor()
+    expect(await effectiveness.innerText()).toContain('1 / 1')
+    await capture('effectiveness-groups','recovery-outcomes')
     const past = await pastWork(grant.revision, true)
     await page.goto('about:blank')
     session.user = ids.admin
@@ -583,13 +617,22 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     expect(await trend.innerText()).toContain('1 / 3')
     expect(await page.getByTestId('weekly-accuracy').innerText()).toContain('1 / 1')
     await page.getByTestId('weekly-confidence').getByText(t.confidenceState.uncertain).waitFor()
+    await page.getByTestId('ranking-gains').locator('summary').click()
+    expect(await page.getByTestId('ranking-gains').locator('summary').innerText()).not.toContain('100')
+    expect(await page.getByTestId('ranking-gains').innerText()).toContain(t.gainWeek.replace('{matched}','1').replace('{gained}','1').replace('{lost}','0'))
+    await capture('gains-mobile','rank-validation')
     expect(await page.getByTestId('rank-validation').innerText()).toContain('1 / 1')
     await capture('validation-mobile','rank-validation')
     expect(await page.getByTestId('ranking-repeat').getByText(t.repeatState.consistent,{exact:true})
       .locator('..').locator('dd').innerText()).toBe('1')
     const beforeDemand=posted
     await page.getByLabel(t.demandCapacity).fill('1')
-    await page.getByText(t.demandShortfall.replace('{n}','2')).waitFor()
+    const methodPanel=page.getByTestId('adaptive-forecast')
+    await methodPanel.waitFor()
+    const estimate=Number((await page.getByTestId('weekly-demand').locator('strong').first().innerText()).match(/\d+/)?.[0])
+    expect(estimate).toBeGreaterThan(1)
+    await page.getByText(t.demandShortfall.replace('{n}',String(estimate-1))).waitFor()
+    await capture('adaptive-mobile','adaptive-forecast')
     await page.getByText(t.forecastValidation).click()
     await page.getByText(t.errorMetric.mae,{exact:true}).waitFor()
     await capture('forecast-validation-mobile','forecast-validation')
@@ -603,13 +646,14 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await capture('demand','weekly-demand')
     await capture('forecast-validation','forecast-validation')
     await capture('validation','rank-validation')
-    await page.getByLabel(t.demandCapacity).fill('4')
+    await capture('adaptive','adaptive-forecast')
+    await page.getByLabel(t.demandCapacity).fill('12')
     await page.getByText(t.demandCovered).waitFor()
     await page.reload()
     expect(await page.getByLabel(t.demandCapacity).inputValue()).toBe('')
     // Exercise confirmation separately from the earlier same-owner batch workflow.
     await page.goto('about:blank')
-    for (let i=0;i<2;i++) {
+    const addWork=async()=>{
       const next={...await report(),revision:grant.revision}
       await call({...next,op:'request'})
       await session.tasks.shift()!()
@@ -618,6 +662,7 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
       session.user=ids.manager
       expect((await call({...next,op:'createWork',version:2})).status).toBe(200)
     }
+    for (let i=0;i<2;i++) await addWork()
     await page.goto('http://localhost/' + lang + '/dashboard/' + ids.client + '/actions')
     await page.getByText(t.slotSuggestions).click()
     const beforeMove=posted
@@ -635,6 +680,27 @@ it.each(['en', 'zh-HK'])('manages a grant and reviews a persisted draft in %s', 
     await booked.getByText(proposedTime).waitFor()
     expect(await booked.innerText()).toContain('Alex Chan')
     await capture('move-booked','weekly-schedule')
+    await page.goto('about:blank')
+    expect((await call({op:'setCapacity',revision:grant.revision,memberId:editor,capacityVersion:1,limit:4})).status).toBe(200)
+    for (let i=0;i<4;i++) await addWork()
+    await page.goto('http://localhost/' + lang + '/dashboard/' + ids.client + '/actions')
+    await page.getByText(t.slotSuggestions).click()
+    const beforeAllocation=posted
+    await button(t.allocationReview.replace('{n}','2')).click()
+    const group=page.getByTestId('allocation')
+    expect(await group.locator('li').count()).toBe(2)
+    await capture('allocation','weekly-suggestions')
+    await page.setViewportSize({width:375,height:812})
+    await capture('allocation-mobile','allocation')
+    await page.setViewportSize({width:1080,height:920})
+    expect(posted).toBe(beforeAllocation)
+    await button(t.allocationConfirm.replace('{n}','2')).click()
+    await page.getByText(t.allocationSaved).waitFor()
+    expect(posted).toBe(beforeAllocation+1)
+    await page.reload()
+    await booked.waitFor()
+    expect(await booked.locator('time').count()).toBe(3)
+    await capture('allocated','weekly-schedule')
     await page.goto('http://localhost/connections')
     await button(t.revoke).click()
     await button(t.save).waitFor()
@@ -659,7 +725,7 @@ async function seedHistory(revision: number, higher: string) {
     [ids.account,ids.client])
   await pg.query(`update weekly_review_work_events set rank_at_start=case when work_item_id=$3 then $5::jsonb else $6::jsonb end
     where account_id=$1 and client_id=$2 and work_item_id in ($3,$4) and kind='started'`,
-    [ids.account,ids.client,higher,lower,JSON.stringify({position:1,priority:3,score:0.1,peers:[{ id:lower,position:2,reversedByVotes:false,baselineTied:false }]}),
+    [ids.account,ids.client,higher,lower,JSON.stringify({position:1,priority:3,score:0.1,peers:[{ id:lower,position:2,reversedByVotes:true,baselineTied:false }]}),
       JSON.stringify({position:2,priority:3,score:0,peers:[]})])
   await pg.exec('set role aeo_app')
   await pg.query(`insert into weekly_review_work_events(account_id,client_id,job_id,work_item_id,grant_revision,
@@ -674,7 +740,7 @@ async function seedHistory(revision: number, higher: string) {
       occurrence,version,actor_id,kind,recorded_at,opened_at)
     select e.account_id,e.client_id,e.job_id,e.grant_revision,'queued:'||i||'-'||j,1,e.actor_id,'take',at_time,
       at_time-case when j<=4-i then interval '30 minutes' else interval '25 hours' end
-    from weekly_review_work_events e cross join generate_series(1,3) i cross join generate_series(1,3) j
+    from weekly_review_work_events e cross join generate_series(1,3) i cross join generate_series(1,(4-i)*3) j
       cross join lateral (select (date_trunc('week',now() at time zone 'UTC')-i*interval '7 days'+interval '3 days')
         at time zone 'UTC' as at_time) dt
     where e.account_id=$1 and e.client_id=$2 and e.kind='started' and e.work_item_id=$3`,

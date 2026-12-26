@@ -29,8 +29,9 @@ export function ReadinessReceipt({ check }: { check: NonNullable<Connection['dia
     onClick={() => downloadJson(receipt,'weekly-readiness.json')}>{t('readinessReceipt')}</button>
 }
 
-export function ReleaseReview({ report,busy,run }:{
+export function ReleaseReview({ report,busy,run,sandbox,rehearse }:{
   report:Connection['releaseReview']; busy:boolean; run:()=>void
+  sandbox:Connection['sandbox']; rehearse:()=>void
 }) {
   const t=useTranslations('weeklyReview')
   return <section data-testid="weekly-release" className="w-full space-y-2 border-t border-border py-3 text-sm">
@@ -52,6 +53,27 @@ export function ReleaseReview({ report,busy,run }:{
       {report.validUntil && <p className="text-xs">{t('releaseValid',{date:report.validUntil.slice(0,16).replace('T',' ')})}</p>}
       <button type="button" className="min-h-11 font-semibold text-primary-accessible underline"
         onClick={()=>downloadJson(report,'weekly-release-review.json')}>{t('releaseSave')}</button>
+      {report.offlinePassed && <section className="space-y-3 rounded-lg border border-border p-3" data-testid="weekly-sandbox">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h5 className="font-semibold">{t('sandboxTitle')}</h5>
+          <button type="button" disabled={busy} className="min-h-11 rounded-lg border border-border px-3 font-semibold"
+            onClick={rehearse}>{t('sandboxRun')}</button>
+        </div>
+        <p className="text-xs text-muted-foreground">{t('sandboxHelp')}</p>
+        {sandbox && <>
+          <p role="status" className="font-semibold">{t(sandbox.passed?'sandboxPassed':'sandboxFailed')}</p>
+          <p className="text-xs">{t('sandboxTotals',{submissions:sandbox.submissions,reads:sandbox.reads,negotiations:sandbox.negotiations})}</p>
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {Object.entries(sandbox.checks).map(([key,passed])=><li key={key}
+              className="flex flex-wrap justify-between gap-2 rounded-lg bg-muted/60 p-2">
+              {t('sandboxGate.'+key)}<strong className={passed?'text-tone-success-fg':'text-tone-warning-fg'}>
+                {t(passed?'releaseOK':'releaseMissing')}</strong>
+            </li>)}
+          </ul>
+          <button type="button" className="min-h-11 font-semibold text-primary-accessible underline"
+            onClick={()=>downloadJson(sandbox,'weekly-sandbox-rehearsal.json')}>{t('sandboxSave')}</button>
+        </>}
+      </section>}
     </>}
     <p className="text-xs font-semibold text-tone-warning-fg">{t('releaseBlocked')}</p>
   </section>

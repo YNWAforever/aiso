@@ -4,7 +4,8 @@ import { ids } from '../enterprise/fixture'
 import { call, editor, otherBrand, path, report, resetActor, route, seed, seedEvidence, session, settings } from './fixture'
 import { GET as portfolio } from '@/app/api/dashboard/weekly-reviews/route'
 import type { Monitor } from '@/lib/integrations/weekly-review/types'
-import { previewBookings, proposeTransfer } from '@/lib/integrations/weekly-review/optimizer'
+import { previewBookings, proposeAllocation, proposeTransfer } from '@/lib/integrations/weekly-review/optimizer'
+import { allocate } from '@/lib/integrations/weekly-review/coordination'
 import { scheduleReview } from '@/lib/integrations/weekly-review/scheduling'
 
 const read = async (): Promise<Monitor> => {
@@ -34,6 +35,49 @@ async function create(clientId = ids.client, grant = revision) {
 const nextDay = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0,10)
 const book = (workId: string, expectedRevision = 1, start = nextDay(1) + 'T09:00Z') =>
   call({ op: 'scheduleWork', revision, version: 2, workId, expectedRevision, start })
+
+it('allocates the exact group once, balancing open counts without collisions or partial histories',async()=>{
+  for (let i=0;i<4;i++) await create()
+  const window={start:1,end:10,weekends:true,compact:true}
+  const before=await read()
+  const choice=proposeAllocation(before,window)
+  expect(choice).toHaveLength(2)
+  expect(choice[0]).toEqual(proposeTransfer(before,window))
+  expect(choice[0].start).not.toBe(choice[1].start)
+  const command={op:'allocateTeam',revision,choice,window}
+  session.user=editor
+  expect((await call(command)).status).toBe(403)
+  resetActor()
+  expect((await call(command,undefined,otherBrand)).status).toBe(409)
+  expect((await call({...command,choice:choice.slice(1)})).status).toBe(409)
+  expect((await call({...command,choice:[choice[0],choice[0]]})).status).toBe(409)
+  const scope={accountId:ids.account,clientId:ids.client,actor:ids.manager,domain:'example.com'}
+  await expect(allocate(scope,revision,[choice[0],{...choice[1],expectedRevision:90}])).rejects.toThrow()
+  await expect(allocate(scope,revision,[choice[0],{...choice[1],start:choice[0].start}])).rejects.toThrow()
+  expect((await read()).items.every(w=>w.revision===1 && !w.scheduledAt)).toBe(true)
+  const writes=await Promise.all([call(command),call(command)])
+  expect(writes.map(row=>row.status).sort()).toEqual([200,409])
+  const after=await read()
+  expect(after.assignees.map(m=>m.open)).toEqual([2,2])
+  expect(after.schedule).toHaveLength(2)
+  expect(after.items.filter(w=>w.ownerId===editor && w.revision===2 && w.changes.length===1)).toHaveLength(2)
+  expect(proposeAllocation(after,window)).toEqual([])
+})
+
+it('prevents a group from consuming the final member slot twice even with a fresh revision',async()=>{
+  for (let i=0;i<4;i++) await create()
+  const window={start:1,end:10,weekends:true,compact:true}
+  const before=await read()
+  const choice=proposeAllocation(before,window)
+  const v=before.assignees.find(row=>row.id===editor)!.capacityVersion
+  await call({op:'setCapacity',revision,memberId:editor,capacityVersion:v,limit:1})
+  const scope={accountId:ids.account,clientId:ids.client,actor:ids.manager,domain:'example.com'}
+  await expect(allocate(scope,revision,choice.map(c=>({...c,targetVersion:v+1})))).rejects.toThrow()
+  expect((await call({op:'allocateTeam',revision,choice,window})).status).toBe(409)
+  expect(proposeAllocation(await read(),window)).toHaveLength(1)
+  expect((await read()).schedule).toHaveLength(0)
+  await call({op:'setCapacity',revision,memberId:editor,capacityVersion:v+1,limit:null})
+})
 
 it('requires the exact manager preview and commits reassignment, booking and history together once',async () => {
   await create()
@@ -319,6 +363,28 @@ const watchlist = async () => {
   expect(response.status).toBe(200)
   return response.json()
 }
+
+it('measures elapsed recovery windows by recorded ownership before day seven, never retroactive ownership',async()=>{
+  await recovered(17)
+  const pg=session.pg!
+  const metrics=async()=>(await watchlist()).summary.effectiveness
+  expect(await metrics()).toEqual([{days:7,assigned:false,total:1,sustained:0,unknown:1,relapsed:0}])
+  const add=async(version:number,hours:number|null,ago:number)=>pg.query(`insert into weekly_review_followup_events
+    (account_id,client_id,grant_revision,recovery_version,version,actor_id,lead_hours,recorded_at)
+    values($1,$2,$3,2,$4,$5,$6,now()-$7*interval '24 hours')`,[ids.account,ids.client,revision,version,ids.manager,hours,ago])
+  await add(1,48,15)
+  await add(2,null,12)
+  await add(3,120,11)
+  await add(4,null,8)
+  expect(await metrics()).toMatchObject([{days:7,assigned:true,total:1,unknown:1}])
+  await pg.query(`insert into weekly_review_health_history(account_id,client_id,grant_revision,actor_id,
+    health,open_count,overdue,escalations,exceptions,unmeasured,blocked,automatic,captured_at,week_start)
+    values($1,$2,$3,$4,'clear',1,0,0,0,0,0,false,now()-interval '8 days',
+      date_trunc('week',(now()-interval '8 days') at time zone 'UTC')::date)`,[ids.account,ids.client,revision,ids.manager])
+  expect(await metrics()).toMatchObject([{days:7,assigned:true,total:1,sustained:1}])
+  await call({op:'revoke',revision})
+  expect(await metrics()).toEqual([])
+})
 
 it('reserves reminders per recovery, alters the lead window, and releases ownership without changing health',async()=>{
   await recovered(3)

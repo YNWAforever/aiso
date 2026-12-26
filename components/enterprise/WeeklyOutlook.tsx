@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { claimOutlook, utilisation } from '@/lib/integrations/weekly-review/outlook'
+import { adaptiveOutlook, utilisation } from '@/lib/integrations/weekly-review/outlook'
 import type { Booking, WorkingHours } from '@/lib/integrations/weekly-review/optimizer'
 import type { ExceptionSummary, Monitor } from '@/lib/integrations/weekly-review/types'
 
@@ -56,7 +56,7 @@ export function ExceptionForecast({ summary }: { summary:ExceptionSummary }) {
   const value=new Intl.NumberFormat(locale,{maximumFractionDigits:2})
   const {validation}=summary
   const [capacity,setCapacity]=useState('')
-  const demand=claimOutlook(summary.trend)
+  const demand=adaptiveOutlook(summary)
   const active=summary.deadlines.at(-1)?.due || summary.overdue
   if (!demand && !active && !summary.trend.some(row=>row.claims)) return null
   const gap=demand && /^\d{1,5}$/.test(capacity) ? Math.max(0,demand.estimate-Number(capacity)) : null
@@ -85,6 +85,20 @@ export function ExceptionForecast({ summary }: { summary:ExceptionSummary }) {
       {gap!==null && <p role="status" className={'font-medium '+(gap?'text-tone-warning-fg':'text-tone-success-fg')}>
         {gap ? t('demandShortfall',{n:gap}) : t('demandCovered')}
       </p>}
+      <section className="space-y-2 rounded-lg bg-muted/60 p-3" data-testid="adaptive-forecast">
+        <h5 className="font-semibold">{t('adaptiveTitle',{method:t('method.'+demand.method)})}</h5>
+        <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {(['mean','recent','weighted'] as const).map(method=>{
+            const mae=method==='mean'?validation?.mae:method==='recent'?validation?.baselineMae:validation?.weightedMae
+            return <div key={method} className={'rounded-lg border bg-card p-2 '+(method===demand.method?'border-primary':'border-border')}>
+              <dt className="text-xs">{t('method.'+method)}</dt>
+              <dd className="text-lg font-semibold">{method==='mean'?demand.standard:demand.alternatives[method]}</dd>
+              {mae!==undefined && <dd className="text-xs text-muted-foreground">{t('methodError',{n:value.format(mae)})}</dd>}
+            </div>
+          })}
+        </dl>
+        <p className="text-xs text-muted-foreground">{t('methodRule')}</p>
+      </section>
       <div className="space-y-1 text-xs text-muted-foreground">
         {demand.timed>0 && <p>{t('demandLate',{late:demand.late,n:demand.timed})}</p>}
         {demand.backtest && <p>{t('demandPrevious',demand.backtest)}</p>}

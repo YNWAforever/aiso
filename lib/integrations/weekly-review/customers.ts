@@ -53,17 +53,31 @@ export async function customerPage(accountId: string, actorId: string, page: num
     where enterprise_active_member_role(${accountId}::uuid,${actorId}::uuid)='manager'
     ), periods as (
       select e.client_id,e.grant_revision,e.episode,
+        min(e.version) filter(where e.kind='recovered') as recovery_version,
         min(e.recorded_at) filter(where e.kind='started') as opened,
         min(e.recorded_at) filter(where e.kind='recovered') as verified,
         lead(min(e.recorded_at)) over(partition by e.client_id,e.grant_revision order by e.episode) as next_start
       from weekly_review_recovery_events e join portfolio p on p.id=e.client_id and p.grant_revision=e.grant_revision
       where e.account_id=${accountId}::uuid and p.state in ('active','expiring')
       group by e.client_id,e.grant_revision,e.episode
+    ), cohorts as (
+      -- Fix ownership before the first window or an earlier setback. A later claim cannot relabel a prior result.
+      select p.*,assignment.lead_hours is not null as assigned
+      from periods p left join lateral (
+        select f.lead_hours from weekly_review_followup_events f
+        where f.account_id=${accountId}::uuid and f.client_id=p.client_id and f.grant_revision=p.grant_revision
+          and f.recovery_version=p.recovery_version and f.recorded_at>=p.verified
+          and f.recorded_at<least(p.verified+interval '168 hours',p.next_start,(
+            select min(h.captured_at) from weekly_review_health_history h
+            where h.account_id=f.account_id and h.client_id=f.client_id and h.grant_revision=f.grant_revision
+              and h.health in ('attention','watch') and h.captured_at>p.verified))
+        order by f.version desc limit 1
+      ) assignment on true
+      where p.opened is not null and p.verified is not null
     ), windows as (
       select p.*,d.days,p.verified+d.days*interval '24 hours' as opens,
         p.verified+(d.days+7)*interval '24 hours' as closes
-      from periods p cross join (values (7),(14),(21)) d(days)
-      where p.opened is not null and p.verified is not null
+      from cohorts p cross join (values (7),(14),(21)) d(days)
     ), checkpoints as (
       select w.*,f.health,
         coalesce(w.next_start<=coalesce(f.captured_at,now()) and w.next_start<w.closes,false)
@@ -130,6 +144,10 @@ export async function customerPage(accountId: string, actorId: string, page: num
         count(*) filter(where state='relapsed') as relapsed,count(*) filter(where state='unknown') as unknown,
         count(*) filter(where state='pending') as pending
       from durability group by days
+    ), effectiveness as (
+      select days,assigned,count(*)::int as total,count(*) filter(where state='sustained')::int as sustained,
+        count(*) filter(where state='relapsed')::int as relapsed,count(*) filter(where state='unknown')::int as unknown
+      from durability where closes<=now() group by days,assigned
     ), episodes as (
       select jsonb_build_object('episodes',count(*),'resolved',count(verified),
         'repeats',count(*) filter(where episode>1),
@@ -138,7 +156,8 @@ export async function customerPage(accountId: string, actorId: string, page: num
         'sustained',coalesce((select sustained from milestones where days=7),0),
         'relapsed',coalesce((select relapsed from milestones where days=7),0),
         'unobserved',coalesce((select pending+unknown from milestones where days=7),0),
-        'durability',coalesce((select jsonb_agg(m order by days) from milestones m),'[]'::jsonb))
+        'durability',coalesce((select jsonb_agg(m order by days) from milestones m),'[]'::jsonb),
+        'effectiveness',coalesce((select jsonb_agg(e order by days,assigned desc) from effectiveness e),'[]'::jsonb))
         as totals from periods where opened is not null
     )
     select (select coalesce(jsonb_agg(to_jsonb(s) || jsonb_build_object('durability',coalesce((

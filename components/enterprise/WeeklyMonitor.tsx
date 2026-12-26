@@ -126,7 +126,7 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
   const [error, setError] = useState<'notReady' | 'workConflict' | 'error' | 'capacityFull' | 'slotConflict' | 'batchConflict'>()
   const [busy, setBusy] = useState(false)
   const [mine, setMine] = useState(false)
-  const [saved, setSaved] = useState<'limitSaved' | 'policySaved' | 'targetSaved' | 'voteSaved' | 'batchBooked' | 'moveSaved'>()
+  const [saved, setSaved] = useState<'limitSaved' | 'policySaved' | 'targetSaved' | 'voteSaved' | 'batchBooked' | 'moveSaved' | 'allocationSaved'>()
   const active = useRef(false)
   const anchored = useRef(false)
   const load = useCallback(async (body?: { op: string; [field: string]: unknown }) => {
@@ -151,6 +151,7 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
       setData(result)
       if (body?.op === 'bookSlots') setSaved('batchBooked')
       if (body?.op === 'transferAndBook') setSaved('moveSaved')
+      if (body?.op === 'allocateTeam') setSaved('allocationSaved')
       if (body?.op === 'setTarget') setSaved('targetSaved')
       if (body?.op === 'rankFeedback') setSaved('voteSaved')
       if (body?.op === 'setPolicy' || body?.op === 'setCapacity') setSaved(body.op === 'setPolicy' ? 'policySaved' : 'limitSaved')
@@ -204,7 +205,7 @@ export function WeeklyMonitor({ clientId }: { clientId: string }) {
       {data.manager && data.assignees.length > 0 && <WeeklyForecast members={data.assignees} />}
       <WeeklySchedule data={data} showAll={() => setMine(false)} />
       <SlotSuggestions data={data} busy={busy}
-        transfer={(window,choice)=>load({op:'transferAndBook',revision:data.revision,window,choice})}
+        transfer={(window,choice)=>load({op:Array.isArray(choice)?'allocateTeam':'transferAndBook',revision:data.revision,window,choice})}
         batch={(window,slots) => load({ op:'bookSlots',revision:data.revision,window,slots })}
         book={(item,start) => load({ op:'scheduleWork',
         workId:item.id, revision:data.revision, version:item.version, expectedRevision:item.revision, start })} />

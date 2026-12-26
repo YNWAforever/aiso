@@ -46,6 +46,7 @@ export function utilisation(data: Pick<Monitor,'asOf'|'scheduleUntil'|'schedule'
 }
 
 const estimate = (counts:number[]) => Math.ceil(counts.reduce((sum,n)=>sum+n,0)/counts.length)
+const weighted = (newest:number,previous:number) => Math.ceil((2*newest+previous)/3)
 
 /** Re-run the trailing-week rule at each eligible UTC midnight using only prior data. */
 export function validateForecast(days: { date:string; claims:number }[]) {
@@ -57,7 +58,8 @@ export function validateForecast(days: { date:string; claims:number }[]) {
   for (let i=14;i+7<=ordered.length;i++) {
     const baseline=week(i-7), prior=[baseline,week(i-14)]
     if (i>=21) prior.push(week(i-21))
-    windows.push({ start:ordered[i].date,end:ordered[i+6].date,predicted:estimate(prior),baseline,actual:week(i) })
+    windows.push({ start:ordered[i].date,end:ordered[i+6].date,predicted:estimate(prior),baseline,
+      weighted:weighted(baseline,prior[1]),actual:week(i) })
   }
   if (!windows.length) return null
   const n=windows.length
@@ -66,7 +68,29 @@ export function validateForecast(days: { date:string; claims:number }[]) {
   const actual = windows.reduce((sum,w)=>sum+w.actual,0)
   return { windows,mae:absolute/n,bias:errors.reduce((sum,v)=>sum+v,0)/n,
     baselineMae:windows.reduce((sum,w)=>sum+Math.abs(w.baseline-w.actual),0)/n,
+    weightedMae:windows.reduce((sum,w)=>sum+Math.abs(w.weighted-w.actual),0)/n,
     wape:actual ? absolute/actual : null,under:errors.filter(v=>v<0).length }
+}
+
+/** Only past, fully observed windows choose the method for a future period. Keep the mean on weak evidence. */
+export function adaptiveOutlook(summary: Pick<ExceptionSummary,'trend'|'validation'>) {
+  const demand=claimOutlook(summary.trend)
+  if (!demand) return null
+  const {validation}=summary
+  const totals=summary.trend.filter(w=>w.coverage==='full').sort((a,b)=>b.week.localeCompare(a.week)).map(w=>w.claims)
+  const alternatives = { recent:totals[0], weighted:weighted(totals[0],totals[1]) }
+  const fallback = { ...demand,standard:demand.estimate,method:'mean' as const,alternatives }
+  if (!validation || validation.windows.length<4) return fallback
+  const {windows,mae,baselineMae,weightedMae}=validation
+  const candidates = (['recent','weighted'] as const).map(method=>{
+    const error=method==='recent'?baselineMae:weightedMae
+    const wins=windows.filter(row=>Math.abs((method==='recent'?row.baseline:row.weighted)-row.actual) <
+      Math.abs(row.predicted-row.actual)).length
+    return {method,error,wins}
+  }).filter(c=>mae-c.error>=0.5 && c.wins>windows.length/2).sort((a,b)=>a.error-b.error)
+  if (!candidates.length || candidates[0].error===candidates[1]?.error) return fallback
+  const method=candidates[0].method
+  return { ...fallback,method,estimate:alternatives[method] }
 }
 
 /** Estimate first-claim demand only. Partial coverage is never interpreted as zero. */

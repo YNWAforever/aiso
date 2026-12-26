@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { Monitor, TrackedWork } from '@/lib/integrations/weekly-review/types'
-import { bookingLimit, previewBookings, proposeTransfer, type Booking, type WorkingHours, type Transfer } from '@/lib/integrations/weekly-review/optimizer'
+import { bookingLimit, previewBookings, proposeAllocation, type Booking, type WorkingHours, type Transfer } from '@/lib/integrations/weekly-review/optimizer'
 import { WeeklyUtilisation } from './WeeklyOutlook'
 
 const control = 'min-h-11 rounded-lg border border-border bg-card px-3 text-sm font-medium disabled:opacity-60'
@@ -38,14 +38,17 @@ export function WeeklySchedule({ data, showAll }: { data: Monitor; showAll: () =
 export function SlotSuggestions({ data, busy, book, batch, transfer }: {
   data: Monitor; busy: boolean; book: (item: TrackedWork, start: string) => void
   batch: (hours: WorkingHours, slots: Booking[]) => void
-  transfer:(hours:WorkingHours,choice:Transfer)=>void
+  transfer:(hours:WorkingHours,choice:Transfer|Transfer[])=>void
 }) {
   const t = useTranslations('weeklyReview')
   const [hours, setHours] = useState({ start:1, end:10, weekends:false, compact:false })
   const [reviewed, review] = useState('')
   const preview = previewBookings(data,hours)
   const { suggestions,slots,blocks } = preview
-  const choice=proposeTransfer(data,hours,preview)
+  const allocation=proposeAllocation(data,hours,preview)
+  const choice=allocation[0]
+  const groupId=JSON.stringify([data.revision,hours,allocation])
+  const allocating=allocation.length>1 && reviewed===groupId
   const transferId=JSON.stringify([data.revision,hours,choice])
   const moving=!!choice && reviewed===transferId
   const bundle = slots.slice(0,bookingLimit)
@@ -77,8 +80,36 @@ export function SlotSuggestions({ data, busy, book, batch, transfer }: {
           onChange={e => setHours({ ...hours, weekends:e.target.checked })} />{t('weekends')}
       </label>
     </div>
-    <WeeklyUtilisation data={data} hours={hours} slots={moving ? [choice] : confirming ? bundle : slots} showTitle={suggestions.length>0} />
-    {choice && !confirming && <div data-testid="capacity-move" className="mb-3 space-y-2 rounded-lg border border-border p-3">
+    <WeeklyUtilisation data={data} hours={hours} slots={allocating ? allocation : moving ? [choice] : confirming ? bundle : slots} showTitle={suggestions.length>0} />
+    {allocating && <section data-testid="allocation" className="space-y-3 rounded-xl border border-border p-4">
+      <h4 className="font-semibold">{t('allocationTitle',{n:allocation.length})}</h4>
+      <dl className="flex flex-wrap gap-3">
+        {data.assignees.map(member=>{
+          const change=allocation.filter(a=>a.ownerId===member.id).length-allocation.filter(a=>a.previousOwner===member.id).length
+          return change!==0 && <div key={member.id} className="rounded-lg bg-muted/60 p-2">
+            <dt className="text-xs">{member.name}</dt>
+            <dd className="font-semibold">{member.open} → {member.open+change} {t('openCount')}</dd>
+          </div>
+        })}
+      </dl>
+      <ol className="divide-y divide-border">{allocation.map(move=>
+        <li key={move.workId} className="space-y-1 py-2">
+          <p className="font-semibold">{t('workAction.'+work.get(move.workId)!.action)} · {t('rankRef',{id:move.workId.slice(0,8)})}</p>
+          <p>{work.get(move.workId)!.owner} → {data.assignees.find(m=>m.id===move.ownerId)?.name}
+            {' · '}<time dateTime={move.start}>{display(move.start)}</time></p>
+          <p className="text-xs text-muted-foreground">{t('due',{date:move.due})} · {t('moveWhy.'+move.reason)}</p>
+        </li>)}
+      </ol>
+      <p className="text-xs">{t('allocationHelp')}</p>
+      <div className="flex flex-wrap gap-2">
+        <button disabled={busy} className={control} onClick={()=>review('')}>{t('cancel')}</button>
+        <button disabled={busy} className={control+' text-primary-accessible'} onClick={()=>{
+          review('')
+          transfer(hours,allocation)
+        }}>{t('allocationConfirm',{n:allocation.length})}</button>
+      </div>
+    </section>}
+    {choice && !confirming && !allocating && <div data-testid="capacity-move" className="mb-3 space-y-2 rounded-lg border border-border p-3">
       <h4 className="font-semibold">{t('moveHeading')}</h4>
       <p className="text-xs text-muted-foreground">{t('moveWhy.'+choice.reason)}</p>
       <p>{t('workAction.'+work.get(choice.workId)!.action)} · {t('due',{date:choice.due})}</p>
@@ -94,11 +125,13 @@ export function SlotSuggestions({ data, busy, book, batch, transfer }: {
             review('')
             transfer(hours,choice)
           }}>{t(moving?'moveConfirm':'moveReview')}</button>
+          {!moving && allocation.length>1 && <button className={control} disabled={busy} onClick={()=>review(groupId)}>
+            {t('allocationReview',{n:allocation.length})}</button>}
         </div>
       </div>
       {moving && <p className="text-xs">{t('moveEffect',{before:choice.targetOpen,after:choice.targetOpen+1})}</p>}
     </div>}
-    {!moving && suggestions.length>0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/60 p-3">
+    {!moving && !allocating && suggestions.length>0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/60 p-3">
       <p>{confirming ? t('reviewBatch',{count:bundle.length}) :
         t('slotSummary',{ count:slots.length, total:suggestions.length, blocks, minutes:slots.length*30 })}</p>
       {bundle.length>1 && <div className="flex flex-wrap gap-2">
@@ -111,7 +144,7 @@ export function SlotSuggestions({ data, busy, book, batch, transfer }: {
       </div>}
     </div>}
     <ul className="max-h-96 divide-y divide-border overflow-auto">
-      {!moving && suggestions.filter(s => !confirming || bundle.some(slot=>slot.workId===s.id)).map(suggestion => {
+      {!moving && !allocating && suggestions.filter(s => !confirming || bundle.some(slot=>slot.workId===s.id)).map(suggestion => {
         const item = work.get(suggestion.id)!
         const { start } = suggestion
         return <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">

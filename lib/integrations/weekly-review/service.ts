@@ -14,15 +14,16 @@ import { createWork, advanceWork } from './work'
 import { monitor } from './monitor'
 import { freezeRank } from './accuracy'
 import { savePolicy } from './automation'
-import { coordinate, parsePlan } from './coordination'
+import { allocate, coordinate, parsePlan } from './coordination'
 import { setCapacity, setTarget, triage } from './management'
 import { captureCheckpoint, manageFollowup, reviewRecovery } from './customers'
 import { recordFeedback } from './calibration'
 import { scheduleReview, parseStart } from './scheduling'
-import { bookingLimit, previewBookings, proposeTransfer } from './optimizer'
+import { bookingLimit, previewBookings, proposeAllocation, proposeTransfer } from './optimizer'
 import { preflight } from './creative-max'
 import { diagnosticView, recordDiagnostic } from './diagnostics'
 import { reviewRelease } from './release'
+import { rehearseSandbox } from './sandbox'
 import { readAnswers } from './evidence'
 import { resolveCommercialEntitlement } from '@/lib/tier'
 
@@ -53,14 +54,21 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
     if (request.method === 'GET' && params.size === 1 && params.get('monitor') === '1') {
       return json(await monitor(actor, editor))
     }
-    const connectionView = async (reviewRevision?:number) => {
+    const connectionView = async (reviewRevision?:number, sandbox=false) => {
       const status = readiness(adapter)
       const current = await connection(actor)
       const view = { ...current, diagnostic: await diagnosticView(actor, current), preflight: status === 'ready' ? await preflight()
         : status === 'budget' ? 'allowance' as const : 'unavailable' as const }
       if (reviewRevision===undefined) return json(view)
       if (!current.manager || reviewRevision!==current.revision) return conflict()
-      return json({ ...view,releaseReview:reviewRelease(view) })
+      const releaseReview=reviewRelease(view)
+      if (!sandbox || !releaseReview.offlinePassed) return json({ ...view,releaseReview })
+      const report=await rehearseSandbox(releaseReview)
+      const after=await connection(actor)
+      if (!weeklyEnabled() || !after.manager || !after.active || after.revision!==reviewRevision) return conflict()
+      const diagnostic=await diagnosticView(actor,after)
+      if (!diagnostic?.matches || diagnostic.checkedAt!==view.diagnostic?.checkedAt) return conflict()
+      return json({ ...view,releaseReview,sandbox:report })
     }
     if (request.method === 'GET' && !params.size) return await connectionView()
     let input: Record<string, unknown>
@@ -76,20 +84,20 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
       const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls','workId','expectedRevision','ownerId','due',
         'autoMeasure','reminderDays','policyVersion','memberId','limit','capacityVersion','jobId','occurrence','caseVersion','recoveryVersion',
         'start','vote','voteVersion','hours','targetVersion','slots','window','days','followupVersion','choice'])
-      if (op === 'bookSlots' || op === 'transferAndBook') {
-        if (!editor || (op==='transferAndBook' && role!=='manager')) throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
+      if (op === 'bookSlots' || op === 'transferAndBook' || op==='allocateTeam') {
+        if (!editor || (op!=='bookSlots' && role!=='manager')) throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
         const body = object(raw,['op','revision',op==='bookSlots'?'slots':'choice','window'])
         const grant = revision(body.revision)
         const hours = object(body.window,['start','end','weekends','compact'])
         const start = revision(hours.start), end = revision(hours.end)
         if (start >= end || end > 24 || typeof hours.weekends !== 'boolean' || typeof hours.compact !== 'boolean') invalid()
         const window={start,end,weekends:hours.weekends,compact:hours.compact}
-        if (op==='transferAndBook') {
+        if (op!=='bookSlots') {
           const data=await monitor(actor,editor)
-          const choice=proposeTransfer(data,window)
-          if (!choice || data.revision!==grant || !isDeepStrictEqual(choice,body.choice)) return conflict()
-          const {workId,version,expectedRevision,ownerId,due}=choice
-          await coordinate(actor,{op:'assignWork',workId,revision:grant,version,expectedRevision,ownerId,due},choice)
+          const choice=op==='allocateTeam' ? proposeAllocation(data,window) : proposeTransfer(data,window)
+          if (!choice || (Array.isArray(choice) && choice.length<2) ||
+            data.revision!==grant || !isDeepStrictEqual(choice,body.choice)) return conflict()
+          await allocate(actor,grant,Array.isArray(choice)?choice:[choice])
           return json(await monitor(actor,editor))
         }
         if (!Array.isArray(body.slots) || body.slots.length < 2 || body.slots.length > bookingLimit) invalid()
@@ -169,10 +177,10 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
           autoMeasure: body.autoMeasure, reminderDays })
         return json(await monitor(actor, editor))
       }
-      if (op === 'reviewRelease') {
+      if (op === 'reviewRelease' || op === 'rehearseSandbox') {
         if (role !== 'manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
         const body=object(raw,['op','revision'])
-        return await connectionView(revision(body.revision))
+        return await connectionView(revision(body.revision),op==='rehearseSandbox')
       }
       if (op === 'diagnose') {
         object(raw, ['op'])

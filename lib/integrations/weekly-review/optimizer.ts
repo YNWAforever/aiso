@@ -84,34 +84,52 @@ export function previewBookings(data: Monitor, hours: WorkingHours) {
 }
 export type Booking = ReturnType<typeof previewBookings>['slots'][number]
 
-/** Offer one move at a time. Keep every other tentative booking intact. */
-export function proposeTransfer(data:Monitor,hours:WorkingHours,preview=previewBookings(data,hours)) {
-  if (!data.manager || !data.active || !data.canManage) return null
+export type Transfer = Booking & {
+  previousOwner:string; ownerId:string; due:string; sourceOpen:number|null; targetOpen:number
+  sourceVersion:number|null; targetVersion:number; reason:'unavailable'|'capacity'|'window'|'balance'
+}
+export const transferLimit = 5
+
+/** Prefer unplaceable work, then deadline and priority. A recipient cannot also donate in this plan. */
+export function proposeAllocation(data:Monitor,hours:WorkingHours,preview=previewBookings(data,hours),limit=transferLimit) {
+  const choices:Transfer[]=[]
+  if (!data.manager || !data.active || !data.canManage) return choices
   const members=new Map(data.assignees.map(member=>[member.id,member]))
   const tasks=new Map(data.items.map(item=>[item.id,item]))
-  const destinations=data.assignees.filter(m=>m.limit===null || m.open<m.limit)
-    .sort((a,b)=>a.open-b.open || a.overdue-b.overdue || a.dueSoon-b.dueSoon || a.id.localeCompare(b.id))
+  const change=new Map<string,number>()
+  const delta=(id:string)=>change.get(id) ?? 0
   const schedule=[...data.schedule,...preview.slots.map(s=>({ ownerId:tasks.get(s.workId)!.ownerId,start:s.start }))]
   // Address items with no feasible slot first, retaining the planner's deadline order within each group.
   const ordered=[...preview.suggestions].sort((a,b)=>Number(!!a.start)-Number(!!b.start))
   for (const row of ordered) {
     const item=tasks.get(row.id)!
-    if (item.stage!=='todo' || item.overdue || row.reason==='deadline') continue
+    if (item.stage!=='todo' || item.overdue || row.reason==='deadline' || delta(item.ownerId)>0) continue
     const source=members.get(item.ownerId)
+    const load=(source?.open ?? 0)+delta(item.ownerId)
     const blocked=!source || row.reason==='unavailable'
-    const over=source && source.limit!==null && source.open>source.limit
+    const over=source && source.limit!==null && load>source.limit
+    const destinations=data.assignees.filter(m=>m.id!==item.ownerId && delta(m.id)>=0 &&
+      (m.limit===null || m.open+delta(m.id)<m.limit))
+      .sort((a,b)=>(a.open+delta(a.id))-(b.open+delta(b.id)) || a.overdue-b.overdue ||
+        a.dueSoon-b.dueSoon || a.id.localeCompare(b.id))
     for (const target of destinations) {
-      if (target.id===item.ownerId) continue
-      if (!blocked && !over && row.start && source.open-target.open<2) continue
+      if (!blocked && !over && row.start && load-target.open-delta(target.id)<2) break
       const [proposal]=planSlots({...data,schedule,items:[{...item,ownerId:target.id,attention:null}]},hours)
       if (!proposal?.start) continue
-      return { workId:item.id, version:item.version,expectedRevision:item.revision, due:item.due,
+      choices.push({ workId:item.id, version:item.version,expectedRevision:item.revision, due:item.due,
         previousOwner:item.ownerId,ownerId:target.id,start:proposal.start,
         sourceOpen:source?.open ?? null,sourceVersion:source?.capacityVersion ?? null,
         targetOpen:target.open,targetVersion:target.capacityVersion,
-        reason:blocked?'unavailable':over?'capacity':!row.start?'window':'balance' }
+        reason:blocked?'unavailable':over?'capacity':!row.start?'window':'balance' })
+      schedule.push({ownerId:target.id,start:proposal.start})
+      change.set(item.ownerId,delta(item.ownerId)-1)
+      change.set(target.id,delta(target.id)+1)
+      break
     }
+    if (choices.length>=limit) break
   }
-  return null
+  return choices
 }
-export type Transfer = NonNullable<ReturnType<typeof proposeTransfer>>
+export function proposeTransfer(data:Monitor,hours:WorkingHours,preview=previewBookings(data,hours)) {
+  return proposeAllocation(data,hours,preview,1)[0] ?? null
+}

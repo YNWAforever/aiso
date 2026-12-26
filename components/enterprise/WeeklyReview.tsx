@@ -126,6 +126,7 @@ export function WeeklyConnection({ clientId }: { clientId: string }) {
             <button className={button} disabled={busy} onClick={() => request({ op: 'diagnose' })}>{t('diagnose')}</button>
           </div>}
           {data.manager && <ReleaseReview report={data.releaseReview} busy={busy}
+            sandbox={data.sandbox} rehearse={()=>request({op:'rehearseSandbox',revision:data.revision})}
             run={()=>request({op:'reviewRelease',revision:data.revision})} />}
           {data.manager && <WeeklyContract />}
         </div>}

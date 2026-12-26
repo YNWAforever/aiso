@@ -1,6 +1,6 @@
 # Private weekly reviews
 
-Sprint 12 validates the contribution of ranking votes, assigns recovery reminders, offers one-step transfers with bookings, measures historical forecast error and checks offline release evidence for CreativeMax MCP. The application uses deterministic rules or an in-process simulator. Preparing a review, completing work and measuring outcomes leave the executive artifact unchanged. No operation publishes, sends messages or starts a paid retest.
+Sprint 13 tracks net ranking gains, compares recovery outcomes by early follow-up ownership, proposes grouped team allocations, selects a first-claim forecasting method from historical errors and rehearses CreativeMax MCP recovery in memory. The application uses deterministic rules or an in-process simulator. No operation publishes, sends messages or starts a paid retest.
 
 ## Access and setup
 
@@ -73,6 +73,12 @@ When a ranked item starts, each frozen comparison records whether the alternativ
 
 The two counts compare the original ranking with the stored alternative. A gain is a correct reversal and a loss is an incorrect reversal. Earlier starts retain their existing accuracy and confidence statistics without fabricating a comparison. The validation panel measures agreement within the observed sample. It cannot attribute a change in business results to voting.
 
+### Ranking gains
+
+Expand the net change in the ranking validation panel to inspect the first reporting weeks that contributed gains and losses. Net gain subtracts losses from corrections. The percentage-point difference divides that count by **all** eligible matched pairs, including unchanged orders. With fewer than three pairs the headline shows the count alone. The approximate 95% Wilson interval in the expanded view uses only pairs where votes actually changed the order. If there were no such pairs, the changed-order interval is unavailable.
+
+The later-week comparison re-evaluates only those changed pairs in their latest subsequent shared week. A change from a correct reversal to an incorrect one counts as a later loss. Ties, missing shared weeks and inconclusive data stay separate. The comparison is descriptive and does not update priority weights or imply that votes caused the outcomes.
+
 ## Automatic measurement
 
 In **Actions → Weekly follow-up**, an enterprise manager can enable automatic outcomes for the current brand and grant revision. The default is off. **Save settings** records a new policy version under the account lock. Switching off automatic collection leaves manual measurement available. Replacing the grant resets the policy.
@@ -129,6 +135,12 @@ Managers can review one alternative owner and a half-hour reservation together. 
 
 The confirmation preview shows only this move under the receiving member. Reviewing or cancelling performs no write. `transferAndBook` accepts only the proposal recomputed by the server for the submitted working window. Under the account lock it rechecks permissions, the grant, accepted decision, work status and revision, deadline, both capacity versions and open counts, current bookings and the destination time. The assignment and booking share a single work revision and commit with both audit records in one SQL statement. If the preview is stale, refresh and review the new proposal. No other suggestion is booked automatically.
 
+### Group allocation
+
+When at least two safe moves are available, managers can review up to five transfers and bookings together using the same working hours and compact or spread strategy. The planner rebalances projected open counts after each proposal. It reserves each new destination time before selecting the next, respects intake limits and leaves the rest of the preview in place. It prevents an owner from both receiving and donating work in the same plan. This greedy approach can leave some feasible moves unselected.
+
+The review shows affected members' before and after workloads, owners, item references, deadlines and reservation times. Previewing or cancelling makes no write. `allocateTeam` accepts only the exact server-recomputed group. `transferAndBook` still accepts one reviewed alternative. Both use the existing account lock, check the entire group's intake against each recipient's capacity, lock the work in stable order and verify grant, decision, work and capacity versions. The statement rejects duplicate work IDs, duplicate owner/time pairs and current bookings. A conflict leaves every assignment and reservation unchanged. Assignment and schedule history share each changed work revision.
+
 ## Monitoring
 
 **Actions → Weekly review activity** refreshes on focus, every minute in visible tabs and on demand. It counts processing jobs, delayed jobs, uncertain receipts, stopped jobs and drafts awaiting decisions within the release window. The delayed count is a subset of processing. A lease expiry or a queued or waiting state unchanged for two minutes marks a job delayed. Up to ten recent exceptions link to their original reports. The queue prioritises escalations and open work, then recent changes. **My work** filters the displayed set of up to 50 items.
@@ -174,6 +186,12 @@ The portfolio summary uses every episode for current active or expiring grants, 
 
 The API preserves the original seven-day summary, where pending and unknown both count as unobserved. Replacing or revoking the grant removes its history from the current view. No checkpoint extends the grant or requests new data. These are operational signals and do not establish financial impact.
 
+### Recovery effectiveness
+
+Expand **Recovery by follow-up ownership** for each checkpoint whose seven-day observation window has fully elapsed. Day 7 therefore first enters this view at day 14, day 14 at day 21 and day 21 at day 28. This avoids comparing early positive results with other plans that still have time to report.
+
+The historical group uses the latest recorded ownership event strictly before the earliest of the first checkpoint opening, a new recovery episode or the first observed setback. A release before the cutoff means no manager was recorded at the cutoff. A later assignment, release or change in role does not reclassify earlier outcomes. Episodes with no ownership history fall into the no-record group. Each group shows sustained recoveries out of all elapsed windows, with setbacks and unknown outcomes separately visible. Results cover current active grants before pagination. Assignment is voluntary, so differences between groups do not measure causation.
+
 ### Relapse prevention
 
 Managers can select **Relapse watch** (`group=watch`) on the customer dashboard. This filter overlaps the existing recovery groups. Counts cover the authorized portfolio before pagination. Only the latest recovered episode on an active or expiring grant qualifies. A new operational warning takes priority and allows a new plan. Other reasons include a recorded setback, missing evidence, no recent activity, a permission window ending too soon, a pending window opening within the notice period (48 hours by default), or a checkpoint ready to record. If the current UTC week already has a snapshot from before the window opened, the next opportunity is Monday, subject to permission expiry.
@@ -208,7 +226,7 @@ An occurrence with no first claim enters the warning count once 75% of its origi
 
 The manager response panel counts unclaimed first-response deadlines within 4, 8, 24 and 48 hours. The buckets are cumulative and use the target in force when each occurrence opened. Overdue first responses remain separate. Previously claimed and released cases cannot inflate the forecast. These counts cover all eligible open occurrences, including those beyond the ten listed.
 
-With at least two complete weeks in the four-week trend, the next-seven-day estimate rounds up the mean first claims per complete week. Fully observed zeroes count. Incomplete and pre-grant weeks are excluded. The observed minimum and maximum are descriptive. With three complete weeks, an additional comparison predicts the last complete week from the preceding two. The local capacity field shows any shortfall against the estimated count. It makes no assignments or settings changes. Historical claims can understate demand when exceptions remain unclaimed. Do not add the deadline buckets to the estimate.
+With at least two complete weeks in the four-week trend, the default next-seven-day estimate rounds up the mean first claims per complete week. Fully observed zeroes count. Incomplete and pre-grant weeks are excluded. The observed minimum and maximum are descriptive. With three complete weeks, an additional comparison predicts the last complete week from the preceding two. The local capacity field shows any shortfall against the estimated count. It makes no assignments or settings changes. Historical claims can understate demand when exceptions remain unclaimed. Do not add the deadline buckets to the estimate.
 
 ### Forecast validation
 
@@ -216,7 +234,13 @@ Expand **How accurate were the forecasts?** to see a rolling historical test. Th
 
 At each eligible UTC midnight the test rounds up the average of the preceding two or three complete seven-day totals, then compares it with the next seven observed days. The benchmark repeats the previous seven-day count. At least 21 consecutive complete days are required. The windows overlap, so these are historical simulations and individual periods are not independent. This tests the weekly rule on moving dates, without pretending these estimates were published at the time.
 
-The panel reports mean absolute error for both methods, signed mean error (estimate minus actual), the number of underestimated periods and total absolute error divided by total observed claims. The percentage is unavailable if the observed total is zero. Validation never changes the forecast rule or allocation settings.
+The panel reports mean absolute error for both methods, signed mean error (estimate minus actual), the number of underestimated periods and total absolute error divided by total observed claims. The percentage is unavailable if the observed total is zero. Validation never writes allocation settings or changes stored outcomes.
+
+### Adaptive first-claim estimates
+
+The response panel compares three methods using the same completed weeks. The standard forecast rounds up the weekly mean. The alternatives use the last full week alone or a rounded-up average of the last two weeks weighted two to one towards the most recent. The method cards show the next estimate and the historical mean absolute error for each option.
+
+Each rolling test scores all three predictions against a later seven-day period. No test uses its future observations to calculate its prediction. To switch away from the mean, at least four completed tests are required, the alternative must reduce average absolute error by at least 0.5 claims and it must beat the mean in more than half the tests. Tied qualifying alternatives leave the mean selected. The selected estimate drives the local capacity preview. The validation history still displays the original mean and prior-week baseline. The selection is recalculated as complete days arrive. Overlapping tests are a short historical comparison, not a guarantee of future accuracy.
 
 ## Background execution and recovery
 
@@ -279,6 +303,14 @@ A manager uses **Check offline readiness** to create a point-in-time report. `re
 
 An offline pass establishes compatibility with the fixture only. No external discovery, access token, paid budget or real CreativeMax tool contract has been configured or verified. A future connector will require a reviewed vendor catalogue, explicit identity mapping, allowance, retention policy and reconciliation contract.
 
+### Local sandbox rehearsal
+
+After **Check offline readiness** passes, a manager can choose **Run local rehearsal**. The `rehearseSandbox` operation accepts only the current grant revision. It re-evaluates the release review on the server, including diagnostic freshness, and checks the grant and diagnostic again before returning a result. A missing or stale review cannot start a rehearsal.
+
+The test uses two fixed five-count samples. It creates distinct in-memory receipts, simulates one pending result and one interrupted read, discards the first adapter and completes both reads in reverse order on a fresh adapter. It checks that swapped receipts are rejected, that the two jobs are submitted only once apiece and that all six normal calls negotiate the pinned contract. A separate catalogue change must prevent dispatch. The run has a four-second upper bound and creates no customer jobs or external deliveries.
+
+The `weekly-sandbox-rehearsal.v1` download contains only the protocol, timing, counts, fixed check results and explicit offline status. It omits sample values, job identifiers, receipt strings, credentials and error details. A pass applies only to the in-process fixture. No vendor sandbox is connected. Live release stays blocked.
+
 ## Local verification
 
 Use Node 24.x and the locked dependencies. Set `CI=1` for the network guard. The [handover reference checks](../handovers/assistant-integration-v2/README.md) are independent of these application tests.
@@ -292,8 +324,8 @@ npm run audit:text
 npm run test:unit -- --maxWorkers=4
 ```
 
-Install Playwright Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to a local executable. The browser harness bundles the application panels and report body, routes browser requests to the real handlers, and executes captured post-response callbacks with test sessions and in-memory PostgreSQL. It writes screenshots to `artifacts/weekly-review-s12/`. Each locale checks offline release readiness before and after diagnostics, follow-up ownership, confirmed transfers, forecast validation, ranked pairs, recovery acceptance, relapse watch and checkpoint persistence, booking utilisation, ranking sensitivity, repeated comparisons, claim capacity previews, reconnect drift, the readiness download, compact scheduling, batch confirmation and persistence, ranking confidence, recovery checkpoints, early warnings, first-claim trends, local contract and transcript comparison, four-scenario replay and receipt download, feedback persistence, capacity scenarios, workload transfer, UTC booking and rescheduling, escalation, health snapshots, recovery filters and batch results, response targets and work completion. Prior health observations, ranked starts, measurements and historical claims use synthetic fixtures. The browser harness includes a separate fixture step for illustrating historical comparisons. The harness does not establish hosted sign-in, multi-connection PostgreSQL contention, a deployed scheduler or live provider compatibility.
+Install Playwright Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to a local executable. The browser harness bundles the application panels and report body, routes browser requests to the real handlers, and executes captured post-response callbacks with test sessions and in-memory PostgreSQL. It writes screenshots to `artifacts/weekly-review-s13/`. Each locale checks the sandbox rehearsal, rank gains, grouped allocations, recovery comparisons, adaptive estimates, offline release readiness before and after diagnostics, follow-up ownership, confirmed transfers, forecast validation, ranked pairs, recovery acceptance, relapse watch and checkpoint persistence, booking utilisation, ranking sensitivity, repeated comparisons, claim capacity previews, reconnect drift, the readiness download, compact scheduling, batch confirmation and persistence, ranking confidence, recovery checkpoints, early warnings, first-claim trends, local contract and transcript comparison, four-scenario replay and receipt download, feedback persistence, capacity scenarios, workload transfer, UTC booking and rescheduling, escalation, health snapshots, recovery filters and batch results, response targets and work completion. Prior health observations, ranked starts, measurements and historical claims use synthetic fixtures. The browser harness includes a separate fixture step for illustrating historical comparisons. The harness does not establish hosted sign-in, multi-connection PostgreSQL contention, a deployed scheduler or live provider compatibility.
 
 ## Rollback
 
-Set `FEATURE_WEEKLY_REVIEW=0` to hide the panels and stop new review work. Clear the recovery allowlist and stop any separately configured invocations. Retain migrations and private records. Retain migration 140 and the follow-up ledger when returning to Sprint 11. The previous version ignores the new table and uses the 48-hour dashboard warning. Saved checkpoints remain ordinary private health history on rollback. Revoke relevant grants first if old work must stay blocked after re-enabling. Leave the feature off for earlier application versions that assume one measurement per item.
+Set `FEATURE_WEEKLY_REVIEW=0` to hide the panels and stop new review work. Clear the recovery allowlist and stop any separately configured invocations. Retain migrations and private records. Sprint 13 adds no migration. Keep the schema through migration 140 when returning to Sprint 12. Grouped transfers remain ordinary assignment and schedule events. Saved checkpoints remain ordinary private health history on rollback. Revoke relevant grants first if old work must stay blocked after re-enabling. Leave the feature off for earlier application versions that assume one measurement per item.

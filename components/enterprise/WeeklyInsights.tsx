@@ -16,6 +16,8 @@ export function WeeklyAccuracy({ stats }: { stats: Monitor['accuracy'] }) {
   if (!stats.tracked) return null
   const decisive = stats.correct + stats.reversed
   const validation = stats.validation
+  const {gains}=stats
+  const signed = new Intl.NumberFormat(lang,{signDisplay:'exceptZero',maximumFractionDigits:1})
   const { wins,sample,range,signal } = stats.confidence
   const percent = new Intl.NumberFormat(lang,{ style:'percent',maximumFractionDigits:1 })
   return <section data-testid="weekly-accuracy" className="space-y-3 rounded-xl border border-border p-4">
@@ -66,6 +68,24 @@ export function WeeklyAccuracy({ stats }: { stats: Monitor['accuracy'] }) {
           </div>)}
         </dl>
         <p className="text-xs">{t('validationDelta',{gained:validation.gained,lost:validation.lost})}</p>
+          <details data-testid="ranking-gains" className="rounded-lg bg-muted/60 px-3 text-sm">
+            <summary className="cursor-pointer py-3 font-semibold">
+              {validation.matched<3 || gains.rate===null ? t('gainSmall',{net:signed.format(gains.net)}) :
+                t('gainTitle',{points:signed.format(100*gains.rate),net:signed.format(gains.net)})}
+            </summary>
+            <div className="space-y-2 pb-3">
+              <p className="text-xs text-muted-foreground">{t('gainBasis',{total:validation.matched,n:gains.changed})}</p>
+              {gains.changedInterval ? <>
+                <p>{t('gainRange',{low:percent.format(gains.changedInterval.lower),high:percent.format(gains.changedInterval.upper)})}</p>
+                <p className="text-xs">{t('gainLater',{...gains.retested})}</p>
+              </> : <p>{t('gainNoChanges')}</p>}
+              <dl className="max-h-56 divide-y divide-border overflow-auto text-xs tabular-nums">
+                {gains.weeks.map(week=><div key={week.week} className="flex flex-wrap justify-between gap-2 py-2">
+                  <dt>{week.week}</dt><dd>{t('gainWeek',{...week})}</dd>
+                </div>)}
+              </dl>
+            </div>
+          </details>
       </> : <p className="text-sm">{t('validationEmpty')}</p>}
       <p className="text-xs text-muted-foreground">{t('validationHelp')}</p>
       <p className="text-xs text-muted-foreground">{t('validationExcluded',validation)}</p>
@@ -176,6 +196,33 @@ export function RecoveryOutcomes({ summary }: { summary: Customers['summary'] })
         </div>)}
       </div>
       <p className="text-xs text-muted-foreground">{t('durabilityRule')}</p>
+      <details className="rounded-lg bg-card px-3" data-testid="recovery-effectiveness">
+        <summary className="cursor-pointer py-3 font-semibold">{t('cohortTitle')}</summary>
+        <p className="mb-3 text-xs text-muted-foreground">{t('cohortHelp')}</p>
+        {!summary.effectiveness.length && <p className="pb-3 text-xs">{t('cohortWait')}</p>}
+        {[7,14,21].map(days=>{
+          const rows=summary.effectiveness.filter(r=>r.days===days)
+          if (!rows.length) return null
+          return <section className="space-y-2 border-t border-border py-3" key={days}>
+            <h5 className="font-semibold">{t('dayMark',{days})}</h5>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {[true,false].map(assigned=>{
+                const row=rows.find(entry=>entry.assigned===assigned)
+                return <div className="space-y-1 rounded-lg bg-muted/60 p-3 text-xs" key={String(assigned)}>
+                  <p className="font-semibold">{t(assigned?'cohortOwned':'cohortNone')}</p>
+                  {row ? <>
+                    <p className="text-sm tabular-nums">{t('durable.sustained')} {row.sustained} / {row.total}</p>
+                    <div className="h-2 overflow-hidden rounded-full bg-border" aria-hidden>
+                      <div className="h-full bg-primary" style={{width:100*row.sustained/row.total+'%'}} />
+                    </div>
+                    <p>{t('durable.relapsed')} {row.relapsed} · {t('durable.unknown')} {row.unknown}</p>
+                  </> : <p>{t('cohortEmpty')}</p>}
+                </div>
+              })}
+            </div>
+          </section>
+        })}
+      </details>
     </>}
   </section>
 }

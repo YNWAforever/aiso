@@ -4,7 +4,7 @@ import { conflict, enterpriseWrite } from '@/lib/enterprise/store'
 import { OutcomeError, uuid } from '@/lib/outcome-integrations/input'
 import type { Actor } from './store'
 import type { Coordination } from './types'
-import type { Transfer } from './optimizer'
+import { transferLimit, type Transfer } from './optimizer'
 
 export function parsePlan(ownerId: unknown, due: unknown) {
   if (typeof due !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(due) ||
@@ -14,7 +14,7 @@ export function parsePlan(ownerId: unknown, due: unknown) {
   return { ownerId: uuid(ownerId), due }
 }
 
-export async function coordinate(scope: Actor, cmd: Coordination, transfer?:Transfer) {
+export async function coordinate(scope: Actor, cmd: Coordination) {
   const { accountId, clientId, actor } = scope
   const { workId, revision, version, expectedRevision, op } = cmd
   const plan = cmd.op === 'assignWork' ? cmd : null
@@ -34,21 +34,6 @@ export async function coordinate(scope: Actor, cmd: Coordination, transfer?:Tran
       join weekly_review_grants g on g.account_id=w.account_id and g.client_id=w.client_id and g.revision=e.grant_revision
       where w.account_id=${accountId}::uuid and w.client_id=${clientId}::uuid and w.id=${workId}::uuid
         and e.grant_revision=${revision} and e.decision_version=${version}
-        and (${!transfer}::boolean or (
-          w.operation_status='todo' and w.owner_id=${transfer?.previousOwner ?? null}::uuid
-          and w.due_at=${transfer?.due ?? null}::date
-          and ${transfer?.start ?? null}::timestamptz>clock_timestamp()
-          and ${transfer?.start ?? null}::timestamptz+interval '30 minutes'<=g.expires_at
-          and (${transfer?.start ?? null}::timestamptz at time zone 'UTC')::date<=w.due_at
-          and not exists(select 1 from weekly_active_schedule(w.account_id,${actor}::uuid) s
-            where (s.client_id=w.client_id and s.work_item_id=w.id and s.starts_at+interval '30 minutes'>clock_timestamp())
-              or (s.owner_id=${transfer?.ownerId ?? null}::uuid and s.starts_at=${transfer?.start ?? null}::timestamptz))
-          and exists(select 1 from weekly_member_load(w.account_id,${actor}::uuid,${transfer?.ownerId ?? null}::uuid) dest
-            left join weekly_member_load(w.account_id,${actor}::uuid,w.owner_id) src on true
-            where dest.open_count=${transfer?.targetOpen ?? null}::int and dest.capacity_version=${transfer?.targetVersion ?? null}::int
-              and src.open_count is not distinct from ${transfer?.sourceOpen ?? null}::int
-              and src.capacity_version is not distinct from ${transfer?.sourceVersion ?? null}::int)
-        ))
         and w.source_kind='agent-recommendation' and w.operation_status<>'done' and w.revision=${expectedRevision}
         and weekly_work_allowed(w.account_id,w.client_id,${actor}::uuid,w.source_id,e.grant_revision,e.decision_version)
     ), changed as (
@@ -73,13 +58,68 @@ export async function coordinate(scope: Actor, cmd: Coordination, transfer?:Tran
       actor_id,kind,work_revision,owner_id,due_at,previous_owner_id,previous_due_at,reason)
     select account_id,client_id,source_id,id,${revision},${version},updated_by,${kind},revision,owner_id,due_at,
       old_owner,old_due,case ${kind}::text when 'escalated' then 'requested' when 'acknowledged' then attention end
-    from changed returning work_item_id), booked as (
-      insert into weekly_review_schedule_events(account_id,client_id,job_id,work_item_id,grant_revision,
-        decision_version,work_revision,owner_id,actor_id,starts_at)
-      select account_id,client_id,source_id,id,${revision},${version},revision,owner_id,updated_by,${transfer?.start ?? null}::timestamptz
-      from changed where ${!!transfer}::boolean returning work_item_id)
+    from changed returning work_item_id)
     select work_item_id from logged union all
     select null::uuid from current_plan where at_limit and owner_id is distinct from ${plan?.ownerId ?? null}::uuid`)
   if (!rows.length) conflict()
   if (!rows[0].work_item_id) throw new OutcomeError('WEEKLY_CAPACITY_REACHED',409)
+}
+
+/** Only server-recomputed moves reach this statement. Recheck the entire group after the account lock. */
+export async function allocate(scope:Actor,revision:number,choices:Transfer[]) {
+  const { accountId,clientId,actor }=scope
+  if (!choices.length || choices.length>transferLimit) conflict()
+  const sql=db()
+  const rows=await enterpriseWrite(scope,sql`
+    with moves as materialized (
+      select r.*,count(*) over(partition by r."ownerId") as incoming
+      from jsonb_to_recordset(${JSON.stringify(choices)}::jsonb) as r(
+        "workId" uuid,"expectedRevision" int,version int,"previousOwner" uuid,"ownerId" uuid,due date,
+        "sourceOpen" int,"targetOpen" int,"sourceVersion" int,"targetVersion" int,start timestamptz)
+    ), slots as materialized (
+      select * from weekly_active_schedule(${accountId}::uuid,${actor}::uuid)
+    ), eligible as materialized (
+      select w.id,w.account_id,w.client_id,w.owner_id,w.revision,r."ownerId" as destination,
+        r.start,r.version
+      from moves r join evidence_work_items w on w.id=r."workId" and w.revision=r."expectedRevision"
+      join weekly_review_work_events e on e.account_id=w.account_id and e.client_id=w.client_id
+        and e.work_item_id=w.id and e.job_id=w.source_id and e.kind='created'
+      join weekly_review_grants g on g.account_id=e.account_id and g.client_id=e.client_id and g.revision=e.grant_revision
+      cross join lateral weekly_member_load(w.account_id,${actor}::uuid,r."ownerId") dest
+      left join lateral weekly_member_load(w.account_id,${actor}::uuid,w.owner_id) src on true
+      where w.account_id=${accountId}::uuid and w.client_id=${clientId}::uuid and w.source_kind='agent-recommendation'
+        and e.grant_revision=${revision} and e.decision_version=r.version and w.operation_status='todo'
+        and w.owner_id=r."previousOwner" and w.owner_id<>r."ownerId" and w.due_at=r.due
+        and enterprise_active_member_role(w.account_id,${actor}::uuid)='manager'
+        and enterprise_active_member_role(w.account_id,r."ownerId") in ('manager','editor')
+        and weekly_work_allowed(w.account_id,w.client_id,${actor}::uuid,w.source_id,e.grant_revision,e.decision_version)
+        and src.open_count is not distinct from r."sourceOpen" and src.capacity_version is not distinct from r."sourceVersion"
+        and dest.open_count=r."targetOpen" and dest.capacity_version=r."targetVersion"
+        and (dest.maximum is null or dest.open_count+r.incoming<=dest.maximum)
+        and r.start>clock_timestamp() and r.start+interval '30 minutes'<=g.expires_at
+        and (r.start at time zone 'UTC')::date<=w.due_at
+        and not exists(select 1 from slots s where
+          (s.client_id=w.client_id and s.work_item_id=w.id and s.starts_at+interval '30 minutes'>clock_timestamp())
+          or (s.owner_id=r."ownerId" and s.starts_at=r.start))
+      order by w.id for update of w
+    ), valid as (
+      select 1 from eligible having count(distinct id)=${choices.length}
+        and count(distinct (destination,start))=${choices.length}
+    ), changed as (
+      update evidence_work_items w set revision=w.revision+1,owner_id=a.destination,
+        updated_by=${actor}::uuid,updated_at=clock_timestamp()
+      from eligible a cross join valid where w.account_id=a.account_id and w.client_id=a.client_id
+        and w.id=a.id and w.revision=a.revision
+      returning w.*,a.owner_id as old_owner,a.start as booked_at,a.version as decision
+    ), logged as (
+      insert into weekly_review_work_events(account_id,client_id,job_id,work_item_id,grant_revision,decision_version,
+        actor_id,kind,work_revision,owner_id,due_at,previous_owner_id,previous_due_at)
+      select account_id,client_id,source_id,id,${revision},decision,updated_by,'assigned',revision,owner_id,due_at,
+        old_owner,due_at from changed returning work_item_id
+    )
+    insert into weekly_review_schedule_events(account_id,client_id,job_id,work_item_id,grant_revision,
+      decision_version,work_revision,owner_id,actor_id,starts_at)
+    select account_id,client_id,source_id,id,${revision},decision,revision,owner_id,updated_by,booked_at
+      from changed returning work_item_id`)
+  if (rows.length!==choices.length) conflict()
 }

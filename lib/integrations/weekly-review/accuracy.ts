@@ -57,6 +57,8 @@ export function rankingAccuracy(observations: Observation[]) {
   const used = new Set<string>()
   const validated = new Set<string>()
   const validation = { matched:0, ranked:0, baseline:0, gained:0, lost:0, legacy:0, neutral:0, differentWeek:0, overlap:0 }
+  const cohorts = new Map<string,{week:string;matched:number;gained:number;lost:number}>()
+  const retested = { gained:0,lost:0,tied:0,waiting:0,inconclusive:0 }
   let wins = 0
   const stats = { correct:0, reversed:0, tied:0, pending:0, insufficient:0, votesHelped:0, votesHurt:0 }
   const bands = [{ first:true, improved:0, measured:0 }, { first:false, improved:0, measured:0 }]
@@ -83,7 +85,8 @@ export function rankingAccuracy(observations: Observation[]) {
       else if (current === other) stats.tied++
       else {
         const correct = (rank.position < peer.position) === (direction[current] > direction[other])
-        later[compareLater(byId.get(id)!,byId.get(peer.id)!,direction[current]>direction[other])]++
+        const next = compareLater(byId.get(id)!,byId.get(peer.id)!,direction[current]>direction[other])
+        later[next]++
         stats[correct ? 'correct' : 'reversed']++
         if (peer.reversedByVotes) stats[correct ? 'votesHelped' : 'votesHurt']++
         // Only test alternatives that had a real order at start. Never infer an old baseline from today's votes.
@@ -98,7 +101,17 @@ export function rankingAccuracy(observations: Observation[]) {
           validation.matched++
           if (correct) validation.ranked++
           if (correct!==peer.reversedByVotes) validation.baseline++
-          if (peer.reversedByVotes) validation[correct ? 'gained':'lost']++
+          const cohort = cohorts.get(week) ?? {week,matched:0,gained:0,lost:0}
+          cohort.matched++
+          if (peer.reversedByVotes) {
+            const outcome = correct ? 'gained':'lost'
+            validation[outcome]++
+            cohort[outcome]++
+            if (next==='consistent' || next==='changed') {
+              retested[correct===(next==='consistent') ? 'gained':'lost']++
+            } else retested[next]++
+          }
+          cohorts.set(week,cohort)
         }
         // Keep all pairs for the descriptive count, but avoid counting one item as multiple trials.
         if (!used.has(id) && !used.has(peer.id)) {
@@ -112,5 +125,10 @@ export function rankingAccuracy(observations: Observation[]) {
   const sample = used.size/2
   const range = confidenceRange(wins,sample)
   const signal = !range ? 'none' : range.lower > 0.5 ? 'above' : range.upper < 0.5 ? 'below' : 'uncertain'
-  return { tracked, awaiting, inconclusive, bands, ...stats, later, validation, confidence:{ sample,wins,range,signal } }
+  const net = validation.gained-validation.lost
+  const changed = validation.gained+validation.lost
+  const gains = { net,changed,rate:validation.matched ? net/validation.matched : null,
+    changedInterval:confidenceRange(validation.gained,changed),retested,
+    weeks:[...cohorts.values()].sort((a,b)=>b.week.localeCompare(a.week)) }
+  return { tracked, awaiting, inconclusive, bands, ...stats, later, validation, gains, confidence:{ sample,wins,range,signal } }
 }
