@@ -7,15 +7,15 @@
 ## Start | 開始
 
 1. In the prepared Windows checkout, double-click [Start UAT.cmd](../../tests/weekly-review/uat/Start%20UAT.cmd). If the demo is already running, skip this step. Keep the terminal open.
-2. Open [English](http://127.0.0.1:41920/#en/01) or [繁體中文](http://127.0.0.1:41920/#zh-HK/01) in Chrome or Edge on the same computer. Use one tab and one tester at a time. Allow about 30–45 minutes per language.
+2. Open [English](http://127.0.0.1:41921/#en/01) or [繁體中文](http://127.0.0.1:41921/#zh-HK/01) in Chrome or Edge on the same computer. Use one tab and one tester at a time. Allow about 30–45 minutes per language.
 3. Choose a case. The left menu changes the test case. The tabs above the application change screens within that case. The starting role and any previous decisions are simulated. Wait for the local sample to load.
-4. **Reset sample** restores the current case. A normal reload retains its state while the server is running. Changing cases or languages replaces the sample. Recorded findings are independent of the sample and survive a reset.
+4. **Reset sample** restores the current case. A normal reload retains the selected screen and current sample while the server is running. Changing cases or languages replaces the sample. Recorded findings are independent of the sample and survive a reset.
 5. Use **Record result** after each case. Click **Export results** before changing browser, machine or file location. Select **End local demo** to stop the listener, or press Ctrl+C in the launcher terminal. Closing a tab alone leaves the listener running.
 
 1. 在準備好的 Windows 專案內雙擊 [Start UAT.cmd](../../tests/weekly-review/uat/Start%20UAT.cmd)。如示範已經啟動，可略過這一步。請保持終端機開啟。
-2. 在同一部電腦用 Chrome 或 Edge 開啟[繁體中文](http://127.0.0.1:41920/#zh-HK/01)或[英文](http://127.0.0.1:41920/#en/01)。每次只用一個分頁，由一名測試員操作。每種語言預留約 30 至 45 分鐘。
+2. 在同一部電腦用 Chrome 或 Edge 開啟[繁體中文](http://127.0.0.1:41921/#zh-HK/01)或[英文](http://127.0.0.1:41921/#en/01)。每次只用一個分頁，由一名測試員操作。每種語言預留約 30 至 45 分鐘。
 3. 由左方選單選擇情境。使用應用程式上方的分頁切換同一情境內的畫面。起始角色及既有審閱決定均為模擬，請等候範例載入。
-4. 「重設範例」會還原目前情境。伺服器運行期間，重新載入頁面會保留目前狀態。切換情境或語言會更換範例。已記錄的驗收結果會保留。
+4. 「重設範例」會還原目前情境。伺服器運行期間，重新載入頁面會保留目前分頁及範例狀態。切換情境或語言會更換範例。已記錄的驗收結果會保留。
 5. 每個情境完成後按「記錄結果」。轉換瀏覽器、電腦或檔案位置前請「匯出結果」。選擇「結束本機示範」或在終端機按 Ctrl+C 停止服務。只關閉分頁不會停止服務。
 
 ## Sample | 範例

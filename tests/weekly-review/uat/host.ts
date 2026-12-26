@@ -13,7 +13,9 @@ import {weeklyRequest} from '@/lib/integrations/weekly-review/service'
 import {GET as portfolio,POST as capture} from '@/app/api/dashboard/weekly-reviews/route'
 import {demoUrl,samplePages,scenarios,type Locale,type Scenario} from './scenarios'
 
-export const output='artifacts/weekly-review-uat'
+const run=process.env.WEEKLY_UAT_WALKTHROUGH
+export const output=run==='baseline' || run==='retest'
+  ? 'artifacts/weekly-review-walkthrough/'+run : 'artifacts/weekly-review-uat'
 const customers='/api/dashboard/weekly-reviews'
 const operations=new Set(['grant','revoke','request','decide','createWork','assignWork','startWork','completeWork',
   'measureWork','acknowledgeWork','escalateWork','startRecovery','checkRecovery','captureHealth','trackRecovery'])

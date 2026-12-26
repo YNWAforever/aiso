@@ -71,6 +71,9 @@ body{margin:0;background:#f3f5f8}
 .uat-dialog{width:min(510px,calc(100% - 26px));max-height:93dvh;overflow-y:auto;color:var(--uat-ink);margin:auto;position:fixed;inset:0}
 .uat-dialog::backdrop{background:#10253a88}
 .uat-dialog h2{font-size:22px}
+.uat-source{margin:15px 0;font-variant-numeric:tabular-nums}
+.uat-source>div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--uat-edge);padding:8px 0}
+.uat-source dd{font-weight:700}
 .uat-dialog p,.uat-sign p{font-size:14px}
 .uat-dialog label,.uat-sign label{display:block;font-size:14px;margin-top:15px;font-weight:600}
 .uat-field{display:block;margin-top:6px;resize:vertical;background:white;width:100%;border:1px solid #a9bacb;border-radius:8px;padding:10px;font:inherit;color:var(--uat-ink);font-weight:400}

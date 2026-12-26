@@ -5,8 +5,11 @@ import {resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {bundle,output,startDemo,saveGuide} from './host'
 import {samplePages,scenarios,type Locale} from './scenarios'
-import {editor} from '../../../__tests__/weekly-review/fixture'
+import {editor,session} from '../../../__tests__/weekly-review/fixture'
+import {ids} from '../../../__tests__/enterprise/fixture'
+import axe from 'axe-core'
 import {createWorkbook} from './workbook'
+import {walkLinks} from './navigation'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
@@ -22,12 +25,45 @@ async function runCases(page:Page,lang:Locale) {
   const work=page.locator('article[id^="weekly-"]').first()
   const panel=page.getByTestId('weekly-panel')
   const app=page.getByTestId('uat-app')
+  type Totals=Record<'jobs'|'dispatched'|'created'|'measured'|'snapshots'|'deliveries',number>
+  const observations:(Totals & {caseId:string;view:string;screenText:string;mobileOverflow:number;violations:unknown[]})[]=[]
+  const countRows=async()=>{
+    const [totals]=(await session.pg!.query<Totals>(`
+      select (select count(*)::int from weekly_reviews where account_id=$1 and client_id=$2) jobs,
+        (select count(*)::int from weekly_reviews where account_id=$1 and client_id=$2 and attempt>0) dispatched,
+        (select count(*)::int from weekly_review_work_events where account_id=$1 and client_id=$2 and kind='created') created,
+        (select count(*)::int from weekly_review_work_events where account_id=$1 and client_id=$2 and kind='measured') measured,
+        (select count(*)::int from weekly_review_health_history where account_id=$1 and client_id=$2) snapshots,
+        (select count(*)::int from enterprise_deliveries where account_id=$1) deliveries`,[ids.account,ids.client])).rows
+    expect(totals).toMatchObject({dispatched:0,deliveries:0})
+    return totals
+  }
   const shot=async(id:string,locator:Locator)=>{
     const key=id+'-'+lang
     const bytes=await locator.screenshot({path:output+'/'+key+'.png'})
     images[key]='data:image/png;base64,'+bytes.toString('base64')
     expect(await app.innerText()).not.toContain('weeklyReview.')
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+    const size=page.viewportSize()!
+    await page.setViewportSize({width:375,height:812})
+    await page.addScriptTag({content:axe.source})
+    const audit=await page.evaluate(async()=>{
+      const engine=(window as unknown as {axe:typeof axe}).axe
+      const {violations,incomplete,passes}=await engine.run('.uat-shell',{
+        runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']},
+      })
+      return {mobileOverflow:document.documentElement.scrollWidth-innerWidth,passedRules:passes.length,
+        incomplete:incomplete.map(rule=>rule.id),
+        violations:violations.map(rule=>({id:rule.id,impact:rule.impact,targets:rule.nodes.map(n=>n.target)}))}
+    })
+    await locator.screenshot({path:output+'/mobile-'+key+'.png'})
+    observations.push({caseId:id,view:await page.locator('.uat-livebar [aria-pressed=true]').innerText(),
+      screenText:await locator.innerText(),...audit,...await countRows()})
+    writeFileSync(output+'/observations-'+lang+'.json',JSON.stringify(observations,null,2))
+    expect.soft(audit.mobileOverflow,key+' horizontal overflow').toBe(0)
+    expect.soft(audit.violations,key+' accessibility').toEqual([])
+    expect.soft(audit.incomplete,key+' unresolved accessibility checks').toEqual([])
+    await page.setViewportSize(size)
     console.log(lang,id,'verified')
   }
   const current=async(id:string)=>{
@@ -49,11 +85,17 @@ async function runCases(page:Page,lang:Locale) {
   await btn(t.revoke).waitFor()
   expect(await page.getByLabel(t.pages).inputValue()).toBe(samplePages.join('\n'))
   expect(await page.getByLabel(t.consent).isChecked()).toBe(false)
+  expect(await page.getByLabel(t.currencyLabel).inputValue()).toBe('HKD')
+  expect(await panel.innerText()).toContain('Manager')
+  expect(await panel.innerText()).toContain('HKT')
   expect(await panel.innerText()).toContain(t.local)
   await shot('01',panel)
   await current('02')
   await page.getByText(t.manager,{exact:true}).waitFor()
   expect(await page.getByLabel(t.pages).isDisabled()).toBe(true)
+  expect(await page.getByLabel(t.currencyLabel).isDisabled()).toBe(true)
+  expect(await page.getByLabel(t.consent).isDisabled()).toBe(true)
+  expect(await btn(t.renew).count()).toBe(0)
   expect(await btn(t.revoke).count()).toBe(0)
   await shot('02',panel)
   await reportTab()
@@ -64,10 +106,17 @@ async function runCases(page:Page,lang:Locale) {
   await page.reload()
   await btn(t.answers).waitFor()
   const summary=await panel.innerText()
+  expect(await panel.locator('dl dd').allTextContents()).toEqual(['480','12,000','1,200','36'])
+  expect(summary).toContain(t.presence.replace('{present}','18').replace('{classified}','30'))
+  expect(summary).toContain(lang==='en'?'2 unknown answers':'另有 2 個答案未能判讀')
+  expect(await panel.locator('h3').innerText()).toContain('12')
+  expect(await countRows()).toMatchObject({jobs:1,created:0})
   for(const metric of ['480','12,000','1,200','36','18','30','12']) expect(summary).toContain(metric)
   await shot('03',panel)
   await current('04')
-  await btn(t.answers).press('Space')
+  await btn(t.answers).focus()
+  await page.keyboard.press('Space')
+  expect(await btn(t.answers).getAttribute('aria-expanded')).toBe('true')
   const answers=page.getByTestId('weekly-answers')
   await answers.getByText(/lightweight/).first().waitFor()
   expect(await answers.locator('li').count()).toBe(6)
@@ -84,6 +133,9 @@ async function runCases(page:Page,lang:Locale) {
   expect(await panel.isVisible()).toBe(false)
   expect(await page.getByTestId('executive-report-body').isVisible()).toBe(true)
   expect(await page.locator('.uat-head').isVisible()).toBe(false)
+  expect(await answers.isVisible()).toBe(false)
+  await page.screenshot({path:output+'/print-04-'+lang+'.png'})
+  await page.pdf({path:output+'/report-04-'+lang+'.pdf',format:'A4',printBackground:true})
   await page.emulateMedia({media:'screen'})
   await current('05')
   for(const decision of ['return','dismiss','accept'] as const) {
@@ -95,23 +147,33 @@ async function runCases(page:Page,lang:Locale) {
   }
   expect(await panel.locator('ol li').count()).toBe(3)
   expect(await btn(t.accept).isDisabled()).toBe(true)
+  expect(await panel.locator('ol li strong').allTextContents()).toEqual([t.result.accept,t.result.dismiss,t.result.return])
+  expect(await countRows()).toMatchObject({jobs:1,created:0})
   await shot('05',panel)
   await current('06')
   await btn(t.createWork).click()
   const link=page.getByRole('link',{name:t.openWork})
   await link.waitFor()
   await page.reload()
+  await link.waitFor()
+  expect(await btn(t.createWork).count()).toBe(0)
   await link.click()
   await btn(t.startWork).waitFor()
   expect(await page.locator('article[id^="weekly-"]').count()).toBe(1)
+  expect(await work.innerText()).toContain('Manager')
+  expect(await work.innerText()).toMatch(/\d{4}-\d{2}-\d{2}/)
+  expect(await countRows()).toMatchObject({created:1})
   await shot('06',work)
   await current('07')
   await btn(t.managePlan).click()
+  const due=await page.getByLabel(t.deadline).inputValue()
   await page.getByLabel(t.assignedTo).selectOption(editor)
   await btn(t.savePlan).click()
   await work.getByText(t.changes).waitFor()
   await page.reload()
   await work.getByText(t.changes).click()
+  expect(await work.innerText()).toContain(due)
+  expect(await work.locator('details').filter({hasText:t.changes}).locator('li').count()).toBe(1)
   expect(await work.innerText()).toContain('Alex Chan')
   await shot('07',work)
   await current('08')
@@ -119,6 +181,10 @@ async function runCases(page:Page,lang:Locale) {
   await btn(t.completeWork).click()
   await btn(t.measureWork).click()
   await page.getByText(t.notReady).waitFor()
+  expect(await work.innerText()).toContain(t.stage.done)
+  expect(await work.locator('table').count()).toBe(0)
+  expect(await countRows()).toMatchObject({measured:0})
+  await page.getByText(t.notReady).screenshot({path:output+'/wait-08-'+lang+'.png'})
   await shot('08',work)
   await page.reload()
   await btn(t.measureWork).waitFor()
@@ -129,18 +195,23 @@ async function runCases(page:Page,lang:Locale) {
   expect(changes).toContain('+10')
   expect(changes).toContain('480')
   expect(changes).toContain('420')
+  for (const metric of ['15 / 30','18 / 30','1,100','1,200','+100','+60']) expect(changes).toContain(metric)
   await shot('09',work)
   await page.reload()
   await btn(t.captureNext).click()
   await page.getByText(t.notReady).waitFor()
+  expect(await countRows()).toMatchObject({measured:1})
   await current('10')
   await btn(t.startRecovery).click()
   await btn(t.checkRecovery).click()
   await page.getByText(t.recoveryConflict).waitFor()
+  const disconnected=page.locator('li[id^="recovery-"]').filter({hasText:lang==='en'?'Trail Essentials':'行山用品'})
+  expect(await disconnected.innerText()).toContain(t.connectionState.disconnected)
   await btn(t.healthSave).click()
   await page.getByTestId('weekly-customers').getByRole('status').first().waitFor()
   await btn(t.healthSave).click()
   await page.getByText(t.healthUnchanged).waitFor()
+  expect(await countRows()).toMatchObject({snapshots:1})
   await page.locator('.uat-livebar button').nth(2).click()
   await btn(t.acknowledgeWork).click()
   await btn(t.acknowledgeWork).waitFor({state:'hidden'})
@@ -151,12 +222,17 @@ async function runCases(page:Page,lang:Locale) {
   await shot('10',page.getByTestId('customer-recovery').first())
   await current('11')
   await panel.getByText(t.hold.approval).waitFor()
+  await page.reload()
+  await panel.getByText(t.hold.approval).waitFor()
+  expect(await panel.locator('button,ol li').count()).toBe(0)
+  expect(await countRows()).toMatchObject({jobs:0,created:0})
   expect(await btn(t.answers).count()).toBe(0)
   expect(await btn(t.ready).count()).toBe(0)
   await shot('11',panel)
   await current('12')
   await btn(t.revoke).press('Enter')
   await page.getByTestId('permission-confirm').waitFor()
+  expect(await btn(t.cancel).evaluate(el=>el===document.activeElement)).toBe(true)
   await page.keyboard.press('Escape')
   expect(await btn(t.revoke).evaluate(el=>el===document.activeElement)).toBe(true)
   await btn(t.revoke).click()
@@ -164,6 +240,10 @@ async function runCases(page:Page,lang:Locale) {
   await btn(t.save).waitFor()
   await reportTab()
   await panel.getByText(t.hold.changed).waitFor()
+  await page.reload()
+  await panel.getByText(t.hold.changed).waitFor()
+  expect(await btn(t.answers).count()).toBe(0)
+  expect(await btn(t.createWork).count()).toBe(0)
   expect(await panel.locator('ol li').count()).toBe(0)
   expect(await page.getByTestId('executive-report-body').isVisible()).toBe(true)
   await shot('12',panel)
@@ -185,6 +265,12 @@ if(process.env.WEEKLY_UAT_SERVE==='1') {
   afterAll(async()=>{await browser?.close();await server?.close()})
 
   it('makes the bilingual print workbook',async()=>createWorkbook(browser,output))
+
+  it.each(locales)('checks contextual navigation and reload in %s',async lang=>{
+    const page=await browser.newPage({viewport:{width:1280,height:800},locale:lang})
+    page.setDefaultTimeout(45000)
+    try { await walkLinks(page,server.origin,lang) } finally { await page.close() }
+  })
 
   it('isolates review notes, resets the sample and requires a human decision for each language',async()=>{
     const page=await browser.newPage({viewport:{width:1366,height:940}})
@@ -223,6 +309,10 @@ if(process.env.WEEKLY_UAT_SERVE==='1') {
       for (const box of await page.getByRole('checkbox').all()) await box.check()
       expect(await accept.isDisabled()).toBe(true)
       await page.locator('.uat-sign textarea').fill('QA-only hold')
+      page.once('dialog',prompt=>prompt.dismiss())
+      await btn('Place on hold').click()
+      await page.getByRole('status').filter({hasText:'Pending'}).waitFor()
+      // This throwaway browser has no human records. Preserve the hold/reopen regression check.
       page.once('dialog',prompt=>prompt.accept())
       await btn('Place on hold').click()
       await page.getByRole('status').filter({hasText:'On hold'}).waitFor()

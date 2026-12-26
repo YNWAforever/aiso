@@ -7,6 +7,8 @@ import {WeeklyMonitor} from '@/components/enterprise/WeeklyMonitor'
 import {WeeklyCustomers} from '@/components/enterprise/WeeklyCustomers'
 import {ExecutiveReportBody} from '@/components/enterprise/ExecutiveReportBody'
 import type {ExecutiveSnapshot} from '@/lib/enterprise/reports'
+import type {Monitor,WeeklySnapshot} from '@/lib/integrations/weekly-review/types'
+import {guidedActionsHref,guidedAssistantConnectionsHref,guidedExecutiveReportHref} from '@/lib/operating-loop/links'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 import {demoUrl,scenarios,sourceBuild,samplePages,type Actor,type Locale,type Scenario,type Screen} from './scenarios'
@@ -127,10 +129,66 @@ function ResultDialog({test,lang,value,close,save}:{test:Scenario;lang:Locale;va
   </dialog>
 }
 
+function OriginalEvidence({clientId,artifactId,lang,close}:{
+  clientId:string;artifactId:string;lang:Locale;close:()=>void
+}) {
+  const t=translate(lang),copy=(lang==='en'?en:zh).weeklyReview
+  const dialog=useRef<HTMLDialogElement>(null)
+  const [facts,display]=useState<WeeklySnapshot|null>()
+  useEffect(()=>{
+    // The sample ledger retains only the prior totals. Recheck access through the monitor
+    // and never render the current executive report in place of that earlier source.
+    const node=dialog.current!
+    node.showModal()
+    const controller=new AbortController()
+    void fetch('/api/dashboard/clients/'+encodeURIComponent(clientId)+'/weekly-review?monitor=1',
+      {cache:'no-store',redirect:'error',signal:controller.signal}).then(async response=>{
+      const data:Monitor|null=response.ok ? await response.json() : null
+      if(!controller.signal.aborted) display(data?.items.find(item=>item.artifactId===artifactId)?.baseline ?? null)
+    }).catch(()=>{if(!controller.signal.aborted)display(null)})
+    return ()=>{controller.abort();node.close()}
+  },[artifactId,clientId])
+  return <dialog className="uat-dialog uat-chrome" data-testid="source-evidence" ref={dialog}
+    aria-labelledby="source-heading" onCancel={close}>
+    <h2 id="source-heading">{t('Original week · Saved evidence','原有星期 · 已儲存依據')}</h2>
+    {facts===undefined?<p role="status">{copy.loading}</p>:!facts?
+      <p role="alert">{t('This earlier source is unavailable.','未能查閱此較早期的依據。')}</p>:
+      <>
+        <p>{facts.start} — {facts.end} UTC</p>
+        <dl className="uat-source">
+          {(['clicks','impressions','sessions','conversions'] as const).map(k=>
+            <div key={k}><dt>{copy[k]}</dt><dd>{facts[k].toLocaleString(lang)}</dd></div>)}
+          <div><dt>{t('Mentions / classified','提及品牌 / 可判讀')}</dt>
+            <dd>{facts.visibility.present===null ? copy.notComparable : facts.visibility.present+' / '+facts.visibility.classified}</dd></div>
+          <div><dt>{copy.unknownLabel}</dt><dd>{facts.visibility.unknown}</dd></div>
+        </dl>
+        <p className="uat-muted">{t('This historical sample contains the starting figures only. The later report is available separately.',
+          '歷史範例只包含起始數字。後續報告可另行查閱。')}</p>
+      </>}
+    <div className="uat-controls"><button type="button" className="uat-btn solid" onClick={close}>{t('Back to work','返回工作')}</button></div>
+  </dialog>
+}
+
+function savedScreen(test:Scenario,lang:Locale,reset:number) {
+  const [language,id,screen]=location.hash.slice(1).split('/')
+  if(!reset && id===test.id && language===lang &&
+    (screen==='access'||screen==='work'||screen==='report'||(screen==='customers'&&test.role==='manager'))) return screen
+  return test.view
+}
+
+function reveal(target:HTMLElement) {
+  if(!target.matches('a,button,input,textarea,select')) target.tabIndex=-1
+  target.focus({preventScroll:true})
+  target.scrollIntoView({block:'start',behavior:'instant'})
+}
+
 function LivePanel({test,lang,reset}:{test:Scenario;lang:Locale;reset:number}) {
   const [data,load]=useState<Fixture>()
   const [failed,fail]=useState(false)
-  const [view,show]=useState<Screen>(test.view)
+  const [view,show]=useState<Screen>(()=>savedScreen(test,lang,reset))
+  const [source,openSource]=useState('')
+  const [anchor,target]=useState('')
+  const warningRef=useRef<HTMLParagraphElement>(null)
   const [warning,warn]=useState('')
   const top=useRef<HTMLDivElement>(null)
   const t=translate(lang)
@@ -162,8 +220,31 @@ function LivePanel({test,lang,reset}:{test:Scenario;lang:Locale;reset:number}) {
       }).catch(()=>{if(current)fail(true)})
     return ()=>{current=false;controller.abort();window.fetch=rawFetch}
   },[test,lang,reset])
-  function goTo(next:Screen){
+  useEffect(()=>{
+    if(!data) return
+    history.replaceState(null,'','#'+lang+'/'+test.id+'/'+view)
+  },[data,lang,test.id,view])
+  useEffect(()=>{
+    if(warning && warningRef.current) reveal(warningRef.current)
+  },[warning])
+  useEffect(()=>{
+    const root=top.current
+    if(!root || !anchor) return
+    function findTarget(){
+      const element=document.getElementById(anchor)
+      if(!element || !root?.contains(element)) return false
+      reveal(element)
+      target('')
+      return true
+    }
+    if(findTarget()) return
+    const observer=new MutationObserver(()=>{if(findTarget())observer.disconnect()})
+    observer.observe(root,{childList:true,subtree:true})
+    return ()=>observer.disconnect()
+  },[anchor,view])
+  function goTo(next:Screen,fragment=''){
     show(next)
+    target(fragment)
     warn('')
     top.current?.scrollIntoView({block:'start'})
   }
@@ -172,13 +253,16 @@ function LivePanel({test,lang,reset}:{test:Scenario;lang:Locale;reset:number}) {
     if(!link) return
     event.preventDefault()
     const url=new URL(link.href)
-    if(url.origin!==location.origin) return
+    if(!data || url.origin!==location.origin) return
     if(link.getAttribute('href')?.startsWith('#')){
-      document.getElementById(url.hash.slice(1))?.scrollIntoView()
-    } else if(url.pathname.endsWith('/actions')) goTo('work')
-    else if(url.pathname.endsWith('/connections')) goTo('access')
-    else if(url.pathname.includes('/reports/executive/')) goTo('report')
-    else if(url.pathname.endsWith('/dashboard')) goTo('customers')
+      target(url.hash.slice(1))
+    } else if(url.pathname===guidedActionsHref(lang,data.clientId)) goTo('work',url.hash.slice(1))
+    else if(url.pathname===guidedAssistantConnectionsHref(lang,data.clientId)) goTo('access')
+    else if(url.pathname===guidedExecutiveReportHref(lang,data.clientId)){
+      const id=url.searchParams.get('report')
+      if(id && id!==data.release.artifactId) openSource(id)
+      else goTo('report',url.hash.slice(1))
+    } else if(url.pathname==='/'+lang+'/dashboard' && test.role==='manager') goTo('customers',url.hash.slice(1))
     else warn('outside')
   }
   const available:Screen[]=test.role==='manager'?['access','report','work','customers']:['access','report','work']
@@ -190,9 +274,10 @@ function LivePanel({test,lang,reset}:{test:Scenario;lang:Locale;reset:number}) {
         <button key={key} aria-pressed={key===view} onClick={()=>goTo(key)}>{views(t)[key]}</button>)}</nav>
       <span>{data.period.start} – {data.period.end} UTC</span>
     </div>
-    {warning && <p role="alert" className="uat-chrome uat-warning">{warning==='sample'?
+    {source && <OriginalEvidence artifactId={source} clientId={data.clientId} lang={lang} close={()=>openSource('')}/>}
+    {warning && <p role="alert" ref={warningRef} className="uat-chrome uat-warning">{warning==='sample'?
       t('Use exactly the two sample URLs, HKD and no simulation.','只可使用兩個指定範例網址和 HKD，請勿啟用模擬。'):
-      t('This link is outside the sample. Use the demo tabs.','此連結不屬於範例範圍，請使用示範分頁。')}</p>}
+      t('This destination is outside the sample. Only Harbour Bags is available for review.','此連結不屬於範例範圍。只可檢視海港手袋的資料。')}</p>}
     <NextIntlClientProvider locale={lang} timeZone="Asia/Hong_Kong" messages={{weeklyReview:(lang==='en'?en:zh).weeklyReview}}>
       <div data-testid="uat-app" className="space-y-5" onClickCapture={navigate}>
         {view==='access' ? <WeeklyConnection clientId={data.clientId}/> :
@@ -215,6 +300,8 @@ function Desk() {
   const [reset,restart]=useState(0)
   const [record,open]=useState(false)
   const [menu,toggle]=useState(false)
+  const rail=useRef<HTMLDivElement>(null)
+  const menuButton=useRef<HTMLButtonElement>(null)
   const [stopped,end]=useState(false)
   const [notice,message]=useState('')
   const t=translate(lang)
@@ -222,6 +309,36 @@ function Desk() {
   const index=scenarios.findIndex(s=>s.id===id)
   const test=scenarios[index]
   const done=Object.values(book.cases).filter(c=>c.state!=='untested').length
+  useEffect(()=>{
+    if(!menu) return
+    const opener=menuButton.current
+    const panel=rail.current!
+    const narrow=matchMedia('(max-width: 940px)')
+    const dismiss=()=>toggle(false)
+    const buttons=()=>Array.from(panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+    buttons()[0]?.focus()
+    const onKey=(event:KeyboardEvent)=>{
+      if(event.key==='Escape') {
+        event.preventDefault()
+        dismiss()
+      }
+      if(event.key!=='Tab') return
+      const items=buttons()
+      const [first,last]=[items[0],items[items.length-1]]
+      if(document.activeElement===(event.shiftKey?first:last)){
+        event.preventDefault()
+        const next=event.shiftKey?last:first
+        next.focus()
+      }
+    }
+    window.addEventListener('keydown',onKey)
+    narrow.addEventListener('change',dismiss)
+    return ()=>{
+      window.removeEventListener('keydown',onKey)
+      narrow.removeEventListener('change',dismiss)
+      if(narrow.matches) opener?.focus({preventScroll:true})
+    }
+  },[menu])
   const save=(next:RecordBook)=>{
     const updated={...books,[lang]:next}
     setBooks(updated)
@@ -247,7 +364,8 @@ function Desk() {
     }
   }
   return <div className={'uat-shell '+(test?'uat-testing':'uat-record')}>
-    <aside className={'uat-rail uat-chrome '+(menu?'visible':'')}>
+    <div id="case-menu" ref={rail} aria-label={t('Test cases','驗收情境')}
+      role={menu?'dialog':'complementary'} aria-modal={menu || undefined} className={'uat-rail uat-chrome '+(menu?'visible':'')}>
       <div className="uat-brand"><i aria-hidden="true"><em/><em/><em/></i>AISO <small>× FIMMICK AIP</small>
         <button className="uat-mobile" aria-label={t('Close menu','關閉選單')} onClick={()=>toggle(false)}><X/></button></div>
       <div className="uat-progress">
@@ -276,11 +394,12 @@ function Desk() {
           alert(t('Could not confirm shutdown. Check the demo terminal.','無法確認示範是否已結束，請查看示範終端機。'))
         }
       }}>{t('End local demo','結束本機示範')}</button>}
-    </aside>
-    {menu && <button className="uat-shade" aria-label={t('Close sidebar','關閉側欄')} onClick={()=>toggle(false)}/>}
-    <main className="uat-main">
+    </div>
+    {menu && <button type="button" tabIndex={-1} aria-hidden="true" className="uat-shade" onClick={()=>toggle(false)}/>}
+    <main className="uat-main" inert={menu}>
       <header className="uat-bar uat-chrome">
-        <button className="uat-mobile" aria-label={t('Menu','選單')} onClick={()=>toggle(true)}><Menu/></button>
+        <button className="uat-mobile" ref={menuButton} aria-haspopup="dialog" aria-controls={menu?'case-menu':undefined} aria-expanded={menu}
+          aria-label={t('Menu','選單')} onClick={()=>toggle(true)}><Menu/></button>
         <div className="uat-crumb">{t('Weekly review','每週檢視')} <span>/</span> {guide?t('Field guide','驗收指南'):t('Local UAT','本機驗收')}</div>
         <div className="uat-lang">{locales.map(key=><button key={key} lang={key} aria-pressed={key===lang}
           onClick={()=>{if(lang!==key){language(key);go(id)}}}>{key==='en'?'English':'繁體中文'}</button>)}</div>
