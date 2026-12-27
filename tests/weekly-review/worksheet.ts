@@ -1,6 +1,6 @@
 import {aliasGroups,inspectProfile,profileLimit,sampleProfile,type AliasGroup,type MappingProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
 import {pilotGates} from '@/lib/integrations/weekly-review/pilot'
-import {canCompare,createReference,readReference,type ReferenceStatus} from '@/lib/integrations/weekly-review/contract-recheck'
+import {canCompare,createReference,readReference,type ReferenceCheck} from '@/lib/integrations/weekly-review/contract-recheck'
 import {readDelivery,intakePlan,type SetIssue,type CatalogueCheck} from '@/lib/integrations/weekly-review/delivery-set'
 import {readCapture,checkIntake,deliveryReport,intakeText,type Intake,type Capture} from '@/lib/integrations/weekly-review/intake'
 import {checkOrigin,compareRevision,originReview,type Origin} from '@/lib/integrations/weekly-review/provenance'
@@ -51,7 +51,7 @@ let candidate:Intake|undefined
 let expiry:ReturnType<typeof setTimeout>|undefined
 let setIssue:SetIssue|undefined
 let supplement:CatalogueCheck|undefined
-let fileCheck:ReferenceStatus|undefined
+let fileCheck:ReferenceCheck|undefined
 let checkTurn=0
 const selection=()=>({contract:discovery,capture,origin:receipt,candidate,catalogue:supplement})
 function resetComparison(){
@@ -99,7 +99,12 @@ function showIntake(blocked:boolean){
   byId('file-help').textContent=check.help
   byId('file-save').textContent=check.save
   byId('file-label').textContent=check.load
-  byId('file-status').textContent=check.status[fileCheck??'unchecked']
+  byId('file-status').textContent=check.status[fileCheck?.status??'unchecked']
+  byId('file-differences').replaceChildren(...(fileCheck?.differences??[]).map(({role,change})=>{
+    const item=document.createElement('li')
+    item.textContent=check.role[role]+' · '+check.difference[change]
+    return item
+  }))
   byId('set-next').textContent=discovery?t.owner[plan.owner]+' · '+set.next[plan.next]:''
   byId('discovery-label').textContent=t.contract
   byId<HTMLInputElement>('discovery').disabled=blocked
@@ -305,7 +310,7 @@ async function compareFiles(source?:File){
   if(turn!==checkTurn || id!==importId || current.contract!==discovery || current.capture!==capture ||
     current.origin!==receipt || current.candidate!==candidate || current.catalogue!==supplement) return
   if(output) download(output,'weekly-contract-comparison.json')
-  else fileCheck=result??'unavailable'
+  else fileCheck=result??{status:'unavailable',differences:[]}
   validate()
 }
 byId('file-save').onclick=()=>void compareFiles()

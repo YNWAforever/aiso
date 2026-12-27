@@ -4,14 +4,15 @@ import {translate} from './records'
 import {scenarios,type Locale} from './scenarios'
 
 type Props={
-  lang:Locale;rows:Task[];changed:boolean;invalid:boolean;loading:boolean
+  lang:Locale;rows:Task[];resolved:Assignment[];changed:boolean;invalid:boolean;loading:boolean
   importFile:(file:File)=>void;save:()=>void
   edit:(task:Task,patch:Partial<Pick<Assignment,'owner'|'due'>>)=>void
 }
 
-export function FollowUpQueue({lang,rows,changed,invalid,loading,importFile,save,edit}:Props){
+export function FollowUpQueue({lang,rows,resolved,changed,invalid,loading,importFile,save,edit}:Props){
   const t=translate(lang)
   const [now,setNow]=useState(Date.now)
+  const [filter,show]=useState('all')
   useEffect(()=>{
     const refresh=()=>setNow(Date.now())
     const ms=86400000
@@ -26,15 +27,27 @@ export function FollowUpQueue({lang,rows,changed,invalid,loading,importFile,save
   const timing={missing:t('No date','未定日期'),today:t('Due today','今天到期'),overdue:t('Overdue','逾期'),upcoming:t('Upcoming','未到期')}
   const overdue=rows.filter(row=>targetStatus(row.due,now)==='overdue').length
   const incomplete=rows.filter(row=>row.owner==='unassigned'||!row.due).length
+  const visible=rows.filter(row=>filter==='overdue'?targetStatus(row.due,now)==='overdue':
+    filter==='missing'?row.owner==='unassigned'||!row.due:filter==='recheck'?row.reason==='recheck':true)
   return <section data-testid="follow-up-queue" className="uat-follow" aria-labelledby="follow-heading">
     <h3 id="follow-heading">{t('Follow-up plan','跟進計劃')}</h3>
     <p role="status" className="uat-follow-counts"><span>{t('Open','待處理')} {rows.length}</span>
-      <span>{t('Overdue','逾期')} {overdue}</span><span>{t('Missing role or date','欠角色或日期')} {incomplete}</span></p>
+      <span>{t('Overdue','逾期')} {overdue}</span><span>{t('Missing role or date','欠角色或日期')} {incomplete}</span>
+      <span>{t('Passed after follow-up','跟進後通過')} {resolved.length}</span></p>
+    {rows.length>0 && <label className="uat-filter">{t('Show','顯示')}
+      <select value={filter} onChange={e=>show(e.target.value)}>
+        <option value="all">{t('All open cases','全部待處理個案')}</option>
+        <option value="overdue">{timing.overdue}</option>
+        <option value="missing">{t('Missing role or date','欠角色或日期')}</option>
+        <option value="recheck">{reasons.recheck}</option>
+      </select>
+    </label>}
     {rows.length>0 && <p>{t('Download before leaving. Assignments stay local and send no reminders.',
       '離開前請下載計劃。安排只留在本機，不會發出通知。')}</p>}
     {rows.some(r=>r.reason==='recheck') && <p>{t('Keep the earlier failed or blocked record. A carried case needs a later observed pass after follow-up began.',
       '請保留較早的不通過或受阻記錄。延續的個案須在開始跟進後記錄重測通過。')}</p>}
-    <ul>{rows.map(row=>{
+    {rows.length>0 && !visible.length && <p role="status">{t('No open cases match this filter.','此篩選條件下沒有待處理個案。')}</p>}
+    <ul>{visible.map(row=>{
       const key=row.language+'-'+row.id
       const timingKey=targetStatus(row.due,now)
       return <li key={key} data-case-key={key}>
@@ -54,6 +67,12 @@ export function FollowUpQueue({lang,rows,changed,invalid,loading,importFile,save
         <strong data-timing={timingKey}>{timing[timingKey]}</strong>
       </li>
     })}</ul>
+    {!!resolved.length && <div className="uat-retained" data-testid="retained-cases">
+      <h4>{t('Passed since follow-up began','開始跟進後重測通過')}</h4>
+      {resolved.map(item=><p key={item.language+item.id}><b>{item.language} · {item.id}</b>　{roles[item.owner]} · {item.due||timing.missing}</p>)}
+      <p>{t('The plan retains these assignments. Removing the earlier evidence reopens them.',
+        '計劃會保留這些安排。移除較早的佐證後，個案會重新列為待處理。')}</p>
+    </div>}
     {invalid && <p role="alert">{t('Use an unedited follow-up plan for this build, up to 16 KiB. No assignments were loaded.',
       '請使用本版本未經修改的跟進計劃，上限 16 KiB。未有載入任何安排。')}</p>}
     {loading && <p role="status">{t('Checking plan…','正在核對計劃…')}</p>}
@@ -65,7 +84,7 @@ export function FollowUpQueue({lang,rows,changed,invalid,loading,importFile,save
           if(file) importFile(file)
         }}/>
       </label>}
-      {rows.length>0 && <button type="button" className="uat-btn" disabled={loading} onClick={save}>
+      {(rows.length>0 || resolved.length>0) && <button type="button" className="uat-btn" disabled={loading} onClick={save}>
         {t('Download follow-up plan','下載跟進計劃')}</button>}
       {changed && <span>{t('Clear comparison to start another plan.','清除核對資料後可開啟另一份計劃。')}</span>}
     </div>

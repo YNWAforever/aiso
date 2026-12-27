@@ -109,7 +109,8 @@ export async function readRecord(file:File,lang:Locale):Promise<Inspection>{
 }
 
 // A later export alone is insufficient. The case itself must have been observed after the earlier export.
-function compareRound(current?:Inspection,earlier?:Inspection){
+type Opening={language:Locale;id:string;openedAt:string}
+function compareRound(current:Inspection|undefined,earlier:Inspection|undefined,openings:Opening[]){
   if(!earlier) return null
   if(current?.status!=='valid'||earlier.status!=='valid') return {status:'invalid'} as const
   if(earlier.exportedAt>=current.exportedAt) return {status:'order'} as const
@@ -120,7 +121,8 @@ function compareRound(current?:Inspection,earlier?:Inspection){
     const before=earlier.observations[id],after=current.observations[id]
     if(issue(before.state)){
       if(issue(after.state)) groups.open.push(id)
-      else if(after.state==='pass' && after.updated>earlier.exportedAt) groups.passed.push(id)
+      else if(after.state==='pass' && after.updated>earlier.exportedAt &&
+        after.updated>(openings.find(item=>item.id===id)?.openedAt??'')) groups.passed.push(id)
       else groups.unconfirmed.push(id)
     } else if(issue(after.state)){
       if(before.state==='pass') groups.regressed.push(id)
@@ -130,10 +132,11 @@ function compareRound(current?:Inspection,earlier?:Inspection){
   return {status:'compared',...groups} as const
 }
 
-export function reviewSummary(input:Inspections,earlier:Inspections={}){
+export function reviewSummary(input:Inspections,earlier:Inspections={},openings:Opening[]=[]){
   const a=input.en,b=input['zh-HK']
   const summaries=locales.map(lang=>input[lang]).map(item=>item?.status==='valid'?item.summary:null)
-  const retests={en:compareRound(a,earlier.en),'zh-HK':compareRound(b,earlier['zh-HK'])}
+  const retests={en:compareRound(a,earlier.en,openings.filter(item=>item.language==='en')),
+    'zh-HK':compareRound(b,earlier['zh-HK'],openings.filter(item=>item.language==='zh-HK'))}
   const next=a?.status!=='valid'||b?.status!=='valid'?'collect':
     Object.values(retests).some(row=>row && row.status!=='compared')?'compare':
     Object.values(retests).some(row=>row?.status==='compared' && row.unconfirmed.length)?'retest':

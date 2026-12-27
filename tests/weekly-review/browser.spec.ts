@@ -25,7 +25,7 @@ import {signedExample} from './intake-fixture'
 import origins from './fixtures/origin-examples.json'
 import {addPilotReviewer} from '../../__tests__/weekly-review/peer-fixture'
 
-const output = 'artifacts/weekly-review-s34'
+const output = 'artifacts/weekly-review-s35'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -803,6 +803,10 @@ async function exercise(lang:string,acceptance:boolean) {
       await comparison.getByText(t.evidenceCheck.status.unchecked).waitFor()
       await loadPilot(t.evidenceCheck.load,reference)
       await comparison.getByText(t.evidenceCheck.status.changed).waitFor()
+      const differences=comparison.getByTestId('file-differences')
+      expect(await differences.locator('li').count()).toBe(1)
+      expect(await differences.innerText()).toContain(t.evidenceCheck.role.catalogue)
+      expect(await differences.innerText()).toContain(t.evidenceCheck.difference.missing)
       await capture('reference-mismatch','contract-compare')
       const list=pilot.getByTestId('pilot-checklist')
       await list.locator('summary').click()
@@ -939,12 +943,26 @@ async function exercise(lang:string,acceptance:boolean) {
       await capture('pilot-followup','pilot-checklist')
       const readyList=await pilotFile(t.evidenceCheck.export)
       const listData=JSON.parse(readyList)
+      expect(listData.format).toBe('weekly-pilot-checklist.v2')
+      expect(listData.reviewKey).toMatch(/^[a-f0-9]{64}$/)
+      expect(await differences.count()).toBe(0)
       expect(listData).toMatchObject({next:'owners',comparison:'matched',handover:'handover',independent:'checked',
         humanSignoff:'pending',jointDecision:'pending',liveApproval:false,pilot:'hold',vendorContractVerified:false,
         sandboxVerified:false,liveRelease:'blocked',checks:8,externalSpend:0})
       expect(listData.decisions.map((row:{decision:string})=>row.decision)).toEqual(Array(6).fill('pending'))
       expect(readyList).not.toMatch(/nonce|digest|ticket|packet|clientId|accountId|sha256|signature|capture-1|local_start/i)
       writeFileSync(output+'/preflight-'+lang+'.json',readyList)
+      await loadPilot(t.evidenceCheck.verify,heldList)
+      await list.getByText(t.evidenceCheck.checked.blocked).waitFor()
+      await loadPilot(t.evidenceCheck.verify,JSON.stringify({...listData,decisions:[]}))
+      await list.getByText(t.evidenceCheck.checked.changed).waitFor()
+      await capture('checklist-changed','pilot-checklist')
+      await loadPilot(t.evidenceCheck.verify,readyList)
+      await list.getByText(t.evidenceCheck.checked.current).waitFor()
+      await capture('checklist-current','pilot-checklist')
+      await register.getByLabel(t.pilotGate.operations).selectOption('escalate')
+      expect(await list.getByTestId('checklist-result').count()).toBe(0)
+      await register.getByLabel(t.pilotGate.operations).selectOption('request')
       await list.locator('summary').click()
       const packet=await pilotFile(t.peer.download)
       const finalCheck=JSON.parse(packet)
@@ -1029,8 +1047,8 @@ async function exercise(lang:string,acceptance:boolean) {
       await button(t.profileReset).click()
       expect(await button(t.pilotExport).count()).toBe(0)
       expect(await pilot.getByTestId('governance').count()).toBe(0)
-      expect(pilotBodies).toHaveLength(52)
-      expect(pilotBodies.join('')).not.toMatch(/weekly-contract-comparison|nonce|"comparison":/i)
+      expect(pilotBodies).toHaveLength(55)
+      expect(pilotBodies.join('')).not.toMatch(/weekly-contract-comparison|weekly-pilot-checklist|reviewKey|nonce|"comparison":/i)
       expect(assignments.map(raw=>JSON.parse(raw).choice.assignmentVersion)).toEqual([0,1,2,0])
       for(const raw of assignments){
         const assignment=JSON.parse(raw).choice

@@ -1,7 +1,7 @@
 import {useRef,useState} from 'react'
 import {locales,readRecord,reviewSummary,translate,type Inspections} from './records'
 import {sourceBuild,type Locale} from './scenarios'
-import {buildPlan,followUps,readPlan,type Assignment,type Task} from './followup'
+import {buildPlan,followUps,followUpSummary,readPlan,resolvedAssignments,type Assignment,type Task} from './followup'
 import {FollowUpQueue} from './FollowUpQueue'
 
 export function ReviewCoordinator({lang,download}:{lang:Locale;download:(data:object,name:string)=>void}){
@@ -12,17 +12,18 @@ export function ReviewCoordinator({lang,download}:{lang:Locale;download:(data:ob
   const turn=useRef<Record<string,number>>({})
   const [assignments,assign]=useState<Assignment[]>([])
   const [planState,planStatus]=useState<'idle'|'loading'|'invalid'>('idle')
-  const summary=reviewSummary(loaded,earlier)
+  const summary=reviewSummary(loaded,earlier,assignments)
   const busy=Object.values(pending).some(Boolean)
   const tasks=followUps(loaded,summary,assignments)
+  const resolved=resolvedAssignments(summary,assignments,tasks)
   const nextStep=tasks.some(r=>r.reason==='recheck')?'retest':summary.next
   function changeTask(row:Task,patch:Partial<Pick<Assignment,'owner'|'due'>>){
     const {items}=buildPlan(tasks)
-    assign(items.map(item=>item.id===row.id && item.language===row.language?{...item,...patch}:item))
+    assign([...items.map(item=>item.id===row.id && item.language===row.language?{...item,...patch}:item),...resolved])
   }
   function savePlan(){
-    const plan=buildPlan(tasks)
-    assign(plan.items)
+    const plan=buildPlan(tasks,undefined,resolved)
+    assign([...plan.items,...plan.rechecks])
     download(plan,'follow-up-')
   }
   async function importPlan(file:File){
@@ -32,7 +33,7 @@ export function ReviewCoordinator({lang,download}:{lang:Locale;download:(data:ob
     const plan=await readPlan(file)
     if(id!==turn.current.plan) return
     planStatus(plan?'idle':'invalid')
-    if(plan) assign(plan.items)
+    if(plan) assign([...plan.items,...plan.rechecks])
   }
   async function inspect(locale:Locale,round:'current'|'earlier',file?:File){
     turn.current.plan=(turn.current.plan??0)+1
@@ -123,7 +124,7 @@ export function ReviewCoordinator({lang,download}:{lang:Locale;download:(data:ob
                 unconfirmed:t('Retest unconfirmed','重測未確認'),regressed:t('Previously passed, now open','先前通過，現有問題'),
                 newIssues:t('New issues','新增問題'),
               }[key]}</dt><dd>{delta[key].join(', ')||'—'}</dd></div>)}</dl>
-            {!!delta.unconfirmed.length && <p>{t('A pass must be recorded after the earlier export.','通過的記錄時間必須晚於較早的匯出時間。')}</p>}
+            {!!delta.unconfirmed.length && <p>{t('A pass must follow the earlier export and any follow-up opening.','通過記錄必須晚於較早的匯出時間及相關跟進的開始時間。')}</p>}
           </div>}
           {(previous || pending[locale+'earlier']) && <button type="button" onClick={()=>inspect(locale,'earlier')}>
             {t('Remove earlier export','移除較早的匯出檔')} · {locale}</button>}
@@ -131,13 +132,13 @@ export function ReviewCoordinator({lang,download}:{lang:Locale;download:(data:ob
       </article>
     })}</div>
     <output>{busy || planState==='loading'?t('Checking…','核對中…'):next[nextStep]}</output>
-    {!busy && summary.next!=='collect' && summary.next!=='compare' && <FollowUpQueue lang={lang} rows={tasks}
+    {!busy && summary.next!=='collect' && summary.next!=='compare' && <FollowUpQueue lang={lang} rows={tasks} resolved={resolved}
       changed={assignments.length>0} invalid={planState==='invalid'} loading={planState==='loading'}
       importFile={importPlan} edit={changeTask} save={savePlan}/>}
     <p>{t('Joint decision pending · Connected pilot on hold','聯合決定待簽核 · 連線試點暫緩')}</p>
     <div className="uat-controls">
       <button className="uat-btn solid" disabled={busy || planState==='loading' || summary.next==='collect' || summary.next==='compare'}
-        onClick={()=>download({...summary,next:nextStep},'coordination-')}>
+        onClick={()=>download({...summary,next:nextStep,followUp:followUpSummary(tasks,resolved)},'coordination-')}>
         {t('Download anonymised checklist','下載匿名核對清單')}</button>
       <button className="uat-btn" onClick={clear}>{t('Clear comparison','清除核對資料')}</button>
     </div>

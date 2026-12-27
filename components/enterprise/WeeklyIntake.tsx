@@ -10,8 +10,8 @@ import {canReview,pilotHandover,reviewState} from '@/lib/integrations/weekly-rev
 import {WeeklyPeerReview} from './WeeklyPeerReview'
 import type {Freshness} from '@/lib/integrations/weekly-review/handover-freshness'
 import type {SetIssue} from '@/lib/integrations/weekly-review/delivery-set'
-import {canCompare,type ReferenceStatus} from '@/lib/integrations/weekly-review/contract-recheck'
-import {pilotChecklist} from '@/lib/integrations/weekly-review/pilot-checklist'
+import {canCompare,type ReferenceCheck} from '@/lib/integrations/weekly-review/contract-recheck'
+import {pilotChecklist,type ChecklistStatus} from '@/lib/integrations/weekly-review/pilot-checklist'
 
 type Props={
   local:NonNullable<ReturnType<typeof pilotReport>>
@@ -24,16 +24,17 @@ type Props={
   assign:(id:string|null,backup?:string)=>Promise<void>
   changed:boolean
   freshness?:Freshness
-  fileCheck?:ReferenceStatus
+  fileCheck?:ReferenceCheck
+  listCheck?:ChecklistStatus
   prepare:(action:'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'refresh'|'review'|'handover'|'brief'|'checkFile'|
-    'comparisonFile'|'checkOriginals'|'checklist',
+    'comparisonFile'|'checkOriginals'|'checklist'|'checkListFile',
     file?:File|File[],findings?:Finding[],confirmed?:number[])=>Promise<void>
   setIssue?:SetIssue
   clear:()=>void
 }
 const button='inline-flex min-h-11 items-center rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60'
 
-export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,clear,history,changed,freshness,reviewers,assign,setIssue,fileCheck}:Props){
+export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,clear,history,changed,freshness,reviewers,assign,setIssue,fileCheck,listCheck}:Props){
   const t=useTranslations('weeklyReview')
   const [tick,setTick]=useState(0)
   const now=Math.max(tick,Date.parse(local.observedAt))
@@ -49,7 +50,8 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
   },[deadline,local.validUntil])
   const handover=pilotHandover(local,files,actions,history,now)
   if(!assessment || !handover) return null
-  const checklist=pilotChecklist(handover,fileCheck,now)
+  const checklist=pilotChecklist(handover,fileCheck?.status,now)
+  const verified=listCheck==='current' && checklist.next!=='owners'?'expired':listCheck
   const reissue=assessment.checks.saved && (handover.independent==='inactive' || handover.independent==='returned')
   const {register:report,comparison,provenance}=assessment
   const {contract,capture,status,playback}=report.review
@@ -142,7 +144,12 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
               onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(file) void prepare('checkOriginals',file)}}/>
           </label>
         </div>
-        <p role="status" className="font-semibold">{t('evidenceCheck.status.'+(fileCheck??'unchecked'))}</p>
+        <p role="status" className="font-semibold">{t('evidenceCheck.status.'+(fileCheck?.status??'unchecked'))}</p>
+        {!!fileCheck?.differences.length && <ul className="divide-y divide-border" data-testid="file-differences">
+          {fileCheck.differences.map(({role,change})=><li key={role} className="flex flex-wrap justify-between gap-1 py-2">
+            <b>{t('evidenceCheck.role.'+role)}</b> <span>{t('evidenceCheck.difference.'+change)}</span>
+          </li>)}
+        </ul>}
       </div>}
     </section>
     <section data-testid="governance" className="space-y-3 border-t border-border pt-3">
@@ -213,7 +220,16 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
           className="flex flex-wrap justify-between gap-1 py-2">
           <span>{t('pilotGate.'+row.gate)}</span><span>{t('intake.owner.'+row.owner)} · {t('intake.action.'+row.followUp)}</span>
         </li>)}</ul>
-        <button className={button} type="button" disabled={disabled} onClick={()=>prepare('checklist')}>{t('evidenceCheck.export')}</button>
+        <div className="flex flex-wrap gap-2">
+          <button className={button} type="button" disabled={disabled} onClick={()=>prepare('checklist')}>{t('evidenceCheck.export')}</button>
+          <label className={button+' relative overflow-hidden focus-within:ring-2'}>{t('evidenceCheck.verify')}
+            <input type="file" accept=".json,application/json" disabled={disabled}
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(file) void prepare('checkListFile',file)}}/>
+          </label>
+        </div>
+        <p className="mt-2">{t('evidenceCheck.checkHelp')}</p>
+        {verified && <p role="status" className="mt-2 font-semibold" data-testid="checklist-result">{t('evidenceCheck.checked.'+verified)}</p>}
       </details>
     </section>
     <WeeklyPeerReview key={[history[0]?.version,history[0]?.authored,history[0]?.assignment?.version,

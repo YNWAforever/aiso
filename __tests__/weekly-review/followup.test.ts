@@ -1,6 +1,6 @@
 import {expect,it} from 'vitest'
 import {blank,exportRecord,inspectRecord,reviewSummary} from '../../tests/weekly-review/uat/records'
-import {buildPlan,followUps,parsePlan,planLimit,targetStatus} from '../../tests/weekly-review/uat/followup'
+import {buildPlan,followUps,followUpSummary,parsePlan,planLimit,resolvedAssignments,targetStatus} from '../../tests/weekly-review/uat/followup'
 
 const now=Date.UTC(2026,11,20,12)
 function fixture(){
@@ -69,6 +69,46 @@ it('rejects nonlocal, duplicate, cross-build, future and out-of-scope plan data'
   for(const bad of [null,raw.replace('{','{"build":"old",'),' '.repeat(planLimit)+raw])
     expect(parsePlan(bad,now)).toBeNull()
   expect(parsePlan(raw,now-1)).toBeNull()
+})
+
+it('keeps a retest in the plan after edits and reopens with its role and date when evidence disappears',()=>{
+  const {books,prior,plan,snapshot}=fixture()
+  const original={...plan.items[0],owner:'engineering' as const,due:'2026-12-19'}
+  plan.items[0]=original
+  const pass=books.en.cases['02']
+  pass.state='pass'
+  pass.updated=original.openedAt
+  const atOpening=snapshot(now+100)
+  expect(reviewSummary(atOpening,prior,plan.items).retests.en).toMatchObject({unconfirmed:['02','03'],passed:[]})
+  pass.updated=new Date(now+1).toISOString()
+  const current=snapshot(now+200)
+  const summary=reviewSummary(current,prior,plan.items)
+  const rows=followUps(current,summary,plan.items)
+  const closed=resolvedAssignments(summary,plan.items,rows)
+  expect(closed).toEqual([original])
+  rows[0].owner='qa'
+  const reduced=buildPlan(rows,now+500,closed)
+  const roundTrip=parsePlan(JSON.stringify(reduced),now+501)!
+  const all=[...roundTrip.items,...roundTrip.rechecks]
+  expect(followUps(current,reviewSummary(current),all)).toContainEqual({...original,reason:'recheck'})
+  expect(followUpSummary(rows,closed,now)).toEqual({open:['en-03','zh-HK-02'],retested:['en-02'],overdue:[],unscheduled:['en-03','zh-HK-02']})
+  expect(resolvedAssignments(reviewSummary({}),all,[])).toEqual([])
+})
+
+it('allows an all-retested plan but never imports a resolution or accepts duplicate rows',()=>{
+  const {plan,current}=fixture()
+  const archived=buildPlan([],now,plan.items)
+  const restored=parsePlan(JSON.stringify(archived),now)!
+  expect(restored.items).toEqual([])
+  expect(followUps(current,reviewSummary(current),restored.rechecks)).toHaveLength(3)
+  const duplicate={...plan,rechecks:[plan.items[0]]}
+  expect(parsePlan(JSON.stringify(duplicate),now)).toBeNull()
+  expect(parsePlan(JSON.stringify({...archived,rechecks:[{...plan.items[0],approved:true}]}),now)).toBeNull()
+  const {rechecks,...legacy}=plan
+  expect(rechecks).toEqual([])
+  const v1={...legacy,format:'weekly-uat-followup.v1'}
+  expect(parsePlan(JSON.stringify(v1),now)).toEqual(plan)
+  expect(parsePlan(JSON.stringify({...v1,rechecks:[]}),now)).toBeNull()
 })
 
 it('uses UTC calendar dates for targets and handles a leap day',()=>{

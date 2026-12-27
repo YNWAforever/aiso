@@ -53,6 +53,30 @@
       "instructions": "Keep the handover JSON with this copy. Recheck it against the original files and latest review before use. After expiry or a change, renew the evidence and request a new independent review."
     },
     "evidenceCheck": {
+      "role": {
+        "discovery": "Discovery",
+        "capture": "Capture",
+        "catalogue": "Catalogue",
+        "origin": "Origin receipt"
+      },
+      "difference": {
+        "missing": "Missing from this selection",
+        "added": "Added to this selection",
+        "different": "File contents differ"
+      },
+      "verify": "Check saved pilot checklist",
+      "checkHelp": "Use the original files and the latest independent review. A matching checklist keeps all decisions pending.",
+      "checked": {
+        "current": "Checklist matches the current review. Human sign-off is still pending.",
+        "blocked": "Complete the file comparison and independent review, then download a new checklist.",
+        "expired": "The review deadline has passed. Refresh the evidence.",
+        "future": "The checklist is dated in the future. Check the clock.",
+        "changed": "The evidence, review or checklist changed. Check the current version.",
+        "legacy": "Version 1 is a reading copy. Download a new checklist to compare.",
+        "format": "Choose an unedited pilot checklist JSON file.",
+        "size": "The pilot checklist exceeds 16 KiB.",
+        "unavailable": "This review is no longer available. Refresh the review."
+      },
       "title": "Compare original files",
       "help": "Share a comparison file with the next reviewer. They must load the same originals first. A match confirms identical files only. It cannot establish who supplied them.",
       "save": "Save comparison file",

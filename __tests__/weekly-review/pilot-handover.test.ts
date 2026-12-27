@@ -3,7 +3,7 @@ import {signedExample} from '../../tests/weekly-review/intake-fixture'
 import proofs from '../../tests/weekly-review/fixtures/origin-examples.json'
 import {checkCapture,checkIntake,deliveryReport,readCapture} from '@/lib/integrations/weekly-review/intake'
 import {pilotBrief} from '@/lib/integrations/weekly-review/pilot-brief'
-import {pilotChecklist} from '@/lib/integrations/weekly-review/pilot-checklist'
+import {pilotChecklist,checklistFile,checkChecklist,checklistLimit} from '@/lib/integrations/weekly-review/pilot-checklist'
 import {sampleProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
 import {checkOrigin} from '@/lib/integrations/weekly-review/provenance'
 import {pilotAcceptance,type PilotEntry} from '@/lib/integrations/weekly-review/pilot-governance'
@@ -73,6 +73,41 @@ it('keeps all owner decisions pending after matching the files and invalidates s
   const blocked=pilotChecklist(pilotHandover(local,files,{},[returned],now)!,'matched',now)
   expect(blocked.next).toBe('review')
   expect(blocked.decisions[0].finding).toBe('missing')
+})
+
+it('rechecks a pilot checklist against a later observation of the same review and files',async()=>{
+  const {local,files,binding}=await scenario()
+  const pairCheck=await pairComparison(binding,files,now)
+  const snapshot=pilotHandover(local,files,{},[checked],now)!
+  const review={snapshot,pairCheck,files,result:'matched' as const}
+  const data=(await checklistFile(review,()=>now))!
+  const raw=JSON.stringify(data)
+  expect(data).toMatchObject({format:'weekly-pilot-checklist.v2',next:'owners',pilot:'hold',humanSignoff:'pending'})
+  expect(data.reviewKey).toHaveLength(64)
+  expect(raw).not.toContain(pairCheck!)
+  expect(raw).not.toMatch(/signature|nonce|digest|private-binding|packet|ticket|capture-1|email|actor_id|accountId/i)
+  const later={...review,snapshot:pilotHandover(local,files,{},[checked],now+101)!}
+  const compare=(value:string|null,context=later)=>checkChecklist(value,context,()=>now+101)
+  expect(await compare(raw)).toBe('current')
+  expect(await compare(raw,{...later,pairCheck:'a'.repeat(64)})).toBe('changed')
+  const previous=pilotHandover(local,files,{},[{...checked,version:2}],now+101)!
+  expect(await compare(raw,{...later,snapshot:previous})).toBe('changed')
+  const proof=await checkOrigin(JSON.stringify(proofs.default7)+' ',files.contract,files.capture,now)
+  expect(await compare(raw,{...later,files:{...files,origin:proof}})).toBe('changed')
+  for(const edit of [{extra:1},{humanSignoff:'approved'},{liveApproval:true},{decisions:[]},{comparison:'unchecked'}])
+    expect(await compare(JSON.stringify({...data,...edit}))).toBe('changed')
+  expect(await compare(raw.replace('{','{"next":"owners",'))).toBe('format')
+  expect(await compare(' '.repeat(checklistLimit)+raw)).toBe('size')
+  expect(await compare(JSON.stringify({...data,format:'weekly-pilot-checklist.v1'}))).toBe('legacy')
+  expect(await checkChecklist(raw,review,()=>now-1)).toBe('future')
+  expect(await checkChecklist(raw,{...review,result:'changed'},()=>now)).toBe('blocked')
+  expect(await checkChecklist(raw,review,()=>Date.parse(data.reviewUntil))).toBe('expired')
+  const clock=()=>{let tick=0;return ()=>tick++?Date.parse(data.reviewUntil):now}
+  expect(await checkChecklist(raw,review,clock())).toBe('expired')
+  expect(await checklistFile(review,clock())).toBeNull()
+  const blocked=await checklistFile({...review,result:undefined},()=>now)
+  expect(blocked).toMatchObject({reviewKey:null,next:'compare'})
+  expect(await compare(JSON.stringify(blocked))).toBe('blocked')
 })
 
 it('requires all eight checks on the imported messages even after a successful local run',async()=>{
