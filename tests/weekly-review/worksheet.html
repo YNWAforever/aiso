@@ -58,7 +58,10 @@ button:disabled,.file:has(:disabled){opacity:.6;cursor:default}
 <div id="intake">
   <h2 id="intake-title"></h2>
   <p id="intake-scope"></p>
+  <p id="set-help"></p>
+  <p id="set-error" role="alert" hidden></p>
   <div class="tools">
+    <label class="file" id="set-pick"><span id="set-label"></span><input id="delivery" type="file" multiple accept=".json,application/json"></label>
     <label class="file"><span id="discovery-label"></span><input id="discovery" type="file" accept=".json,application/json"></label>
     <label class="file" id="capture-pick" hidden><span id="capture-label"></span><input id="capture" type="file" accept=".json,application/json"></label>
     <label class="file" id="offered-pick" hidden><span id="offered-label"></span><input id="candidate" type="file" accept=".json,application/json"></label>
@@ -67,6 +70,7 @@ button:disabled,.file:has(:disabled){opacity:.6;cursor:default}
   </div>
   <output id="intake-result" aria-live="polite"></output>
   <p id="intake-details"></p>
+  <p id="set-next"></p>
   <p id="origin-state" aria-live="polite" hidden></p>
   <div id="revision-review" hidden>
     <p id="revision-feedback" role="status"></p>

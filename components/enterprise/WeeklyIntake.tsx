@@ -9,6 +9,7 @@ import {nextExpiryChange} from '@/lib/integrations/weekly-review/pilot-expiry'
 import {canReview,pilotHandover,reviewState} from '@/lib/integrations/weekly-review/pilot-handover'
 import {WeeklyPeerReview} from './WeeklyPeerReview'
 import type {Freshness} from '@/lib/integrations/weekly-review/handover-freshness'
+import type {SetIssue} from '@/lib/integrations/weekly-review/delivery-set'
 
 type Props={
   local:NonNullable<ReturnType<typeof pilotReport>>
@@ -22,12 +23,13 @@ type Props={
   changed:boolean
   freshness?:Freshness
   prepare:(action:'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'refresh'|'review'|'handover'|'brief'|'checkFile',
-    file?:File,findings?:Finding[],confirmed?:number[])=>Promise<void>
+    file?:File|File[],findings?:Finding[],confirmed?:number[])=>Promise<void>
+  setIssue?:SetIssue
   clear:()=>void
 }
 const button='inline-flex min-h-11 items-center rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60'
 
-export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,clear,history,changed,freshness,reviewers,assign}:Props){
+export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,clear,history,changed,freshness,reviewers,assign,setIssue}:Props){
   const t=useTranslations('weeklyReview')
   const [tick,setTick]=useState(0)
   const now=Math.max(tick,Date.parse(local.observedAt))
@@ -58,6 +60,12 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
       <p className="text-xs">{t('intake.scope')}</p>
       <div className="flex flex-wrap gap-2">
         {contract.status==='matched'?pick('candidate'):pick('contract')}
+        {!files.contract && <label className={button+' relative overflow-hidden focus-within:ring-2'}>
+          {t('deliverySet.pick')}
+          <input type="file" multiple accept=".json,application/json" disabled={disabled}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+            onChange={e=>{const group=Array.from(e.currentTarget.files??[]);e.currentTarget.value='';if(group.length) void prepare('contract',group)}}/>
+        </label>}
         {contract.status==='matched' && !comparison && pick('capture')}
         {files.contract && <button type="button" disabled={disabled} onClick={clear}
           className="min-h-11 px-2 underline">{t('intake.clear')}</button>}
@@ -74,7 +82,9 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
         {contract.findings.map((item,i)=><p key={i} className="break-words">{t('boundaryName.'+item.boundary)} ·
           {' '}<code>{item.field}</code> · {t('contractRule.'+item.rule)}</p>)}
       </div>
-      <p className="text-xs text-muted-foreground">{t('intake.help')}</p>
+      {setIssue && <p role="alert" className="text-xs text-tone-warning-fg">{t('deliverySet.error.'+setIssue)}</p>}
+      <p className="text-xs text-muted-foreground">{t('intake.help')} {!files.contract && t('deliverySet.help')}</p>
+      {files.contract && <p className="text-xs" data-testid="delivery-next">{t('intake.owner.'+report.intake.owner)} · {t('deliverySet.next.'+report.intake.next)}</p>}
       {capture.status==='matched' && <details data-testid="capture-playback" className="rounded-lg bg-muted/60 p-3 text-xs">
         <summary className="cursor-pointer font-semibold">{t('brief.capture')} · {playback.passed.length} / 8 · {t('brief.'+playback.status)}</summary>
         <ul className="mt-2 grid gap-2 sm:grid-cols-2">{[...playback.passed,...playback.missing].map(key=>

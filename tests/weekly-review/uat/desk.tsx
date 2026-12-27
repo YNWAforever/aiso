@@ -14,53 +14,20 @@ import zh from '@/messages/zh-HK.json'
 import {demoUrl,scenarios,sourceBuild,samplePages,type Actor,type Locale,type Scenario,type Screen} from './scenarios'
 import '@/app/globals.css'
 import './desk.css'
+import {parseStrictJson} from '@/lib/security/strict-json'
+import {blank,checks,eligible,exact,exportRecord,locales,results,translate,validBook,
+  type Books,type Finding,type Local,type RecordBook,type Result} from './records'
+import {ReviewCoordinator} from './ReviewCoordinator'
 
 const guide=location.protocol==='file:'
 const examples:Record<string,string>=JSON.parse(document.getElementById('examples')!.textContent!)
 const rawFetch=window.fetch.bind(window)
 type Fixture={id:string;lang:Locale;token:string;clientId:string;release:{hash:string;artifactId:string}
   approved:boolean;snapshot:ExecutiveSnapshot;period:{start:string;end:string}}
-const locales:Locale[]=['en','zh-HK']
-const results=['untested','pass','fail','blocked'] as const
-type Result=typeof results[number]
-type Local=(english:string,chinese:string)=>string
-const translate=(lang:Locale):Local=>(a,b)=>lang==='zh-HK'?b:a
 const statuses=(t:Local)=>({untested:t('Not tested','未測試'),pass:t('Pass','通過'),fail:t('Fail','不通過'),blocked:t('Blocked','受阻')})
 const roleLabel=(t:Local,role:Actor)=>({manager:t('Manager','管理員'),reviewer:t('Reviewer','審閱員'),editor:t('Editor · Alex Chan','編輯 · Alex Chan')})[role]
 const views=(t:Local)=>({access:t('Permissions','權限'),report:t('Report','報告'),work:t('Work','工作'),customers:t('Customers','客戶')})
-const checks=(t:Local)=>[
-  t('I ran the 15 cases in this language, recorded the actual results and retested any fixes.','我已用本語言測試 15 個情境，記錄實際結果並重測修正項目。'),
-  t('The wording, keyboard focus, mobile layout and reading order are usable.','用語、鍵盤焦點、流動版面及閱讀次序均可接受。'),
-  t('Evidence totals reconcile. Unknown answers are separate. No claim of AI-driven conversions appears.','依據數字相符，未能判讀的答案分開顯示，沒有聲稱轉換由 AI 帶來。'),
-  t('Role limits, revocation and private print exclusions behaved as expected.','角色限制、撤銷權限及列印時排除私人內容的表現均符合預期。'),
-  t('No unresolved blocking issue remains. I used sample data only and authorised no live access.','沒有尚待解決的阻礙問題。我只使用範例資料，未有批准實際連線。'),
-]
-type Finding={state:Result;actual:string;issue:string;updated:string}
-type RecordBook={name:string;date:string;device:string;notes:string;checks:boolean[];verdict:'pending'|'accept'|'hold'
-  signed:string;cases:Record<string,Finding>}
-type Books=Record<Locale,RecordBook>
-const blank=():RecordBook=>({name:'',date:'',device:'',notes:'',checks:checks(translate('en')).map(()=>false),
-  verdict:'pending',signed:'',cases:Object.fromEntries(scenarios.map(s=>[s.id,{state:'untested',actual:'',issue:'',updated:''}]))})
 const storage='weekly-uat-v1-'+sourceBuild
-const eligible=(book:RecordBook)=>book.name.trim() && book.date && book.device.trim() &&
-  book.checks.length===checks(translate('en')).length && book.checks.every(Boolean) &&
-  scenarios.every(s=>book.cases[s.id].state==='pass' && book.cases[s.id].actual.trim())
-const textField=(value:unknown,max:number)=>typeof value==='string' && value.length<=max
-const stamp=(value:string)=>typeof value==='string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString()===value
-const exact=(value:unknown,keys:string[])=>!!value && typeof value==='object' && !Array.isArray(value) &&
-  Object.keys(value).length===keys.length && keys.every(key=>Object.hasOwn(value,key))
-function validBook(book:RecordBook){
-  return exact(book,Object.keys(blank())) && textField(book.name,100) && textField(book.device,100) && textField(book.notes,2000) &&
-    (book.date==='' || (textField(book.date,10) && stamp(book.date+'T00:00:00.000Z'))) &&
-    Array.isArray(book.checks) && book.checks.length===checks(translate('en')).length && book.checks.every(c=>typeof c==='boolean') &&
-    exact(book.cases,scenarios.map(s=>s.id)) && scenarios.every(s=>{
-      const row=book.cases[s.id]
-      return exact(row,['state','actual','issue','updated']) && results.includes(row.state) &&
-        textField(row.actual,1500) && textField(row.issue,160) && (row.updated==='' || stamp(row.updated)) &&
-        (row.state==='untested' || (row.actual.trim() && row.updated && (row.state==='pass' || row.issue.trim())))
-    }) && (book.verdict==='pending' ? book.signed==='' : stamp(book.signed) &&
-      (book.verdict==='accept' ? eligible(book) : book.verdict==='hold' && book.name.trim() && book.date && book.notes.trim()))
-}
 type StorageIssue='damaged'|'unavailable'|'conflict'|null
 function readBooks():{books:Books;raw:string|null;issue:StorageIssue}{
   const books={en:blank(),'zh-HK':blank()}
@@ -68,7 +35,7 @@ function readBooks():{books:Books;raw:string|null;issue:StorageIssue}{
   try {
     raw=localStorage.getItem(storage)
     if(raw===null) return {books,raw,issue:null}
-    const value=JSON.parse(raw)
+    const value=parseStrictJson(raw) as Books
     let issue:StorageIssue=exact(value,locales)?null:'damaged'
     for(const lang of locales){
       if(validBook(value?.[lang])) books[lang]=value[lang]
@@ -77,16 +44,11 @@ function readBooks():{books:Books;raw:string|null;issue:StorageIssue}{
     return {books,raw,issue}
   } catch {return {books,raw,issue:raw===null?'unavailable':'damaged'}}
 }
-function exportBook(books:Books) {
-  const reviews=locales.map(lang=>({language:lang,...books[lang],
-    checks:checks(translate(lang)).map((item,i)=>({item,confirmed:books[lang].checks[i]})),
-    cases:scenarios.map(s=>({id:s.id,role:s.role,title:s[lang][0],expected:s[lang][3],...books[lang].cases[s.id]}))}))
-  const data={format:'weekly-uat.v1',build:sourceBuild,exportedAt:new Date().toISOString(),scope:'local samples only',
-    liveApproval:false,providersEnabled:false,reviews}
+function download(data:object,name:string){
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
   const link=document.createElement('a')
   link.href=url
-  link.download='weekly-UAT-'+sourceBuild+'-'+Date.now()+'.json'
+  link.download='weekly-UAT-'+sourceBuild+'-'+name+Date.now()+'.json'
   link.click()
   setTimeout(()=>URL.revokeObjectURL(url),2000)
 }
@@ -106,6 +68,7 @@ function Signoff({lang,books,save,go,locked}:{lang:Locale;books:Books;save:(b:Re
     <p>{t('Each language needs its own reviewer. This record cannot enable providers or approve deployment.','每種語言均需獨立審閱。本記錄不會啟用供應商或批准部署。')}</p>
     <div className="uat-pair">{locales.map(l=><div key={l}><b>{l==='en'?'English':'繁體中文（香港）'}</b>
       <span>{verdict[books[l].verdict]} · {Object.values(books[l].cases).filter(c=>c.state==='pass').length} / {scenarios.length} {t('passed','通過')}</span></div>)}</div>
+    <ReviewCoordinator lang={lang} download={download}/>
     <h2>{t('Case results','測試結果')}</h2>
     {scenarios.map(s=><button key={s.id} className="uat-row" onClick={()=>go(s.id)}>
       <span>{s.id}　{s[lang][0]}</span><b data-state={book.cases[s.id].state}>{statuses(t)[book.cases[s.id].state]}</b>
@@ -128,6 +91,10 @@ function Signoff({lang,books,save,go,locked}:{lang:Locale;books:Books;save:(b:Re
     </div>
     <p role="status">{verdict[book.verdict]} {book.signed && new Date(book.signed).toLocaleString(lang)}</p>
     <p>{t('Export before closing. Results stay in this browser and are never submitted to the demo server.','關閉前請匯出結果。記錄只存於此瀏覽器，不會提交至示範伺服器。')}</p>
+    <div className="uat-controls uat-chrome">
+      <button className="uat-btn" onClick={()=>download(exportRecord(books,lang),lang+'-')}>
+        <Download/>{t('Export English only','只匯出繁體中文記錄')}</button>
+    </div>
   </section>
 }
 
@@ -473,7 +440,7 @@ function Desk() {
         <div className="uat-crumb">{t('Weekly review','每週檢視')} <span>/</span> {guide?t('Field guide','驗收指南'):t('Local UAT','本機驗收')}</div>
         <div className="uat-lang">{locales.map(key=><button key={key} lang={key} aria-pressed={key===lang}
           onClick={()=>{if(lang!==key){language(key);go(id)}}}>{key==='en'?'English':'繁體中文'}</button>)}</div>
-        <button className="uat-btn" onClick={()=>exportBook(books)}><Download/>{t('Export results','匯出結果')}</button>
+        <button className="uat-btn" onClick={()=>download(exportRecord(books),'')}><Download/>{t('Export results','匯出結果')}</button>
       </header>
       <div className="uat-content">
         {stopped && <p role="status" className="uat-warning">{t('Local demo ended. You can still export results.','本機示範已結束。你仍可匯出結果。')}</p>}
@@ -518,7 +485,7 @@ function Desk() {
           <Signoff lang={lang} books={books} save={save} go={go} locked={!!issue}/>
           <button className="uat-btn uat-chrome uat-clear" onClick={clear}>{t('Clear this language’s record','清除此語言的記錄')} · {lang}</button>
         </>}
-        <div className="uat-foot uat-chrome">{t('Harbour Bags · Example data only','海港手袋 · 只限範例資料')}　·　Sprint 31　{sourceBuild}</div>
+        <div className="uat-foot uat-chrome">{t('Harbour Bags · Example data only','海港手袋 · 只限範例資料')}　·　Sprint 32　{sourceBuild}</div>
       </div>
     </main>
   </div>

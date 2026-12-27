@@ -52,6 +52,31 @@
       "carried": "Carried forward",
       "instructions": "Keep the handover JSON with this copy. Recheck it against the original files and latest review before use. After expiry or a change, renew the evidence and request a new independent review."
     },
+    "deliverySet": {
+      "pick": "Check delivery files together",
+      "help": "Select discovery and capture together, plus the optional origin receipt. Clear the current files before loading another set.",
+      "error": {
+        "count": "Select two or three files.",
+        "size": "Check file sizes. Discovery 32 KiB, capture 96 KiB, receipt 4 KiB.",
+        "format": "Use the original offline JSON files. No file was applied.",
+        "duplicate": "Two files have the same role. Select one of each.",
+        "missing": "Include both discovery and capture.",
+        "contract": "Discovery does not match. Load it separately to inspect the schema.",
+        "capture": "The capture failed verification. Check the source, revision and message sequence.",
+        "origin": "The origin receipt cannot be verified for this pair. Check the original files.",
+        "expired": "Evidence expired during the check. Request a current set.",
+        "playback": "The imported capture failed at least one of the eight checks."
+      },
+      "next": {
+        "contract": "Request a current discovery file.",
+        "revision": "Resolve the revision comparison before handover.",
+        "capture": "Obtain a matching capture for this revision.",
+        "playback": "Review the failed capture checks.",
+        "origin": "Check the matching example receipt.",
+        "vendor": "Confirm the origin separately. Vendor trust is unavailable.",
+        "example": "Example complete. Request authorised CreativeMax evidence."
+      }
+    },
     "drillCase": {
       "projection": "Only five counts",
       "singleSubmit": "Duplicate submission refused",

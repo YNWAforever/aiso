@@ -56,7 +56,7 @@ export async function createWorkbook(browser:Browser,folder:string) {
   for (const lang of ['en','zh-HK'] as Locale[]) {
     const t=(en:string,zh:string)=>lang==='en'?en:zh
     function page(type:string,title:string,sub:string,body:string) {
-      pages.push(`<section class="${type}" lang="${lang}"><header><span>AISO × FIMMICK AIP</span><span>SPRINT 31　/　${lang==='en'?'ENGLISH':'繁體中文（香港）'}</span></header>
+      pages.push(`<section class="${type}" lang="${lang}"><header><span>AISO × FIMMICK AIP</span><span>SPRINT 32　/　${lang==='en'?'ENGLISH':'繁體中文（香港）'}</span></header>
         <h1>${title}</h1><p class="eyebrow">${sub}</p><main>${body}</main>
         <footer><span>${t('Local acceptance • Providers off','本機驗收 • 供應商已停用')}　/　${sourceBuild}</span><b>${String(pages.length+1).padStart(2,'0')}　/　15</b></footer></section>`)
     }
@@ -68,7 +68,7 @@ export async function createWorkbook(browser:Browser,folder:string) {
         <li>${t('Use one tab and one tester at a time. Choose the language. Each case opens under the named sample role. No login or external account is needed.','每次只用一個分頁，由一名測試員操作。選擇語言後，各情境會使用指定的範例角色，無需登入或外部帳戶。')}</li>
         <li>${t('Follow the numbered steps and compare the actual screen with the expected result. Switching cases starts a separate sample. Reload keeps the current sample. Reset sample restores its starting state.','依次操作，將畫面與預期結果比較。切換情境會載入另一份範例。重新載入頁面可保留目前狀態。「重設範例」會還原起始狀態。')}</li>
         <li>${t('Use Record result or write on this sheet. Give each failure or blocker an issue ID, evidence filename, owner and retest date. Never enter real customer information.','選擇「記錄結果」或填寫本表。每個失敗或受阻項目均須記錄問題編號、佐證檔名、負責人及重測日期。切勿輸入真實客戶資料。')}</li>
-        <li>${t('Export before closing or changing computers. Sign each language separately. Blank boxes are untested. Hold if any required case is incomplete.','關閉或轉換電腦前請匯出結果，兩種語言須獨立簽核。空白項目代表未測試。必測項目尚未完成時請暫緩驗收。')}</li>
+        <li>${t('Export only your language before closing. Sign separately. Blank boxes are untested. Hold if any required case is incomplete.','關閉前只匯出你負責的語言，兩種語言須獨立簽核。空白項目代表未測試。必測項目尚未完成時請暫緩驗收。')}</li>
       </ol>
       <h3>${t('Harbour Bags · approved sample week','海港手袋 · 已批核的範例星期')}</h3>
       <div class="stats"><div><b>480 / 12,000</b>${t('Clicks / impressions','點擊 / 曝光')}</div>
@@ -104,10 +104,10 @@ export async function createWorkbook(browser:Browser,folder:string) {
       <div class="choice">${choice(t('Accept offline build','接受離線版本'))}${choice(t('Hold and retest','暫緩並重測'))}</div>
       ${row(t('Signature and date','簽署及日期'))}`)
   }
-  pages.push(`<section class="ops"><header>AISO × FIMMICK AIP <span>SPRINT 31　/　${sourceBuild}</span></header>
+  pages.push(`<section class="ops"><header>AISO × FIMMICK AIP <span>SPRINT 32　/　${sourceBuild}</span></header>
     <h1>Joint review · 聯合覆核</h1>
     <p class="eyebrow">Operations and product leads · 營運及產品負責人</p>
-    <main><div class="box">Both languages require separate signed records. Use this page for the joint decision. Provider access and deployment remain off.<br>兩種語言須有獨立簽核記錄。本頁供聯合決定使用。供應商連線及部署維持停用。</div>
+    <main><div class="box">Compare both exports and check the signed originals before this joint decision. Provider access and deployment remain off.<br>聯合決定前請核對兩份匯出檔及簽核正本。供應商連線及部署維持停用。</div>
     ${checklist([
       'English and zh-HK reviewers have accepted the offline build. All 30 results have evidence.<br>英文及繁體中文審閱員均已接受離線版本，30 項測試結果有佐證。',
       'Review the ranking rule. At least five changed pairs over two weeks and a 95% interval excluding 50% are needed for advice.<br>覆核排序規則。至少兩週內有五組配對次序改變，且 95% 區間不包含 50%，才會提供建議。',

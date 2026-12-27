@@ -5,6 +5,7 @@ import {resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {bundle,output,startDemo,saveGuide} from './host'
 import {samplePages,scenarios,sourceBuild,type Locale} from './scenarios'
+import {blank,exportRecord} from './records'
 import {editor,session} from '../../../__tests__/weekly-review/fixture'
 import {ids} from '../../../__tests__/enterprise/fixture'
 import axe from 'axe-core'
@@ -319,6 +320,69 @@ if(process.env.WEEKLY_UAT_SERVE==='1') {
   afterAll(async()=>{await browser?.close();await server?.close()})
 
   it('makes the bilingual print workbook',async()=>createWorkbook(browser,output))
+
+  it.each(locales)('compares private exports without changing the review in %s',async lang=>{
+    const page=await browser.newPage({viewport:{width:1280,height:900}})
+    const box=page.getByTestId('review-coordinator')
+    const key='weekly-uat-v1-'+sourceBuild
+    try{
+      await page.goto(server.origin+'/#'+lang+'/sign')
+      await page.locator('.uat-fields input').first().fill('QA local')
+      const saved=await page.evaluate(k=>localStorage.getItem(k),key)
+      const [only]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{
+        name:lang==='en'?'Export English only':'只匯出繁體中文記錄',exact:true,
+      }).click()])
+      const record=JSON.parse(readFileSync(await only.path(),'utf8'))
+      expect(record.reviews).toHaveLength(1)
+      expect(record.reviews[0].language).toBe(lang)
+      await box.locator('summary').click()
+      const books={en:blank(),'zh-HK':blank()}
+      books.en.name='QA private'
+      books['zh-HK'].name='other private'
+      const update=new Date().toISOString()
+      books.en.cases['01']={state:'fail',actual:'private findings',issue:'secret-ID',updated:update}
+      books['zh-HK'].cases['04']={state:'blocked',actual:'notes',issue:'issue.png',updated:update}
+      const files=box.locator('input')
+      const load=async(slot:number,obj:object)=>files.nth(slot).setInputFiles({
+        name:'private.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(obj)),
+      })
+      const download=box.locator('button.solid')
+      await load(0,exportRecord(books,'zh-HK'))
+      await box.getByRole('alert').waitFor()
+      expect(await download.isDisabled()).toBe(true)
+      await load(0,exportRecord(books,'en'))
+      await load(1,exportRecord(books,'zh-HK'))
+      await box.getByText(lang==='en'?'Blocked · 04':'受阻 · 04',{exact:true}).waitFor()
+      expect(await box.innerText()).not.toMatch(/private|secret-ID|issue.png/)
+      await page.addScriptTag({content:axe.source})
+      const audit=await page.evaluate(async()=>{
+        const engine=(window as unknown as {axe:typeof axe}).axe
+        const {violations,incomplete}=await engine.run('.uat-compare',{
+          runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']},
+        })
+        return {violations:violations.map(v=>v.id),incomplete:incomplete.map(v=>v.id)}
+      })
+      expect(audit).toEqual({violations:[],incomplete:[]})
+      writeFileSync(output+'/coordinator-scan-'+lang+'.json',JSON.stringify(audit))
+      const [summary]=await Promise.all([page.waitForEvent('download'),download.click()])
+      const text=readFileSync(await summary.path(),'utf8')
+      expect(text).not.toMatch(/private|secret-ID|issue.png|notes|reviewer/i)
+      expect(JSON.parse(text)).toMatchObject({build:sourceBuild,next:'resolve',pilot:'hold',humanSignoff:'pending',
+        languages:{en:{failed:['01']},'zh-HK':{blocked:['04']}}})
+      writeFileSync(output+'/sample-gaps-'+lang+'.json',text)
+      for(const width of [1280,375]){
+        await page.setViewportSize({width,height:900})
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+        await box.screenshot({path:output+'/coordinator-'+width+'-'+lang+'.png'})
+      }
+      await load(1,{...record,build:'other'})
+      await box.getByRole('alert').waitFor()
+      expect(await download.isDisabled()).toBe(true)
+      await box.locator('button').last().click()
+      expect(await box.locator('article p').count()).toBe(0)
+      expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(saved)
+    }finally{await page.close()}
+  })
 
   it('preserves a changed storage record and leaves the stale draft exportable',async()=>{
     const context=await browser.newContext()

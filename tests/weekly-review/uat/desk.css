@@ -81,6 +81,16 @@ body{margin:0;background:#f3f5f8}
 .uat-dialog .uat-controls,.uat-sign .uat-controls{margin-top:18px}
 .uat-sign h2{margin:26px 0 8px;font-size:18px}
 .uat-sign p{margin-top:10px}
+.uat-compare{margin-top:22px;padding:16px;border-radius:12px;background:#eef4f7;overflow-wrap:anywhere}
+.uat-compare summary{cursor:pointer;font-weight:700}
+.uat-compare .uat-files{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:12px;margin:14px 0}
+.uat-compare article{padding:14px;background:white;border:1px solid var(--uat-edge);border-radius:10px;font-size:14px}
+.uat-compare h3,.uat-compare output{font-weight:700}
+.uat-compare output{display:block;color:var(--uat-ocean)}
+.uat-compare .uat-btn{margin-top:12px;position:relative;overflow:hidden}
+.uat-compare .uat-btn:focus-within{outline:3px solid #2684d8;outline-offset:3px}
+.uat-compare input{position:absolute;inset:0;width:100%;cursor:pointer;opacity:0}
+.uat-compare [role=alert]{color:#91351b}
 .uat-pair,.uat-fields{display:grid;grid-template-columns:1fr 1fr;gap:15px}
 .uat-fields{grid-template-columns:1fr 1fr 1fr}
 .uat-pair{margin-top:17px}

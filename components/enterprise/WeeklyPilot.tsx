@@ -3,6 +3,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {useLocale,useTranslations} from 'next-intl'
 import {pilotBrief} from '@/lib/integrations/weekly-review/pilot-brief'
+import {readDelivery,type SetIssue} from '@/lib/integrations/weekly-review/delivery-set'
 import {matches} from '@/lib/integrations/weekly-review/contract'
 import {aliasGroups,checkMappedSample,inspectProfile,mappedLimit,mappedSample,profileLimit,sampleProfile,
   type MappingProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
@@ -37,12 +38,14 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   const [report,setReport]=useState<ReturnType<typeof pilotReport>>()
   const [evidence,setEvidence]=useState<PilotEvidence>({})
   const [files,setFiles]=useState<Delivery>({})
+  const [setIssue,showIssue]=useState<SetIssue>()
   const [actions,setActions]=useState<FollowUps>({})
   const [history,setHistory]=useState<PilotEntry[]>([])
   const [reviewers,setReviewers]=useState<PilotReviewer[]>([])
   const [changed,setChanged]=useState(false)
   const [freshness,setFreshness]=useState<Freshness>()
   function resetFiles(next:Delivery={}){
+    showIssue(undefined)
     setFreshness(undefined)
     setChanged(false)
     setFiles(next)
@@ -86,8 +89,11 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
 
   async function prepare(action:'kit'|'compare'|'export'|'template'|'validate'|'run'|'replay'|'controls'|'verify'|'refresh'|
     'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'review'|'handover'|'brief'|'checkFile'|'assign',
-    file?:File,findings?:Finding[],confirmed:number[]=[],assignee?:string|null,backup?:string) {
+    selected?:File|File[],findings?:Finding[],confirmed:number[]=[],assignee?:string|null,backup?:string) {
     if (!profile || busy || working || stale) return
+    const group=Array.isArray(selected)?selected:null
+    const file=Array.isArray(selected)?undefined:selected
+    if(group && (action!=='contract' || files.contract?.status==='matched')) return
     setFreshness(undefined)
     const id=++turn.current
     setWorking(true)
@@ -103,15 +109,18 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
     if(action==='capture') resetFiles({contract:files.contract})
     try {
       // Files and individual hashes stay local. The comparison code is scoped to the current validation.
+      const batch=group?await readDelivery(group,profile):null
+      if(id!==turn.current) return
+      if(batch && batch.status!=='matched'){showIssue(batch.status);return}
       const limit=action==='checkFile'?handoverLimit:action==='validate'?catalogueLimit:action==='replay'?interopLimit:mappedLimit
       const text=file && (action==='contract' || action==='capture' || action==='candidate' || action==='origin')
         ? await intakeText(file,action==='candidate'?'contract':action) :
         file && file.size<=limit ? await file.text() : null
       if (id!==turn.current) return
-      const incoming=action==='contract' || action==='candidate'?await checkIntake(text,profile):undefined
+      const incoming=!batch && (action==='contract' || action==='candidate')?await checkIntake(text,profile):undefined
       const capture=action==='capture' && files.contract?await readCapture(text,files.contract,profile):undefined
       const origin=action==='origin' && files.contract && files.capture?await checkOrigin(text,files.contract,files.capture):undefined
-      const pairCheck=next===evidence && !['contract','adopt','controls'].includes(action)
+      const pairCheck=batch?await pairComparison(binding,batch.files):next===evidence && !['contract','adopt','controls'].includes(action)
         ?await pairComparison(binding,capture?{contract:files.contract,capture}:files):undefined
       if (id!==turn.current) return
       const choice=action==='save'?pendingChoice(files,actions):null
@@ -196,11 +205,12 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
       else if(action==='adopt' && files.contract && files.candidate &&
         compareRevision(files.contract,files.candidate).status==='newer') resetFiles({contract:files.candidate})
       else if(incoming) resetFiles({contract:incoming})
-      else if(capture){
-        resetFiles({contract:files.contract,capture})
+      else if(capture || batch){
+        const delivery=batch?.files??{contract:files.contract,capture}
+        resetFiles(delivery)
         const latest=records[0]
-        if(latest?.current && latest.pair==='matched' && files.contract?.status==='matched' &&
-          latest.contractRevision===files.contract.revision && latest.source===files.contract.source){
+        if(latest?.current && latest.pair==='matched' && delivery.contract?.status==='matched' &&
+          latest.contractRevision===delivery.contract.revision && latest.source===delivery.contract.source){
           setActions(Object.fromEntries(pilotGates.map((gate,i)=>[gate,latest.actions[i]])))
         }
       }
@@ -352,7 +362,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
         </li>)}
       </ul>}
     </section>}
-    {report?.localReview==='complete' && <WeeklyIntake local={report} files={files} actions={actions}
+    {report?.localReview==='complete' && <WeeklyIntake local={report} files={files} actions={actions} setIssue={setIssue}
       history={history} changed={changed} freshness={freshness} reviewers={reviewers}
       assign={(id,backup)=>prepare('assign',undefined,undefined,[],id,backup)}
       disabled={disabled} prepare={prepare} clear={()=>resetFiles()}

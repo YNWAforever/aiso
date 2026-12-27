@@ -1,14 +1,14 @@
-# Sprint 31 · Final offline UAT
+# Sprint 32 · Final offline UAT
 
-**Candidate S31-RC2.1. English, zh-HK and joint human decisions are pending. The connected pilot remains on hold.** The exercises use disposable sample accounts and in-process fixtures. They cannot enable a provider, send a notification, or approve a release.
+**Candidate S32-RC2.2. English, zh-HK and joint human decisions are pending. The connected pilot remains on hold.** The exercises use disposable sample accounts and in-process fixtures. They cannot enable a provider, send a notification, or approve a release.
 
 Read the [bilingual walkthrough findings](weekly-review-s30-walkthrough.md) before starting. The automated results are kept separately from the human record.
 
-Read the [RC2.1 pilot handover](creativemax-s31-handover.md) for the current evidence limits, recovery steps and pending decisions.
+Read the [RC2.2 pilot handover](creativemax-s32-handover.md) for the current evidence limits, recovery steps and pending decisions.
 
 ## Start the review
 
-1. Open the [local test instructions](weekly-review-uat.md). For hands-on testing use the prepared checkout, Node 24 and `tests/weekly-review/uat/Start UAT.cmd`. The listener uses IPv4 loopback at port 41932. Use one tester and one tab at a time. Close the demo using **End local demo** or stop its terminal.
+1. Open the [local test instructions](weekly-review-uat.md). For hands-on testing use the prepared checkout, Node 24 and `tests/weekly-review/uat/Start UAT.cmd`. The listener uses IPv4 loopback at port 41933. Use one tester and one tab at a time. Close the demo using **End local demo** or stop its terminal.
 2. For offline reference, extract the kit and open `UAT.html`. It contains both sets of illustrated steps and blank reviewer records. Use `Weekly-review-UAT.pdf` to print the 15-page workbook. Pages 1–7 are English, pages 8–14 are Traditional Chinese and page 15 is the joint decision. The illustrated guide cannot operate the live controls in the sample application.
 3. Choose one record location per reviewer. Browser records are local to the origin and candidate. Do not mix the guide, the running test desk and a previous sprint. Export the JSON before changing machines. The two language decisions require separate human reviews. No automated result belongs in a human result field.
 
@@ -51,7 +51,7 @@ Migration `152_weekly_review_pilot_coverage.sql` follows 151. It adds nullable b
 
 ## 繁體中文驗收指引
 
-**候選版本 S31-RC2.1。英文、繁體中文和聯合決定均待真人簽核。暫緩連線試行。**
+**候選版本 S32-RC2.2。英文、繁體中文和聯合決定均待真人簽核。暫緩連線試行。**
 
 1. 在已備妥的專案執行 `Start UAT.cmd`，再開啟本機測試頁。每次只用一個分頁及一名測試員。離線套件內的 `UAT.html` 提供圖解、步驟和空白記錄。列印工作簿的第 1 至 7 頁為英文，第 8 至 14 頁為繁體中文，第 15 頁為聯合決定。
 2. 情境 01 至 12 涵蓋權限、報告數字、私人依據、列印、審閱、工作分配、量度、客戶健康及撤銷權限。情境 13 核對後備身份，14 測試逾期認領及解除認領，15 測試取消和確認更新。

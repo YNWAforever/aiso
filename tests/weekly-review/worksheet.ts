@@ -1,11 +1,12 @@
 import {aliasGroups,inspectProfile,profileLimit,sampleProfile,type AliasGroup,type MappingProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
 import {pilotGates} from '@/lib/integrations/weekly-review/pilot'
+import {readDelivery,intakePlan,type SetIssue} from '@/lib/integrations/weekly-review/delivery-set'
 import {readCapture,checkIntake,deliveryReport,intakeText,type Intake,type Capture} from '@/lib/integrations/weekly-review/intake'
 import {checkOrigin,compareRevision,originReview,type Origin} from '@/lib/integrations/weekly-review/provenance'
 import {catalogueLimit,expectedCatalogue,verifyContract} from '@/lib/integrations/weekly-review/sandbox-catalogue'
 type Copy=Pick<typeof import('@/messages/en.json')['weeklyReview'],'pilotTitle'|'pilotGate'|'aliasGroup'|'profileRules'|
   'catalogueMatch'|'catalogueHelp'|'catalogueLoad'|'catalogueDownload'|'schemaIssue'|'boundaryName'|'contractRule'|'verificationExport'|
-  'intake'|'interopStatus'|'assurance'|'brief'>
+  'intake'|'interopStatus'|'assurance'|'brief'|'deliverySet'>
 declare const WORKSHEET_COPY:[Copy,Copy]
 
 // Local file only. No API, storage, credentials, customer data or recorded acceptance.
@@ -47,8 +48,10 @@ let capture:Capture|undefined
 let receipt:Origin|undefined
 let candidate:Intake|undefined
 let expiry:ReturnType<typeof setTimeout>|undefined
+let setIssue:SetIssue|undefined
 function clearIntake(){
   clearTimeout(expiry)
+  setIssue=undefined
   discovery=undefined
   capture=undefined
   receipt=undefined
@@ -64,6 +67,14 @@ function showIntake(blocked:boolean){
   const status=report.contract.status!=='matched'?report.contract.status:report.capture.status
   byId('intake-title').textContent=t.title
   byId('intake-scope').textContent=t.scope
+  const set=copy().deliverySet
+  byId('set-help').textContent=discovery?'':set.help
+  byId('set-label').textContent=set.pick
+  byId('set-pick').hidden=blocked || !!discovery
+  byId('set-error').hidden=!setIssue
+  byId('set-error').textContent=setIssue?set.error[setIssue]:''
+  const plan=intakePlan({contract:discovery,capture,origin:receipt,candidate})
+  byId('set-next').textContent=discovery?t.owner[plan.owner]+' · '+set.next[plan.next]:''
   byId('discovery-label').textContent=t.contract
   byId<HTMLInputElement>('discovery').disabled=blocked
   byId('capture-label').textContent=t.capture
@@ -254,6 +265,24 @@ exportReport.onclick=()=>{
   if(checked && !exportReport.hidden) download(checked,'weekly-contract-verification.json')
 }
 byId('clear-intake').onclick=()=>{++importId;clearIntake();validate()}
+const delivery=byId<HTMLInputElement>('delivery')
+delivery.onchange=async()=>{
+  const group=Array.from(delivery.files??[])
+  delivery.value=''
+  const profile=validate()
+  if(!group.length || !profile || discovery) return
+  const id=++importId
+  clearIntake()
+  validate()
+  const result=await readDelivery(group,profile)
+  if(id!==importId) return
+  if(result.status==='matched'){
+    discovery=result.files.contract
+    capture=result.files.capture
+    receipt=result.files.origin
+  } else setIssue=result.status
+  validate()
+}
 byId('dismiss').onclick=()=>{++importId;candidate=undefined;validate()}
 byId('adopt').onclick=()=>{
   if(!candidate || !discovery || compareRevision(discovery,candidate).status!=='newer') return
@@ -265,8 +294,10 @@ byId('adopt').onclick=()=>{
   validate()
 }
 byId('intake-download').onclick=()=>{
-  if(discovery && validate()) download({...deliveryReport(discovery,capture),format:'weekly-intake-review.v2',
-    provenance:originReview(discovery,capture,receipt),comparison:candidate?compareRevision(discovery,candidate):null},
+  const now=Date.now()
+  if(discovery && validate()) download({...deliveryReport(discovery,capture,now),format:'weekly-intake-review.v2',
+    intake:intakePlan({contract:discovery,capture,origin:receipt,candidate},now),
+    provenance:originReview(discovery,capture,receipt,now),comparison:candidate?compareRevision(discovery,candidate,now):null},
     'weekly-intake-review.json')
 }
 for(const kind of ['contract','capture','origin','candidate'] as const){

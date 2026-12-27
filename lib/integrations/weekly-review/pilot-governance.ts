@@ -1,6 +1,7 @@
 import {deliveryReport,type Intake,type Capture} from './intake'
 import {pilotGates,type pilotReport} from './pilot'
 import {compareRevision,originReview,type Origin} from './provenance'
+import {intakePlan} from './delivery-set'
 
 export const followUps=['request','correct','escalate'] as const
 type Gate=typeof pilotGates[number]
@@ -32,7 +33,8 @@ export function governanceReport(local:ReturnType<typeof pilotReport>,files:Deli
   if(!local || local.localReview!=='complete' || !local.queueClear || local.controlledTest.status!=='passed' ||
     !(Date.parse(local.observedAt)<=now && now<Date.parse(local.validUntil))) return null
   const review=deliveryReport(files.contract,files.capture,now)
-  const until=review.contract.validUntil
+  const intake=intakePlan(files,now)
+  const until=intake.reviewUntil
   const reviewUntil=until && Date.parse(until)<Date.parse(local.validUntil)?until:local.validUntil
   const rows=pilotGates.map(gate=>{
     const action=actions[gate]
@@ -46,7 +48,7 @@ export function governanceReport(local:ReturnType<typeof pilotReport>,files:Deli
     local:{reviewVersion:local.reviewVersion,runVersion:local.runVersion,validationVersion:local.validationVersion,
       controls:local.controlledTest.passed.length,queueClear:true},
     limits:{data:'simulated',jobsPerTrial:1,submissions:1,reads:2,spend:0},
-    review,rows,pending:[...pilotGates],escalations:rows.filter(item=>item.followUp==='escalate').length,
+    review,intake,rows,pending:[...pilotGates],escalations:rows.filter(item=>item.followUp==='escalate').length,
     humanSignoff:'pending',languages:{en:'pending','zh-HK':'pending'},pilot:'hold',liveRelease:'blocked',
     vendorConnected:false,vendorContractVerified:false,sandboxVerified:false,liveVerified:false,externalSpend:0,
   } as const

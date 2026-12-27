@@ -25,7 +25,7 @@ import {signedExample} from './intake-fixture'
 import origins from './fixtures/origin-examples.json'
 import {addPilotReviewer} from '../../__tests__/weekly-review/peer-fixture'
 
-const output = 'artifacts/weekly-review-s31'
+const output = 'artifacts/weekly-review-s32'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -746,6 +746,20 @@ async function exercise(lang:string,acceptance:boolean) {
       const register=pilot.getByTestId('governance')
       await discovery.getByText(t.intake.state.contract).waitFor()
       expect(await page.getByLabel(t.intake.capture).count()).toBe(0)
+      const selectSet=(...values:string[])=>discovery.getByLabel(t.deliverySet.pick).setInputFiles(values.map((source,i)=>({
+        name:'batch-'+i+'.json',mimeType:'application/json',buffer:Buffer.from(source),
+      })))
+      await selectSet(delivery.contract,delivery.contract)
+      await discovery.getByText(t.deliverySet.error.duplicate).waitFor()
+      expect(await discovery.getByTestId('capture-playback').count()).toBe(0)
+      await capture('delivery-rejected','intake')
+      await selectSet(JSON.stringify(origins.edited7),JSON.stringify(delivery.capture,null,2),delivery.contract)
+      await discovery.getByText(t.deliverySet.next.example,{exact:false}).waitFor()
+      expect(await discovery.getByLabel(t.deliverySet.pick).count()).toBe(0)
+      expect(await discovery.getByTestId('capture-playback').innerText()).toContain('8 / 8')
+      await capture('delivery-matched','intake')
+      await discovery.getByRole('button',{name:t.intake.clear}).click()
+      expect(await discovery.getByTestId('delivery-next').count()).toBe(0)
       await loadPilot(t.intake.contract,delivery.contract)
       await discovery.getByText(t.intake.state.capture).waitFor()
       await loadPilot(t.intake.capture,JSON.stringify({...delivery.capture,revision:8}))
@@ -776,6 +790,7 @@ async function exercise(lang:string,acceptance:boolean) {
       await capture('governance','governance')
       const follow=await pilotFile(t.intake.export)
       const checkedRegister=JSON.parse(follow)
+      expect(checkedRegister.intake).toMatchObject({next:'example',checks:8,owner:'integration',pilot:'hold'})
       expect(checkedRegister).toMatchObject({format:'weekly-pilot-governance.v1',pilot:'hold',humanSignoff:'pending',
         languages:{en:'pending','zh-HK':'pending'},externalSpend:0,escalations:1,vendorConnected:false,
         liveRelease:'blocked',review:{status:'fixtureOnly',contract:{pages:2,revision:7},
@@ -964,7 +979,7 @@ async function exercise(lang:string,acceptance:boolean) {
       await button(t.profileReset).click()
       expect(await button(t.pilotExport).count()).toBe(0)
       expect(await pilot.getByTestId('governance').count()).toBe(0)
-      expect(pilotBodies).toHaveLength(43)
+      expect(pilotBodies).toHaveLength(44)
       expect(assignments.map(raw=>JSON.parse(raw).choice.assignmentVersion)).toEqual([0,1,2,0])
       for(const raw of assignments){
         const assignment=JSON.parse(raw).choice
