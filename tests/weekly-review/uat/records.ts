@@ -51,7 +51,8 @@ export function exportRecord(books:Books,only?:Locale,now=Date.now()){
 export const recordLimit=512*1024
 type Invalid='size'|'format'|'build'|'language'|'time'
 type Review=ReturnType<typeof exportRecord>['reviews'][number]
-type Inspection={status:Invalid}|{status:'valid';reviewer:string;summary:ReturnType<typeof summarise>}
+type Inspection={status:Invalid}|{status:'valid';reviewer:string;summary:ReturnType<typeof summarise>
+  exportedAt:string;observations:Record<string,Pick<Finding,'state'|'updated'>>}
 export type Inspections=Partial<Record<Locale,Inspection>>
 
 function decode(review:Review){
@@ -95,7 +96,9 @@ export function inspectRecord(text:string|null,lang:Locale,now=Date.now()):Inspe
       if(review.language===lang) selected=book
     }
     return selected?{status:'valid',reviewer:selected.name.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase(),
-      summary:summarise(selected)}:{status:'language'}
+      summary:summarise(selected),exportedAt:data.exportedAt,
+      observations:Object.fromEntries(Object.entries(selected.cases).map(([id,{state,updated}])=>[id,{state,updated}]))}
+      :{status:'language'}
   } catch {return {status:'format'}}
 }
 
@@ -105,14 +108,39 @@ export async function readRecord(file:File,lang:Locale):Promise<Inspection>{
   catch{return {status:'format'}}
 }
 
-export function reviewSummary(input:Inspections){
+// A later export alone is insufficient. The case itself must have been observed after the earlier export.
+function compareRound(current?:Inspection,earlier?:Inspection){
+  if(!earlier) return null
+  if(current?.status!=='valid'||earlier.status!=='valid') return {status:'invalid'} as const
+  if(earlier.exportedAt>=current.exportedAt) return {status:'order'} as const
+  if(!current.reviewer || earlier.reviewer!==current.reviewer) return {status:'identity'} as const
+  const groups={passed:[] as string[],open:[] as string[],unconfirmed:[] as string[],regressed:[] as string[],newIssues:[] as string[]}
+  const issue=(state:Result)=>state==='fail'||state==='blocked'
+  for(const {id} of scenarios){
+    const before=earlier.observations[id],after=current.observations[id]
+    if(issue(before.state)){
+      if(issue(after.state)) groups.open.push(id)
+      else if(after.state==='pass' && after.updated>earlier.exportedAt) groups.passed.push(id)
+      else groups.unconfirmed.push(id)
+    } else if(issue(after.state)){
+      if(before.state==='pass') groups.regressed.push(id)
+      else groups.newIssues.push(id)
+    }
+  }
+  return {status:'compared',...groups} as const
+}
+
+export function reviewSummary(input:Inspections,earlier:Inspections={}){
   const a=input.en,b=input['zh-HK']
   const summaries=locales.map(lang=>input[lang]).map(item=>item?.status==='valid'?item.summary:null)
+  const retests={en:compareRound(a,earlier.en),'zh-HK':compareRound(b,earlier['zh-HK'])}
   const next=a?.status!=='valid'||b?.status!=='valid'?'collect':
+    Object.values(retests).some(row=>row && row.status!=='compared')?'compare':
+    Object.values(retests).some(row=>row?.status==='compared' && row.unconfirmed.length)?'retest':
     summaries.some(s=>s && (s.failed.length || s.blocked.length || s.reportedDecision==='hold'))?'resolve':
     a.reviewer && a.reviewer===b.reviewer?'separate':
     summaries.some(s=>s && (s.untested.length || s.checks!==checks(translate('en')).length || !s.details))?'complete':
     summaries.some(s=>s?.reportedDecision!=='accept')?'signatures':'joint'
-  return {format:'weekly-uat-coordination.v1',build:sourceBuild,next,languages:{en:summaries[0],'zh-HK':summaries[1]},
+  return {format:'weekly-uat-coordination.v1',build:sourceBuild,next,retests,languages:{en:summaries[0],'zh-HK':summaries[1]},
     jointDecision:'pending',humanSignoff:'pending',pilot:'hold',providersEnabled:false,liveApproval:false,externalSpend:0} as const
 }

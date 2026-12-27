@@ -54,10 +54,10 @@
     },
     "deliverySet": {
       "pick": "Check delivery files together",
-      "help": "Select discovery and capture together, plus the optional origin receipt. Clear the current files before loading another set.",
+      "help": "Select discovery and capture together. You can include an origin receipt and a separate tool catalogue. Choose one file of each type.",
       "error": {
-        "count": "Select two or three files.",
-        "size": "Check file sizes. Discovery 32 KiB, capture 96 KiB, receipt 4 KiB.",
+        "count": "Select two to four files.",
+        "size": "Discovery and catalogue up to 32 KiB each, capture 96 KiB, receipt 4 KiB.",
         "format": "Use the original offline JSON files. No file was applied.",
         "duplicate": "Two files have the same role. Select one of each.",
         "missing": "Include both discovery and capture.",
@@ -65,7 +65,8 @@
         "capture": "The capture failed verification. Check the source, revision and message sequence.",
         "origin": "The origin receipt cannot be verified for this pair. Check the original files.",
         "expired": "Evidence expired during the check. Request a current set.",
-        "playback": "The imported capture failed at least one of the eight checks."
+        "playback": "The imported capture failed at least one of the eight checks.",
+        "catalogue": "Catalogue mismatch. No files were applied."
       },
       "next": {
         "contract": "Request a current discovery file.",
@@ -74,8 +75,15 @@
         "playback": "Review the failed capture checks.",
         "origin": "Check the matching example receipt.",
         "vendor": "Confirm the origin separately. Vendor trust is unavailable.",
-        "example": "Example complete. Request authorised CreativeMax evidence."
-      }
+        "example": "Example complete. Request authorised CreativeMax evidence.",
+        "catalogue": "Reload the complete set with the original catalogue."
+      },
+      "coverage": {
+        "absent": "No separate catalogue in this selection",
+        "matched": "Separate catalogue · All four schemas match",
+        "stale": "Catalogue needs a fresh check"
+      },
+      "scope": "The receipt covers discovery and capture only. The catalogue check covers schema compatibility."
     },
     "drillCase": {
       "projection": "Only five counts",
@@ -262,7 +270,7 @@
       "current": "Current validation",
       "previous": "Earlier validation",
       "changed": "The register changed. Review the latest entry before saving again.",
-      "scope": "Save records only the revision, declared source and six follow-ups. It sends no files or notifications. All decisions remain pending.",
+      "scope": "Saving records the revision, source, follow-ups and review metadata. Files stay local. All decisions remain pending.",
       "assessment": "Pilot acceptance",
       "result": {
         "complete": "Offline exercise complete · Pilot on hold",
@@ -288,7 +296,7 @@
       "pick": "Check saved handover",
       "window": "Checked {checked} UTC · Review before {until} UTC",
       "scope": "Checks a v2 report against the latest saved review and local files. The report stays in this browser.",
-      "privacy": "Load both files before saving. A comparison code specific to this validation is stored with the follow-ups. The files stay on this device.",
+      "privacy": "Include the original catalogue if used. A comparison code for this validation is saved with the follow-ups. Files stay local.",
       "rechecks": "Exception rechecks",
       "rechecked": "I rechecked {gate} from entry {version} · {finding}",
       "outcome": {
@@ -299,9 +307,9 @@
       "pair": {
         "missing": "No matching saved revision.",
         "unbound": "This entry has no file comparison. Load both files and save a new entry.",
-        "required": "Load both original files to compare this entry.",
-        "different": "These files differ from the saved pair. Reload the original files or use a new revision.",
-        "matched": "Both files match the saved entry."
+        "required": "Load the original files, including the catalogue if one was used.",
+        "different": "The files differ. Check the original discovery, capture and any catalogue included when saving.",
+        "matched": "The selected files match the saved entry."
       },
       "result": {
         "current": "The saved report matches this check. Human sign-off is pending.",
@@ -443,7 +451,7 @@
         "renewing": "Renewal started. Validate fresh evidence and compare both files before saving a replacement.",
         "renew": "The handover deadline has passed. Refresh the evidence before review.",
         "reassign": "Choose another eligible reviewer for this entry.",
-        "match": "Match the original discovery and capture files before handover.",
+        "match": "Match the original files and any included catalogue before handover.",
         "revision": "Resolve the contract revision before handover.",
         "replace": "Save a fresh entry after the change in manager access.",
         "save": "Save the current follow-ups for independent review.",

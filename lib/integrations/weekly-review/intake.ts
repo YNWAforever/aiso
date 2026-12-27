@@ -41,7 +41,7 @@ function readPages(pages:unknown) {
   return tools
 }
 
-async function fingerprint(text:string){
+export async function fingerprint(text:string){
   const bytes=await crypto.subtle.digest('SHA-256',encoder.encode(text))
   return Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('')
 }

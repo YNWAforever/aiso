@@ -2,9 +2,11 @@
 
 **Hold the pilot. Providers are off. Both human reviews are pending.**
 
-The worksheet and manager panel read two sanitised JSON files locally. The formats below are AISO projections of the [offline exercise](creativemax-interop.md). They do not establish CreativeMax's actual contract. There is no authorised vendor file or connected sandbox result in this change.
+The worksheet and manager panel read a sanitised discovery and capture locally. The complete selection can also include a separate catalogue and an origin receipt. These are AISO projections of the [offline exercise](creativemax-interop.md). No authorised vendor file or connected sandbox result is supplied.
 
 ## Start with the review kit
+
+For a complete delivery, follow the [Sprint 33 runbook](creativemax-s33-handover.md). Select two to four files in any order. The optional flat catalogue uses `weekly-tool-catalogue.v1` and has a separate 32 KiB limit. Its two tools and four schemas must match the current mapping, as must the discovery pages and both captured sessions. Any mismatch rejects the selection. A separate catalogue does not extend the scope of an origin receipt.
 
 Open `Mapping-worksheet.html` locally and keep the example names. Use the **Review a contract and sandbox capture** panel. The earlier schema panel accepts a different, flat catalogue.
 
@@ -40,7 +42,7 @@ Both files use strict UTF-8 JSON without a BOM, duplicate keys or extra fields. 
 
 ## Manager register
 
-Complete the [eight controls](creativemax-controlled-pilot.md) with a current grant, passing local evidence and a clear queue. The manager panel now offers step 6. Load the pair separately. The standard readiness export remains `weekly-pilot-readiness.v3`. It describes local exercise results only.
+Complete the [eight controls](creativemax-controlled-pilot.md) with a current grant, passing local evidence and a clear queue. At step 6, use a complete selection for a catalogue comparison or load discovery and capture separately. The standard readiness export remains `weekly-pilot-readiness.v3`. It describes local exercise results only. The intake review and follow-up register show the catalogue status. A handover records the four boundary labels only when a separate catalogue was included and matched.
 
 The manager can record **Request evidence**, **Request correction** or **Escalate** for each of six pending decisions. These are notes for the next reviewer. Nothing is submitted to those people. Replacing a file or repeating the exercise clears unsaved choices. Use **Save pending follow-ups** for the explicit history write or download a local copy. The register rechecks the manager's access, versions, evidence deadline and queue. Outstanding work cancels the export and requires a fresh local check. The earlier of contract and local evidence expiry determines the review deadline.
 

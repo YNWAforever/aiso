@@ -97,6 +97,7 @@ export function pilotHandover(local:ReturnType<typeof pilotReport>,files:Deliver
     status:next==='handover'?'prepared':'blocked',next,version:entry?.version??null,independent:state,
     checks:assessment.checks,outstanding:assessment.outstanding,exceptions,reviews,
     evidence:assessment.register.review,provenance:assessment.provenance,comparison:assessment.comparison,
+    ...(files.catalogue && {catalogue:assessment.register.intake.catalogue}),
     local:assessment.register.local,limits:assessment.register.limits,decisions:assessment.register.rows,
     pending:[...pilotGates],languages:assessment.languages,humanSignoff:'pending',acceptance:'held',
     pilot:'hold',liveRelease:'blocked',vendorConnected:false,vendorContractVerified:false,sandboxVerified:false,

@@ -17,8 +17,11 @@ export async function pairComparison(binding:CompatibilityBinding,files:Delivery
     !capture.playback?.passed || !controlNames.every(name=>capture.playback?.checks[name]===true) ||
     capture.digest!==contract.digest || !capture.captureDigest ||
     !(Date.parse(contract.issuedAt)<=now && Date.parse(capture.finishedAt)<=now && now<Date.parse(contract.validUntil))) return
-  const input=JSON.stringify(['weekly-pair-check.v1',evidenceFor(binding),contract.source,contract.revision,
-    contract.digest,capture.captureDigest])
+  const catalogue=files.catalogue?.(contract.digest,capture.captureDigest)
+  if(files.catalogue && !catalogue) return
+  // Preserve the exact v1 input for previously saved pairs without a supplemental catalogue.
+  const input=JSON.stringify([catalogue?'weekly-pair-check.v2':'weekly-pair-check.v1',evidenceFor(binding),
+    contract.source,contract.revision,contract.digest,capture.captureDigest,...(catalogue?[catalogue]:[])])
   const bytes=await crypto.subtle.digest('SHA-256',encoder.encode(input))
   return Array.from(new Uint8Array(bytes),value=>value.toString(16).padStart(2,'0')).join('')
 }

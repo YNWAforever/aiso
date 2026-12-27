@@ -485,7 +485,7 @@ function Desk() {
           <Signoff lang={lang} books={books} save={save} go={go} locked={!!issue}/>
           <button className="uat-btn uat-chrome uat-clear" onClick={clear}>{t('Clear this language’s record','清除此語言的記錄')} · {lang}</button>
         </>}
-        <div className="uat-foot uat-chrome">{t('Harbour Bags · Example data only','海港手袋 · 只限範例資料')}　·　Sprint 32　{sourceBuild}</div>
+        <div className="uat-foot uat-chrome">{t('Harbour Bags · Example data only','海港手袋 · 只限範例資料')}　·　Sprint 33　{sourceBuild}</div>
       </div>
     </main>
   </div>

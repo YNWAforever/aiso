@@ -1,6 +1,6 @@
 import {aliasGroups,inspectProfile,profileLimit,sampleProfile,type AliasGroup,type MappingProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
 import {pilotGates} from '@/lib/integrations/weekly-review/pilot'
-import {readDelivery,intakePlan,type SetIssue} from '@/lib/integrations/weekly-review/delivery-set'
+import {readDelivery,intakePlan,type SetIssue,type CatalogueCheck} from '@/lib/integrations/weekly-review/delivery-set'
 import {readCapture,checkIntake,deliveryReport,intakeText,type Intake,type Capture} from '@/lib/integrations/weekly-review/intake'
 import {checkOrigin,compareRevision,originReview,type Origin} from '@/lib/integrations/weekly-review/provenance'
 import {catalogueLimit,expectedCatalogue,verifyContract} from '@/lib/integrations/weekly-review/sandbox-catalogue'
@@ -49,9 +49,11 @@ let receipt:Origin|undefined
 let candidate:Intake|undefined
 let expiry:ReturnType<typeof setTimeout>|undefined
 let setIssue:SetIssue|undefined
+let supplement:CatalogueCheck|undefined
 function clearIntake(){
   clearTimeout(expiry)
   setIssue=undefined
+  supplement=undefined
   discovery=undefined
   capture=undefined
   receipt=undefined
@@ -72,8 +74,14 @@ function showIntake(blocked:boolean){
   byId('set-label').textContent=set.pick
   byId('set-pick').hidden=blocked || !!discovery
   byId('set-error').hidden=!setIssue
-  byId('set-error').textContent=setIssue?set.error[setIssue]:''
-  const plan=intakePlan({contract:discovery,capture,origin:receipt,candidate})
+  const errors=setIssue?[set.error[setIssue.status]]:[]
+  if(setIssue?.status==='catalogue'){
+    errors.push(...setIssue.issues.map(issue=>copy().schemaIssue[issue]))
+    for(const item of setIssue.findings)
+      errors.push(copy().boundaryName[item.boundary]+' · '+item.field+' · '+copy().contractRule[item.rule])
+  }
+  byId('set-error').textContent=errors.join(' ')
+  const plan=intakePlan({contract:discovery,capture,origin:receipt,candidate,catalogue:supplement})
   byId('set-next').textContent=discovery?t.owner[plan.owner]+' · '+set.next[plan.next]:''
   byId('discovery-label').textContent=t.contract
   byId<HTMLInputElement>('discovery').disabled=blocked
@@ -106,6 +114,8 @@ function showIntake(blocked:boolean){
   result.dataset.invalid=String(status!=='missing' && status!=='matched')
   const labels:Record<string,string>={...copy().interopStatus,...t.issue}
   const details=[t.help]
+  if(discovery) details.push(set.coverage[plan.catalogue.status])
+  if(plan.catalogue.status==='matched') details.push(plan.catalogue.boundaries.map(name=>copy().boundaryName[name]).join(' · '),set.scope)
   if(report.contract.source) details.push(t.source[report.contract.source]+' · '+
     t.summary.replace('{revision}',String(report.contract.revision)).replace('{pages}',String(report.contract.pages)))
   if(status==='matched') details.push(t.counts,copy().brief.capture+' · '+report.playback.passed.length+' / 8 · '+copy().brief[report.playback.status])
@@ -280,7 +290,8 @@ delivery.onchange=async()=>{
     discovery=result.files.contract
     capture=result.files.capture
     receipt=result.files.origin
-  } else setIssue=result.status
+    supplement=result.files.catalogue
+  } else setIssue=result
   validate()
 }
 byId('dismiss').onclick=()=>{++importId;candidate=undefined;validate()}
@@ -288,6 +299,7 @@ byId('adopt').onclick=()=>{
   if(!candidate || !discovery || compareRevision(discovery,candidate).status!=='newer') return
   ++importId
   discovery=candidate
+  supplement=undefined
   candidate=undefined
   capture=undefined
   receipt=undefined
@@ -296,7 +308,7 @@ byId('adopt').onclick=()=>{
 byId('intake-download').onclick=()=>{
   const now=Date.now()
   if(discovery && validate()) download({...deliveryReport(discovery,capture,now),format:'weekly-intake-review.v2',
-    intake:intakePlan({contract:discovery,capture,origin:receipt,candidate},now),
+    intake:intakePlan({contract:discovery,capture,origin:receipt,candidate,catalogue:supplement},now),
     provenance:originReview(discovery,capture,receipt,now),comparison:candidate?compareRevision(discovery,candidate,now):null},
     'weekly-intake-review.json')
 }
@@ -309,7 +321,7 @@ for(const kind of ['contract','capture','origin','candidate'] as const){
     if(!source || !profile) return
     const id=++importId
     if(kind==='contract') clearIntake()
-    if(kind==='capture'){capture=undefined;receipt=undefined}
+    if(kind==='capture'){capture=undefined;receipt=undefined;supplement=undefined}
     if(kind==='origin') receipt=undefined
     if(kind==='candidate') candidate=undefined
     validate()

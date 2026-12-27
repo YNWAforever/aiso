@@ -111,7 +111,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
       // Files and individual hashes stay local. The comparison code is scoped to the current validation.
       const batch=group?await readDelivery(group,profile):null
       if(id!==turn.current) return
-      if(batch && batch.status!=='matched'){showIssue(batch.status);return}
+      if(batch && batch.status!=='matched'){showIssue(batch);return}
       const limit=action==='checkFile'?handoverLimit:action==='validate'?catalogueLimit:action==='replay'?interopLimit:mappedLimit
       const text=file && (action==='contract' || action==='capture' || action==='candidate' || action==='origin')
         ? await intakeText(file,action==='candidate'?'contract':action) :

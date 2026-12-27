@@ -5,21 +5,28 @@ import {sourceBuild,type Locale} from './scenarios'
 export function ReviewCoordinator({lang,download}:{lang:Locale;download:(data:object,name:string)=>void}){
   const t=translate(lang)
   const [loaded,set]=useState<Inspections>({})
-  const [pending,wait]=useState<Partial<Record<Locale,boolean>>>({})
-  const turn=useRef({en:0,'zh-HK':0})
-  const summary=reviewSummary(loaded)
-  async function inspect(locale:Locale,file:File){
-    const id=++turn.current[locale]
-    set(old=>({...old,[locale]:undefined}))
-    wait(old=>({...old,[locale]:true}))
+  const [earlier,setEarlier]=useState<Inspections>({})
+  const [pending,wait]=useState<Record<string,boolean>>({})
+  const turn=useRef<Record<string,number>>({})
+  const summary=reviewSummary(loaded,earlier)
+  const busy=Object.values(pending).some(Boolean)
+  async function inspect(locale:Locale,round:'current'|'earlier',file?:File){
+    const key=locale+round
+    const id=(turn.current[key]??0)+1
+    turn.current[key]=id
+    const change=round==='current'?set:setEarlier
+    change(old=>({...old,[locale]:undefined}))
+    wait(old=>({...old,[key]:!!file}))
+    if(!file) return
     const result=await readRecord(file,locale)
-    if(turn.current[locale]!==id) return
-    set(old=>({...old,[locale]:result}))
-    wait(old=>({...old,[locale]:false}))
+    if(turn.current[key]!==id) return
+    change(old=>({...old,[locale]:result}))
+    wait(old=>({...old,[key]:false}))
   }
   function clear(){
-    for(const locale of locales) turn.current[locale]++
+    for(const key of Object.keys(turn.current)) turn.current[key]++
     set({})
+    setEarlier({})
     wait({})
   }
   const problem={
@@ -30,6 +37,8 @@ export function ReviewCoordinator({lang,download}:{lang:Locale;download:(data:ob
     language:t('Choose the correct language.','請選用正確語言。'),
   }
   const next={
+    compare:t('Check the earlier exports before continuing.','繼續前請核對較早的匯出檔。'),
+    retest:t('Retest the unconfirmed cases and export the results again.','請重測尚未確認的情境，再匯出結果。'),
     collect:t('Load a current export for each language.','請載入兩種語言的最新匯出檔。'),
     resolve:t('Resolve open issues and retest before joint review.','請先處理未解決的問題並重測，再進行聯合審閱。'),
     separate:t('The reviewer names match. Confirm independent reviewers.','審閱員名稱相同。請核對兩位獨立審閱員的身分。'),
@@ -43,17 +52,19 @@ export function ReviewCoordinator({lang,download}:{lang:Locale;download:(data:ob
       '只供核對。檔案只留在此分頁，不會匯入結果或簽核。')}</p>
     <div className="uat-files">{locales.map(locale=>{
       const result=loaded[locale]
+      const previous=earlier[locale]
+      const delta=summary.retests[locale]
       const label=locale==='en'?'English':'繁體中文（香港）'
       const row=result?.status==='valid'?result.summary:null
       return <article key={locale} data-language={locale}>
         <h3>{label}</h3>
         <label className="uat-btn">{t('Choose results','選取記錄')} · {locale}
-          <input type="file" accept=".json,application/json" onChange={e=>{
+          <input data-round="current" type="file" accept=".json,application/json" onChange={e=>{
             const file=e.target.files?.[0]
             e.target.value=''
-            if(file) void inspect(locale,file)
+            if(file) void inspect(locale,'current',file)
           }}/></label>
-        {pending[locale] && <p role="status">{t('Checking…','核對中…')}</p>}
+        {(pending[locale+'current'] || pending[locale+'earlier']) && <p role="status">{t('Checking…','核對中…')}</p>}
         {result && result.status!=='valid' && <p role="alert">{problem[result.status]}</p>}
         {row && <>
           <p><b>{row.passed} / 15 {t('passed','通過')} · {row.checks} / 5 {t('checks','已核對')}</b></p>
@@ -65,12 +76,36 @@ export function ReviewCoordinator({lang,download}:{lang:Locale;download:(data:ob
             hold:t('Hold','暫緩'),pending:t('Pending','待簽核'),accept:t('Offline acceptance','接受離線版本'),
           })[row.reportedDecision]}</p>
         </>}
+        {row && <div className="uat-retests">
+          <label className="uat-btn">{t('Earlier export (optional)','較早的匯出檔（選填）')} · {locale}
+            <input data-round="earlier" type="file" accept=".json,application/json" onChange={e=>{
+              const file=e.target.files?.[0]
+              e.target.value=''
+              if(file) void inspect(locale,'earlier',file)
+            }}/>
+          </label>
+          {previous && previous.status!=='valid' && <p role="alert">{problem[previous.status]}</p>}
+          {delta?.status==='identity' && <p role="alert">{t('Both records need the same reviewer name.','兩份記錄須填寫相同審閱員姓名。')}</p>}
+          {delta?.status==='order' && <p role="alert">{t('Choose an export made before the current one.','請選取較目前記錄更早匯出的檔案。')}</p>}
+          {delta?.status==='compared' && <div data-testid="retest-delta">
+            <h3>{t('Retest results','重測結果')}</h3>
+            <dl>{(['passed','open','unconfirmed','regressed','newIssues'] as const).map(key=>
+              <div key={key}><dt>{{
+                passed:t('Passed on retest','重測通過'),open:t('Still open','尚未解決'),
+                unconfirmed:t('Retest unconfirmed','重測未確認'),regressed:t('Previously passed, now open','先前通過，現有問題'),
+                newIssues:t('New issues','新增問題'),
+              }[key]}</dt><dd>{delta[key].join(', ')||'—'}</dd></div>)}</dl>
+            {!!delta.unconfirmed.length && <p>{t('A pass must be recorded after the earlier export.','通過的記錄時間必須晚於較早的匯出時間。')}</p>}
+          </div>}
+          {(previous || pending[locale+'earlier']) && <button type="button" onClick={()=>inspect(locale,'earlier')}>
+            {t('Remove earlier export','移除較早的匯出檔')} · {locale}</button>}
+        </div>}
       </article>
     })}</div>
-    <output>{next[summary.next]}</output>
+    <output>{busy?t('Checking…','核對中…'):next[summary.next]}</output>
     <p>{t('Joint decision pending · Connected pilot on hold','聯合決定待簽核 · 連線試點暫緩')}</p>
     <div className="uat-controls">
-      <button className="uat-btn solid" disabled={summary.next==='collect'} onClick={()=>download(summary,'coordination-')}>
+      <button className="uat-btn solid" disabled={busy || summary.next==='collect' || summary.next==='compare'} onClick={()=>download(summary,'coordination-')}>
         {t('Download anonymised checklist','下載匿名核對清單')}</button>
       <button className="uat-btn" onClick={clear}>{t('Clear comparison','清除核對資料')}</button>
     </div>

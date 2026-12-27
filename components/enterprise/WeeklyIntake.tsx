@@ -82,9 +82,23 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
         {contract.findings.map((item,i)=><p key={i} className="break-words">{t('boundaryName.'+item.boundary)} ·
           {' '}<code>{item.field}</code> · {t('contractRule.'+item.rule)}</p>)}
       </div>
-      {setIssue && <p role="alert" className="text-xs text-tone-warning-fg">{t('deliverySet.error.'+setIssue)}</p>}
+      {setIssue && <div role="alert" className="space-y-1 text-xs text-foreground">
+        <b>{t('deliverySet.error.'+setIssue.status)}</b>
+        {setIssue.status==='catalogue' && <>
+          {setIssue.issues.map(issue=><p key={issue}>{t('schemaIssue.'+issue)}</p>)}
+          {setIssue.findings.map((item,i)=><p key={i} className="break-words">{t('boundaryName.'+item.boundary)} ·
+            {' '}<code>{item.field}</code> · {t('contractRule.'+item.rule)}</p>)}
+        </>}
+      </div>}
       <p className="text-xs text-muted-foreground">{t('intake.help')} {!files.contract && t('deliverySet.help')}</p>
       {files.contract && <p className="text-xs" data-testid="delivery-next">{t('intake.owner.'+report.intake.owner)} · {t('deliverySet.next.'+report.intake.next)}</p>}
+      {files.contract && <div data-testid="delivery-catalogue" className="space-y-1 text-xs">
+        <p className="font-semibold">{t('deliverySet.coverage.'+report.intake.catalogue.status)}</p>
+        {report.intake.catalogue.status==='matched' && <>
+          <p>{report.intake.catalogue.boundaries.map(name=>t('boundaryName.'+name)).join(' · ')}</p>
+          <p>{t('deliverySet.scope')}</p>
+        </>}
+      </div>}
       {capture.status==='matched' && <details data-testid="capture-playback" className="rounded-lg bg-muted/60 p-3 text-xs">
         <summary className="cursor-pointer font-semibold">{t('brief.capture')} · {playback.passed.length} / 8 · {t('brief.'+playback.status)}</summary>
         <ul className="mt-2 grid gap-2 sm:grid-cols-2">{[...playback.passed,...playback.missing].map(key=>

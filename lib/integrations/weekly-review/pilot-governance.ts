@@ -1,7 +1,7 @@
 import {deliveryReport,type Intake,type Capture} from './intake'
 import {pilotGates,type pilotReport} from './pilot'
 import {compareRevision,originReview,type Origin} from './provenance'
-import {intakePlan} from './delivery-set'
+import {intakePlan,type CatalogueCheck} from './delivery-set'
 
 export const followUps=['request','correct','escalate'] as const
 type Gate=typeof pilotGates[number]
@@ -22,7 +22,7 @@ export type PilotEntry=PilotChoice & {version:number;current:boolean;recordedAt:
   pair?:PairState;prior?:{version:number;findings:Finding[];carried?:boolean}|null
   assignment?:Assignment|null
   authored?:boolean;authorActive?:boolean;review?:PeerReview|null}
-export type Delivery={contract?:Intake;capture?:Capture;origin?:Origin;candidate?:Intake}
+export type Delivery={contract?:Intake;capture?:Capture;origin?:Origin;candidate?:Intake;catalogue?:CatalogueCheck}
 const owners={
   vendorContract:'integration',sandboxAccess:'sandboxAdmin',dataScope:'privacy',
   allowance:'finance',operations:'operations',humanSignoff:'reviewers',
@@ -78,13 +78,15 @@ export function pilotAcceptance(local:ReturnType<typeof pilotReport>,files:Deliv
       latest.source===register.review.contract.source?Date.parse(latest.reviewUntil):Infinity)
   if(!Number.isFinite(deadline)) return null
   const choice=pendingChoice(files,actions,now)
-  const saved=now<deadline && !!choice && !!latest?.current && !latest.renewing && latest.pair==='matched' && register.review.playback.status==='passed' &&
+  const paired=register.intake.catalogue.status!=='stale' && register.review.playback.status==='passed' &&
+    (register.review.status==='fixtureOnly' || register.review.status==='review')
+  const saved=now<deadline && !!choice && !!latest?.current && !latest.renewing && latest.pair==='matched' && paired &&
     latest.source===choice.source &&
     latest.contractRevision===choice.contractRevision && latest.actions.length===pilotGates.length &&
     latest.actions.every((value,i)=>value===choice.actions[i])
   const checks={
     local:local.controlledTest.passed.length===8 && local.controlledTest.missing.length===0,
-    pair:register.review.playback.status==='passed' && (register.review.status==='fixtureOnly' || register.review.status==='review'),
+    pair:paired,
     origin:provenance.status==='example',
     revision:!!choice && !history.some(row=>row.current && row.source===choice.source &&
       row.contractRevision>choice.contractRevision),

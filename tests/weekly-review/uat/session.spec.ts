@@ -342,7 +342,7 @@ if(process.env.WEEKLY_UAT_SERVE==='1') {
       const update=new Date().toISOString()
       books.en.cases['01']={state:'fail',actual:'private findings',issue:'secret-ID',updated:update}
       books['zh-HK'].cases['04']={state:'blocked',actual:'notes',issue:'issue.png',updated:update}
-      const files=box.locator('input')
+      const files=box.locator('input[data-round=current]')
       const load=async(slot:number,obj:object)=>files.nth(slot).setInputFiles({
         name:'private.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(obj)),
       })
@@ -355,13 +355,14 @@ if(process.env.WEEKLY_UAT_SERVE==='1') {
       await box.getByText(lang==='en'?'Blocked · 04':'受阻 · 04',{exact:true}).waitFor()
       expect(await box.innerText()).not.toMatch(/private|secret-ID|issue.png/)
       await page.addScriptTag({content:axe.source})
-      const audit=await page.evaluate(async()=>{
+      const auditComparison=()=>page.evaluate(async()=>{
         const engine=(window as unknown as {axe:typeof axe}).axe
         const {violations,incomplete}=await engine.run('.uat-compare',{
           runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']},
         })
         return {violations:violations.map(v=>v.id),incomplete:incomplete.map(v=>v.id)}
       })
+      const audit=await auditComparison()
       expect(audit).toEqual({violations:[],incomplete:[]})
       writeFileSync(output+'/coordinator-scan-'+lang+'.json',JSON.stringify(audit))
       const [summary]=await Promise.all([page.waitForEvent('download'),download.click()])
@@ -375,6 +376,55 @@ if(process.env.WEEKLY_UAT_SERVE==='1') {
         expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
         await box.screenshot({path:output+'/coordinator-'+width+'-'+lang+'.png'})
       }
+      const first=structuredClone(books)
+      const earlierTime=Date.parse(update)-60_000
+      const observed=new Date(earlierTime-1000).toISOString()
+      first.en.cases['01'].updated=observed
+      first['zh-HK'].cases['04']={state:'pass',actual:'prior',issue:'',updated:observed}
+      for(const key of ['02','03']) first.en.cases[key]={state:'fail',actual:'private',issue:'case-file',updated:observed}
+      books.en.cases['02']={state:'pass',actual:'retested',issue:'',updated:update}
+      const current=exportRecord(books,'en')
+      await load(0,current)
+      const baseline=async(locale:Locale,record:object)=>box.locator('[data-language="'+locale+'"] input[data-round=earlier]').setInputFiles({
+        name:'earlier.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(record)),
+      })
+      await baseline('en',current)
+      await box.getByRole('alert').waitFor()
+      expect(await download.isDisabled()).toBe(true)
+      for(const locale of locales) await baseline(locale,exportRecord(first,locale,earlierTime))
+      await box.getByTestId('retest-delta').nth(1).waitFor()
+      // Keep practice records separate from the two blank human forms. No decision is recorded.
+      if(lang==='en') for(const locale of locales){
+        for(const [round,book,time] of [['earlier',first,earlierTime],['current',books,Date.now()]] as const){
+          const demo=structuredClone(book)
+          const record=demo[locale]
+          record.name='SAMPLE ONLY · '+locale
+          for(const finding of Object.values(record.cases)){
+            if(finding.actual) finding.actual='Sample observation · 範例觀察'
+            if(finding.issue) finding.issue='SAMPLE-01'
+          }
+          const example=exportRecord(demo,locale,time)
+          expect(example.reviews[0]).toMatchObject({signed:'',verdict:'pending'})
+          writeFileSync(output+'/practice-'+round+'-'+locale+'.json',JSON.stringify(example,null,2))
+        }
+      }
+      const deltaAudit=await auditComparison()
+      expect(deltaAudit).toEqual({violations:[],incomplete:[]})
+      writeFileSync(output+'/retest-scan-'+lang+'.json',JSON.stringify(deltaAudit))
+      const [retest]=await Promise.all([page.waitForEvent('download'),download.click()])
+      const report=readFileSync(await retest.path(),'utf8')
+      expect(JSON.parse(report)).toMatchObject({next:'retest',retests:{
+        en:{passed:['02'],unconfirmed:['03'],open:['01']},'zh-HK':{regressed:['04']}},
+        humanSignoff:'pending',jointDecision:'pending',liveApproval:false})
+      expect(report).not.toMatch(/private|secret-ID|case-file|notes|reviewer|updated|earlier.json/i)
+      writeFileSync(output+'/sample-retest-'+lang+'.json',report)
+      for(const width of [1280,375]){
+        await page.setViewportSize({width,height:900})
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+        await box.screenshot({path:output+'/retests-'+width+'-'+lang+'.png'})
+      }
+      await box.locator('[data-language="en"] .uat-retests button').click()
+      expect(await box.getByTestId('retest-delta').count()).toBe(1)
       await load(1,{...record,build:'other'})
       await box.getByRole('alert').waitFor()
       expect(await download.isDisabled()).toBe(true)

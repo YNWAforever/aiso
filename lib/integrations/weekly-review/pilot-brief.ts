@@ -48,6 +48,7 @@ footer{border-top:2px solid #14716c;padding-top:9px}
 <p>${pair} · ${t('assurance.origin.'+report.provenance.status)}<br>${capture.status==='matched'?t('intake.counts'):t('intake.state.'+report.evidence.status)}</p>
 <p>${t('brief.local')}　${Number(report.local.controls)} / 8　·　${t('brief.capture')}　${playback.passed.length} / 8　${t('brief.'+playback.status)}</p>
 <ul>${checks.join('')}</ul>
+<p>${t('deliverySet.coverage.'+(report.catalogue?.status??'absent'))}${report.catalogue?.status==='matched'?' · '+t('deliverySet.scope'):''}</p>
 <h2>${t('brief.pending')}</h2><ol>${rows.join('')}</ol></main>
 <footer>${t('brief.instructions')}</footer></body></html>`
 }

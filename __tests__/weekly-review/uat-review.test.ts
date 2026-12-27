@@ -5,6 +5,39 @@ const now=Date.UTC(2026,11,27,12)
 const stamp=new Date(now-60_000).toISOString()
 const books=()=>({en:blank(),'zh-HK':blank()})
 const inspect=(value:unknown,lang:'en'|'zh-HK'='en')=>inspectRecord(JSON.stringify(value),lang,now)
+
+it('credits only observed retests after the prior export and carries forward unresolved cases',()=>{
+  const pair=books()
+  pair.en.name='Example person'
+  const prior=now-30_000
+  for(const id of ['01','02','03','04','05']) pair.en.cases[id]={
+    state:id==='04'?'pass':'fail',actual:'confidential',issue:'issue-9',updated:stamp,
+  }
+  const before=inspect(exportRecord(pair,'en',prior))
+  const later=new Date(now-1).toISOString()
+  Object.assign(pair.en.cases['01'],{state:'pass',updated:later})
+  Object.assign(pair.en.cases['02'],{state:'pass',updated:new Date(prior).toISOString()})
+  pair.en.cases['03']=blank().cases['03']
+  Object.assign(pair.en.cases['04'],{state:'blocked',updated:later})
+  Object.assign(pair.en.cases['06'],{state:'fail',actual:'x',issue:'y',updated:later})
+  const current={en:inspect(exportRecord(pair,'en',now)),'zh-HK':inspect(exportRecord(pair,'zh-HK',now),'zh-HK')}
+  const result=reviewSummary(current,{en:before})
+  expect(result).toMatchObject({next:'retest',retests:{en:{status:'compared',passed:['01'],unconfirmed:['02','03'],
+    open:['05'],regressed:['04'],newIssues:['06']},'zh-HK':null},jointDecision:'pending',liveApproval:false})
+  expect(JSON.stringify(result)).not.toMatch(/person|confidential|issue-9|2026-|updated|reviewer/i)
+})
+
+it('rejects a stale, mismatched or invalid earlier record without granting a retest',()=>{
+  const pair=books()
+  pair.en.name='Primary'
+  const current={en:inspect(exportRecord(pair,'en',now)),'zh-HK':inspect(exportRecord(pair,'zh-HK',now),'zh-HK')}
+  expect(reviewSummary(current,{en:current.en})).toMatchObject({next:'compare',retests:{en:{status:'order'}}})
+  pair.en.name='Another'
+  const different=inspect(exportRecord(pair,'en',now-100))
+  expect(reviewSummary(current,{en:different})).toMatchObject({next:'compare',retests:{en:{status:'identity'}}})
+  expect(reviewSummary(current,{en:inspect({})}).next).toBe('compare')
+  expect(reviewSummary(current).next).toBe('complete')
+})
 it('exports only the selected language and reduces human observations to counts and case IDs',()=>{
   const pair=books()
   pair['zh-HK'].name='other reviewer'

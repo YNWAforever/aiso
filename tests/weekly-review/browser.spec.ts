@@ -25,7 +25,7 @@ import {signedExample} from './intake-fixture'
 import origins from './fixtures/origin-examples.json'
 import {addPilotReviewer} from '../../__tests__/weekly-review/peer-fixture'
 
-const output = 'artifacts/weekly-review-s32'
+const output = 'artifacts/weekly-review-s33'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -753,8 +753,24 @@ async function exercise(lang:string,acceptance:boolean) {
       await discovery.getByText(t.deliverySet.error.duplicate).waitFor()
       expect(await discovery.getByTestId('capture-playback').count()).toBe(0)
       await capture('delivery-rejected','intake')
-      await selectSet(JSON.stringify(origins.edited7),JSON.stringify(delivery.capture,null,2),delivery.contract)
+      const setCapture=JSON.stringify(delivery.capture,null,2)
+      await selectSet(delivery.contract,setCapture,JSON.stringify(changed))
+      await discovery.getByText(t.deliverySet.error.catalogue).waitFor()
+      await discovery.getByText(t.schemaIssue.submitInput).waitFor()
+      await discovery.getByText(t.schemaIssue.readOutput).waitFor()
+      expect(await discovery.innerText()).not.toMatch(/local_start|local_mention_count|capture-1|page-2|ticket/i)
+      expect(await discovery.getByTestId('capture-playback').count()).toBe(0)
+      await capture('catalogue-drift','intake')
+      await selectSet(JSON.stringify(origins.edited7),setCapture,catalogue,delivery.contract)
       await discovery.getByText(t.deliverySet.next.example,{exact:false}).waitFor()
+      await discovery.getByText(t.deliverySet.coverage.matched).waitFor()
+      await capture('catalogue-checked','intake')
+      const withCatalogue=await pilotFile(t.peer.download)
+      expect(JSON.parse(withCatalogue)).toMatchObject({catalogue:{status:'matched',
+        boundaries:['submitInput','submitOutput','readInput','readOutput']},vendorContractVerified:false,
+        status:'blocked',humanSignoff:'pending',pilot:'hold',liveRelease:'blocked'})
+      expect(withCatalogue).not.toMatch(/local_start|local_mention_count|capture-1|page-2|ticket|digest|sha256|signature/i)
+      writeFileSync(output+'/catalogue-handover-'+lang+'.json',withCatalogue)
       expect(await discovery.getByLabel(t.deliverySet.pick).count()).toBe(0)
       expect(await discovery.getByTestId('capture-playback').innerText()).toContain('8 / 8')
       await capture('delivery-matched','intake')
@@ -979,7 +995,7 @@ async function exercise(lang:string,acceptance:boolean) {
       await button(t.profileReset).click()
       expect(await button(t.pilotExport).count()).toBe(0)
       expect(await pilot.getByTestId('governance').count()).toBe(0)
-      expect(pilotBodies).toHaveLength(44)
+      expect(pilotBodies).toHaveLength(45)
       expect(assignments.map(raw=>JSON.parse(raw).choice.assignmentVersion)).toEqual([0,1,2,0])
       for(const raw of assignments){
         const assignment=JSON.parse(raw).choice

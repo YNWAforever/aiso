@@ -91,6 +91,11 @@ body{margin:0;background:#f3f5f8}
 .uat-compare .uat-btn:focus-within{outline:3px solid #2684d8;outline-offset:3px}
 .uat-compare input{position:absolute;inset:0;width:100%;cursor:pointer;opacity:0}
 .uat-compare [role=alert]{color:#91351b}
+.uat-retests{border-top:1px solid var(--uat-edge);margin-top:14px}
+.uat-retests h3{margin-top:16px}
+.uat-retests dl>div{display:flex;gap:12px;justify-content:space-between;border-bottom:1px solid var(--uat-edge);padding:6px 0}
+.uat-retests dd{font-weight:650;text-align:right;font-variant-numeric:tabular-nums}
+.uat-retests button{color:var(--uat-ocean);text-decoration:underline;padding:10px 0}
 .uat-pair,.uat-fields{display:grid;grid-template-columns:1fr 1fr;gap:15px}
 .uat-fields{grid-template-columns:1fr 1fr 1fr}
 .uat-pair{margin-top:17px}
