@@ -102,7 +102,7 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
       const { op } = object(raw, ['op','revision','settings','artifactId','hash','version','decision','polls','workId','expectedRevision','ownerId','due',
         'autoMeasure','reminderDays','policyVersion','memberId','limit','capacityVersion','jobId','occurrence','caseVersion','recoveryVersion',
         'start','vote','voteVersion','hours','targetVersion','slots','window','days','followupVersion','choice','profile','rankVersion',
-        'runVersion','diagnosticAt','reviewVersion','validationVersion','actionVersion','kind','step','reason','snapshot'])
+        'runVersion','diagnosticAt','reviewVersion','validationVersion','actionVersion','kind','step','reason','snapshot','pairCheck'])
       if (op==='trackRecovery') {
         if (role!=='manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
         const body=object(raw,['op','revision','actionVersion','recoveryVersion','kind','step'])
@@ -116,8 +116,10 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
         if (role!=='manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
         const body=object(raw,['op','revision','reviewVersion','runVersion','diagnosticAt',
           ...(op!=='prepareOnboarding'?['validationVersion']:[]),
-          ...(pilotWrite?['choice','expectedRevision']:[])])
-        const write=op==='recordPilotReview'?{expected:revision(body.expectedRevision),findings:parseFindings(body.choice)}:
+          ...(pilot?['pairCheck']:[]),...(pilotWrite?['choice','expectedRevision']:[])])
+        if(body.pairCheck!==undefined && (typeof body.pairCheck!=='string' || !/^[a-f0-9]{64}$/.test(body.pairCheck))) invalid()
+        const pairCheck=typeof body.pairCheck==='string'?body.pairCheck:null
+        const write=op==='recordPilotReview'?{expected:revision(body.expectedRevision),...parseFindings(body.choice)}:
           op==='recordPilotFollowup'?{expected:revision(body.expectedRevision),choice:parsePilotChoice(body.choice)}:null
         const grant=revision(body.revision),review=revision(body.reviewVersion),run=revision(body.runVersion)
         if (typeof body.diagnosticAt!=='string') invalid()
@@ -143,9 +145,9 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
             const evidence={...binding,validationVersion:version}
             if(write){
               if(Object.values(diagnostic.activity).some(n=>n!==0)) return conflict()
-              await appendPilotHistory(actor,grant,evidence,body.diagnosticAt,write)
+              await appendPilotHistory(actor,grant,evidence,body.diagnosticAt,write,pairCheck)
             }
-            const history=await pilotHistory(actor,grant,evidence)
+            const history=await pilotHistory(actor,grant,evidence,pairCheck)
             if(!weeklyEnabled() || Date.parse(binding.validUntil)<=Date.now() ||
               (write && !history.some(row=>row.current && ('findings' in write?
                 row.version===write.expected && !!row.review:row.version===write.expected+1)))) return conflict()

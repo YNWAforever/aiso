@@ -24,7 +24,7 @@ import {signedExample} from './intake-fixture'
 import origins from './fixtures/origin-examples.json'
 import {addPilotReviewer} from '../../__tests__/weekly-review/peer-fixture'
 
-const output = 'artifacts/weekly-review-s26'
+const output = 'artifacts/weekly-review-s27'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -63,6 +63,82 @@ it('validates and exports names in the offline mapping worksheet',async()=>check
 // No web server, remote service, storage state or test login path is exposed.
 it.each(['en','zh-HK'])('offline acceptance for keyboard, access changes and rollback in %s',lang=>exercise(lang,true))
 it.each(['en','zh-HK'])('manages a grant and reviews a persisted draft in %s',lang=>exercise(lang,false))
+
+// Open a second isolated browser context with a fresh manager read and no first-session state.
+// Exercise the real panel and route again. Only read operations are accepted here.
+async function verifyReopen(lang:string,props:object,expected:string){
+  const t=(lang==='en'?en:zh).weeklyReview
+  const page=await browser.newPage({viewport:{width:1100,height:940}})
+  const errors:string[]=[]
+  const seen:string[]=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.route('**/*',async routeRequest=>{
+    const req=routeRequest.request(),url=new URL(req.url())
+    if(url.origin!=='http://localhost'){errors.push('external');return routeRequest.abort()}
+    if(url.pathname==='/app.js') return routeRequest.fulfill({contentType:'text/javascript',body:js})
+    if(url.pathname==='/app.css') return routeRequest.fulfill({contentType:'text/css',body:css})
+    if(url.pathname==='/reopen') return routeRequest.fulfill({contentType:'text/html',body:
+      '<!doctype html><html lang="'+lang+'"><head><meta charset="utf-8"><link rel="stylesheet" href="/app.css"></head>'+
+      '<body><script id="reopen" type="application/json">'+JSON.stringify(props).replaceAll('<','\\u003c')+
+      '</script><div id="root"></div><script src="/app.js"></script></body></html>'})
+    if(url.pathname!==path || req.method()!=='POST' || req.postDataJSON().op!=='preparePilot'){
+      errors.push('unexpected write');return routeRequest.abort()
+    }
+    const body=req.postData()!
+    const {pairCheck,...metadata}=JSON.parse(body)
+    if(pairCheck) seen.push(pairCheck)
+    if(Object.keys(metadata).length!==6 || /ticket|digest|signature|capture-1|sha256|packet|local_start/i.test(body)) errors.push('raw data')
+    const response=await route(new Request(req.url(),{method:'POST',headers:req.headers(),body}))
+    return routeRequest.fulfill({status:response.status,contentType:'application/json',body:await response.text()})
+  })
+  const load=(label:string,name:string,suffix='')=>page.getByLabel(label,{exact:true}).setInputFiles({
+    name:'input.json',mimeType:'application/json',buffer:Buffer.from(readFileSync(output+'/'+name+'.json','utf8')+suffix),
+  })
+  const capture=async(name:string,testId:string)=>{
+    await page.getByTestId(testId).screenshot({path:output+'/'+name+'-'+lang+'.png'})
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  }
+  try{
+    await page.goto('http://localhost/reopen')
+    expect(await page.evaluate(()=>localStorage.length+sessionStorage.length)).toBe(0)
+    await load(t.profilePick,'example-edited-profile')
+    await page.getByText(t.profileLoaded).waitFor()
+    await load(t.pilotCompare,'mapped-'+lang)
+    await page.getByText(t.mappingStatus.matched).waitFor()
+    await load(t.catalogueLoad,'catalogue-'+lang)
+    await page.getByText(t.catalogueMatch).waitFor()
+    const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:t.interopRun}).click()])
+    await page.getByLabel(t.interopLoad).setInputFiles(await download.path())
+    await page.getByText(t.pilotReview.runControls).waitFor()
+    await page.getByRole('button',{name:t.drillRun}).click()
+    await page.getByText(t.pilotReview.complete).waitFor()
+    await load(t.intake.contract,'discovery-'+lang)
+    await page.getByText(t.freshness.pair.required).waitFor()
+    await load(t.intake.capture,'capture-'+lang,' ')
+    await page.getByText(t.freshness.pair.different).waitFor()
+    expect(seen.at(-1)).not.toBe(expected)
+    await page.getByText(t.peer.next.match).waitFor()
+    await capture('pair-mismatch','peer-review')
+    await load(t.intake.capture,'capture-'+lang)
+    await page.getByText(t.freshness.pair.matched).waitFor()
+    expect(seen.at(-1)).toBe(expected)
+    await load(t.assurance.pick,'origin-'+lang)
+    await page.getByText(t.peer.next.handover).waitFor()
+    await capture('pair-reopened','peer-review')
+    await load(t.freshness.pick,'handover-'+lang)
+    await page.getByText(t.freshness.result.current).waitFor()
+    await capture('session-current','pilot-handover')
+    // Simulate a tab returning after the evidence deadline, before throttled timers have run.
+    const deadline=JSON.parse(readFileSync(output+'/handover-'+lang+'.json','utf8')).reviewUntil
+    await page.clock.setFixedTime(new Date(deadline))
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+    await page.getByText(t.pilotStale).waitFor()
+    expect(await page.getByTestId('pilot-handover').count()).toBe(0)
+    expect(errors).toEqual([])
+    expect(await page.evaluate(()=>localStorage.length+sessionStorage.length)).toBe(0)
+    console.log(lang,'isolated reviewer session rejected a one-byte change, matched the original pair, rechecked the export and invalidated it at expiry')
+  }finally{await page.close()}
+}
 
 async function exercise(lang:string,acceptance:boolean) {
   resetActor()
@@ -555,6 +631,19 @@ async function exercise(lang:string,acceptance:boolean) {
         expect(await selects.count()).toBe(6)
         expect(await button(t.peer.record).isDisabled()).toBe(true)
         for(const [i,value] of findings.entries()) await selects.nth(i).selectOption(value)
+        const rechecks=panel.getByRole('checkbox')
+        if(await rechecks.count()){
+          expect(await rechecks.count()).toBe(2)
+          await rechecks.first().check()
+          expect(await button(t.peer.record).isDisabled()).toBe(true)
+          await capture('recheck-required','peer-review')
+          await rechecks.last().check()
+          await selects.nth(1).selectOption('missing')
+          expect(await rechecks.first().isChecked()).toBe(false)
+          await selects.nth(1).selectOption('clear')
+          await rechecks.first().check()
+          await capture('recheck-confirmed','peer-review')
+        }
         expect(await button(t.peer.record).isEnabled()).toBe(true)
       }
       await panel.getByText(t.peer.separation).waitFor()
@@ -592,7 +681,8 @@ async function exercise(lang:string,acceptance:boolean) {
       await capture('handover-prepared','pilot-handover')
       const packet=await pilotFile(t.peer.download)
       const finalCheck=JSON.parse(packet)
-      expect(finalCheck).toMatchObject({format:'weekly-pilot-handover.v1',status:'prepared',next:'handover',
+      expect(finalCheck).toMatchObject({format:'weekly-pilot-handover.v2',status:'prepared',next:'handover',pair:'matched',
+        rechecks:[{gate:'sandboxAccess',fromVersion:1,status:'resolved'},{gate:'operations',fromVersion:1,status:'resolved'}],
         independent:'checked',acceptance:'held',pilot:'hold',liveRelease:'blocked',vendorConnected:false,
         languages:{en:'pending','zh-HK':'pending'},humanSignoff:'pending',externalSpend:0,exceptions:[],
         reviews:[{version:2,state:'checked'},{version:1,state:'returned'}]})
@@ -600,6 +690,21 @@ async function exercise(lang:string,acceptance:boolean) {
       expect(packet).not.toMatch(/author_id|reviewer_id|accountId|clientId|sha256|digest|signature|packet|capture-1|local_start/i)
       expect(packet).not.toContain(peer)
       writeFileSync(output+'/handover-'+lang+'.json',packet)
+      await loadPilot(t.freshness.pick,blocked)
+      await handover.getByText(t.freshness.result.changed).waitFor()
+      await capture('handover-superseded','freshness')
+      await loadPilot(t.freshness.pick,packet)
+      await handover.getByText(t.freshness.result.current).waitFor()
+      await capture('handover-current','freshness')
+      const savedMetadata=JSON.parse(pilotBodies[0])
+      session.user=peer
+      try {
+        const fresh=await call(savedMetadata)
+        expect(fresh.status).toBe(200)
+        const {binding}=await fresh.json()
+        await verifyReopen(lang,{clientId:ids.client,revision:savedMetadata.revision,
+          diagnosticAt:savedMetadata.diagnosticAt,binding},JSON.parse(historyBodies[1]).pairCheck)
+      } finally {session.user=ids.manager}
       await records.locator('summary').nth(1).click()
       await capture('followup-history','pilot-history')
       await capture('local-acceptance-checks','pilot-acceptance')
@@ -652,11 +757,13 @@ async function exercise(lang:string,acceptance:boolean) {
       await button(t.profileReset).click()
       expect(await button(t.pilotExport).count()).toBe(0)
       expect(await pilot.getByTestId('governance').count()).toBe(0)
-      expect(pilotBodies).toHaveLength(38)
+      expect(pilotBodies).toHaveLength(40)
       expect(peerBodies).toHaveLength(2)
       for(const [i,body] of peerBodies.entries()){
         const parsed=JSON.parse(body)
-        expect(Object.keys(parsed.choice)).toEqual(['findings'])
+        expect(Object.keys(parsed.choice).sort()).toEqual(i?['findings','recheck']:['findings'])
+        if(i) expect(parsed.choice.recheck).toEqual({version:1,indices:[1,4]})
+        expect(parsed.pairCheck).toBe(JSON.parse(historyBodies[i]).pairCheck)
         expect(parsed.expectedRevision).toBe(i+1)
         expect(body).not.toMatch(/actorId|reviewerId|digest|signature|ticket|packet|accountId|clientId|sha256|capture-1|local_start/i)
       }
@@ -667,11 +774,15 @@ async function exercise(lang:string,acceptance:boolean) {
       await pg.exec('set role aeo_app')
       expect(historyBodies).toHaveLength(2)
       for(const value of historyBodies){
+        expect(JSON.parse(value).pairCheck).toMatch(/^[a-f0-9]{64}$/)
         expect(Object.keys(JSON.parse(value).choice).sort()).toEqual(['actions','contractRevision','source'])
         expect(value).not.toMatch(/digest|signature|ticket|packet|accountId|clientId|sha256|capture-1|local_start/i)
       }
-      for(const value of pilotBodies) expect(Object.keys(JSON.parse(value)).sort()).toEqual(
-        ['diagnosticAt','op','reviewVersion','revision','runVersion','validationVersion'])
+      for(const value of pilotBodies){
+        const {pairCheck,...metadata}=JSON.parse(value)
+        if(pairCheck) expect(pairCheck).toMatch(/^[a-f0-9]{64}$/)
+        expect(Object.keys(metadata).sort()).toEqual(['diagnosticAt','op','reviewVersion','revision','runVersion','validationVersion'])
+      }
     }
     await page.getByText(t.contractReview).click()
     const beforeFile = posted

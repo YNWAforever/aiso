@@ -8,11 +8,12 @@ import {pilotAcceptance,type PilotEntry} from '@/lib/integrations/weekly-review/
 import {pilotReport} from '@/lib/integrations/weekly-review/pilot'
 import {controlNames} from '@/lib/integrations/weekly-review/sandbox-playback'
 import {canReview,pilotHandover,reviewState,validFindings} from '@/lib/integrations/weekly-review/pilot-handover'
+import {compareHandover,pairComparison} from '@/lib/integrations/weekly-review/handover-freshness'
 
 const now=Date.UTC(2026,11,20)
 const recordedAt=new Date(now).toISOString()
 const clean=Array(6).fill('clear')
-const entry:PilotEntry={version:1,authored:false,authorActive:true,current:true,source:'fixture',contractRevision:7,
+const entry:PilotEntry={version:1,authored:false,authorActive:true,current:true,source:'fixture',contractRevision:7,pair:'matched',
   actions:Array(6).fill('request'),recordedAt}
 const checked={...entry,review:{recordedAt,active:true,findings:clean}}
 const returned:PilotEntry={...entry,review:{recordedAt,active:true,findings:['missing','mismatch','clear','escalate','clear','clear']}}
@@ -30,7 +31,7 @@ async function scenario(){
     {status:'matched',passed:true,controls:8,extraHolds:3,actions:4,recovery:8,connections:3},now,
     {catalogue:{passed:true,issues:[]},local:exchange,replay:exchange,controls:{passed:true,
       checks:Object.fromEntries(controlNames.map(key=>[key,true])) as Record<typeof controlNames[number],boolean>}})
-  return {local,files:{contract,capture,origin}}
+  return {local,files:{contract,capture,origin},binding}
 }
 
 it('keeps handover distinct from approval and redacts account, reviewer and file identifiers',async()=>{
@@ -53,10 +54,10 @@ it('reports open exceptions until a fresh independent review of the correction',
   expect(run([entry]).next).toBe('independent')
   expect(run([returned])).toMatchObject({status:'blocked',next:'correct'})
   expect(run([returned]).exceptions.map(item=>item.gate)).toEqual(['vendorContract','sandboxAccess','allowance'])
-  const revised={...entry,version:2}
+  const revised={...entry,version:2,prior:{version:1,findings:returned.review!.findings}}
   expect(run([revised,returned]).exceptions).toHaveLength(3)
   expect(run([revised,returned]).next).toBe('independent')
-  expect(run([{...checked,version:2},returned])).toMatchObject({status:'prepared',exceptions:[],reviews:[
+  expect(run([{...revised,review:{...checked.review,recheckOf:1}},returned])).toMatchObject({status:'prepared',exceptions:[],reviews:[
     {version:2,state:'checked'},{version:1,state:'returned'}]})
   expect(run([{...checked,authorActive:false}]).next).toBe('replace')
   expect(run([{...checked,current:false}]).status).toBe('blocked')
@@ -76,4 +77,62 @@ it('permits only a distinct reviewer on the current matching entry and requires 
   expect(validFindings(entry,Array(6).fill(''))).toBe(false)
   expect(validFindings({...entry,actions:Array(6).fill('correct')},clean)).toBe(false)
   expect(validFindings(entry,clean)).toBe(true)
+})
+
+it('recomputes a validation-scoped comparison from both exact files in a fresh session',async()=>{
+  const {binding,files}=await scenario()
+  const other=await scenario()
+  const code=await pairComparison(binding,files,now)
+  expect(code).toMatch(/^[a-f0-9]{64}$/)
+  expect(await pairComparison(other.binding,other.files,now)).toBe(code)
+  const raw=signedExample()
+  const changed=await readCapture(JSON.stringify(raw.capture,null,2)+' ',files.contract,sampleProfile,now)
+  expect(changed.status).toBe('matched')
+  expect(await pairComparison(binding,{...files,capture:changed},now)).not.toBe(code)
+  expect(await pairComparison({...binding,packet:'another'},files,now)).not.toBe(code)
+  expect(await pairComparison({...binding,validationVersion:2},files,now)).not.toBe(code)
+  expect(await pairComparison(binding,{},now)).toBeUndefined()
+  expect(await pairComparison(binding,files,now+10000)).toBeUndefined()
+  for(const pair of ['different','required','unbound'] as const){
+    const history=[{...checked,pair}]
+    const view=pilotHandover(other.local,other.files,{},history,now)!
+    expect(view.status).toBe('blocked')
+    expect(view.pair).toBe(pair)
+    expect(canReview({...entry,pair},pilotAcceptance(other.local,other.files,{},history,now)!)).toBe(false)
+    expect(JSON.stringify(view)).not.toContain(code!)
+  }
+})
+
+it('compares snapshots without importing file state, including deadline and role changes',async()=>{
+  const {local,files}=await scenario()
+  const original=pilotHandover(local,files,{},[checked],now)!
+  const text=JSON.stringify(original)
+  const fresh=pilotHandover(local,files,{},[checked],now+100)!
+  expect(compareHandover(text,fresh,now+100)).toBe('current')
+  expect(compareHandover(text,null,now)).toBe('unavailable')
+  expect(compareHandover(text,original,now+10000)).toBe('unavailable')
+  const replacement=pilotHandover(local,files,{},[{...checked,version:2}],now+100)!
+  expect(compareHandover(text,replacement,now+100)).toBe('changed')
+  expect(compareHandover(JSON.stringify(fresh),original,now)).toBe('future')
+  expect(compareHandover(JSON.stringify({...original,reviewUntil:new Date(now+100).toISOString()}),fresh,now+100)).toBe('expired')
+  expect(compareHandover(text.replace('"held"','"approved"'),fresh,now+100)).toBe('changed')
+  expect(compareHandover(text.replace('"format":','"format":"bad","format":'),fresh,now+100)).toBe('format')
+  expect(compareHandover('界'.repeat(22000),fresh,now+100)).toBe('size')
+  expect(compareHandover(text,pilotHandover(local,files,{},[{...checked,authorActive:false}],now),now)).toBe('changed')
+})
+
+it('requires each previous exception and keeps unresolved rechecks in the handover',async()=>{
+  const {local,files}=await scenario()
+  const latest={...entry,version:22,prior:{version:1,findings:returned.review!.findings}}
+  expect(validFindings(latest,clean)).toBe(false)
+  expect(validFindings(latest,clean,[0,1])).toBe(false)
+  expect(validFindings(latest,clean,[0,1,3])).toBe(true)
+  const blocked=pilotHandover(local,files,{},[latest],now)!
+  expect(blocked.exceptions).toHaveLength(3)
+  expect(blocked.rechecks.map(r=>r.status)).toEqual(['pending','pending','pending'])
+  const reviewed={...latest,review:{...checked.review,recheckOf:1,findings:['clear','expired',...clean.slice(2)]}}
+  const after=pilotHandover(local,files,{},[reviewed],now)!
+  expect(after.rechecks.map(r=>r.status)).toEqual(['resolved','open','resolved'])
+  expect(after.exceptions).toMatchObject([{gate:'sandboxAccess',fromVersion:22,finding:'expired'}])
+  expect(after.status).toBe('blocked')
 })

@@ -112,7 +112,7 @@ afterEach(async()=>{
   }
 })
 
-it('installs 131–148 and serialises duplicate requests, worker claims, decisions and rollback across connections',async()=>{
+it('installs 131–149 and serialises duplicate requests, worker claims, decisions and rollback across connections',async()=>{
   const pg=await seed()
   const {revision}=await (await call({op:'grant',revision:0,settings})).json()
   const release=await report()
@@ -178,7 +178,7 @@ it('serialises pilot history inserts and keeps both sign-offs outside the databa
   const base={revision,diagnosticAt,runVersion:2}
   await call({...base,op:'decideSandbox',reviewVersion:0,decision:'accept'})
   await call({...base,op:'validateSandbox',reviewVersion:1,validationVersion:0})
-  const input={...base,op:'recordPilotFollowup',reviewVersion:1,validationVersion:1,expectedRevision:0,
+  const input={...base,op:'recordPilotFollowup',reviewVersion:1,validationVersion:1,expectedRevision:0,pairCheck:'a'.repeat(64),
     choice:{source:'fixture',contractRevision:7,actions:Array(6).fill('request')}}
   const results=await Promise.all(Array.from({length:4},()=>call(input)))
   expect(results.map(r=>r.status).sort()).toEqual([200,409,409,409])
@@ -187,7 +187,7 @@ it('serialises pilot history inserts and keeps both sign-offs outside the databa
   expect((await pg.query('select version from weekly_review_pilot_history where account_id=$1 and client_id=$2',
     [ids.account,ids.client])).rows).toEqual([{version:1}])
   console.log('Pilot history: four writers, one pending record, three stale writes rejected')
-  const check={...input,op:'recordPilotReview',expectedRevision:1,choice:{findings:Array(6).fill('clear')}}
+  const check={...input,op:'recordPilotReview',expectedRevision:1,choice:{findings:['missing',...Array(5).fill('clear')]}}
   expect((await call(check)).status).toBe(409)
   session.user=await addPilotReviewer()
   const attempts=await Promise.all(Array.from({length:4},()=>call(check)))
@@ -197,9 +197,21 @@ it('serialises pilot history inserts and keeps both sign-offs outside the databa
   expect((await pg.query('select reviewer_id<>author_id as independent from weekly_review_pilot_reviews where account_id=$1 and client_id=$2',
     [ids.account,ids.client])).rows).toEqual([{independent:true}])
   console.log('Independent review: self-check rejected, four racing requests, one immutable review')
+  const peer=session.user
+  resetActor()
+  expect((await call({...input,expectedRevision:1})).status).toBe(200)
+  session.user=peer
+  const next={...check,expectedRevision:2,choice:{findings:Array(6).fill('clear'),recheck:{version:1,indices:[0]}}}
+  expect((await call({...next,pairCheck:'b'.repeat(64)})).status).toBe(409)
+  expect((await call({...next,choice:{findings:next.choice.findings}})).status).toBe(409)
+  const retries=await Promise.all([call(next),call(next)])
+  expect(retries.map(r=>r.status).sort()).toEqual([200,409])
+  const updated=await retries.find(r=>r.ok)!.json()
+  expect(updated.history[0]).toMatchObject({version:2,pair:'matched',review:{recheckOf:1,active:true}})
+  console.log('Recheck: mismatched files and skipped exception rejected, one new review linked to entry 1')
 })
 
-it('upgrades a populated 133 fixture through 148 and preserves the historical measurement',async()=>{
+it('upgrades a populated 133 fixture through 149 and preserves the historical measurement',async()=>{
   const pg=await seed({sprint3:true})
   await changeGrant({...scope,actor:ids.manager,domain:'example.com'},0,settings)
   const id=await pastWork(1,'legacy')
@@ -207,8 +219,8 @@ it('upgrades a populated 133 fixture through 148 and preserves the historical me
   const before=await read()
   expect(before).toHaveLength(1)
   await pg.exec('reset role')
-  const migrations=readdirSync('supabase/migrations').filter(path=>/^(13[4-9]|14[0-8])_weekly_review_.*\.sql$/.test(path)).sort()
-  expect(migrations).toHaveLength(15)
+  const migrations=readdirSync('supabase/migrations').filter(path=>/^(13[4-9]|14[0-9])_weekly_review_.*\.sql$/.test(path)).sort()
+  expect(migrations).toHaveLength(16)
   for(const path of migrations) await pg.exec(readFileSync('supabase/migrations/'+path,'utf8'))
   await pg.exec('set role aeo_app')
   expect(await read()).toEqual(before)

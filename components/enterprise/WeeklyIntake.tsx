@@ -7,6 +7,7 @@ import {criteria,followUps,pilotAcceptance,type Delivery,type FollowUps,type Pil
 import type {Finding} from '@/lib/integrations/weekly-review/pilot-governance'
 import {canReview,pilotHandover,reviewState} from '@/lib/integrations/weekly-review/pilot-handover'
 import {WeeklyPeerReview} from './WeeklyPeerReview'
+import type {Freshness} from '@/lib/integrations/weekly-review/handover-freshness'
 
 type Props={
   local:NonNullable<ReturnType<typeof pilotReport>>
@@ -16,13 +17,14 @@ type Props={
   disabled:boolean
   history:PilotEntry[]
   changed:boolean
-  prepare:(action:'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'refresh'|'review'|'handover',
-    file?:File,findings?:Finding[])=>Promise<void>
+  freshness?:Freshness
+  prepare:(action:'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'refresh'|'review'|'handover'|'checkFile',
+    file?:File,findings?:Finding[],confirmed?:number[])=>Promise<void>
   clear:()=>void
 }
 const button='inline-flex min-h-11 items-center rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60'
 
-export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,clear,history,changed}:Props){
+export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,clear,history,changed,freshness}:Props){
   const t=useTranslations('weeklyReview')
   const [tick,setTick]=useState(0)
   const now=Math.max(tick,Date.parse(local.observedAt))
@@ -30,8 +32,10 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
     item && 'validUntil' in item?Date.parse(item.validUntil):Infinity).filter(value=>value>now))
   useEffect(()=>{
     if(!deadline || deadline>=Date.parse(local.validUntil)) return
-    const timer=setTimeout(()=>setTick(Date.now()),Math.max(0,deadline-Date.now()))
-    return ()=>clearTimeout(timer)
+    const expire=()=>{if(Date.now()>=deadline) setTick(Date.now())}
+    const timer=setTimeout(expire,Math.max(0,deadline-Date.now()))
+    document.addEventListener('visibilitychange',expire)
+    return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',expire)}
   },[deadline,local.validUntil])
   const assessment=pilotAcceptance(local,files,actions,history,now)
   const handover=pilotHandover(local,files,actions,history,now)
@@ -117,7 +121,9 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
       <h6 className="font-semibold">{t('assurance.history')}</h6>
       <p className="text-xs">{t('intake.registerHelp')}</p>
       {changed && <p className="text-xs text-tone-warning-fg" role="alert">{t('assurance.changed')}</p>}
-      <button type="button" className={button} disabled={disabled || !assessment.checks.revision || (assessment.checks.saved && !reissue)}
+      <p className="text-xs text-muted-foreground">{t('freshness.privacy')}</p>
+      <button type="button" className={button} disabled={disabled || !assessment.checks.revision || !assessment.checks.pair ||
+        handover.pair==='different' || (assessment.checks.saved && !reissue)}
         onClick={()=>prepare('save')}>{t(reissue?'peer.resubmit':'assurance.save')}</button>
       <div aria-live="polite" className="space-y-2 text-xs">
         {!history.length && <p>{t('assurance.empty')}</p>}
@@ -149,9 +155,10 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
       </div>)}</dl>
       <button type="button" className={button} disabled={disabled} onClick={()=>prepare('assessment')}>{t('assurance.export')}</button>
     </section>
-    <WeeklyPeerReview key={[history[0]?.version,history[0]?.authored,handover.independent,assessment.checks.revision].join('-')}
+    <WeeklyPeerReview key={[history[0]?.version,history[0]?.authored,handover.independent,handover.pair,assessment.checks.revision].join('-')}
       entry={history[0]} handover={handover} eligible={canReview(history[0],assessment)}
-      disabled={disabled} refresh={()=>prepare('refresh')} review={values=>prepare('review',undefined,values)}
+      disabled={disabled} refresh={()=>prepare('refresh')} review={(values,confirmed)=>prepare('review',undefined,values,confirmed)}
+      freshness={tick>Date.parse(local.observedAt)?undefined:freshness} compare={file=>prepare('checkFile',file)}
       download={()=>prepare('handover')}/>
   </>
 }

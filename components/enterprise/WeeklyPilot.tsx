@@ -14,7 +14,8 @@ import {readCapture,checkIntake,intakeText} from '@/lib/integrations/weekly-revi
 import {checkOrigin,compareRevision} from '@/lib/integrations/weekly-review/provenance'
 import {governanceReport,pendingChoice,pilotAcceptance,type Delivery,type FollowUps,type PilotEntry} from '@/lib/integrations/weekly-review/pilot-governance'
 import {WeeklyIntake} from './WeeklyIntake'
-import {canReview,pilotHandover,validFindings} from '@/lib/integrations/weekly-review/pilot-handover'
+import {canReview,pilotHandover,requiredRecheck,validFindings} from '@/lib/integrations/weekly-review/pilot-handover'
+import {compareHandover,handoverLimit,pairComparison,type Freshness} from '@/lib/integrations/weekly-review/handover-freshness'
 import type {Finding} from '@/lib/integrations/weekly-review/pilot-governance'
 
 type Props={
@@ -37,7 +38,9 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   const [actions,setActions]=useState<FollowUps>({})
   const [history,setHistory]=useState<PilotEntry[]>([])
   const [changed,setChanged]=useState(false)
+  const [freshness,setFreshness]=useState<Freshness>()
   function resetFiles(next:Delivery={}){
+    setFreshness(undefined)
     setChanged(false)
     setFiles(next)
     setActions({})
@@ -49,8 +52,11 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   const turn=useRef(0)
   useEffect(()=>{
     const invalidate=()=>{turn.current++;catalogue.current=null;trace.current=null}
-    const timer=setTimeout(()=>{invalidate();setStale(true)},Math.max(0,Date.parse(binding.validUntil)-Date.now()))
-    return ()=>{clearTimeout(timer);invalidate()}
+    const until=Date.parse(binding.validUntil)
+    const expire=()=>{if(Date.now()>=until){invalidate();setStale(true)}}
+    const timer=setTimeout(expire,Math.max(0,until-Date.now()))
+    document.addEventListener('visibilitychange',expire)
+    return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',expire);invalidate()}
   },[binding.validUntil])
 
   function replace(next:MappingProfile|null,issue?:string) {
@@ -76,9 +82,10 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   }
 
   async function prepare(action:'kit'|'compare'|'export'|'template'|'validate'|'run'|'replay'|'controls'|'verify'|'refresh'|
-    'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'review'|'handover',
-    file?:File,findings?:Finding[]) {
+    'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'review'|'handover'|'checkFile',
+    file?:File,findings?:Finding[],confirmed:number[]=[]) {
     if (!profile || busy || working || stale) return
+    setFreshness(undefined)
     const id=++turn.current
     setWorking(true)
     let next=evidence
@@ -92,8 +99,8 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
     if(next!==evidence || action==='controls' || action==='contract') resetFiles()
     if(action==='capture') resetFiles({contract:files.contract})
     try {
-      // Only explicit writes carry controlled action or finding codes. Files and identifiers stay local.
-      const limit=action==='validate'?catalogueLimit:action==='replay'?interopLimit:mappedLimit
+      // Files and individual hashes stay local. The comparison code is scoped to the current validation.
+      const limit=action==='checkFile'?handoverLimit:action==='validate'?catalogueLimit:action==='replay'?interopLimit:mappedLimit
       const text=file && (action==='contract' || action==='capture' || action==='candidate' || action==='origin')
         ? await intakeText(file,action==='candidate'?'contract':action) :
         file && file.size<=limit ? await file.text() : null
@@ -101,19 +108,22 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
       const incoming=action==='contract' || action==='candidate'?await checkIntake(text,profile):undefined
       const capture=action==='capture' && files.contract?await readCapture(text,files.contract,profile):undefined
       const origin=action==='origin' && files.contract && files.capture?await checkOrigin(text,files.contract,files.capture):undefined
+      const pairCheck=next===evidence && !['contract','adopt','controls'].includes(action)
+        ?await pairComparison(binding,capture?{contract:files.contract,capture}:files):undefined
       if (id!==turn.current) return
       const choice=action==='save'?pendingChoice(files,actions):null
       if(action==='save' && !choice) return
       if(action==='refresh') setChanged(false)
       if(action==='review'){
         const local=pilotAcceptance(report??null,files,actions,history)
-        if(!local || !canReview(history[0],local) || !findings || !validFindings(history[0],findings)) return
+        if(!pairCheck || !local || !canReview(history[0],local) || !findings || !validFindings(history[0],findings,confirmed)) return
       }
-      const write=action==='review'?{op:'recordPilotReview',expectedRevision:history[0].version,choice:{findings}}:
+      const write=action==='review'?{op:'recordPilotReview',expectedRevision:history[0].version,
+        choice:{findings,recheck:requiredRecheck(history[0])}}:
         choice?{op:'recordPilotFollowup',expectedRevision:history[0]?.version??0,choice}:null
       const send=(save:boolean)=>fetch('/api/dashboard/clients/'+encodeURIComponent(clientId)+'/weekly-review',{
         method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({...(save?write:{op:'preparePilot'}),
+        body:JSON.stringify({...(save?write:{op:'preparePilot'}),pairCheck,
           revision,diagnosticAt,runVersion:binding.runVersion,
           reviewVersion:binding.reviewVersion,validationVersion:binding.validationVersion}),
       })
@@ -176,11 +186,19 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
       else if(action==='adopt' && files.contract && files.candidate &&
         compareRevision(files.contract,files.candidate).status==='newer') resetFiles({contract:files.candidate})
       else if(incoming) resetFiles({contract:incoming})
-      else if(capture) resetFiles({contract:files.contract,capture})
+      else if(capture){
+        resetFiles({contract:files.contract,capture})
+        const latest=records[0]
+        if(latest?.current && latest.pair==='matched' && files.contract?.status==='matched' &&
+          latest.contractRevision===files.contract.revision && latest.source===files.contract.source){
+          setActions(Object.fromEntries(pilotGates.map((gate,i)=>[gate,latest.actions[i]])))
+        }
+      }
       else if(origin) setFiles({...files,origin})
-      else if(action==='handover'){
+      else if(action==='checkFile' || action==='handover'){
         const result=pilotHandover(snapshot,files,actions,records)
-        if(result) download(result,'weekly-pilot-handover.json')
+        if(action==='checkFile') setFreshness(compareHandover(text,result))
+        else if(result) download(result,'weekly-pilot-handover.json')
       }
       else if(action==='assessment'){
         const result=pilotAcceptance(snapshot,files,actions,records)
@@ -316,8 +334,9 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
       </ul>}
     </section>}
     {report?.localReview==='complete' && <WeeklyIntake local={report} files={files} actions={actions}
-      history={history} changed={changed}
-      disabled={disabled} prepare={prepare} clear={()=>resetFiles()} setActions={setActions}/>}
+      history={history} changed={changed} freshness={freshness}
+      disabled={disabled} prepare={prepare} clear={()=>resetFiles()}
+      setActions={values=>{setFreshness(undefined);setActions(values)}}/>}
     <section data-testid="pilot-readiness" className="space-y-2 rounded-xl border border-border p-3">
       <h6 className="font-semibold text-tone-warning-fg">{t('pilotHold')}</h6>
       {report && <>

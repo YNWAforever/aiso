@@ -71,7 +71,7 @@ it('allows an offline exercise only with a current saved register and no unresol
     {status:'matched',passed:true,controls:8,extraHolds:3,actions:4,recovery:8,connections:3},now,
     {catalogue:{passed:true,issues:[]},local:exchange,replay:exchange,controls:{passed:true,
       checks:Object.fromEntries(controlNames.map(key=>[key,true])) as Record<typeof controlNames[number],boolean>}})
-  const entry:PilotEntry={version:2,source:'fixture',current:true,actions:Array(6).fill('request'),
+  const entry:PilotEntry={version:2,source:'fixture',current:true,pair:'matched',actions:Array(6).fill('request'),
     recordedAt:new Date(now).toISOString(),contractRevision:7}
   const result=pilotAcceptance(local,files,{},[entry],now)!
   expect(result).toMatchObject({exercise:'complete',acceptance:'held',pilot:'hold',vendorConnected:false,

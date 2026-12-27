@@ -7,11 +7,13 @@ import {addPilotReviewer} from './peer-fixture'
 let peer:string
 let base:{revision:number;runVersion:number;reviewVersion:number;validationVersion:number;diagnosticAt:string}
 const clean=Array<string>(6).fill('clear')
+const pairCheck='a'.repeat(64), otherPair='b'.repeat(64)
+const recheck={version:1,indices:[1,2,4]}
 const exception=['clear','mismatch','missing','clear','escalate','clear']
 const entry={source:'fixture',contractRevision:7,actions:Array<string>(6).fill('request')}
-const save=(expectedRevision=0,choice=entry)=>call({...base,op:'recordPilotFollowup',choice,expectedRevision})
-const input=(expectedRevision=1,findings=clean)=>({...base,op:'recordPilotReview',expectedRevision,choice:{findings}})
-const history=async()=> (await (await call({...base,op:'preparePilot'})).json()).history
+const save=(expectedRevision=0,choice=entry)=>call({...base,op:'recordPilotFollowup',choice,expectedRevision,pairCheck})
+const input=(expectedRevision=1,findings=clean)=>({...base,op:'recordPilotReview',expectedRevision,choice:{findings},pairCheck})
+const history=async()=> (await (await call({...base,op:'preparePilot',pairCheck})).json()).history
 beforeAll(async()=>{await seed()})
 afterAll(async()=>{await session.pg?.close()})
 beforeEach(async()=>{
@@ -57,10 +59,65 @@ it('preserves an exception on its original entry and requires a new independent 
   expect((await call(input(2))).status).toBe(409)
   session.user=peer
   expect((await call(input())).status).toBe(409)
-  expect((await call(input(2))).status).toBe(200)
+  expect((await call(input(2))).status).toBe(409)
+  for(const wrong of [{version:1,indices:[1,2]},{version:2,indices:[1,2,4]},{version:1,indices:[0,1,2,4]}]){
+    expect((await call({...input(2),choice:{findings:clean,recheck:wrong}})).status).toBe(409)
+  }
+  expect((await call({...input(2),choice:{findings:clean,recheck}})).status).toBe(200)
   resetActor()
   expect((await save(2)).status).toBe(409)
-  expect(await history()).toMatchObject([{version:2,review:{active:true,findings:clean}},{version:1,review:{active:true,findings:exception}}])
+  expect(await history()).toMatchObject([{version:2,review:{active:true,findings:clean,recheckOf:1}},{version:1,review:{active:true,findings:exception}}])
+})
+
+it('compares sessions without returning a comparison code or permitting a silent downgrade',async()=>{
+  expect((await save()).status).toBe(200)
+  const read=async(code?:string)=>(await call({...base,op:'preparePilot',pairCheck:code})).json()
+  expect((await read()).history[0].pair).toBe('required')
+  expect((await read(otherPair)).history[0].pair).toBe('different')
+  const result=await read(pairCheck)
+  expect(result.history[0].pair).toBe('matched')
+  expect(JSON.stringify(result)).not.toContain(pairCheck)
+  expect((await call({...base,op:'preparePilot',pairCheck:'bad'})).status).toBe(400)
+  for(const code of [undefined,otherPair]){
+    expect((await call({...base,op:'recordPilotFollowup',expectedRevision:1,pairCheck:code,choice:{...entry,actions:Array(6).fill('correct')}})).status).toBe(409)
+  }
+  session.user=peer
+  expect((await call({...input(),pairCheck:otherPair})).status).toBe(409)
+  expect((await call({...input(),pairCheck:undefined})).status).toBe(409)
+  expect((await call(input())).status).toBe(200)
+})
+
+it('keeps legacy entries unbound until a fresh pair is saved and independently reviewed',async()=>{
+  expect((await call({...base,op:'recordPilotFollowup',choice:entry,expectedRevision:0})).status).toBe(200)
+  expect((await history())[0].pair).toBe('unbound')
+  session.user=peer
+  expect((await call(input())).status).toBe(409)
+  resetActor()
+  expect((await save(1)).status).toBe(200)
+  session.user=peer
+  expect((await call(input(2))).status).toBe(200)
+})
+
+it('carries exceptions beyond the ten visible entries and reopens unresolved gates only',async()=>{
+  await save()
+  session.user=peer
+  expect((await call(input(1,exception))).status).toBe(200)
+  resetActor()
+  for(let i=1;i<=11;i++){
+    expect((await save(i,{...entry,actions:i%2?entry.actions:exception.map(()=>'correct')})).status).toBe(200)
+  }
+  session.user=peer
+  const rows=await history()
+  expect(rows).toHaveLength(10)
+  expect(rows[0].prior).toEqual({version:1,findings:exception})
+  expect((await call(input(12))).status).toBe(409)
+  const remaining=['clear','expired',...clean.slice(2)]
+  expect((await call({...input(12),choice:{findings:remaining,recheck}})).status).toBe(200)
+  resetActor()
+  expect((await save(12)).status).toBe(200)
+  session.user=peer
+  expect((await history())[0].prior).toEqual({version:12,findings:remaining})
+  expect((await call({...input(13),choice:{findings:clean,recheck:{version:12,indices:[1]}}})).status).toBe(200)
 })
 
 it('rejects free text, invented approvals, partial checks and attempts to clear an author escalation',async()=>{

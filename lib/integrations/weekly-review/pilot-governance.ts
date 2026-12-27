@@ -8,8 +8,11 @@ export type FollowUps=Partial<Record<Gate,typeof followUps[number]>>
 export type PilotChoice={contractRevision:number;source:'fixture'|'sanitised';actions:(typeof followUps[number])[]}
 export const reviewFindings=['clear','missing','mismatch','expired','escalate'] as const
 export type Finding=typeof reviewFindings[number]
-export type PeerReview={recordedAt:string;active:boolean;findings:Finding[]}
+export type PeerReview={recordedAt:string;active:boolean;findings:Finding[];recheckOf?:number|null}
+export type Recheck={version:number;indices:number[]}
+export type PairState='unbound'|'required'|'different'|'matched'
 export type PilotEntry=PilotChoice & {version:number;current:boolean;recordedAt:string;
+  pair?:PairState;prior?:{version:number;findings:Finding[]}|null
   authored?:boolean;authorActive?:boolean;review?:PeerReview|null}
 export type Delivery={contract?:Intake;capture?:Capture;origin?:Origin;candidate?:Intake}
 const owners={
@@ -61,7 +64,8 @@ export function pilotAcceptance(local:ReturnType<typeof pilotReport>,files:Deliv
   const comparison=files.candidate && files.contract?compareRevision(files.contract,files.candidate,now):null
   const latest=history[0]
   const choice=pendingChoice(files,actions,now)
-  const saved=!!choice && !!latest?.current && latest.source===choice.source &&
+  const saved=!!choice && !!latest?.current && latest.pair==='matched' && register.review.capture.status==='matched' &&
+    latest.source===choice.source &&
     latest.contractRevision===choice.contractRevision && latest.actions.length===pilotGates.length &&
     latest.actions.every((value,i)=>value===choice.actions[i])
   const checks={

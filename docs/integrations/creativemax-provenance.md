@@ -57,9 +57,9 @@ The browser test first records a correction and an escalation, verifies an incom
 
 ### Storage and rollback
 
-Migration `147_weekly_review_pilot_history.sql` follows 146. The application role has SELECT and INSERT only. Each row references the exact validation and account-scoped actor. No evidence file, digest, signature, free text, authority decision or secret is stored. The existing manager operation reads history. The explicit `recordPilotFollowup` operation submits only fixed choices, declared source, contract revision and existing version metadata. The account lock serialises updates and the write checks the latest applicable versions again.
+Migration `147_weekly_review_pilot_history.sql` follows 146. The application role has SELECT and INSERT only. Each row references the exact validation and account-scoped actor. Migration 149 adds a validation-specific comparison code. No evidence file, individual file digest, signature, free text, authority decision or secret is stored. The existing manager operation reads history. The explicit `recordPilotFollowup` operation submits only fixed choices, declared source, contract revision, the comparison code and existing version metadata. The account lock serialises updates and the write checks the latest applicable versions again.
 
-This sprint exercised migrations only in disposable local databases. No hosted migration was applied. Keep the feature disabled in environments missing migration 147 or 148. For rollback, hide the feature and preserve the append-only history. No schema removal is needed.
+This sprint exercised migrations only in disposable local databases. No hosted migration was applied. Keep the feature disabled in environments missing migrations 147 through 149. For rollback, hide the feature and preserve the append-only history. No schema removal is needed.
 
 ### Local tests
 
@@ -76,5 +76,5 @@ node node_modules/vitest/vitest.mjs run --config tests/weekly-review/vitest.conf
 
 1. 解壓縮後在本機開啟工作表，保留預設對應。依次載入 `discovery-example.json` 及 `capture-example.json`。先以 `origin-revision-8.json` 測試錯配，再載入 `origin-example.json`。只可核實本機範例簽署，不能視為供應商身分證明。
 2. 比較 `discovery-conflict.json`，同一版本而內容不同時應被拒。保留現有版本後，再比較 `discovery-revision-8.json`。採用較新版本會清除舊通訊記錄、來源證明及未儲存選項。重新載入 `capture-revision-8.json` 及 `origin-revision-8.json`。較舊版本不可覆蓋新版本。
-3. 管理員完成八項演練後，可按「儲存待跟進事項」。記錄只包括申報來源、合約版本、六項跟進選擇及伺服器審計資料。檔案、指紋和簽署不會寫入資料庫。最多顯示最近十筆，並區分本次及過往驗證。其他管理員先儲存時，請覆核最新記錄。
+3. 管理員完成八項演練後，可按「儲存待跟進事項」。記錄包括申報來源、合約版本、驗證專用比對碼、六項跟進選擇及伺服器審計資料。檔案、指紋和簽署不會寫入資料庫。最多顯示最近十筆，並區分本次及過往驗證。其他管理員先儲存時，請覆核最新記錄。
 4. 匯出驗收核對結果，檢查佇列、檔案配對、本機簽署、版本、已儲存事項及尚待修正或上報的事項。即使六項演練檢查全部通過，仍須暫緩試行，不會發出通知或啟用供應商。供應商合約、沙盒授權、資料範圍、開支、營運及兩種語言的真人審閱仍須獨立確認。

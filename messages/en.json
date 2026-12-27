@@ -240,6 +240,35 @@
       "expiry": "Expiry changed",
       "unchanged": "Same page count and expiry"
     },
+    "freshness": {
+      "pick": "Check saved handover",
+      "window": "Checked {checked} UTC · Review before {until} UTC",
+      "scope": "Checks a v2 report against the latest saved review and local files. The report stays in this browser.",
+      "privacy": "Load both files before saving. A comparison code specific to this validation is stored with the follow-ups. The files stay on this device.",
+      "rechecks": "Exception rechecks",
+      "rechecked": "I rechecked {gate} from entry {version} · {finding}",
+      "outcome": {
+        "pending": "Recheck required",
+        "resolved": "Rechecked · resolved",
+        "open": "Rechecked · still open"
+      },
+      "pair": {
+        "missing": "No matching saved revision.",
+        "unbound": "This entry has no file comparison. Load both files and save a new entry.",
+        "required": "Load both original files to compare this entry.",
+        "different": "These files differ from the saved pair. Reload the original files or use a new revision.",
+        "matched": "Both files match the saved entry."
+      },
+      "result": {
+        "current": "The saved report matches this check. Human sign-off is pending.",
+        "expired": "The saved report has expired. Download a new handover.",
+        "future": "The report time is in the future. Check the clock and the source file.",
+        "changed": "The report differs from this check. Review the changes before downloading again.",
+        "format": "Use an unedited v2 handover report.",
+        "size": "The report exceeds 64 KiB.",
+        "unavailable": "The current review has expired. Run a fresh check."
+      }
+    },
     "peer": {
       "title": "Independent review",
       "refresh": "Refresh review",
@@ -271,6 +300,7 @@
         "escalate": "Escalation needed"
       },
       "next": {
+        "match": "Match the original discovery and capture files before handover.",
         "revision": "Resolve the contract revision before handover.",
         "replace": "Save a fresh entry after the change in manager access.",
         "save": "Save the current follow-ups for independent review.",
