@@ -112,7 +112,7 @@ afterEach(async()=>{
   }
 })
 
-it('installs 131–151 and serialises duplicate requests, worker claims, decisions and rollback across connections',async()=>{
+it('installs 131–152 and serialises duplicate requests, worker claims, decisions and rollback across connections',async()=>{
   const pg=await seed()
   const {revision}=await (await call({op:'grant',revision:0,settings})).json()
   const release=await report()
@@ -190,12 +190,14 @@ it('serialises pilot history inserts and keeps both sign-offs outside the databa
   const check={...input,op:'recordPilotReview',expectedRevision:1,choice:{findings:['missing',...Array(5).fill('clear')]}}
   expect((await call(check)).status).toBe(409)
   const assigned=await addPilotReviewer()
-  const assign={...input,op:'assignPilotReviewer',expectedRevision:1,choice:{assignee:assigned,assignmentVersion:0}}
+  const backup=await addPilotReviewer('Coverage manager')
+  const assign={...input,op:'assignPilotReviewer',expectedRevision:1,choice:{assignee:assigned,backup,assignmentVersion:0}}
   const competing=await Promise.all([call(assign),call(assign)])
   expect(competing.map(r=>r.status).sort()).toEqual([200,409])
   const assignedCheck={...check,choice:{...check.choice,assignmentVersion:1}}
-  session.user=await addPilotReviewer()
+  session.user=backup
   expect((await call(assignedCheck)).status).toBe(409)
+  console.log('Backup coverage: standby recorded without primary review rights')
   session.user=assigned
   expect((await call(check)).status).toBe(409)
   console.log('Assignment: one concurrent assignment, stale and unassigned reviews rejected')
@@ -229,16 +231,24 @@ it('serialises pilot history inserts and keeps both sign-offs outside the databa
   const begin={...take,expectedRevision:1,kind:'renew'}
   const starts=await Promise.all([call(begin),call(begin)])
   expect(starts.map(r=>r.status).sort()).toEqual([200,409])
-  const current={...input,expectedRevision:2,validationVersion:2}
+  const current={...input,expectedRevision:2,validationVersion:2,choice:{...input.choice,renewalVersion:2}}
   expect((await call({...base,op:'validateSandbox',reviewVersion:1,validationVersion:1})).status).toBe(200)
   expect((await call(current)).status).toBe(409)
-  const replacement=await call({...current,pairCheck:'d'.repeat(64)})
+  const ready={...current,pairCheck:'d'.repeat(64)}
+  session.user=backup
+  expect((await call(ready)).status).toBe(409)
+  resetActor()
+  expect((await call({...ready,choice:{...input.choice,renewalVersion:1}})).status).toBe(409)
+  const saves=await Promise.all([call(ready),call(ready)])
+  expect(saves.map(r=>r.status).sort()).toEqual([200,409])
+  const replacement=saves.find(r=>r.status===200)!
+  console.log('Renewal ownership: wrong manager and stale operation rejected, one replacement')
   expect(await replacement.json()).toMatchObject({humanSignoff:'pending',liveRelease:'blocked',
     history:expect.arrayContaining([expect.objectContaining({version:3,renewedFrom:2,assignment:null,review:null})])})
   console.log('Overdue ownership and renewal: one owner, one renewal, new comparison, fresh review required')
 })
 
-it('upgrades a populated 133 fixture through 151 and preserves the historical measurement',async()=>{
+it('upgrades a populated 133 fixture through 152 and preserves the historical measurement',async()=>{
   const pg=await seed({sprint3:true})
   await changeGrant({...scope,actor:ids.manager,domain:'example.com'},0,settings)
   const id=await pastWork(1,'legacy')
@@ -246,8 +256,8 @@ it('upgrades a populated 133 fixture through 151 and preserves the historical me
   const before=await read()
   expect(before).toHaveLength(1)
   await pg.exec('reset role')
-  const migrations=readdirSync('supabase/migrations').filter(path=>/^(13[4-9]|14[0-9]|15[01])_weekly_review_.*\.sql$/.test(path)).sort()
-  expect(migrations).toHaveLength(18)
+  const migrations=readdirSync('supabase/migrations').filter(path=>/^(13[4-9]|14[0-9]|15[012])_weekly_review_.*\.sql$/.test(path)).sort()
+  expect(migrations).toHaveLength(19)
   for(const path of migrations) await pg.exec(readFileSync('supabase/migrations/'+path,'utf8'))
   await pg.exec('set role aeo_app')
   expect(await read()).toEqual(before)

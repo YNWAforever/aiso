@@ -4,6 +4,8 @@
 
 Sprint 29 adds workload suggestions, an overdue queue and a renewal workflow to the [reviewer controls](creativemax-reviewer-assignment.md). A dashboard action can change responsibility or start a new evidence cycle. It cannot grant access, extend a deadline, contact a reviewer or approve a release.
 
+See [final UAT and reviewer coverage](creativemax-final-uat.md) for the backup role, the current owner rule and the release candidate checklist.
+
 ## Choose a reviewer
 
 1. Save the register and load matching evidence in the author's connection settings. The workload list includes other active managers of that account.
@@ -31,7 +33,7 @@ The dashboard refreshes when visible, on focus, at deadline transitions and on m
 1. For an approaching deadline or stale evidence, the author can start renewal. For overdue evidence, first take ownership. If an owner becomes unavailable during renewal, another eligible manager can take over.
 2. Read the confirmation. **Cancel** leaves the entry unchanged. **Confirm renewal** closes the current record to further assignment and review. The previous deadline and recorded decisions remain unchanged. This is a local operation only.
 3. Open connections and refresh the review. Repeat the local diagnostic and rehearsals when that evidence has expired. Obtain a new validation and compare the original discovery and capture files again under the new validation. Check the origin receipt separately. The prior validation or prior comparison value cannot be reused to complete this renewal.
-4. Save the replacement. It must still be in date and must be linked to the previous entry in the same grant. The new deadline is bounded by the new evidence and the active grant. A new deadline is never granted by the renewal button.
+4. As the current renewal owner, save the replacement. It must still be in date and must be linked to the previous entry in the same grant. The new deadline is bounded by the new evidence and the active grant. A new deadline is never granted by the renewal button.
 5. Assign an eligible reviewer or leave the entry available to an independent manager. No old assignment or independent check transfers. Previously unresolved findings stay open until [explicitly rechecked](creativemax-freshness.md). A new grant starts a separate history.
 6. Download the handover after checking the current state. The redacted v2 report records whether a renewal is pending and the preceding version of a replacement. The operational owner is omitted. A completed rehearsal remains on hold for real decisions.
 
@@ -55,7 +57,7 @@ Priorities are ordered by unowned overdue work, renewal, other overdue work, ope
 
 Migration `151_weekly_review_pilot_operations.sql` follows 150. It supplies a shared manager-only queue function, the append-only operations ledger and a nullable renewal parent on the existing history. The application role can select and insert events. The existing client endpoint accepts `managePilot` with `take`, `release` or `renew` and exact version metadata. No free text, destination, actor override or approval is accepted. The account lock and fresh queue check serialise competing actions.
 
-Use Node 24, disabled telemetry, the CI network guard, local Chrome and disposable databases. The PostgreSQL harness requires a locally cached image and uses loopback only. Keep the feature disabled where migration 151 is missing. Hide the feature to roll back and retain the audit history. No hosted migration was performed.
+Use Node 24, disabled telemetry, the CI network guard, local Chrome and disposable databases. The PostgreSQL harness requires a locally cached image and uses loopback only. Keep the feature disabled where migration 151 or 152 is missing. Hide the feature to roll back and retain the audit history. No hosted migration was performed.
 
 ~~~sh
 node node_modules/vitest/vitest.mjs run __tests__/weekly-review/pilot-assignment.test.ts __tests__/weekly-review/pilot-handover.test.ts --maxWorkers=2

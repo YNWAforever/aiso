@@ -70,7 +70,9 @@ export function pilotHandover(local:ReturnType<typeof pilotReport>,files:Deliver
     return [{gate:row.gate,owner:row.owner,followUp,selected:row.followUp,
       finding:finding && finding!=='clear'?finding:null,fromVersion:finding && finding!=='clear'?(inherited?prior.version:entry.version):null}]
   })
-  const next=entry?.current && entry.renewing?'renewing':
+  const next=entry?.renewing && entry.renewalOwner==='vacant'?'takeOver':
+    entry?.renewing && entry.renewalOwner==='other'?'owned':
+    entry?.current && entry.renewing?'renewing':
     Date.parse(assessment.reviewUntil)<=now?'renew':
     !assessment.checks.revision?'revision':
     pair==='different' || pair==='required'?'match':
@@ -90,7 +92,8 @@ export function pilotHandover(local:ReturnType<typeof pilotReport>,files:Deliver
     format:'weekly-pilot-handover.v2',mode:'offline',observedAt:assessment.observedAt,reviewUntil:assessment.reviewUntil,
     renewal:{pending:!!entry?.renewing,fromVersion:entry?.renewedFrom??null},
     pair,rechecks,
-    assignment:entry?.current && entry.assignment?{version:entry.assignment.version,state:entry.assignment.state}:null,
+    assignment:entry?.current && entry.assignment?{version:entry.assignment.version,state:entry.assignment.state,
+      ...(entry.assignment.backup && {backup:entry.assignment.backup.active?'available':'inactive'})}:null,
     status:next==='handover'?'prepared':'blocked',next,version:entry?.version??null,independent:state,
     checks:assessment.checks,outstanding:assessment.outstanding,exceptions,reviews,
     evidence:assessment.register.review,provenance:assessment.provenance,comparison:assessment.comparison,

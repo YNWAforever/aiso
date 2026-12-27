@@ -11,10 +11,11 @@ export type PilotReminder={
   task:'assign'|'review'|'reassign'|'recheck'|'correct'|'renew'|'watch'
   urgency:'expired'|'soon'|'later'
   operationVersion:number;escalation:'none'|'unowned'|'owned';renewing:boolean
+  coverage:'covered'|'single'|'lost'|'unassigned'|'closed';standby:boolean
   canTake:boolean;canRelease:boolean;canRenew:boolean
 }
 export type PilotInbox={rows:PilotReminder[];more:boolean;checkedAt:string;summary:{
-  total:number;overdue:number;unowned:number;renewing:number;checked:number;open:number;soon:number
+  total:number;overdue:number;unowned:number;renewing:number;checked:number;open:number;soon:number;covered:number;exposed:number
 }}
 
 // Count the entire visible queue before paging. The summary and rows share one database snapshot.
@@ -22,13 +23,31 @@ export async function pilotReminders(accountId:string,actor:string,page:number,m
   const sql=db()
   const size=20
   const [inbox]=await sql`
-    with visible as (
+    with coverage as (
+      select q.*,case
+        when q.task not in ('assign','reassign','review','recheck') then 'closed'
+        when q.task='assign' then 'unassigned'
+        when q.task='reassign' then 'lost'
+        when standby.backup_id is null then 'single'
+        when standby.active then 'covered' else 'lost' end as cover,
+        coalesce(q.task in ('reassign','review','recheck') and standby.active
+          and standby.backup_id=${actor}::uuid,false) as is_backup
+      from weekly_pilot_queue(${accountId}::uuid,${actor}::uuid,${diagnosticContract}) q
+      left join lateral (
+        select t.backup_id,r.revision=t.backup_role_revision and
+          enterprise_active_member_role(t.account_id,t.backup_id)='manager' as active
+        from weekly_review_pilot_assignments t
+        left join enterprise_roles r on r.account_id=t.account_id and r.profile_id=t.backup_id
+        where t.account_id=${accountId}::uuid and t.client_id=q.client_id and t.grant_revision=q.revision
+          and t.history_version=q.version order by t.version desc limit 1
+      ) standby on true
+    ), visible as (
       select client_id as "clientId",name,revision,version,
         to_char(deadline at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "reviewUntil",
-        task,urgency,issues as open,carried,mine,operation_version as "operationVersion",escalation,renewing,
+        task,urgency,issues as open,carried,mine,cover as coverage,is_backup as standby,
+        operation_version as "operationVersion",escalation,renewing,
         can_take as "canTake",can_release as "canRelease",can_renew as "canRenew"
-      from weekly_pilot_queue(${accountId}::uuid,${actor}::uuid,${diagnosticContract})
-      where not ${mine}::boolean or mine
+      from coverage where not ${mine}::boolean or mine or is_backup
     ), ordered as (
       select * from visible order by case urgency when 'expired' then 0 when 'soon' then 1 else 2 end,
         (escalation='unowned') desc,mine desc,open desc,"reviewUntil","clientId"
@@ -39,6 +58,8 @@ export async function pilotReminders(accountId:string,actor:string,page:number,m
       jsonb_build_object('total',count(*),'overdue',count(*) filter(where urgency='expired'),
         'unowned',count(*) filter(where escalation='unowned'),'renewing',count(*) filter(where renewing),
         'checked',count(*) filter(where task='watch'),'open',coalesce(sum(open),0),
+        'covered',count(*) filter(where coverage='covered'),
+        'exposed',count(*) filter(where coverage in ('single','lost','unassigned')),
         'soon',count(*) filter(where urgency='soon')) as summary from visible`
   return inbox as PilotInbox
 }

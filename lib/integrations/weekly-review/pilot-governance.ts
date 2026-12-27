@@ -5,10 +5,11 @@ import {compareRevision,originReview,type Origin} from './provenance'
 export const followUps=['request','correct','escalate'] as const
 type Gate=typeof pilotGates[number]
 export type FollowUps=Partial<Record<Gate,typeof followUps[number]>>
-export type PilotChoice={contractRevision:number;source:'fixture'|'sanitised';actions:(typeof followUps[number])[];reviewUntil?:string}
+export type PilotChoice={contractRevision:number;source:'fixture'|'sanitised';actions:(typeof followUps[number])[];reviewUntil?:string;renewalVersion?:number|null}
 export type PilotReviewer={id:string;name:string;assigned:number;urgent:number;work:number;
   maximum:number|null;full:boolean;suggested:boolean;current:boolean}
-export type Assignment={version:number;state:'assigned'|'released'|'inactive';mine:boolean;name:string|null;recordedAt:string}
+export type Assignment={version:number;state:'assigned'|'released'|'inactive';mine:boolean;name:string|null;recordedAt:string;
+  backup?:{name:string|null;mine:boolean;active:boolean}|null}
 export const reviewFindings=['clear','missing','mismatch','expired','escalate'] as const
 export type Finding=typeof reviewFindings[number]
 export type PeerReview={recordedAt:string;active:boolean;findings:Finding[];recheckOf?:number|null}
@@ -16,6 +17,7 @@ export type Recheck={version:number;indices:number[]}
 export type PairState='unbound'|'required'|'different'|'matched'
 export type PilotEntry=PilotChoice & {version:number;current:boolean;recordedAt:string;
   renewedFrom?:number|null;renewing?:boolean
+  renewalOwner?:'mine'|'other'|'vacant'|null
   pair?:PairState;prior?:{version:number;findings:Finding[];carried?:boolean}|null
   assignment?:Assignment|null
   authored?:boolean;authorActive?:boolean;review?:PeerReview|null}

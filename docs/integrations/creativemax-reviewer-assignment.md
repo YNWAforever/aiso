@@ -48,7 +48,7 @@ node node_modules/vitest/vitest.mjs run __tests__/weekly-review/pilot-assignment
 node node_modules/vitest/vitest.mjs run --config tests/weekly-review/vitest.config.ts --testTimeout=600000 --hookTimeout=180000
 ~~~
 
-The browser captures are in `artifacts/weekly-review-s29/`. The deadline test uses a disposable fixture to show a one-hour warning followed by expiry. No hosting, real login, external transport or human approval is part of the test. Leave the weekly feature disabled in environments missing migrations through 151. For rollback, hide the feature and retain the ledgers.
+The browser captures are in `artifacts/weekly-review-s30/`. The deadline test uses a disposable fixture to show a one-hour warning followed by expiry. No hosting, real login, external transport or human approval is part of the test. Leave the weekly feature disabled in environments missing migrations through 151. For rollback, hide the feature and retain the ledgers.
 
 ## 繁體中文操作指引
 

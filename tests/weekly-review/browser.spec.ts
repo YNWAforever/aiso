@@ -24,7 +24,7 @@ import {signedExample} from './intake-fixture'
 import origins from './fixtures/origin-examples.json'
 import {addPilotReviewer} from '../../__tests__/weekly-review/peer-fixture'
 
-const output = 'artifacts/weekly-review-s29'
+const output = 'artifacts/weekly-review-s30'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -71,6 +71,7 @@ it.each(['en','zh-HK'])('monitors carried exceptions, personal reminders and exp
   await call({...base,op:'validateSandbox',validationVersion:0})
   const save=(validationVersion:number,pairCheck:string)=>call({...base,validationVersion,pairCheck,op:'recordPilotFollowup',
     expectedRevision:validationVersion-1,choice:{contractRevision:7,source:'fixture',actions:Array(6).fill('request'),
+      ...(validationVersion===3?{renewalVersion:4}:{}),
       reviewUntil:new Date(Date.now()+3600000).toISOString()}})
   expect((await save(1,'a'.repeat(64))).status).toBe(200)
   session.user=peer
@@ -80,8 +81,9 @@ it.each(['en','zh-HK'])('monitors carried exceptions, personal reminders and exp
   expect((await call({...base,op:'validateSandbox'})).status).toBe(200)
   const pairCheck='b'.repeat(64)
   expect((await save(2,pairCheck)).status).toBe(200)
+  const reserve=await addPilotReviewer('Standby')
   const assigned=await call({...base,pairCheck,validationVersion:2,op:'assignPilotReviewer',expectedRevision:2,
-    choice:{assignee:peer,assignmentVersion:0}})
+    choice:{assignee:peer,backup:reserve,assignmentVersion:0}})
   expect((await assigned.json()).history[0].prior.carried).toBe(true)
   session.user=peer
   const page=await browser.newPage({locale:lang,viewport:{width:1180,height:872}})
@@ -133,7 +135,7 @@ it.each(['en','zh-HK'])('monitors carried exceptions, personal reminders and exp
     await box.getByText(t.yours).waitFor()
     expect(await box.getByRole('listitem').count()).toBe(1)
     await capture('reminder-mine')
-    expect(await downloadSummary('personal')).toMatchObject({scope:'mine',counts:{total:1,soon:1,open:2}})
+    expect(await downloadSummary('personal')).toMatchObject({scope:'mine',counts:{total:1,soon:1,open:2,covered:1,exposed:0}})
     await page.setViewportSize({width:375,height:812})
     await capture('reminder-mobile')
     await page.addScriptTag({content:axe.source})
@@ -146,6 +148,11 @@ it.each(['en','zh-HK'])('monitors carried exceptions, personal reminders and exp
     await box.getByLabel(t.mine).uncheck()
     await box.getByText(t.yours).waitFor()
     await page.setViewportSize({width:1180,height:872})
+    session.user=reserve
+    await box.getByRole('button',{name:t.refresh}).click()
+    await box.getByText(t.standby).waitFor()
+    await capture('coverage-standby')
+    session.user=peer
     const pg=session.pg!
     await pg.exec('reset role')
     await pg.query("update weekly_review_pilot_history set review_until=clock_timestamp()-interval '1 second' where account_id=$1 and client_id=$2 and grant_revision=$3 and version=2",[ids.account,ids.client,revision])
@@ -182,6 +189,8 @@ it.each(['en','zh-HK'])('monitors carried exceptions, personal reminders and exp
     expect(session.tasks).toHaveLength(0)
     resetActor()
     expect((await call({...base,op:'validateSandbox',validationVersion:2})).status).toBe(200)
+    expect((await save(3,'c'.repeat(64))).status).toBe(409)
+    session.user=peer
     const replacement=await save(3,'c'.repeat(64))
     expect(replacement.status).toBe(200)
     const updated=await replacement.json()
@@ -192,7 +201,7 @@ it.each(['en','zh-HK'])('monitors carried exceptions, personal reminders and exp
     await page.setViewportSize({width:1180,height:872})
     await capture('renewal-replacement')
     expect(await box.getByText(t.saved.renew).count()).toBe(0)
-    expect(await downloadSummary('replacement')).toMatchObject({priority:'findings',counts:{renewing:0,overdue:0,open:2}})
+    expect(await downloadSummary('replacement')).toMatchObject({priority:'findings',counts:{renewing:0,overdue:0,open:2,exposed:1,covered:0}})
     expect(await box.getByRole('listitem').count()).toBe(1)
     expect(errors).toEqual([])
     console.log(lang,'reminders: two carried findings, one owner, cancelled then renewed, one replacement, no external calls')
@@ -766,6 +775,7 @@ async function exercise(lang:string,acceptance:boolean) {
       const assignReviewer=async()=>{
         await panel.getByTestId('reviewer-workload').getByRole('button',{name:t.assignment.select.replace('{name}','Second manager')}).click()
         expect(await panel.getByLabel(t.assignment.reviewer,{exact:true}).inputValue()).toBe(peer)
+        await panel.getByLabel(t.cover.backup,{exact:true}).selectOption(backup)
         await button(t.assignment.assign).click()
         await button(t.assignment.release).waitFor()
       }
@@ -806,6 +816,10 @@ async function exercise(lang:string,acceptance:boolean) {
       await button(t.assignment.release).click()
       await panel.getByText(t.assignment.open).waitFor()
       await assignReviewer()
+      await changeReviewer(backup)
+      await panel.getByText(t.cover.mine).waitFor()
+      expect(await button(t.peer.record).count()).toBe(0)
+      await capture('standby-role','peer-review')
       await changeReviewer(peer)
       await panel.getByText(t.assignment.mine).waitFor()
       await assess(['clear','mismatch','clear','clear','escalate','clear'])
@@ -846,7 +860,8 @@ async function exercise(lang:string,acceptance:boolean) {
         languages:{en:'pending','zh-HK':'pending'},humanSignoff:'pending',externalSpend:0,exceptions:[],
         reviews:[{version:2,state:'checked'},{version:1,state:'returned'}]})
       expect(finalCheck.pending).toHaveLength(6)
-      expect(finalCheck.assignment).toEqual({version:1,state:'assigned'})
+      expect(finalCheck.assignment).toEqual({version:1,state:'assigned',backup:'available'})
+      expect(packet).not.toContain('Third manager')
       expect(packet).not.toContain('Second manager')
       expect(packet).not.toMatch(/author_id|reviewer_id|accountId|clientId|sha256|digest|signature|packet|capture-1|local_start/i)
       expect(packet).not.toContain(peer)
@@ -918,10 +933,13 @@ async function exercise(lang:string,acceptance:boolean) {
       await button(t.profileReset).click()
       expect(await button(t.pilotExport).count()).toBe(0)
       expect(await pilot.getByTestId('governance').count()).toBe(0)
-      expect(pilotBodies).toHaveLength(40)
+      expect(pilotBodies).toHaveLength(41)
       expect(assignments.map(raw=>JSON.parse(raw).choice.assignmentVersion)).toEqual([0,1,2,0])
       for(const raw of assignments){
-        expect(Object.keys(JSON.parse(raw).choice).sort()).toEqual(['assignee','assignmentVersion'])
+        const assignment=JSON.parse(raw).choice
+        expect(Object.keys(assignment).sort()).toEqual(assignment.assignee?
+          ['assignee','assignmentVersion','backup']:['assignee','assignmentVersion'])
+        if(assignment.assignee) expect(assignment.backup).toBe(backup)
         expect(raw).not.toMatch(/digest|signature|ticket|packet|accountId|clientId|sha256|capture-1|local_start/i)
       }
       expect(peerBodies).toHaveLength(2)

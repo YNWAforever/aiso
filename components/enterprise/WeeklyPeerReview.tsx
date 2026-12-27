@@ -10,7 +10,7 @@ import type {Freshness} from '@/lib/integrations/weekly-review/handover-freshnes
 type Props={
   entry?:PilotEntry
   reviewers:PilotReviewer[]
-  assign:(id:string|null)=>Promise<void>
+  assign:(id:string|null,backup?:string)=>Promise<void>
   observedAt:string
   handover:NonNullable<ReturnType<typeof pilotHandover>>
   eligible:boolean
@@ -27,9 +27,15 @@ export function WeeklyPeerReview({entry,handover,eligible,disabled,refresh,revie
   reviewers,assign,observedAt}:Props){
   const t=useTranslations('weeklyReview')
   const [selected,setSelected]=useState('')
+  const [backup,setBackup]=useState('')
+  const pickPrimary=(id:string)=>{
+    setSelected(id)
+    if(id===backup) setBackup('')
+  }
   const task=entry?.current?entry.assignment:null
   const urgency=expiryState(handover.reviewUntil,Date.parse(handover.observedAt))
   const assigned=task?.state==='assigned'
+  const samePrimary=assigned && reviewers.some(person=>person.current && person.id===selected)
   const suggestion=reviewers.find(person=>person.suggested)
   const canAssign=entry?.authored && !entry.review && handover.checks.saved && handover.independent==='waiting'
   const [values,setValues]=useState<(Finding|'')[]>(()=>handover.decisions.map(()=>''))
@@ -52,6 +58,8 @@ export function WeeklyPeerReview({entry,handover,eligible,disabled,refresh,revie
         <p role="status" className="text-sm font-medium">{assigned
           ? task.mine?t('assignment.mine'):t('assignment.owner',{name:task.name??''})
           : t(task?.state==='inactive'?'assignment.inactive':'assignment.open')}</p>
+        {task?.backup && <p className="text-xs font-medium">{!task.backup.active?t('cover.lost'):
+          task.backup.mine?t('cover.mine'):t('cover.named',{name:task.backup.name??''})}</p>}
         {canAssign && <>
           {reviewers.length>0 && <div data-testid="reviewer-workload" className="space-y-2">
             <p className="font-medium">{t('assignment.workload')}</p>
@@ -70,22 +78,28 @@ export function WeeklyPeerReview({entry,handover,eligible,disabled,refresh,revie
               </li>)}
             </ul>
             {suggestion && <button type="button" className={button} disabled={disabled || selected===suggestion.id}
-              onClick={()=>setSelected(suggestion.id)}>{t('assignment.select',{name:suggestion.name})}</button>}
+              onClick={()=>pickPrimary(suggestion.id)}>{t('assignment.select',{name:suggestion.name})}</button>}
           </div>}
           <div className="flex flex-wrap items-center gap-2">
             <label className="text-xs" htmlFor="pilot-assignee">{t('assignment.reviewer')}</label>
             <select id="pilot-assignee" value={selected} disabled={disabled || !reviewers.length}
               className="min-h-11 min-w-0 max-w-full rounded-lg border border-border bg-card px-2 text-sm"
-              onChange={event=>setSelected(event.target.value)}>
+              onChange={event=>pickPrimary(event.target.value)}>
               <option value="">{t(reviewers.length?'assignment.choose':'assignment.none')}</option>
-              {reviewers.map(person=><option key={person.id} value={person.id} disabled={person.current}>{person.name}</option>)}
+              {reviewers.map(person=><option key={person.id} value={person.id}>{person.name}</option>)}
             </select>
-            <button type="button" className={button} disabled={disabled || !selected}
-              onClick={()=>assign(selected)}>{t(assigned?'assignment.change':'assignment.assign')}</button>
+            <label className="text-xs" htmlFor="pilot-backup">{t('cover.backup')}</label>
+            <select id="pilot-backup" className="min-h-11 min-w-0 max-w-full rounded-lg border border-border bg-card px-2 text-sm"
+              disabled={disabled || !selected || reviewers.length<2} value={backup} onChange={e=>setBackup(e.target.value)}>
+              <option value="">{t('cover.none')}</option>
+              {reviewers.filter(p=>p.id!==selected).map(person=><option key={person.id} value={person.id}>{person.name}</option>)}
+            </select>
+            <button type="button" className={button} disabled={disabled || !selected || (samePrimary && !backup && !task?.backup)}
+              onClick={()=>assign(selected,backup||undefined)}>{t(assigned?'assignment.change':'assignment.assign')}</button>
             {task && task.state!=='released' && <button type="button" className={button}
               disabled={disabled} onClick={()=>assign(null)}>{t('assignment.release')}</button>}
           </div>
-          <p className="text-xs text-muted-foreground">{t('assignment.scope')}</p>
+          <p className="text-xs text-muted-foreground">{t(reviewers.length<2?'cover.gap':'cover.scope')}</p>
         </>}
       </div>}
       {eligible && entry && <>

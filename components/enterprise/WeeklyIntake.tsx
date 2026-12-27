@@ -18,7 +18,7 @@ type Props={
   disabled:boolean
   history:PilotEntry[]
   reviewers:PilotReviewer[]
-  assign:(id:string|null)=>Promise<void>
+  assign:(id:string|null,backup?:string)=>Promise<void>
   changed:boolean
   freshness?:Freshness
   prepare:(action:'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'refresh'|'review'|'handover'|'checkFile',
@@ -126,7 +126,7 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
       {changed && <p className="text-xs text-tone-warning-fg" role="alert">{t('assurance.changed')}</p>}
       <p className="text-xs text-muted-foreground">{t('freshness.privacy')}</p>
       <button type="button" className={button} disabled={disabled || !assessment.checks.revision || !assessment.checks.pair ||
-        handover.next==='renew' || handover.next==='renewing' || handover.pair==='different' || (assessment.checks.saved && !reissue)}
+        ['renew','renewing','takeOver','owned'].includes(handover.next) || handover.pair==='different' || (assessment.checks.saved && !reissue)}
         onClick={()=>prepare('save')}>{t(reissue?'peer.resubmit':'assurance.save')}</button>
       <div aria-live="polite" className="space-y-2 text-xs">
         {!history.length && <p>{t('assurance.empty')}</p>}

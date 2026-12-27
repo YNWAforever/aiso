@@ -10,7 +10,7 @@ import {diagnosticContract} from './diagnostics'
 import {rehearsalSize} from './rehearsal'
 
 export function parsePilotChoice(value:unknown):PilotChoice {
-  const {source,contractRevision,actions,reviewUntil}=object(value,['source','contractRevision','actions','reviewUntil'])
+  const {source,contractRevision,actions,reviewUntil,renewalVersion}=object(value,['source','contractRevision','actions','reviewUntil','renewalVersion'])
   if((source!=='fixture' && source!=='sanitised') || typeof contractRevision!=='number' ||
     !Number.isSafeInteger(contractRevision) || contractRevision<1 || !Array.isArray(actions) ||
     actions.length!==pilotGates.length || !actions.every(item=>followUps.includes(item))){
@@ -21,7 +21,8 @@ export function parsePilotChoice(value:unknown):PilotChoice {
     !Number.isFinite(Date.parse(reviewUntil)) || new Date(reviewUntil).toISOString()!==reviewUntil)){
     throw new OutcomeError('INVALID_WEEKLY_INPUT')
   }
-  return {source,contractRevision,actions,...(typeof reviewUntil==='string' && {reviewUntil})}
+  return {source,contractRevision,actions,...(typeof reviewUntil==='string' && {reviewUntil}),
+    ...(renewalVersion!==undefined && {renewalVersion:counter(renewalVersion)})}
 }
 
 function counter(value:unknown){
@@ -30,8 +31,11 @@ function counter(value:unknown){
 }
 
 export function parseAssignment(value:unknown){
-  const {assignee,assignmentVersion}=object(value,['assignee','assignmentVersion'])
-  return {assignee:assignee===null?null:uuid(assignee),assignmentVersion:counter(assignmentVersion)}
+  const body=object(value,['assignee','backup','assignmentVersion'])
+  const assignee=body.assignee===null?null:uuid(body.assignee)
+  const backup=body.backup==null?null:uuid(body.backup)
+  if(backup && (!assignee || backup===assignee)) throw new OutcomeError('INVALID_WEEKLY_INPUT')
+  return {assignee,backup,assignmentVersion:counter(body.assignmentVersion)}
 }
 
 export function parseFindings(value:unknown):{findings:Finding[];recheck?:Recheck;assignmentVersion:number}{
@@ -78,8 +82,9 @@ export async function pilotHistory(scope:Actor,revision:number,binding:Compatibi
   const rows=await sql`
     select p.version,p.recorded_at as "recordedAt",p.declared_source as source,
       p.renewed_from as "renewedFrom",
-      exists(select 1 from weekly_review_pilot_operations o where o.account_id=p.account_id and o.client_id=p.client_id
-        and o.grant_revision=p.grant_revision and o.history_version=p.version and o.kind='renew') as renewing,
+      renewal.version is not null as renewing,renewal.version as "renewalVersion",
+      case when renewal.version is null then null when renewal.active is not true then 'vacant'
+        when renewal.actor_id=${scope.actor}::uuid then 'mine' else 'other' end as "renewalOwner",
       least(p.review_until,d.checked_at+interval '24 hours',g.expires_at) as "reviewUntil",
       p.contract_revision::double precision as "contractRevision",to_jsonb(p.actions) as actions,
       (v.packet_id=${binding.packet}::uuid and p.validation_version=${binding.validationVersion}) as current,
@@ -92,7 +97,10 @@ export async function pilotHistory(scope:Actor,revision:number,binding:Compatibi
       case when task.version is not null then jsonb_build_object(
         'version',task.version,'recordedAt',task.recorded_at,'mine',coalesce(task.reviewer_id=${scope.actor}::uuid,false),
         'state',case when task.reviewer_id is null then 'released' when task.active then 'assigned' else 'inactive' end,
-        'name',case when task.active then task.name end) end as assignment,
+        'name',case when task.active then task.name end,
+        'backup',case when task.backup_id is not null then jsonb_build_object(
+          'active',task.backup_active,'mine',task.backup_active and task.backup_id=${scope.actor}::uuid,
+          'name',case when task.backup_active then task.backup_name end) end) end as assignment,
       coalesce(enterprise_active_member_role(p.account_id,p.actor_id)='manager',false) as "authorActive",
       case when r.history_version is not null then jsonb_build_object(
         'recordedAt',r.recorded_at,'findings',r.findings,'recheckOf',r.recheck_of,
@@ -107,11 +115,23 @@ export async function pilotHistory(scope:Actor,revision:number,binding:Compatibi
       and d.grant_revision=p.grant_revision and d.id=p.diagnostic_id
     join weekly_review_grants g on g.account_id=p.account_id and g.client_id=p.client_id and g.revision=p.grant_revision
     left join lateral (
+      select o.version,o.actor_id,er.revision=o.actor_role_revision and
+        enterprise_active_member_role(o.account_id,o.actor_id)='manager' as active
+      from weekly_review_pilot_operations o
+      left join enterprise_roles er on er.account_id=o.account_id and er.profile_id=o.actor_id
+      where o.account_id=p.account_id and o.client_id=p.client_id and o.grant_revision=p.grant_revision
+        and o.history_version=p.version and o.kind='renew' order by o.version desc limit 1
+    ) renewal on true
+    left join lateral (
       select t.version,t.recorded_at,t.reviewer_id,coalesce(nullif(trim(person.display_name),''),left(person.id::text,8)) as name,
+        t.backup_id,coalesce(nullif(trim(backup.display_name),''),left(backup.id::text,8)) as backup_name,
+        coalesce(br.revision=t.backup_role_revision and enterprise_active_member_role(t.account_id,t.backup_id)='manager',false) as backup_active,
         er.revision=t.reviewer_role_revision and enterprise_active_member_role(t.account_id,t.reviewer_id)='manager' as active
       from weekly_review_pilot_assignments t
       left join profiles person on person.account_id=t.account_id and person.id=t.reviewer_id
       left join enterprise_roles er on er.account_id=t.account_id and er.profile_id=t.reviewer_id
+      left join profiles backup on backup.account_id=t.account_id and backup.id=t.backup_id
+      left join enterprise_roles br on br.account_id=t.account_id and br.profile_id=t.backup_id
       where t.account_id=p.account_id and t.client_id=p.client_id and t.grant_revision=p.grant_revision
         and t.history_version=p.version order by t.version desc limit 1
     ) task on true
@@ -188,12 +208,12 @@ export async function appendPilotHistory(scope:Actor,revision:number,binding:Com
           or (j.state='draft' and j.disposition is null)))
       and coalesce((select max(version) from previous),0)=${expected}
     ), renewal as (
-      select p.* from previous p where p.version=${expected} and exists(
-        select 1 from weekly_review_pilot_operations o where o.account_id=${accountId}::uuid
-          and o.client_id=${clientId}::uuid and o.grant_revision=${revision}
-          and o.history_version=p.version and o.kind='renew')
+      select p.*,o.version as operation_version,o.actor_id as owner_id,o.actor_role_revision
+      from previous p join weekly_review_pilot_operations o on o.account_id=${accountId}::uuid
+        and o.client_id=${clientId}::uuid and o.grant_revision=${revision} and o.history_version=p.version
+      where p.version=${expected} and o.kind='renew' order by o.version desc limit 1
     ), latest_assignment as (
-      select t.version,t.reviewer_id,t.reviewer_role_revision from weekly_review_pilot_assignments t
+      select t.version,t.reviewer_id,t.reviewer_role_revision,t.backup_id,t.backup_role_revision from weekly_review_pilot_assignments t
       where t.account_id=${accountId}::uuid and t.client_id=${clientId}::uuid and t.grant_revision=${revision}
         and t.history_version=${expected} order by t.version desc limit 1
     ), last_review as (
@@ -210,12 +230,16 @@ export async function appendPilotHistory(scope:Actor,revision:number,binding:Com
           and p.pair_check=${pairCheck}::text)) as until from eligible e
     ), saved as (
       insert into weekly_review_pilot_history(account_id,client_id,grant_revision,diagnostic_id,decision_version,
-        validation_version,actor_id,version,contract_revision,declared_source,actions,pair_check,review_until,renewed_from)
+        validation_version,actor_id,version,contract_revision,declared_source,actions,pair_check,review_until,renewed_from,renewal_operation_version)
       select e.account_id,e.client_id,e.grant_revision,e.id,e.decision,e.validation,${actor}::uuid,
         ${expected+1},${choice?.contractRevision??null}::bigint,${choice?.source??null}::text,s.values,${pairCheck}::text,deadline.until,
-        (select version from renewal)
+        (select version from renewal),(select operation_version from renewal)
       from eligible e cross join submitted s cross join deadline
       where ${!!choice}::boolean and deadline.until>clock_timestamp()
+        and (select operation_version from renewal) is not distinct from ${choice?.renewalVersion??null}::int
+        and not exists(select 1 from renewal r where r.owner_id<>${actor}::uuid or not exists(
+          select 1 from enterprise_roles er where er.account_id=e.account_id and er.profile_id=r.owner_id
+            and er.role='manager' and er.revision=r.actor_role_revision))
         and not exists(select 1 from renewal r where
           (r.diagnostic_id,r.decision_version,r.validation_version)=(e.id,e.decision,e.validation)
           or ${pairCheck}::text is null or r.pair_check=${pairCheck}::text)
@@ -239,21 +263,26 @@ export async function appendPilotHistory(scope:Actor,revision:number,binding:Com
       on conflict do nothing returning version
     ), assigned as (
       insert into weekly_review_pilot_assignments(account_id,client_id,grant_revision,history_version,version,
-        author_id,reviewer_id,reviewer_role_revision)
-      select e.account_id,e.client_id,e.grant_revision,p.version,${seen+1},p.actor_id,target.profile_id,target.revision
+        author_id,reviewer_id,reviewer_role_revision,backup_id,backup_role_revision)
+      select e.account_id,e.client_id,e.grant_revision,p.version,${seen+1},p.actor_id,target.profile_id,target.revision,
+        backup.profile_id,backup.revision
       from eligible e join previous p on p.version=${expected}
       left join latest_assignment t on true
       left join enterprise_roles target on target.account_id=e.account_id and target.profile_id=${assignment?.assignee??null}::uuid
+      left join enterprise_roles backup on backup.account_id=e.account_id and backup.profile_id=${assignment?.backup??null}::uuid
       where ${!!assignment}::boolean and p.actor_id=${actor}::uuid and p.diagnostic_id=e.id
         and not exists(select 1 from renewal)
         and p.decision_version=e.decision and p.validation_version=e.validation
         and p.pair_check=${pairCheck}::text and (p.review_until is null or p.review_until>clock_timestamp())
         and coalesce(t.version,0)=${seen}
+        and (${assignment?.backup??null}::uuid is null or (backup.profile_id<>p.actor_id and backup.profile_id<>target.profile_id
+          and enterprise_active_member_role(e.account_id,backup.profile_id)='manager'))
         and not exists(select 1 from weekly_review_pilot_reviews r where r.account_id=e.account_id
           and r.client_id=e.client_id and r.grant_revision=e.grant_revision and r.history_version=p.version)
         and ((${assignment?.assignee??null}::uuid is null and t.reviewer_id is not null) or
           (target.profile_id<>p.actor_id and enterprise_active_member_role(e.account_id,target.profile_id)='manager'
-            and (t.reviewer_id is distinct from target.profile_id or t.reviewer_role_revision is distinct from target.revision)))
+            and (t.reviewer_id is distinct from target.profile_id or t.reviewer_role_revision is distinct from target.revision
+              or t.backup_id is distinct from backup.profile_id or t.backup_role_revision is distinct from backup.revision)))
       on conflict do nothing returning history_version as version
     ), reviewed as (
       insert into weekly_review_pilot_reviews(account_id,client_id,grant_revision,history_version,

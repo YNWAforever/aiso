@@ -1,11 +1,11 @@
-export const sourceBuild='39f7d513'
+export const sourceBuild='S30-RC1'
 // Keep the walkthrough separate from the original UAT server and its browser records.
-export const demoUrl='http://127.0.0.1:41921/'
+export const demoUrl='http://127.0.0.1:41930/'
 export const samplePages=['https://example.com/bags','https://example.com/travel']
 export type Locale='en'|'zh-HK'
 export type Screen='access'|'report'|'work'|'customers'
 export type Actor='manager'|'reviewer'|'editor'
-type Stage='fresh'|'granted'|'draft'|'accepted'|'work'|'assigned'|'outcome'|'escalated'|'unapproved'
+type Stage='fresh'|'granted'|'draft'|'accepted'|'work'|'assigned'|'outcome'|'escalated'|'unapproved'|'standby'|'expired'|'renewal'
 export type Scenario={
   id:string; role:Actor; view:Screen; stage:Stage
   en:readonly [string,string,string[],string]; 'zh-HK':readonly [string,string,string[],string]
@@ -119,4 +119,31 @@ export const scenarios:Scenario[]=[
       '用 Tab 移至「撤銷權限」，按 Enter 再按 Escape。確認授權仍有效。',
       '再次撤銷並確認，然後開啟「報告」並重新載入。',
     ],'焦點先落在「取消」。按 Escape 後焦點返回「撤銷權限」。確認撤銷後，私人記錄及答案消失，已批核報告仍可查閱。']},
+  {id:'13',role:'manager',view:'customers',stage:'standby',
+    en:['Check backup coverage','You are the backup on a pending review.',[
+      'Select My reminders. Check the coverage message and your role.',
+      'Download the operations report and check the counts and sign-off states.',
+    ],'One covered entry. Backup duty grants no review authority. The report has no names and both languages are pending.'],
+    'zh-HK':['核對後備安排','你是待覆核記錄的後備人選。',[
+      '勾選「我的提醒」，核對覆核安排和自己的角色。',
+      '下載營運報告，核對數量和簽核狀態。',
+    ],'一項已有後備的記錄。後備人選尚無覆核權限。報告不含姓名，兩種語言均待簽核。']},
+  {id:'14',role:'manager',view:'customers',stage:'expired',
+    en:['Claim an overdue item','One overdue entry has no operational owner.',[
+      'Take ownership. Refresh the reminders and check that the item is still yours.',
+      'Release ownership and check the overdue count.',
+    ],'One overdue item remains. The owner count returns to zero. The deadline stays unchanged.'],
+    'zh-HK':['認領逾期事項','一項逾期記錄尚未認領。',[
+      '認領逾期事項。重新載入提醒，確認仍由自己負責。',
+      '解除認領並核對逾期數量。',
+    ],'仍有一項逾期記錄，負責人數回到零，期限不變。']},
+  {id:'15',role:'manager',view:'customers',stage:'renewal',
+    en:['Start handover renewal','You own an expired entry with two findings.',[
+      'Start renewal and cancel once. Reopen the confirmation and confirm renewal.',
+      'Refresh the reminders. Download the operations report.',
+    ],'One renewal, two findings. The old deadline stays expired. A fresh validation and comparison are required. The pilot is held.'],
+    'zh-HK':['開始更新交接','你負責一項已逾期的記錄，尚有兩項問題。',[
+      '開始更新，先取消一次，再重新開啟確認畫面並確認更新。',
+      '重新載入提醒，下載營運報告。',
+    ],'一項更新中，兩項問題未解決。原期限仍已過，須重新驗證及比對檔案。暫緩試行。']},
 ]

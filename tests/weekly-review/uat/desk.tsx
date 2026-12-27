@@ -29,7 +29,7 @@ const statuses=(t:Local)=>({untested:t('Not tested','未測試'),pass:t('Pass','
 const roleLabel=(t:Local,role:Actor)=>({manager:t('Manager','管理員'),reviewer:t('Reviewer','審閱員'),editor:t('Editor · Alex Chan','編輯 · Alex Chan')})[role]
 const views=(t:Local)=>({access:t('Permissions','權限'),report:t('Report','報告'),work:t('Work','工作'),customers:t('Customers','客戶')})
 const checks=(t:Local)=>[
-  t('I ran the 12 cases in this language, recorded the actual results and retested any fixes.','我已用本語言測試 12 個情境，記錄實際結果並重測修正項目。'),
+  t('I ran the 15 cases in this language, recorded the actual results and retested any fixes.','我已用本語言測試 15 個情境，記錄實際結果並重測修正項目。'),
   t('The wording, keyboard focus, mobile layout and reading order are usable.','用語、鍵盤焦點、流動版面及閱讀次序均可接受。'),
   t('Evidence totals reconcile. Unknown answers are separate. No claim of AI-driven conversions appears.','依據數字相符，未能判讀的答案分開顯示，沒有聲稱轉換由 AI 帶來。'),
   t('Role limits, revocation and private print exclusions behaved as expected.','角色限制、撤銷權限及列印時排除私人內容的表現均符合預期。'),
@@ -79,7 +79,7 @@ function Signoff({lang,books,save,go}:{lang:Locale;books:Books;save:(b:RecordBoo
     <h1>{t('Sign-off checklist','驗收簽核清單')}</h1>
     <p>{t('Each language needs its own reviewer. This record cannot enable providers or approve deployment.','每種語言均需獨立審閱。本記錄不會啟用供應商或批准部署。')}</p>
     <div className="uat-pair">{locales.map(l=><div key={l}><b>{l==='en'?'English':'繁體中文（香港）'}</b>
-      <span>{verdict[books[l].verdict]} · {Object.values(books[l].cases).filter(c=>c.state==='pass').length} / 12 {t('passed','通過')}</span></div>)}</div>
+      <span>{verdict[books[l].verdict]} · {Object.values(books[l].cases).filter(c=>c.state==='pass').length} / {scenarios.length} {t('passed','通過')}</span></div>)}</div>
     <h2>{t('Case results','測試結果')}</h2>
     {scenarios.map(s=><button key={s.id} className="uat-row" onClick={()=>go(s.id)}>
       <span>{s.id}　{s[lang][0]}</span><b data-state={book.cases[s.id].state}>{statuses(t)[book.cases[s.id].state]}</b>
@@ -94,7 +94,7 @@ function Signoff({lang,books,save,go}:{lang:Locale;books:Books;save:(b:RecordBoo
       onChange={e=>change({checks:book.checks.map((v,j)=>j===i?e.target.checked:v)})}/>{line}</label>)}
     <label>{t('Open issues, owners and retest dates','待處理問題、負責人及重測日期')}
       <textarea className="uat-field" rows={3} value={book.notes} maxLength={2000} onChange={e=>change({notes:e.target.value})}/></label>
-    <p className="uat-muted">{t('Acceptance needs all 12 passes with observations, the three reviewer fields and every check. Hold requires a reviewer, date and reason. Editing a result reopens sign-off.','接受須有 12 項通過及觀察記錄、三個審閱員欄位和全部勾選項。暫緩須填寫審閱員、日期及原因。修改結果會重新開啟簽核。')}</p>
+    <p className="uat-muted">{t('Acceptance needs all 15 passes with observations, the three reviewer fields and every check. Hold requires a reviewer, date and reason. Editing a result reopens sign-off.','接受須有 15 項通過及觀察記錄、三個審閱員欄位和全部勾選項。暫緩須填寫審閱員、日期及原因。修改結果會重新開啟簽核。')}</p>
     <div className="uat-controls">
       <button className="uat-btn solid" disabled={!eligible(book)} onClick={()=>decide('accept')}>{t('Accept offline build','接受離線版本')}</button>
       <button className="uat-btn" disabled={!book.name.trim() || !book.date || !book.notes.trim()} onClick={()=>decide('hold')}>{t('Place on hold','暫緩驗收')}</button>
@@ -410,7 +410,7 @@ function Desk() {
         {temporary && <p role="alert">{t('Browser storage is unavailable. Export before closing.','無法使用瀏覽器儲存空間。請在關閉前匯出。')}</p>}
         {test ? <>
           <div className="uat-chrome uat-head">
-            <div><div className="uat-kicker">UAT {test.id} / 12　·　{roleLabel(t,test.role)}</div>
+            <div><div className="uat-kicker">UAT {test.id} / {scenarios.length}　·　{roleLabel(t,test.role)}</div>
               <h1>{test[lang][0]}</h1></div>
             <div className="uat-controls">
               {!guide && <button className="uat-btn" onClick={()=>{
@@ -444,7 +444,7 @@ function Desk() {
           <Signoff lang={lang} books={books} save={save} go={go}/>
           <button className="uat-btn uat-chrome uat-clear" onClick={clear}>{t('Clear this language’s record','清除此語言的記錄')} · {lang}</button>
         </>}
-        <div className="uat-foot uat-chrome">{t('Harbour Bags · Example data only','海港手袋 · 只限範例資料')}　·　Sprint 20　{sourceBuild}</div>
+        <div className="uat-foot uat-chrome">{t('Harbour Bags · Example data only','海港手袋 · 只限範例資料')}　·　Sprint 30　{sourceBuild}</div>
       </div>
     </main>
   </div>

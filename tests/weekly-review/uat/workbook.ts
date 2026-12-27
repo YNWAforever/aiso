@@ -56,11 +56,11 @@ export async function createWorkbook(browser:Browser,folder:string) {
   for (const lang of ['en','zh-HK'] as Locale[]) {
     const t=(en:string,zh:string)=>lang==='en'?en:zh
     function page(type:string,title:string,sub:string,body:string) {
-      pages.push(`<section class="${type}" lang="${lang}"><header><span>AISO × FIMMICK AIP</span><span>SPRINT 20　/　${lang==='en'?'ENGLISH':'繁體中文（香港）'}</span></header>
+      pages.push(`<section class="${type}" lang="${lang}"><header><span>AISO × FIMMICK AIP</span><span>SPRINT 30　/　${lang==='en'?'ENGLISH':'繁體中文（香港）'}</span></header>
         <h1>${title}</h1><p class="eyebrow">${sub}</p><main>${body}</main>
-        <footer><span>${t('Local acceptance • Providers off','本機驗收 • 供應商已停用')}　/　${sourceBuild}</span><b>${String(pages.length+1).padStart(2,'0')}　/　13</b></footer></section>`)
+        <footer><span>${t('Local acceptance • Providers off','本機驗收 • 供應商已停用')}　/　${sourceBuild}</span><b>${String(pages.length+1).padStart(2,'0')}　/　15</b></footer></section>`)
     }
-    page('intro',t('Weekly review acceptance','每週檢視驗收'),t('Facilitator guide and blank test record · 12 cases · Allow 30 to 45 minutes per language','主持指南及空白記錄 · 12 個情境 · 每種語言預留 30 至 45 分鐘'),`
+    page('intro',t('Weekly review acceptance','每週檢視驗收'),t('Facilitator guide and blank test record · 15 cases · Allow 45 to 60 minutes per language','主持指南及空白記錄 · 15 個情境 · 每種語言預留 45 至 60 分鐘'),`
       <div class="box"><b>${t('Start the local session','啟動本機測試')}</b>
         <p>${t('Run Start UAT.cmd from the prepared checkout. Keep the terminal open. After the ready message, open the following address in Chrome or Edge on the same computer.','在已備妥的專案內執行 Start UAT.cmd，保持終端機開啟。看到就緒訊息後，在同一部電腦用 Chrome 或 Edge 開啟下列網址。')}</p>
         <b>${demoUrl}#${lang}/01</b></div>
@@ -77,8 +77,8 @@ export async function createWorkbook(browser:Browser,folder:string) {
       <div><b>12 + 2</b>${t('No mention + unknown','未提及 + 未能判讀')}</div></div>
       <p><b>HKD · ${t('Copy one URL per line for case 01','情境 01 請每行輸入一個網址')}</b></p><p>${samplePages.join('<br>')}</p>
       <p class="eyebrow">${t('The reporting period is the previous complete Monday to Sunday in UTC. Sample answer excerpts are in English in both interfaces.','報告期間為上一個完整星期一至星期日（UTC）。兩種介面的範例答案摘錄均為英文。')}</p>`)
-    const sections=[t('Access and totals','權限及數字'),t('Evidence and decisions','依據及決定'),t('Work and measurement','工作及量度'),t('Recovery and safeguards','改善及保障')]
-    for(let i=0;i<4;i++){
+    const sections=[t('Access and totals','權限及數字'),t('Evidence and decisions','依據及決定'),t('Work and measurement','工作及量度'),t('Recovery and safeguards','改善及保障'),t('Coverage and renewal','後備安排及交接更新')]
+    for(let i=0;i<sections.length;i++){
       const cases=scenarios.slice(i*3,i*3+3)
       page('sheet',sections[i],t('One result per case. Write the actual outcome and the issue ID or evidence filename.','每個情境選一項結果，記下實際結果及問題編號或佐證檔名。'),
         cases.map(s=>{
@@ -94,7 +94,7 @@ export async function createWorkbook(browser:Browser,folder:string) {
       ${row(t('Reviewer and role','審閱員及角色'))}${row(t('Date and browser / device','日期、瀏覽器及裝置'))}
       <div class="choice">${t('Passed','通過')}${field}${t('Failed','不通過')}${field}${t('Blocked','受阻')}${field}${t('Untested','未測試')}${field}</div>
       <h3>${t('Verification checklist','核對清單')}</h3>${checklist([
-        t('I completed all 12 cases and recorded actual results for this language.','我已完成此語言的 12 個情境並記錄實際結果。'),
+        t('I completed all 15 cases and recorded actual results for this language.','我已完成此語言的 15 個情境並記錄實際結果。'),
         t('Labels, dates and error messages are clear. Keyboard and narrow-screen controls work.','標籤、日期和錯誤訊息清晰。鍵盤及窄屏幕操作正常。'),
         t('Totals match. Unknown answers stay separate. No conversion is attributed to AI.','數字吻合，未能判讀的答案分開顯示，轉換未歸因於 AI。'),
         t('Role limits and revocation work. Private drafts and decisions are absent in print.','角色限制及撤銷權限正常。列印時不含私人草稿或決定。'),
@@ -104,12 +104,12 @@ export async function createWorkbook(browser:Browser,folder:string) {
       <div class="choice">${choice(t('Accept offline build','接受離線版本'))}${choice(t('Hold and retest','暫緩並重測'))}</div>
       ${row(t('Signature and date','簽署及日期'))}`)
   }
-  pages.push(`<section class="ops"><header>AISO × FIMMICK AIP <span>SPRINT 20　/　${sourceBuild}</span></header>
+  pages.push(`<section class="ops"><header>AISO × FIMMICK AIP <span>SPRINT 30　/　${sourceBuild}</span></header>
     <h1>Joint review · 聯合覆核</h1>
     <p class="eyebrow">Operations and product leads · 營運及產品負責人</p>
     <main><div class="box">Both languages require separate signed records. Use this page for the joint decision. Provider access and deployment remain off.<br>兩種語言須有獨立簽核記錄。本頁供聯合決定使用。供應商連線及部署維持停用。</div>
     ${checklist([
-      'English and zh-HK reviewers have accepted the offline build. All 24 results have evidence.<br>英文及繁體中文審閱員均已接受離線版本，24 項測試結果有佐證。',
+      'English and zh-HK reviewers have accepted the offline build. All 30 results have evidence.<br>英文及繁體中文審閱員均已接受離線版本，30 項測試結果有佐證。',
       'Review the ranking rule. At least five changed pairs over two weeks and a 95% interval excluding 50% are needed for advice.<br>覆核排序規則。至少兩週內有五組配對次序改變，且 95% 區間不包含 50%，才會提供建議。',
       'Review the transfer tie-break. Each tied strategy needs five known outcomes. Confirm escalation ownership and response targets.<br>覆核改派平手規則。各策略需有五項已知結果。確認跟進負責人及回應目標。',
       'Review the one-claim adjustment after two same-direction misses under the same method. Managers retain the decision.<br>覆核同一方法連續兩次同方向偏差後調整一宗的規則。決定權屬管理員。',
@@ -117,7 +117,7 @@ export async function createWorkbook(browser:Browser,folder:string) {
     <h3>Evidence references and exceptions · 佐證編號及例外事項</h3>${field.repeat(2)}
     <div class="choice">${choice('Accept offline · 接受離線版本')}${choice('Hold · 暫緩')}</div>
     ${row('Operations · 營運簽署')}${row('Product / QA · 產品及品質簽署')}${row('Date · 日期')}</main>
-    <footer><span>Offline only · 只限離線驗收</span><b>13　/　13</b></footer></section>`)
+    <footer><span>Offline only · 只限離線驗收</span><b>15　/　15</b></footer></section>`)
   const html='<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><title>Weekly review UAT • 每週檢視驗收</title><style>'+style+'</style><body>'+pages.join('')+'</body></html>'
   const base=folder+'/output/pdf'
   mkdirSync(base,{recursive:true})

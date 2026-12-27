@@ -84,7 +84,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
 
   async function prepare(action:'kit'|'compare'|'export'|'template'|'validate'|'run'|'replay'|'controls'|'verify'|'refresh'|
     'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'review'|'handover'|'checkFile'|'assign',
-    file?:File,findings?:Finding[],confirmed:number[]=[],assignee?:string|null) {
+    file?:File,findings?:Finding[],confirmed:number[]=[],assignee?:string|null,backup?:string) {
     if (!profile || busy || working || stale) return
     setFreshness(undefined)
     const id=++turn.current
@@ -113,6 +113,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
         ?await pairComparison(binding,capture?{contract:files.contract,capture}:files):undefined
       if (id!==turn.current) return
       const choice=action==='save'?pendingChoice(files,actions):null
+      if(action==='save' && history[0]?.renewing && (history[0].current || history[0].renewalOwner!=='mine')) return
       const snapshotBefore=pilotAcceptance(report??null,files,actions,history)
       if(action==='save' && (!choice || !pairCheck || !snapshotBefore || Date.parse(snapshotBefore.reviewUntil)<=Date.now())) return
       if(action==='assign' && (!pairCheck || assignee===undefined || !history[0]?.authored ||
@@ -122,10 +123,11 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
         if(!pairCheck || !snapshotBefore || !canReview(history[0],snapshotBefore) || !findings || !validFindings(history[0],findings,confirmed)) return
       }
       const assignmentVersion=history[0]?.assignment?.version??0
-      const write=action==='assign'?{op:'assignPilotReviewer',expectedRevision:history[0].version,choice:{assignee,assignmentVersion}}:
+      const write=action==='assign'?{op:'assignPilotReviewer',expectedRevision:history[0].version,choice:{assignee,assignmentVersion,backup}}:
         action==='review'?{op:'recordPilotReview',expectedRevision:history[0].version,
           choice:{findings,recheck:requiredRecheck(history[0]),assignmentVersion}}:
-        choice?{op:'recordPilotFollowup',expectedRevision:history[0]?.version??0,choice:{...choice,reviewUntil:snapshotBefore?.reviewUntil}}:null
+        choice?{op:'recordPilotFollowup',expectedRevision:history[0]?.version??0,choice:{...choice,
+          renewalVersion:history[0]?.renewalVersion??undefined,reviewUntil:snapshotBefore?.reviewUntil}}:null
       const send=(save:boolean)=>fetch('/api/dashboard/clients/'+encodeURIComponent(clientId)+'/weekly-review',{
         method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({...(save?write:{op:'preparePilot'}),pairCheck,
@@ -341,7 +343,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
     </section>}
     {report?.localReview==='complete' && <WeeklyIntake local={report} files={files} actions={actions}
       history={history} changed={changed} freshness={freshness} reviewers={reviewers}
-      assign={id=>prepare('assign',undefined,undefined,[],id)}
+      assign={(id,backup)=>prepare('assign',undefined,undefined,[],id,backup)}
       disabled={disabled} prepare={prepare} clear={()=>resetFiles()}
       setActions={values=>{setFreshness(undefined);setActions(values)}}/>}
     <section data-testid="pilot-readiness" className="space-y-2 rounded-xl border border-border p-3">

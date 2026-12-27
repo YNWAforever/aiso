@@ -247,6 +247,40 @@ async function runCases(page:Page,lang:Locale) {
   expect(await panel.locator('ol li').count()).toBe(0)
   expect(await page.getByTestId('executive-report-body').isVisible()).toBe(true)
   await shot('12',panel)
+
+  const inbox=page.getByTestId('pilot-reminders')
+  const ops=t.inbox
+  const readOps=async()=>{
+    const [file]=await Promise.all([page.waitForEvent('download'),btn(ops.download).click()])
+    const raw=readFileSync(await file.path(),'utf8')
+    expect(raw).not.toMatch(/Harbour Bags|海港手袋|clientId|accountId|reviewer|backup_id|actor_id|pairCheck/i)
+    const result=JSON.parse(raw)
+    expect(result).toMatchObject({humanSignoff:'pending',languages:{en:'pending','zh-HK':'pending'},pilot:'hold',externalSpend:0})
+    return result
+  }
+  await current('13')
+  await inbox.getByText(ops.standby).waitFor()
+  await inbox.getByLabel(ops.mine).check()
+  await inbox.getByText(ops.standby).waitFor()
+  expect((await readOps()).counts.covered).toBe(1)
+  await shot('13',inbox)
+  await current('14')
+  await btn(ops.take).click()
+  await btn(ops.release).waitFor()
+  await btn(ops.refresh).click()
+  await btn(ops.release).click()
+  await inbox.getByText(ops.escalation.unowned).waitFor()
+  expect((await readOps()).counts).toMatchObject({overdue:1,unowned:1})
+  await shot('14',inbox)
+  await current('15')
+  await btn(ops.renew).click()
+  await inbox.getByRole('button',{name:ops.cancel,exact:true}).click()
+  await btn(ops.renew).click()
+  await btn(ops.start).click()
+  await inbox.getByText(ops.task.renewing,{exact:false}).waitFor()
+  await btn(ops.refresh).click()
+  expect((await readOps()).counts).toMatchObject({overdue:1,renewing:1,open:2})
+  await shot('15',inbox)
 }
 
 if(process.env.WEEKLY_UAT_SERVE==='1') {
@@ -367,7 +401,7 @@ if(process.env.WEEKLY_UAT_SERVE==='1') {
     }
     writeFileSync(output+'/blank-record.json',text)
     await page.emulateMedia({media:'print'})
-    expect(await page.locator('.uat-row:visible').count()).toBe(12)
+    expect(await page.locator('.uat-row:visible').count()).toBe(scenarios.length)
     await page.emulateMedia({media:'screen'})
     for(const locale of locales){
       await page.getByRole('button',{name:locale==='en'?'English':'繁體中文',exact:true}).click()

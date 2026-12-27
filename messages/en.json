@@ -269,6 +269,15 @@
         "unavailable": "The current review has expired. Run a fresh check."
       }
     },
+    "cover": {
+      "backup": "Backup reviewer",
+      "none": "No backup",
+      "gap": "No independent backup is available. The primary can still review.",
+      "scope": "Choose both reviewers before saving. A backup can review only after the author makes them primary.",
+      "mine": "You are the backup. Wait for the author to make you the primary reviewer.",
+      "named": "Backup reviewer · {name}",
+      "lost": "Backup access changed. Select a new backup."
+    },
     "assignment": {
       "workload": "Reviewer workload",
       "totals": "Active reviews {reviews} · Due soon {urgent} · Work items {work}",
@@ -292,6 +301,14 @@
       "carried": "Unresolved findings from the previous validation still need an independent check."
     },
     "inbox": {
+      "coverage": "Covered {covered} · Without backup {exposed}",
+      "standby": "Backup duty · No review authority",
+      "cover": {
+        "covered": "Primary and backup assigned",
+        "single": "Primary only · No backup",
+        "unassigned": "No reviewer assigned",
+        "lost": "Coverage lost · Check the assignment"
+      },
       "download": "Download operations report",
       "summary": {
         "overdue": "Overdue",
@@ -377,6 +394,8 @@
         "escalate": "Escalation needed"
       },
       "next": {
+        "takeOver": "The renewal owner is unavailable. Take over renewal in the dashboard before saving.",
+        "owned": "Another manager owns this renewal. Only the current owner can save a replacement.",
         "renewing": "Renewal started. Validate fresh evidence and compare both files before saving a replacement.",
         "renew": "The handover deadline has passed. Refresh the evidence before review.",
         "reassign": "Choose another eligible reviewer for this entry.",

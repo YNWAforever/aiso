@@ -133,6 +133,7 @@ export function WeeklyPilotReminders(){
         </div>)}
       </dl>
       <p className="text-xs">{t('overview',{n:data.summary.total,checked:data.summary.checked,unowned:data.summary.unowned})}</p>
+      <p className="text-xs font-medium">{t('coverage',{covered:data.summary.covered,exposed:data.summary.exposed})}</p>
     </div>}
     {data && !data.rows.length && <p role="status">{t('empty')}</p>}
     <ul className="divide-y divide-border">
@@ -143,6 +144,7 @@ export function WeeklyPilotReminders(){
           <div className="min-w-0 space-y-1">
             <p className="break-words font-semibold">{row.name} · {t('entry',{n:row.version})}</p>
             <p>{t('task.'+task)}{row.mine && <span className="ml-2 font-semibold">{t('yours')}</span>}</p>
+            {row.coverage!=='closed' && <p className="text-xs font-medium">{t(row.standby?'standby':'cover.'+row.coverage)}</p>}
             {!!row.open && <p className="text-xs text-tone-warning-fg">{t(row.carried?'carried':'open',{n:row.open})}</p>}
             {row.escalation!=='none' && <p className="text-xs font-semibold">{t('escalation.'+row.escalation)}</p>}
             <p className={'text-xs tabular-nums '+(urgency==='later'?'text-muted-foreground':'font-semibold text-tone-warning-fg')}>

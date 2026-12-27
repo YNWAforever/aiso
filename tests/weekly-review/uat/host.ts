@@ -7,6 +7,7 @@ import {build} from 'vite'
 import {ids} from '../../../__tests__/enterprise/fixture'
 import {call,editor,path,resetActor,scope,seed,session} from '../../../__tests__/weekly-review/fixture'
 import {pastWork} from '../../../__tests__/weekly-review/past-work'
+import {addPilotReviewer} from '../../../__tests__/weekly-review/peer-fixture'
 import {createExecutiveReport,decideEnterpriseArtifact,readEnterpriseArtifact} from '@/lib/enterprise/store'
 import {weeklyPeriod} from '@/lib/integrations/weekly-review/policy'
 import {weeklyRequest} from '@/lib/integrations/weekly-review/service'
@@ -15,7 +16,7 @@ import {demoUrl,samplePages,scenarios,type Locale,type Scenario} from './scenari
 
 const run=process.env.WEEKLY_UAT_WALKTHROUGH
 export const output=run==='baseline' || run==='retest'
-  ? 'artifacts/weekly-review-walkthrough/'+run : 'artifacts/weekly-review-uat'
+  ? 'artifacts/weekly-review-walkthrough/'+run : 'artifacts/weekly-review-s30/uat'
 const customers='/api/dashboard/weekly-reviews'
 const operations=new Set(['grant','revoke','request','decide','createWork','assignWork','startWork','completeWork',
   'measureWork','acknowledgeWork','escalateWork','startRecovery','checkRecovery','captureHealth','trackRecovery'])
@@ -58,6 +59,7 @@ async function prepare(test:Scenario,lang:Locale) {
     [ids.account,ids.client,zh?'海港手袋':'Harbour Bags',zh?'行山用品':'Trail Essentials'])
   await pg.exec('set role aeo_app')
   const stage=test.stage
+  let manager=ids.manager
   const period=weeklyPeriod(new Date())
   const artifact=await createExecutiveReport(scope,ids.manager,period,lang)
   const artifactId=String(artifact.id)
@@ -72,7 +74,42 @@ async function prepare(test:Scenario,lang:Locale) {
   if (stage!=='fresh') {
     const {revision}=await apply({op:'grant',revision:0,settings:localSettings})
     const key={revision,...release}
-    if (stage==='outcome') await pastWork(revision)
+    if(stage==='standby' || stage==='expired' || stage==='renewal'){
+      // Only the in-process test adapter is used to prepare evidence. Interactive requests use null.
+      const local=async(body:object)=>{
+        const res=await call(body)
+        if(!res.ok) throw Error('Unable to prepare the offline review')
+        return res.json()
+      }
+      const primary=await addPilotReviewer('Case reviewer')
+      const backup=await addPilotReviewer('Case backup')
+      await local({op:'diagnose'})
+      const diagnosticAt=(await local({op:'rehearseSandbox',revision})).diagnostic.checkedAt
+      await local({op:'rehearseSandbox',revision,diagnosticAt,runVersion:1})
+      const base={revision,diagnosticAt,runVersion:2}
+      await local({...base,op:'decideSandbox',reviewVersion:0,decision:'accept'})
+      await local({...base,op:'validateSandbox',reviewVersion:1,validationVersion:0})
+      const scopeCheck={...base,reviewVersion:1,validationVersion:1,pairCheck:'c'.repeat(64)}
+      await local({...scopeCheck,op:'recordPilotFollowup',expectedRevision:0,
+        choice:{source:'fixture',contractRevision:7,actions:Array(6).fill('request')}})
+      await local({...scopeCheck,op:'assignPilotReviewer',expectedRevision:1,
+        choice:{assignee:primary,backup,assignmentVersion:0}})
+      if(stage==='standby') manager=backup
+      else{
+        if(stage==='renewal'){
+          session.user=primary
+          await local({...scopeCheck,op:'recordPilotReview',expectedRevision:1,
+            choice:{assignmentVersion:1,findings:['clear','mismatch','clear','clear','escalate','clear']}})
+          session.user=ids.manager
+        }
+        await pg.exec('reset role')
+        await pg.query("update weekly_review_pilot_history set review_until=clock_timestamp()-interval '1 minute' where account_id=$1 and client_id=$2 and grant_revision=$3",
+          [ids.account,ids.client,revision])
+        await pg.exec('set role aeo_app')
+        if(stage==='renewal') await apply({op:'managePilot',kind:'take',revision,version:1,expectedRevision:0})
+      }
+    }
+    else if (stage==='outcome') await pastWork(revision)
     else if (stage!=='granted' && stage!=='unapproved') {
       await apply({op:'request',...key})
       if (stage!=='draft') {
@@ -92,7 +129,7 @@ async function prepare(test:Scenario,lang:Locale) {
     }
   }
   if(session.tasks.length) throw Error('Unexpected background task')
-  session.user={reviewer:ids.admin,manager:ids.manager,editor}[test.role]
+  session.user={reviewer:ids.admin,manager,editor}[test.role]
   const snapshot=(await readEnterpriseArtifact(scope,artifactId))!.payload
   return {id:test.id,lang,token:randomUUID(),clientId:ids.client,release,snapshot,period,approved:stage!=='unapproved'}
 }
@@ -152,7 +189,8 @@ export async function startDemo(assets:{js:string;css:string},interactive=false)
       }
       if(!active || req.headers['x-weekly-run']!==active.token) return reply(409,{error:'CASE_CHANGED'})
       if(url.pathname!==path && url.pathname!==customers) return reply(404)
-      if(req.method==='POST' && !operations.has(body?.op)) return reply(403)
+      if(req.method==='POST' && !operations.has(body?.op) &&
+        !(body?.op==='managePilot' && (active.id==='14' || active.id==='15'))) return reply(403)
       if(body?.op==='grant' && (body.settings?.simulate!==false || body.settings?.currency!=='HKD' ||
         !Array.isArray(body.settings?.pages) || body.settings.pages.length!==2 ||
         !samplePages.every(p=>body.settings.pages.includes(p)))) return reply(400,{error:'SAMPLE_ONLY'})

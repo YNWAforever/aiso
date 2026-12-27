@@ -221,7 +221,7 @@ it('renews through a new validation and file comparison, preserves old deadlines
   base.validationVersion=2
   expect((await save(1)).status).toBe(409)
   const fresh='f'.repeat(64)
-  const renewed=await call({...base,op:'recordPilotFollowup',expectedRevision:1,pairCheck:fresh,choice:entry})
+  const renewed=await call({...base,op:'recordPilotFollowup',expectedRevision:1,pairCheck:fresh,choice:{...entry,renewalVersion:1}})
   expect(renewed.status).toBe(200)
   const result=await renewed.json()
   expect(result.history[0]).toMatchObject({version:2,renewedFrom:1,assignment:null,review:null,renewing:false})
@@ -248,4 +248,93 @@ it('refuses unknown controls, stale or foreign entries, non-managers, revoked gr
   expect((await operate('take')).status).toBe(409)
   process.env.FEATURE_WEEKLY_REVIEW='0'
   expect((await operate('take')).status).toBe(404)
+})
+
+const cover=(assignee:string|null,backup:string|null,assignmentVersion=0)=>call({...input(assignee,assignmentVersion),
+  choice:{assignee,backup,assignmentVersion}})
+async function changeRole(profile:string,role:string,version:number){
+  const pg=session.pg!
+  await pg.exec('reset role')
+  try{
+    const result=await pg.query<{changed:string}>("select enterprise_set_role($1,$2,$3,$4,$5,$6,'Coverage test') as changed",
+      [ids.account,ids.manager,profile,role,version,randomUUID()])
+    expect(result.rows[0].changed).not.toBe('CONFLICT')
+  }finally{await pg.exec('set role aeo_app')}
+}
+
+it('keeps backup coverage independent and prevents implicit promotion or stale writes',async()=>{
+  await save()
+  expect((await cover(first,first)).status).toBe(400)
+  expect((await cover(null,second)).status).toBe(400)
+  for(const target of [editor,ids.manager,ids.outsider]){
+    expect((await cover(first,target)).status).toBe(409)
+  }
+  expect((await cover(first,second)).status).toBe(200)
+  expect((await cover(first,second,1)).status).toBe(409)
+  expect((await reminders()).summary).toMatchObject({covered:1,exposed:0})
+  session.user=second
+  const view=await current()
+  expect(view.history[0].assignment).toMatchObject({mine:false,backup:{mine:true,active:true}})
+  expect((await reminders('group=pilot&mine=1')).rows).toMatchObject([{coverage:'covered',standby:true}])
+  expect((await review(1)).status).toBe(409)
+  resetActor()
+  expect((await cover(second,first,1)).status).toBe(200)
+  session.user=first
+  expect((await review(1)).status).toBe(409)
+  expect((await review(2)).status).toBe(409)
+  session.user=second
+  expect((await review(2)).status).toBe(200)
+  expect((await reminders()).rows[0].coverage).toBe('closed')
+  expect((await reminders()).summary.covered).toBe(0)
+})
+
+it('surfaces coverage gaps and does not revive an old backup role after restoration',async()=>{
+  const standby=await addPilotReviewer('Standby')
+  await save()
+  expect((await assign(first)).status).toBe(200)
+  expect((await reminders()).rows[0].coverage).toBe('single')
+  expect((await cover(first,standby,1)).status).toBe(200)
+  await changeRole(standby,'viewer',1)
+  await changeRole(standby,'manager',2)
+  expect((await reminders()).rows[0].coverage).toBe('lost')
+  expect((await reminders()).summary.exposed).toBe(1)
+  expect((await current()).history[0].assignment.backup).toMatchObject({active:false,name:null})
+  session.user=standby
+  expect((await reminders('group=pilot&mine=1')).rows).toEqual([])
+  resetActor()
+  expect((await cover(first,standby,2)).status).toBe(200)
+  expect((await reminders()).rows[0].coverage).toBe('covered')
+  expect((await assign(null,3)).status).toBe(200)
+  expect((await reminders()).rows[0].coverage).toBe('unassigned')
+})
+
+it('requires the current renewal owner and version after takeover, even after restoring the original role',async()=>{
+  const owner=await addPilotReviewer('Renewal owner')
+  await save()
+  await expire()
+  session.user=owner
+  expect((await operate('take')).status).toBe(200)
+  expect((await operate('renew',1)).status).toBe(200)
+  resetActor()
+  expect((await call({...base,op:'validateSandbox'})).status).toBe(200)
+  base.validationVersion=2
+  const replace=(renewalVersion?:number)=>call({...base,op:'recordPilotFollowup',expectedRevision:1,
+    pairCheck:'e'.repeat(64),choice:{...entry,renewalVersion}})
+  expect((await current()).history[0].renewalOwner).toBe('other')
+  expect((await replace(2)).status).toBe(409)
+  await changeRole(owner,'viewer',1)
+  await changeRole(owner,'manager',2)
+  session.user=owner
+  expect((await current()).history[0].renewalOwner).toBe('vacant')
+  expect((await replace(2)).status).toBe(409)
+  session.user=second
+  const takes=await Promise.all([operate('renew',2),operate('renew',2)])
+  expect(takes.map(r=>r.status).sort()).toEqual([200,409])
+  expect((await current()).history[0]).toMatchObject({renewalOwner:'mine',renewalVersion:3})
+  expect((await replace()).status).toBe(409)
+  expect((await replace(2)).status).toBe(409)
+  const saves=await Promise.all([replace(3),replace(3)])
+  expect(saves.map(r=>r.status).sort()).toEqual([200,409])
+  expect((await current()).history[0]).toMatchObject({renewedFrom:1,renewing:false,assignment:null,review:null})
+  expect((await review(0,2)).status).toBe(409)
 })
