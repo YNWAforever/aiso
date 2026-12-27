@@ -78,4 +78,4 @@ node node_modules/vitest/vitest.mjs run __tests__/weekly-review --maxWorkers=2
 node node_modules/vitest/vitest.mjs run --config tests/weekly-review/vitest.config.ts --testTimeout=600000 --hookTimeout=180000
 ~~~
 
-The local output directory is `artifacts/weekly-review-s25/`. Profiles are reusable. Mapped examples and approvals in the tests belong to expiring, disposable sessions. A new validation needs a new packet. See also [human acceptance](weekly-review-uat-walkthrough.md) and [feature rollback](weekly-review-release.md).
+The local output directory is `artifacts/weekly-review-s26/`. Profiles are reusable. Mapped examples and approvals in the tests belong to expiring, disposable sessions. A new validation needs a new packet. See also [human acceptance](weekly-review-uat-walkthrough.md) and [feature rollback](weekly-review-release.md).

@@ -14,6 +14,8 @@ import {readCapture,checkIntake,intakeText} from '@/lib/integrations/weekly-revi
 import {checkOrigin,compareRevision} from '@/lib/integrations/weekly-review/provenance'
 import {governanceReport,pendingChoice,pilotAcceptance,type Delivery,type FollowUps,type PilotEntry} from '@/lib/integrations/weekly-review/pilot-governance'
 import {WeeklyIntake} from './WeeklyIntake'
+import {canReview,pilotHandover,validFindings} from '@/lib/integrations/weekly-review/pilot-handover'
+import type {Finding} from '@/lib/integrations/weekly-review/pilot-governance'
 
 type Props={
   clientId:string;revision:number;diagnosticAt:string;binding:PilotContext['binding'];busy:boolean
@@ -74,7 +76,8 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   }
 
   async function prepare(action:'kit'|'compare'|'export'|'template'|'validate'|'run'|'replay'|'controls'|'verify'|'refresh'|
-    'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment',file?:File) {
+    'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'review'|'handover',
+    file?:File,findings?:Finding[]) {
     if (!profile || busy || working || stale) return
     const id=++turn.current
     setWorking(true)
@@ -89,7 +92,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
     if(next!==evidence || action==='controls' || action==='contract') resetFiles()
     if(action==='capture') resetFiles({contract:files.contract})
     try {
-      // Only the explicit save sends six pending actions, a declared source and a revision.
+      // Only explicit writes carry controlled action or finding codes. Files and identifiers stay local.
       const limit=action==='validate'?catalogueLimit:action==='replay'?interopLimit:mappedLimit
       const text=file && (action==='contract' || action==='capture' || action==='candidate' || action==='origin')
         ? await intakeText(file,action==='candidate'?'contract':action) :
@@ -101,16 +104,23 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
       if (id!==turn.current) return
       const choice=action==='save'?pendingChoice(files,actions):null
       if(action==='save' && !choice) return
+      if(action==='refresh') setChanged(false)
+      if(action==='review'){
+        const local=pilotAcceptance(report??null,files,actions,history)
+        if(!local || !canReview(history[0],local) || !findings || !validFindings(history[0],findings)) return
+      }
+      const write=action==='review'?{op:'recordPilotReview',expectedRevision:history[0].version,choice:{findings}}:
+        choice?{op:'recordPilotFollowup',expectedRevision:history[0]?.version??0,choice}:null
       const send=(save:boolean)=>fetch('/api/dashboard/clients/'+encodeURIComponent(clientId)+'/weekly-review',{
         method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({...(save?{op:'recordPilotFollowup',expectedRevision:history[0]?.version??0,choice}:{op:'preparePilot'}),
+        body:JSON.stringify({...(save?write:{op:'preparePilot'}),
           revision,diagnosticAt,runVersion:binding.runVersion,
           reviewVersion:binding.reviewVersion,validationVersion:binding.validationVersion}),
       })
-      let res=await send(!!choice)
+      let res=await send(!!write)
       if(id!==turn.current) return
       // Refresh the observation after a concurrent write. Never repeat the write.
-      if(choice){
+      if(write){
         setChanged(res.status===409)
         if(res.status===409) res=await send(false)
       }
@@ -168,6 +178,10 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
       else if(incoming) resetFiles({contract:incoming})
       else if(capture) resetFiles({contract:files.contract,capture})
       else if(origin) setFiles({...files,origin})
+      else if(action==='handover'){
+        const result=pilotHandover(snapshot,files,actions,records)
+        if(result) download(result,'weekly-pilot-handover.json')
+      }
       else if(action==='assessment'){
         const result=pilotAcceptance(snapshot,files,actions,records)
         if(result) download(result,'weekly-pilot-acceptance.json')

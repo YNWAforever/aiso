@@ -38,6 +38,8 @@ Compare a candidate from the same declared source with the selected mapping. Bot
 
 ## Manager history and acceptance
 
+After saving, follow [independent review and pilot handover](creativemax-independent-review.md). A completed exercise still requires a separate manager to check the latest entry before a handover can be prepared.
+
 Complete the [existing local controls](creativemax-controlled-pilot.md). After loading the example files, review the six next actions. The **Save pending follow-ups** button creates an append-only entry. **Download follow-up register** and **Download acceptance checks** are read-only. Neither selecting an escalation nor saving one sends a message.
 
 The history lists the ten newest entries for the active grant, with each record marked as current or earlier validation. Expand an entry to see its six choices. The record holds a declared source and revision. It is a record of follow-ups, with no claim that the server verified browser files. Only the latest current entry can satisfy the saved-choice check. The server rejects a lower revision in the same validation and source, duplicate observations, out-of-date writes and writes with a nonempty queue. If another manager writes first, review the refreshed history before saving again.
@@ -57,7 +59,7 @@ The browser test first records a correction and an escalation, verifies an incom
 
 Migration `147_weekly_review_pilot_history.sql` follows 146. The application role has SELECT and INSERT only. Each row references the exact validation and account-scoped actor. No evidence file, digest, signature, free text, authority decision or secret is stored. The existing manager operation reads history. The explicit `recordPilotFollowup` operation submits only fixed choices, declared source, contract revision and existing version metadata. The account lock serialises updates and the write checks the latest applicable versions again.
 
-This sprint exercised migrations only in disposable local databases. No hosted migration was applied. Keep the feature disabled in any environment without migration 147. For rollback, hide the feature and preserve the append-only history. No schema removal is needed.
+This sprint exercised migrations only in disposable local databases. No hosted migration was applied. Keep the feature disabled in environments missing migration 147 or 148. For rollback, hide the feature and preserve the append-only history. No schema removal is needed.
 
 ### Local tests
 

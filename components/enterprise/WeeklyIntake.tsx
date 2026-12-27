@@ -4,6 +4,9 @@ import {useEffect,useState} from 'react'
 import {useTranslations} from 'next-intl'
 import type {pilotReport} from '@/lib/integrations/weekly-review/pilot'
 import {criteria,followUps,pilotAcceptance,type Delivery,type FollowUps,type PilotEntry} from '@/lib/integrations/weekly-review/pilot-governance'
+import type {Finding} from '@/lib/integrations/weekly-review/pilot-governance'
+import {canReview,pilotHandover,reviewState} from '@/lib/integrations/weekly-review/pilot-handover'
+import {WeeklyPeerReview} from './WeeklyPeerReview'
 
 type Props={
   local:NonNullable<ReturnType<typeof pilotReport>>
@@ -13,7 +16,8 @@ type Props={
   disabled:boolean
   history:PilotEntry[]
   changed:boolean
-  prepare:(action:'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment',file?:File)=>Promise<void>
+  prepare:(action:'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'refresh'|'review'|'handover',
+    file?:File,findings?:Finding[])=>Promise<void>
   clear:()=>void
 }
 const button='inline-flex min-h-11 items-center rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60'
@@ -30,7 +34,9 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
     return ()=>clearTimeout(timer)
   },[deadline,local.validUntil])
   const assessment=pilotAcceptance(local,files,actions,history,now)
-  if(!assessment) return null
+  const handover=pilotHandover(local,files,actions,history,now)
+  if(!assessment || !handover) return null
+  const reissue=assessment.checks.saved && (handover.independent==='inactive' || handover.independent==='returned')
   const {register:report,comparison,provenance}=assessment
   const {contract,capture,status}=report.review
   const error=contract.status!=='matched'?contract.status:capture.status
@@ -111,8 +117,8 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
       <h6 className="font-semibold">{t('assurance.history')}</h6>
       <p className="text-xs">{t('intake.registerHelp')}</p>
       {changed && <p className="text-xs text-tone-warning-fg" role="alert">{t('assurance.changed')}</p>}
-      <button type="button" className={button} disabled={disabled || !assessment.checks.revision || assessment.checks.saved}
-        onClick={()=>prepare('save')}>{t('assurance.save')}</button>
+      <button type="button" className={button} disabled={disabled || !assessment.checks.revision || (assessment.checks.saved && !reissue)}
+        onClick={()=>prepare('save')}>{t(reissue?'peer.resubmit':'assurance.save')}</button>
       <div aria-live="polite" className="space-y-2 text-xs">
         {!history.length && <p>{t('assurance.empty')}</p>}
         {history.map(entry=><details key={entry.version} className="rounded-lg bg-muted/60 p-3">
@@ -123,8 +129,12 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
               {' '}{t('assurance.recorded',{date:entry.recordedAt.slice(0,16).replace('T',' ')})}
             </span>
           </summary>
+          <p className="mt-2 font-medium">{t('peer.status.'+reviewState(entry))}
+            {entry.review && ' · '+t('assurance.recorded',{date:entry.review.recordedAt.slice(0,16).replace('T',' ')})}
+          </p>
           <dl className="mt-2 space-y-2">{report.rows.map((row,i)=><div key={row.gate} className="flex flex-wrap justify-between gap-1">
-            <dt>{t('pilotGate.'+row.gate)}</dt><dd>{t('intake.action.'+entry.actions[i])}</dd>
+            <dt>{t('pilotGate.'+row.gate)}</dt><dd>{t('intake.action.'+entry.actions[i])}
+              {entry.review && ' · '+t('peer.finding.'+entry.review.findings[i])}</dd>
           </div>)}</dl>
         </details>)}
       </div>
@@ -139,5 +149,9 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
       </div>)}</dl>
       <button type="button" className={button} disabled={disabled} onClick={()=>prepare('assessment')}>{t('assurance.export')}</button>
     </section>
+    <WeeklyPeerReview key={[history[0]?.version,history[0]?.authored,handover.independent,assessment.checks.revision].join('-')}
+      entry={history[0]} handover={handover} eligible={canReview(history[0],assessment)}
+      disabled={disabled} refresh={()=>prepare('refresh')} review={values=>prepare('review',undefined,values)}
+      download={()=>prepare('handover')}/>
   </>
 }

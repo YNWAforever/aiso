@@ -22,8 +22,9 @@ import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 import {signedExample} from './intake-fixture'
 import origins from './fixtures/origin-examples.json'
+import {addPilotReviewer} from '../../__tests__/weekly-review/peer-fixture'
 
-const output = 'artifacts/weekly-review-s25'
+const output = 'artifacts/weekly-review-s26'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -77,6 +78,7 @@ async function exercise(lang:string,acceptance:boolean) {
   const comparisonBodies:string[]=[]
   const pilotBodies:string[]=[]
   const historyBodies:string[]=[]
+  const peerBodies:string[]=[]
   let failSnapshot = false
   let failAnswers = false
   page.on('pageerror', err => errors.push(err.message))
@@ -96,6 +98,7 @@ async function exercise(lang:string,acceptance:boolean) {
       if (req.method()==='POST' && req.postDataJSON()?.op==='prepareCompatibility') comparisonBodies.push(req.postData()!)
       if (req.method()==='POST' && req.postDataJSON()?.op==='preparePilot') pilotBodies.push(req.postData()!)
       if (req.method()==='POST' && req.postDataJSON()?.op==='recordPilotFollowup') historyBodies.push(req.postData()!)
+      if (req.method()==='POST' && req.postDataJSON()?.op==='recordPilotReview') peerBodies.push(req.postData()!)
       if (failSnapshot && url.pathname==='/api/dashboard/weekly-reviews' && req.method()==='POST') {
         failSnapshot=false
         return intercept.fulfill({ status:500,contentType:'application/json',body:'{}' })
@@ -538,10 +541,65 @@ async function exercise(lang:string,acceptance:boolean) {
       const held=JSON.parse(await pilotFile(a.export))
       expect(held.outstanding).toEqual(['followUps'])
       expect(held.history).toHaveLength(1)
+      const peer=await addPilotReviewer()
+      const panel=pilot.getByTestId('peer-review')
+      const handover=pilot.getByTestId('pilot-handover')
+      const changeReviewer=async(user:string)=>{
+        session.user=user
+        await button(t.peer.refresh).click()
+        await page.locator('[data-testid="weekly-pilot"][aria-busy="false"]').waitFor()
+      }
+      const assess=async(findings:string[])=>{
+        const selects=panel.getByRole('combobox')
+        await selects.first().waitFor()
+        expect(await selects.count()).toBe(6)
+        expect(await button(t.peer.record).isDisabled()).toBe(true)
+        for(const [i,value] of findings.entries()) await selects.nth(i).selectOption(value)
+        expect(await button(t.peer.record).isEnabled()).toBe(true)
+      }
+      await panel.getByText(t.peer.separation).waitFor()
+      expect(await button(t.peer.record).count()).toBe(0)
+      await capture('peer-author','peer-review')
+      await changeReviewer(peer)
+      await assess(['clear','mismatch','clear','clear','escalate','clear'])
+      expect(await panel.locator('select').nth(1).locator('[value="clear"]').isDisabled()).toBe(true)
+      await capture('peer-findings','peer-review')
+      await audit('peer-review','[data-testid="peer-review"]')
+      await button(t.peer.record).click()
+      await handover.getByText(t.peer.next.correct).waitFor()
+      await capture('handover-exceptions','pilot-handover')
+      const blocked=await pilotFile(t.peer.download)
+      const firstCheck=JSON.parse(blocked)
+      expect(firstCheck).toMatchObject({status:'blocked',next:'correct',independent:'returned',acceptance:'held',
+        exceptions:[{gate:'sandboxAccess',finding:'mismatch'},{gate:'operations',finding:'escalate'}]})
+      writeFileSync(output+'/handover-blocked-'+lang+'.json',blocked)
+      await changeReviewer(ids.manager)
       await register.getByLabel(t.pilotGate.sandboxAccess).selectOption('request')
       await register.getByLabel(t.pilotGate.operations).selectOption('request')
       await button(a.save).click()
       await exercise.getByText(a.result.complete).waitFor()
+      await panel.getByText(t.peer.separation).waitFor()
+      await handover.getByText(t.peer.next.independent).waitFor()
+      expect(await handover.getByTestId('peer-exceptions').count()).toBe(1)
+      await capture('handover-recheck','pilot-handover')
+      await changeReviewer(peer)
+      await assess(Array(6).fill('clear'))
+      await button(t.peer.record).click()
+      await handover.getByText(t.peer.next.handover).waitFor()
+      await changeReviewer(ids.manager)
+      await panel.getByText(t.peer.status.checked).waitFor()
+      await capture('peer-complete','peer-review')
+      await capture('handover-prepared','pilot-handover')
+      const packet=await pilotFile(t.peer.download)
+      const finalCheck=JSON.parse(packet)
+      expect(finalCheck).toMatchObject({format:'weekly-pilot-handover.v1',status:'prepared',next:'handover',
+        independent:'checked',acceptance:'held',pilot:'hold',liveRelease:'blocked',vendorConnected:false,
+        languages:{en:'pending','zh-HK':'pending'},humanSignoff:'pending',externalSpend:0,exceptions:[],
+        reviews:[{version:2,state:'checked'},{version:1,state:'returned'}]})
+      expect(finalCheck.pending).toHaveLength(6)
+      expect(packet).not.toMatch(/author_id|reviewer_id|accountId|clientId|sha256|digest|signature|packet|capture-1|local_start/i)
+      expect(packet).not.toContain(peer)
+      writeFileSync(output+'/handover-'+lang+'.json',packet)
       await records.locator('summary').nth(1).click()
       await capture('followup-history','pilot-history')
       await capture('local-acceptance-checks','pilot-acceptance')
@@ -556,6 +614,7 @@ async function exercise(lang:string,acceptance:boolean) {
       await capture('pilot','weekly-pilot')
       await page.setViewportSize({width:375,height:812})
       await capture('history-mobile','pilot-history')
+      await capture('handover-mobile','pilot-handover')
       await capture('acceptance-mobile','pilot-acceptance')
       await capture('governance-mobile','governance')
       await capture('intake-mobile','intake')
@@ -593,7 +652,19 @@ async function exercise(lang:string,acceptance:boolean) {
       await button(t.profileReset).click()
       expect(await button(t.pilotExport).count()).toBe(0)
       expect(await pilot.getByTestId('governance').count()).toBe(0)
-      expect(pilotBodies).toHaveLength(32)
+      expect(pilotBodies).toHaveLength(38)
+      expect(peerBodies).toHaveLength(2)
+      for(const [i,body] of peerBodies.entries()){
+        const parsed=JSON.parse(body)
+        expect(Object.keys(parsed.choice)).toEqual(['findings'])
+        expect(parsed.expectedRevision).toBe(i+1)
+        expect(body).not.toMatch(/actorId|reviewerId|digest|signature|ticket|packet|accountId|clientId|sha256|capture-1|local_start/i)
+      }
+      const pg=session.pg!
+      await pg.exec('reset role')
+      await pg.query("select enterprise_set_role($1,$2,$3,'viewer',1,$4,'End reviewer fixture')",
+        [ids.account,ids.manager,peer,randomUUID()])
+      await pg.exec('set role aeo_app')
       expect(historyBodies).toHaveLength(2)
       for(const value of historyBodies){
         expect(Object.keys(JSON.parse(value).choice).sort()).toEqual(['actions','contractRevision','source'])

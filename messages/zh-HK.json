@@ -240,6 +240,46 @@
       "expiry": "有效期有變",
       "unchanged": "頁數及有效期不變"
     },
+    "peer": {
+      "title": "獨立覆核",
+      "refresh": "重新載入覆核記錄",
+      "resubmit": "儲存新記錄以供覆核",
+      "separation": "你儲存了這筆記錄，須由另一位具有效權限的管理員覆核。",
+      "match": "請載入相同來源及版本的檔案，並完成尚未結束的比較。",
+      "scope": "逐項核對已儲存的跟進選項。待修正或上報事項必須註明問題。此操作只會記錄覆核結果。",
+      "choose": "選擇覆核結果",
+      "record": "記錄獨立覆核結果",
+      "handover": "試行交接",
+      "exceptions": "尚待處理的例外事項 · {count}",
+      "from": "記錄 {version}",
+      "unsaved": "未儲存選項",
+      "pending": "暫緩連線試行。英文及繁體中文均待真人簽核。",
+      "download": "下載交接報告",
+      "status": {
+        "missing": "尚未儲存記錄",
+        "stale": "過往驗證",
+        "inactive": "管理員權限已變更",
+        "waiting": "等待另一位管理員覆核",
+        "returned": "已記錄覆核結果，仍有例外事項",
+        "checked": "已記錄獨立覆核結果"
+      },
+      "finding": {
+        "clear": "未發現問題",
+        "missing": "欠缺依據",
+        "mismatch": "依據不符",
+        "expired": "依據已過期",
+        "escalate": "須上報跟進"
+      },
+      "next": {
+        "revision": "交接前請先處理合約版本。",
+        "replace": "管理員權限已變更，請儲存新記錄。",
+        "save": "請儲存現有跟進選項以供獨立覆核。",
+        "correct": "請處理覆核發現的問題，再儲存新記錄以供覆核。",
+        "independent": "最新記錄須經獨立覆核。",
+        "evidence": "請完成尚餘的依據核對。",
+        "handover": "離線交接資料已備妥，等待真人審閱。"
+      }
+    },
     "pilotGate": {
       "vendorContract": "供應商工具清單及結構",
       "sandboxAccess": "沙盒授權及互通驗證",

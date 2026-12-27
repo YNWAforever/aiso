@@ -240,6 +240,46 @@
       "expiry": "Expiry changed",
       "unchanged": "Same page count and expiry"
     },
+    "peer": {
+      "title": "Independent review",
+      "refresh": "Refresh review",
+      "resubmit": "Save a new entry for review",
+      "separation": "You saved this entry. A different active manager must review it.",
+      "match": "Load the same source and revision and finish any open comparison.",
+      "scope": "Check each saved follow-up. A correction or escalation needs a finding. This records a review only.",
+      "choose": "Select a finding",
+      "record": "Record independent review",
+      "handover": "Pilot handover",
+      "exceptions": "Open exceptions · {count}",
+      "from": "Entry {version}",
+      "unsaved": "Unsaved choice",
+      "pending": "Connected pilot on hold. English and Traditional Chinese sign-off are pending.",
+      "download": "Download handover",
+      "status": {
+        "missing": "No saved entry",
+        "stale": "Earlier validation",
+        "inactive": "Manager access changed",
+        "waiting": "Waiting for another manager",
+        "returned": "Review recorded with exceptions",
+        "checked": "Independent check recorded"
+      },
+      "finding": {
+        "clear": "No issue found",
+        "missing": "Evidence missing",
+        "mismatch": "Evidence differs",
+        "expired": "Evidence expired",
+        "escalate": "Escalation needed"
+      },
+      "next": {
+        "revision": "Resolve the contract revision before handover.",
+        "replace": "Save a fresh entry after the change in manager access.",
+        "save": "Save the current follow-ups for independent review.",
+        "correct": "Address the findings and save a new entry for review.",
+        "independent": "The latest entry needs an independent check.",
+        "evidence": "Complete the outstanding evidence checks.",
+        "handover": "Offline handover prepared for human review."
+      }
+    },
     "pilotGate": {
       "vendorContract": "Vendor catalogue and schemas",
       "sandboxAccess": "Authorised sandbox and interoperability",

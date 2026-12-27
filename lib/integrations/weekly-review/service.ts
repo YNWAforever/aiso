@@ -5,7 +5,7 @@ import { conflict, missing } from '@/lib/enterprise/store'
 import { canonicalOutcomeUrl, object, OutcomeError, text, uuid } from '@/lib/outcome-integrations/input'
 import { readOutcomeBody } from '@/lib/outcome-integrations/request'
 import { parseStrictJson } from '@/lib/security/strict-json'
-import { appendPilotHistory, parsePilotChoice, pilotHistory } from './pilot-history'
+import { appendPilotHistory, parseFindings, parsePilotChoice, pilotHistory } from './pilot-history'
 import { inspect, weeklyEnabled } from './policy'
 import { changeGrant, connection, enqueue, recordDecision, transition, type Actor, type Key } from './store'
 import { recommend } from './project'
@@ -110,13 +110,15 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
         return json(await trackRecovery(actor,revision(body.revision),revision(body.actionVersion),
           revision(body.recoveryVersion),body.kind,body.step))
       }
-      const pilot=op==='preparePilot' || op==='recordPilotFollowup'
+      const pilotWrite=op==='recordPilotFollowup' || op==='recordPilotReview'
+      const pilot=op==='preparePilot' || pilotWrite
       if (op==='prepareOnboarding' || op==='validateSandbox' || op==='prepareCompatibility' || pilot) {
         if (role!=='manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
         const body=object(raw,['op','revision','reviewVersion','runVersion','diagnosticAt',
           ...(op!=='prepareOnboarding'?['validationVersion']:[]),
-          ...(op==='recordPilotFollowup'?['choice','expectedRevision']:[])])
-        const write=op==='recordPilotFollowup'?{expected:revision(body.expectedRevision),choice:parsePilotChoice(body.choice)}:null
+          ...(pilotWrite?['choice','expectedRevision']:[])])
+        const write=op==='recordPilotReview'?{expected:revision(body.expectedRevision),findings:parseFindings(body.choice)}:
+          op==='recordPilotFollowup'?{expected:revision(body.expectedRevision),choice:parsePilotChoice(body.choice)}:null
         const grant=revision(body.revision),review=revision(body.reviewVersion),run=revision(body.runVersion)
         if (typeof body.diagnosticAt!=='string') invalid()
         if (readiness(adapter)!=='ready' || await preflight()!=='ready') return conflict()
@@ -141,11 +143,12 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
             const evidence={...binding,validationVersion:version}
             if(write){
               if(Object.values(diagnostic.activity).some(n=>n!==0)) return conflict()
-              await appendPilotHistory(actor,grant,evidence,body.diagnosticAt,write.expected,write.choice)
+              await appendPilotHistory(actor,grant,evidence,body.diagnosticAt,write)
             }
             const history=await pilotHistory(actor,grant,evidence)
             if(!weeklyEnabled() || Date.parse(binding.validUntil)<=Date.now() ||
-              (write && !history.some(row=>row.current && row.version===write.expected+1))) return conflict()
+              (write && !history.some(row=>row.current && ('findings' in write?
+                row.version===write.expected && !!row.review:row.version===write.expected+1)))) return conflict()
             return json({binding:evidence,activity:diagnostic.activity,history,
               humanSignoff:'pending',liveRelease:'blocked',vendorConnected:false,externalSpend:0})
           }

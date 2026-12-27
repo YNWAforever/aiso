@@ -6,7 +6,11 @@ export const followUps=['request','correct','escalate'] as const
 type Gate=typeof pilotGates[number]
 export type FollowUps=Partial<Record<Gate,typeof followUps[number]>>
 export type PilotChoice={contractRevision:number;source:'fixture'|'sanitised';actions:(typeof followUps[number])[]}
-export type PilotEntry=PilotChoice & {version:number;current:boolean;recordedAt:string}
+export const reviewFindings=['clear','missing','mismatch','expired','escalate'] as const
+export type Finding=typeof reviewFindings[number]
+export type PeerReview={recordedAt:string;active:boolean;findings:Finding[]}
+export type PilotEntry=PilotChoice & {version:number;current:boolean;recordedAt:string;
+  authored?:boolean;authorActive?:boolean;review?:PeerReview|null}
 export type Delivery={contract?:Intake;capture?:Capture;origin?:Origin;candidate?:Intake}
 const owners={
   vendorContract:'integration',sandboxAccess:'sandboxAdmin',dataScope:'privacy',

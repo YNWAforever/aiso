@@ -90,4 +90,4 @@ node node_modules/vitest/vitest.mjs run __tests__/weekly-review/sandbox-interop.
 node node_modules/vitest/vitest.mjs run --config tests/weekly-review/vitest.config.ts --testTimeout=600000 --hookTimeout=180000
 ~~~
 
-The browser harness writes `artifacts/weekly-review-s25/`. Session-bound traces expire and must not be circulated as reusable vendor proof. The standalone catalogue examples do not require a session. On any unexpected data, stop and discard the file. Keep the feature off to hide the surface. Preserve existing reports and ledgers. The [follow-up ledger](creativemax-provenance.md) can remain in place when hiding this feature.
+The browser harness writes `artifacts/weekly-review-s26/`. Session-bound traces expire and must not be circulated as reusable vendor proof. The standalone catalogue examples do not require a session. On any unexpected data, stop and discard the file. Keep the feature off to hide the surface. Preserve existing reports and ledgers. The [follow-up ledger](creativemax-provenance.md) can remain in place when hiding this feature.

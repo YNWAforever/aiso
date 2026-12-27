@@ -8,6 +8,7 @@ import { it, expect, vi, afterEach } from 'vitest'
 import { call, seed, scope, session, settings, report, resetActor, period } from '../../__tests__/weekly-review/fixture'
 import { pastWork } from '../../__tests__/weekly-review/past-work'
 import { ids } from '../../__tests__/enterprise/fixture'
+import {addPilotReviewer} from '../../__tests__/weekly-review/peer-fixture'
 import { changeGrant } from '@/lib/integrations/weekly-review/store'
 import { processJob } from '@/lib/integrations/weekly-review/worker'
 import { simulation } from '@/lib/integrations/weekly-review/adapter'
@@ -111,7 +112,7 @@ afterEach(async()=>{
   }
 })
 
-it('installs 131–147 and serialises duplicate requests, worker claims, decisions and rollback across connections',async()=>{
+it('installs 131–148 and serialises duplicate requests, worker claims, decisions and rollback across connections',async()=>{
   const pg=await seed()
   const {revision}=await (await call({op:'grant',revision:0,settings})).json()
   const release=await report()
@@ -186,9 +187,19 @@ it('serialises pilot history inserts and keeps both sign-offs outside the databa
   expect((await pg.query('select version from weekly_review_pilot_history where account_id=$1 and client_id=$2',
     [ids.account,ids.client])).rows).toEqual([{version:1}])
   console.log('Pilot history: four writers, one pending record, three stale writes rejected')
+  const check={...input,op:'recordPilotReview',expectedRevision:1,choice:{findings:Array(6).fill('clear')}}
+  expect((await call(check)).status).toBe(409)
+  session.user=await addPilotReviewer()
+  const attempts=await Promise.all(Array.from({length:4},()=>call(check)))
+  expect(attempts.map(r=>r.status).sort()).toEqual([200,409,409,409])
+  expect(await attempts.find(r=>r.ok)!.json()).toMatchObject({humanSignoff:'pending',liveRelease:'blocked',
+    history:[{version:1,authored:false,review:{active:true,findings:check.choice.findings}}]})
+  expect((await pg.query('select reviewer_id<>author_id as independent from weekly_review_pilot_reviews where account_id=$1 and client_id=$2',
+    [ids.account,ids.client])).rows).toEqual([{independent:true}])
+  console.log('Independent review: self-check rejected, four racing requests, one immutable review')
 })
 
-it('upgrades a populated 133 fixture through 147 and preserves the historical measurement',async()=>{
+it('upgrades a populated 133 fixture through 148 and preserves the historical measurement',async()=>{
   const pg=await seed({sprint3:true})
   await changeGrant({...scope,actor:ids.manager,domain:'example.com'},0,settings)
   const id=await pastWork(1,'legacy')
@@ -196,8 +207,8 @@ it('upgrades a populated 133 fixture through 147 and preserves the historical me
   const before=await read()
   expect(before).toHaveLength(1)
   await pg.exec('reset role')
-  const migrations=readdirSync('supabase/migrations').filter(path=>/^(13[4-9]|14[0-7])_weekly_review_.*\.sql$/.test(path)).sort()
-  expect(migrations).toHaveLength(14)
+  const migrations=readdirSync('supabase/migrations').filter(path=>/^(13[4-9]|14[0-8])_weekly_review_.*\.sql$/.test(path)).sort()
+  expect(migrations).toHaveLength(15)
   for(const path of migrations) await pg.exec(readFileSync('supabase/migrations/'+path,'utf8'))
   await pg.exec('set role aeo_app')
   expect(await read()).toEqual(before)
