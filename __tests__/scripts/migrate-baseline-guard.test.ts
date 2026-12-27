@@ -199,11 +199,20 @@ function allRelations() {
     'weekly_review_pilot_history',
     'weekly_review_pilot_reviews',
     'weekly_review_pilot_assignments',
+    'weekly_review_pilot_operations',
     ...listMigrationFiles().flatMap(f => migrationCreatedIndexes(sqlFor(f))),
   ])
 }
 
 describe('unappliedBaselineClaims', () => {
+  it('requires the pilot ownership and renewal ledger for 151', () => {
+    const relations = allRelations()
+    relations.delete('weekly_review_pilot_operations')
+    expect(unappliedBaselineClaims(entries(listMigrationFiles()), relations)).toEqual([
+      {filename:'151_weekly_review_pilot_operations.sql',missing:['weekly_review_pilot_operations']},
+    ])
+  })
+
   it('requires the reviewer assignment ledger for 150', () => {
     const relations = allRelations()
     relations.delete('weekly_review_pilot_assignments')

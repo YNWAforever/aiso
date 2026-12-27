@@ -52,19 +52,34 @@ export function parseFindings(value:unknown):{findings:Finding[];recheck?:Rechec
 export async function pilotReviewers(scope:Actor,revision:number):Promise<PilotReviewer[]>{
   const sql=db()
   const rows=await sql`
-    select p.id,coalesce(nullif(trim(p.display_name),''),left(p.id::text,8)) as name
+    with load as (
+      select assigned,count(*)::int as assigned_count,count(*) filter(where urgency='soon')::int as urgent,
+        bool_or(client_id=${scope.clientId}::uuid) as current
+      from weekly_pilot_queue(${scope.accountId}::uuid,${scope.actor}::uuid,${diagnosticContract})
+      where assigned is not null group by assigned
+    )
+    select p.id,coalesce(nullif(trim(p.display_name),''),left(p.id::text,8)) as name,
+      coalesce(l.assigned_count,0) as assigned,coalesce(l.urgent,0) as urgent,coalesce(l.current,false) as current,
+      m.open_count as work,m.maximum,coalesce(m.open_count+coalesce(l.assigned_count,0)>=m.maximum,false) as full
     from profiles p join enterprise_roles r on r.account_id=p.account_id and r.profile_id=p.id
+    cross join lateral weekly_member_load(p.account_id,${scope.actor}::uuid,p.id) m
+    left join load l on l.assigned=p.id
     where p.account_id=${scope.accountId}::uuid and p.id<>${scope.actor}::uuid and r.role='manager'
       and enterprise_active_member_role(p.account_id,p.id)='manager'
       and weekly_manager_allowed(p.account_id,${scope.clientId}::uuid,${scope.actor}::uuid,${revision})
-    order by name,p.id`
-  return rows as PilotReviewer[]
+    order by (m.open_count+coalesce(l.assigned_count,0)),urgent,assigned,name,p.id`
+  // Capacity informs the suggestion. The author retains the existing manual decision.
+  const suggested=rows.find(row=>!row.full && !row.current)
+  return rows.map(row=>({...row,suggested:row===suggested})) as PilotReviewer[]
 }
 
 export async function pilotHistory(scope:Actor,revision:number,binding:CompatibilityBinding,pairCheck:string|null):Promise<PilotEntry[]>{
   const sql=db()
   const rows=await sql`
     select p.version,p.recorded_at as "recordedAt",p.declared_source as source,
+      p.renewed_from as "renewedFrom",
+      exists(select 1 from weekly_review_pilot_operations o where o.account_id=p.account_id and o.client_id=p.client_id
+        and o.grant_revision=p.grant_revision and o.history_version=p.version and o.kind='renew') as renewing,
       least(p.review_until,d.checked_at+interval '24 hours',g.expires_at) as "reviewUntil",
       p.contract_revision::double precision as "contractRevision",to_jsonb(p.actions) as actions,
       (v.packet_id=${binding.packet}::uuid and p.validation_version=${binding.validationVersion}) as current,
@@ -172,6 +187,11 @@ export async function appendPilotHistory(scope:Actor,revision:number,binding:Com
         and j.grant_revision=d.grant_revision and (j.state in ('queued','waiting','reading','submitting','reconcile','held','failed','budget')
           or (j.state='draft' and j.disposition is null)))
       and coalesce((select max(version) from previous),0)=${expected}
+    ), renewal as (
+      select p.* from previous p where p.version=${expected} and exists(
+        select 1 from weekly_review_pilot_operations o where o.account_id=${accountId}::uuid
+          and o.client_id=${clientId}::uuid and o.grant_revision=${revision}
+          and o.history_version=p.version and o.kind='renew')
     ), latest_assignment as (
       select t.version,t.reviewer_id,t.reviewer_role_revision from weekly_review_pilot_assignments t
       where t.account_id=${accountId}::uuid and t.client_id=${clientId}::uuid and t.grant_revision=${revision}
@@ -190,11 +210,16 @@ export async function appendPilotHistory(scope:Actor,revision:number,binding:Com
           and p.pair_check=${pairCheck}::text)) as until from eligible e
     ), saved as (
       insert into weekly_review_pilot_history(account_id,client_id,grant_revision,diagnostic_id,decision_version,
-        validation_version,actor_id,version,contract_revision,declared_source,actions,pair_check,review_until)
+        validation_version,actor_id,version,contract_revision,declared_source,actions,pair_check,review_until,renewed_from)
       select e.account_id,e.client_id,e.grant_revision,e.id,e.decision,e.validation,${actor}::uuid,
-        ${expected+1},${choice?.contractRevision??null}::bigint,${choice?.source??null}::text,s.values,${pairCheck}::text,deadline.until
+        ${expected+1},${choice?.contractRevision??null}::bigint,${choice?.source??null}::text,s.values,${pairCheck}::text,deadline.until,
+        (select version from renewal)
       from eligible e cross join submitted s cross join deadline
-      where ${!!choice}::boolean and deadline.until>clock_timestamp() and not exists(
+      where ${!!choice}::boolean and deadline.until>clock_timestamp()
+        and not exists(select 1 from renewal r where
+          (r.diagnostic_id,r.decision_version,r.validation_version)=(e.id,e.decision,e.validation)
+          or ${pairCheck}::text is null or r.pair_check=${pairCheck}::text)
+        and not exists(
         select 1 from previous p where p.diagnostic_id=e.id and p.decision_version=e.decision
         and p.validation_version=e.validation and p.declared_source=${choice?.source??null}::text
         and (p.contract_revision>${choice?.contractRevision??null}::bigint or
@@ -220,6 +245,7 @@ export async function appendPilotHistory(scope:Actor,revision:number,binding:Com
       left join latest_assignment t on true
       left join enterprise_roles target on target.account_id=e.account_id and target.profile_id=${assignment?.assignee??null}::uuid
       where ${!!assignment}::boolean and p.actor_id=${actor}::uuid and p.diagnostic_id=e.id
+        and not exists(select 1 from renewal)
         and p.decision_version=e.decision and p.validation_version=e.validation
         and p.pair_check=${pairCheck}::text and (p.review_until is null or p.review_until>clock_timestamp())
         and coalesce(t.version,0)=${seen}
@@ -239,6 +265,7 @@ export async function appendPilotHistory(scope:Actor,revision:number,binding:Com
       left join required req on true
       left join latest_assignment t on true
       where ${!!findings}::boolean and p.actor_id<>${actor}::uuid and p.diagnostic_id=e.id
+        and not exists(select 1 from renewal)
         and coalesce(t.version,0)=${seen}
         and (t.reviewer_id is null or (t.reviewer_id=${actor}::uuid and t.reviewer_role_revision=b.revision))
         and (p.review_until is null or p.review_until>clock_timestamp())

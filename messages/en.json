@@ -270,6 +270,14 @@
       }
     },
     "assignment": {
+      "workload": "Reviewer workload",
+      "totals": "Active reviews {reviews} · Due soon {urgent} · Work items {work}",
+      "capacity": "Capacity · {n}",
+      "full": "At capacity",
+      "suggested": "Lowest available load",
+      "current": "Current reviewer",
+      "select": "Select {name}",
+      "renewed": "Renewed from entry {n}. The earlier review stays in history.",
       "reviewer": "Reviewer",
       "open": "Open to an independent manager",
       "mine": "Assigned to you",
@@ -280,10 +288,36 @@
       "assign": "Assign reviewer",
       "change": "Change reviewer",
       "release": "Release assignment",
-      "scope": "Only the assigned manager can review this entry. Reminders appear in the dashboard. No message is sent.",
+      "scope": "The suggestion uses open work and pending reviews. Choose a reviewer and confirm to assign. No message is sent.",
       "carried": "Unresolved findings from the previous validation still need an independent check."
     },
     "inbox": {
+      "download": "Download operations report",
+      "summary": {
+        "overdue": "Overdue",
+        "soon": "Due within 4 hours",
+        "renewing": "Renewing",
+        "open": "Open findings"
+      },
+      "overview": "{n} total · {checked} independently checked · {unowned} overdue without an owner",
+      "escalation": {
+        "unowned": "Overdue · Owner needed",
+        "owned": "Overdue · Owner assigned"
+      },
+      "take": "Take ownership",
+      "release": "Release ownership",
+      "renew": "Start renewal",
+      "takeOver": "Take over renewal",
+      "confirm": "This closes the current entry to further review. Complete a fresh validation, compare the files again and save a new entry. The deadline will stay unchanged.",
+      "start": "Confirm renewal",
+      "cancel": "Cancel",
+      "conflict": "Another manager changed this entry. Review the latest status.",
+      "failed": "Could not save the action. Refresh the reminders and try again.",
+      "saved": {
+        "take": "You own this overdue review.",
+        "release": "Ownership released.",
+        "renew": "Renewal started. Open connections to refresh the evidence."
+      },
       "title": "Pilot reminders",
       "mine": "My reminders",
       "refresh": "Refresh reminders",
@@ -297,6 +331,7 @@
       "previous": "Previous reminders",
       "next": "Next reminders",
       "task": {
+        "renewing": "Renewal started · New validation and file comparison required",
         "assign": "Choose an independent reviewer",
         "review": "Review the latest follow-ups",
         "reassign": "Replace the unavailable reviewer",
@@ -342,6 +377,7 @@
         "escalate": "Escalation needed"
       },
       "next": {
+        "renewing": "Renewal started. Validate fresh evidence and compare both files before saving a replacement.",
         "renew": "The handover deadline has passed. Refresh the evidence before review.",
         "reassign": "Choose another eligible reviewer for this entry.",
         "match": "Match the original discovery and capture files before handover.",

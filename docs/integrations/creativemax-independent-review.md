@@ -41,7 +41,7 @@ The review covers the saved follow-up instructions and their version. Each brows
 - The server resolves both identities from the authenticated manager and the stored author. Only the exact latest entry in the active account, brand, grant, diagnostic, local decision and validation can be checked. The database account lock serialises writes. Concurrent or out-of-date writes return a conflict and the UI refreshes once without repeating a write.
 - The existing manager endpoint accepts `recordPilotReview` with six controlled findings in register order. They are `clear`, `missing`, `mismatch`, `expired` and `escalate`. Earlier exceptions require the prior entry version and the exact ordered list of rechecked gates. There are no free-text, identity, waiver or approval fields. A correction or escalation requires a non-clear finding. Missing access, superseded evidence, a busy queue and expired evidence block writes.
 - Migration `148_weekly_review_pilot_reviews.sql` follows 147. One review is linked to the exact stored author and history version. The database rejects self-review. Both manager role revisions are recorded. Access changes invalidate earlier checks even after the role is restored. The application role can select and insert only. Prior entries remain historical when a new validation replaces the old one.
-- Migration 149 adds a comparison code and the parent review version. Keep the feature off in environments missing migrations 147 through 150. To roll back, disable the weekly review feature and keep the ledgers. Only disposable databases were used here. No production migration, vendor call, delivery or human decision is part of this rehearsal.
+- Migration 149 adds a comparison code and the parent review version. Keep the feature off in environments missing migrations 147 through 151. To roll back, disable the weekly review feature and keep the ledgers. Only disposable databases were used here. No production migration, vendor call, delivery or human decision is part of this rehearsal.
 
 ## 繁體中文交接指引
 
@@ -55,7 +55,7 @@ The review covers the saved follow-up instructions and their version. Each brows
 
 ## Local checks
 
-Use Node 24, the CI network guard, disabled telemetry and local Chrome. Run from the isolated worktree. The browser evidence is under `artifacts/weekly-review-s28/`.
+Use Node 24, the CI network guard, disabled telemetry and local Chrome. Run from the isolated worktree. The browser evidence is under `artifacts/weekly-review-s29/`.
 
 ~~~sh
 node node_modules/vitest/vitest.mjs run __tests__/weekly-review/pilot-review.test.ts __tests__/weekly-review/pilot-handover.test.ts __tests__/weekly-review/pilot-history.test.ts --maxWorkers=2

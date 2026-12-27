@@ -126,7 +126,7 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
       {changed && <p className="text-xs text-tone-warning-fg" role="alert">{t('assurance.changed')}</p>}
       <p className="text-xs text-muted-foreground">{t('freshness.privacy')}</p>
       <button type="button" className={button} disabled={disabled || !assessment.checks.revision || !assessment.checks.pair ||
-        handover.next==='renew' || handover.pair==='different' || (assessment.checks.saved && !reissue)}
+        handover.next==='renew' || handover.next==='renewing' || handover.pair==='different' || (assessment.checks.saved && !reissue)}
         onClick={()=>prepare('save')}>{t(reissue?'peer.resubmit':'assurance.save')}</button>
       <div aria-live="polite" className="space-y-2 text-xs">
         {!history.length && <p>{t('assurance.empty')}</p>}
@@ -141,6 +141,7 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
           <p className="mt-2 font-medium">{t('peer.status.'+reviewState(entry))}
             {entry.review && ' · '+t('assurance.recorded',{date:entry.review.recordedAt.slice(0,16).replace('T',' ')})}
           </p>
+          {entry.renewedFrom && <p className="mt-1">{t('assignment.renewed',{n:entry.renewedFrom})}</p>}
           <dl className="mt-2 space-y-2">{report.rows.map((row,i)=><div key={row.gate} className="flex flex-wrap justify-between gap-1">
             <dt>{t('pilotGate.'+row.gate)}</dt><dd>{t('intake.action.'+entry.actions[i])}
               {entry.review && ' · '+t('peer.finding.'+entry.review.findings[i])}</dd>

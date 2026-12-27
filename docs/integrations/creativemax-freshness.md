@@ -40,7 +40,7 @@ The earliest relevant evidence deadline governs the handover. Review the UTC obs
 
 The v2 report comparison accepts strict JSON up to 64 KiB and compares all fields apart from the two observation timestamps. The timestamps must be consistent and the report must be in date. The comparison cannot authenticate an edited document or approve a real pilot. Keep the handover private and verify the original source separately.
 
-Migration `149_weekly_review_pilot_rechecks.sql` follows 148. It adds nullable `pair_check` and `recheck_of` columns to the existing ledgers. No old file comparisons or confirmations are invented. A recheck points to an earlier review under the same account, client and grant. Keep the feature disabled where the migration is missing. For rollback, turn off weekly review and retain both ledgers. This sprint exercised only disposable local databases.
+Migration `149_weekly_review_pilot_rechecks.sql` follows 148. It adds nullable `pair_check` and `recheck_of` columns to the existing ledgers. No old file comparisons or confirmations are invented. A recheck points to an earlier review under the same account, client and grant. Keep the feature disabled where migrations through 151 are missing. For rollback, turn off weekly review and retain both ledgers. This sprint exercised only disposable local databases.
 
 ## 繁體中文操作指引
 

@@ -7,6 +7,7 @@ import { readOutcomeBody } from '@/lib/outcome-integrations/request'
 import { parseStrictJson } from '@/lib/security/strict-json'
 import { appendPilotHistory, parseAssignment, parseFindings, parsePilotChoice, pilotHistory, pilotReviewers } from './pilot-history'
 import { inspect, weeklyEnabled } from './policy'
+import {managePilot} from './pilot-reminders'
 import { changeGrant, connection, enqueue, recordDecision, transition, type Actor, type Key } from './store'
 import { recommend } from './project'
 import { decisions, type GrantInput } from './types'
@@ -103,6 +104,11 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
         'autoMeasure','reminderDays','policyVersion','memberId','limit','capacityVersion','jobId','occurrence','caseVersion','recoveryVersion',
         'start','vote','voteVersion','hours','targetVersion','slots','window','days','followupVersion','choice','profile','rankVersion',
         'runVersion','diagnosticAt','reviewVersion','validationVersion','actionVersion','kind','step','reason','snapshot','pairCheck'])
+      if(op==='managePilot'){
+        if(role!=='manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
+        const body=object(raw,['op','revision','version','expectedRevision','kind'])
+        return json(await managePilot(actor,revision(body.revision),revision(body.version),revision(body.expectedRevision),body.kind))
+      }
       if (op==='trackRecovery') {
         if (role!=='manager') throw new OutcomeError('ENTERPRISE_FORBIDDEN',403)
         const body=object(raw,['op','revision','actionVersion','recoveryVersion','kind','step'])
@@ -150,7 +156,7 @@ export async function weeklyRequest(clientId: string, request: Request, adapter:
             }
             const history=await pilotHistory(actor,grant,evidence,pairCheck)
             const latest=history[0]
-            const reviewers=latest?.current && latest.authored && latest.pair==='matched' && !latest.review &&
+            const reviewers=latest?.current && latest.authored && latest.pair==='matched' && !latest.review && !latest.renewing &&
               latest.reviewUntil && Date.parse(latest.reviewUntil)>Date.now()?await pilotReviewers(actor,grant):[]
             if(!weeklyEnabled() || Date.parse(binding.validUntil)<=Date.now() ||
               (write && !history.some(row=>row.current && ('assignee' in write?

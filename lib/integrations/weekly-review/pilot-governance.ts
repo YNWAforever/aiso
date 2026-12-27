@@ -6,7 +6,8 @@ export const followUps=['request','correct','escalate'] as const
 type Gate=typeof pilotGates[number]
 export type FollowUps=Partial<Record<Gate,typeof followUps[number]>>
 export type PilotChoice={contractRevision:number;source:'fixture'|'sanitised';actions:(typeof followUps[number])[];reviewUntil?:string}
-export type PilotReviewer={id:string;name:string}
+export type PilotReviewer={id:string;name:string;assigned:number;urgent:number;work:number;
+  maximum:number|null;full:boolean;suggested:boolean;current:boolean}
 export type Assignment={version:number;state:'assigned'|'released'|'inactive';mine:boolean;name:string|null;recordedAt:string}
 export const reviewFindings=['clear','missing','mismatch','expired','escalate'] as const
 export type Finding=typeof reviewFindings[number]
@@ -14,6 +15,7 @@ export type PeerReview={recordedAt:string;active:boolean;findings:Finding[];rech
 export type Recheck={version:number;indices:number[]}
 export type PairState='unbound'|'required'|'different'|'matched'
 export type PilotEntry=PilotChoice & {version:number;current:boolean;recordedAt:string;
+  renewedFrom?:number|null;renewing?:boolean
   pair?:PairState;prior?:{version:number;findings:Finding[];carried?:boolean}|null
   assignment?:Assignment|null
   authored?:boolean;authorActive?:boolean;review?:PeerReview|null}
@@ -72,7 +74,7 @@ export function pilotAcceptance(local:ReturnType<typeof pilotReport>,files:Deliv
       latest.source===register.review.contract.source?Date.parse(latest.reviewUntil):Infinity)
   if(!Number.isFinite(deadline)) return null
   const choice=pendingChoice(files,actions,now)
-  const saved=now<deadline && !!choice && !!latest?.current && latest.pair==='matched' && register.review.capture.status==='matched' &&
+  const saved=now<deadline && !!choice && !!latest?.current && !latest.renewing && latest.pair==='matched' && register.review.capture.status==='matched' &&
     latest.source===choice.source &&
     latest.contractRevision===choice.contractRevision && latest.actions.length===pilotGates.length &&
     latest.actions.every((value,i)=>value===choice.actions[i])

@@ -2,13 +2,26 @@
 
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {useLocale,useTranslations} from 'next-intl'
-import type {PilotInbox} from '@/lib/integrations/weekly-review/pilot-reminders'
+import type {PilotInbox,PilotOperation,PilotReminder} from '@/lib/integrations/weekly-review/pilot-reminders'
 import {expiryState,nextExpiryChange} from '@/lib/integrations/weekly-review/pilot-expiry'
+import {operationsReport} from '@/lib/integrations/weekly-review/pilot-operations'
 import {guidedAssistantConnectionsHref} from '@/lib/operating-loop/links'
 
 const control='inline-flex min-h-11 items-center rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60'
 
-/** An account-wide, read-only list independent of the current customer recovery filter. */
+const rowKey=(row:PilotReminder)=>[row.clientId,row.revision,row.version,row.operationVersion].join('/')
+
+function downloadSummary(inbox:PilotInbox,mine:boolean){
+  const report=operationsReport(inbox,mine)
+  const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}))
+  const link=document.createElement('a')
+  link.href=url
+  link.download='weekly-pilot-operations.json'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+
+/** Polling only reads. Ownership and renewal require separate, versioned manager actions. */
 export function WeeklyPilotReminders(){
   const t=useTranslations('weeklyReview.inbox'),lang=useLocale()
   const [data,setData]=useState<PilotInbox>()
@@ -16,10 +29,14 @@ export function WeeklyPilotReminders(){
   const [page,setPage]=useState(0)
   const [error,setError]=useState(false)
   const [busy,setBusy]=useState(false)
+  const [saving,setSaving]=useState(false)
+  const [notice,setNotice]=useState<{message:string;key?:string}>()
+  const [confirm,setConfirm]=useState<string>()
+  const writing=useRef(false)
   const [clock,setClock]=useState(0)
   const request=useRef<AbortController|null>(null)
-  const refresh=useCallback(async()=>{
-    if(document.hidden) return
+  const refresh=useCallback(async(exportReport=false)=>{
+    if(document.hidden || writing.current) return
     request.current?.abort()
     const controller=request.current=new AbortController()
     setClock(Date.now())
@@ -33,10 +50,33 @@ export function WeeklyPilotReminders(){
       setClock(Math.max(Date.now(),Date.parse(result.checkedAt)))
       setData(result)
       setError(false)
+      if(exportReport) downloadSummary(result,mine)
     }catch{
       if(!controller.signal.aborted){setData(undefined);setError(true)}
     }finally{if(!controller.signal.aborted) setBusy(false)}
   },[page,mine])
+
+  async function act(row:PilotReminder,kind:PilotOperation){
+    if(writing.current || busy) return
+    writing.current=true
+    setSaving(true)
+    setConfirm(undefined)
+    setNotice(undefined)
+    request.current?.abort()
+    try{
+      const res=await fetch('/api/dashboard/clients/'+encodeURIComponent(row.clientId)+'/weekly-review',{
+        method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({op:'managePilot',revision:row.revision,version:row.version,expectedRevision:row.operationVersion,kind}),
+      })
+      setNotice(res.ok?{message:t('saved.'+kind),key:rowKey({...row,operationVersion:row.operationVersion+1})}:
+        {message:t(res.status===409?'conflict':'failed')})
+    }catch{setNotice({message:t('failed')})}
+    finally{
+      writing.current=false
+      setSaving(false)
+      await refresh()
+    }
+  }
 
   useEffect(()=>{
     const check=()=>void refresh()
@@ -63,44 +103,74 @@ export function WeeklyPilotReminders(){
   if(!error && !mine && page===0 && !data?.rows.length) return null
   const move=(index:number,own=mine)=>{
     request.current?.abort()
+    setConfirm(undefined)
+    setNotice(undefined)
     setData(undefined)
     setPage(index)
     setMine(own)
   }
   return <section className="space-y-3 rounded-xl border border-border p-4 text-sm" data-testid="pilot-reminders"
-    aria-busy={busy}>
+    aria-busy={busy || saving}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-semibold">{t('title')}</h3>
       <div className="flex flex-wrap gap-3">
         <label className="inline-flex min-h-11 items-center gap-2">
-          <input type="checkbox" className="h-4 w-4" checked={mine} onChange={event=>move(0,event.target.checked)}/>
+          <input type="checkbox" className="h-4 w-4" disabled={saving} checked={mine} onChange={event=>move(0,event.target.checked)}/>
           {t('mine')}
         </label>
-        <button type="button" className={control} disabled={busy} onClick={()=>refresh()}>{t('refresh')}</button>
+        <button type="button" className={control} disabled={busy || saving} onClick={()=>refresh()}>{t('refresh')}</button>
+        <button type="button" className={control} disabled={busy || saving || !data} onClick={()=>refresh(true)}>{t('download')}</button>
       </div>
     </div>
     {error && <p role="alert">{t('error')}</p>}
+    {notice && (!notice.key || data?.rows.some(row=>rowKey(row)===notice.key)) &&
+      <p role="status" className="font-medium">{notice.message}</p>}
+    {data && data.summary.total>0 && <div data-testid="pilot-operations" className="space-y-2">
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {(['overdue','soon','renewing','open'] as const).map(key=><div key={key} className="rounded-lg bg-muted/60 p-3">
+          <dt className="text-xs text-muted-foreground">{t('summary.'+key)}</dt>
+          <dd className={'text-xl font-semibold tabular-nums '+(key==='overdue' && data.summary.overdue?'text-tone-warning-fg':'')}>{data.summary[key]}</dd>
+        </div>)}
+      </dl>
+      <p className="text-xs">{t('overview',{n:data.summary.total,checked:data.summary.checked,unowned:data.summary.unowned})}</p>
+    </div>}
     {data && !data.rows.length && <p role="status">{t('empty')}</p>}
     <ul className="divide-y divide-border">
       {data?.rows.map(row=>{
         const urgency=expiryState(row.reviewUntil,clock)
-        const task=urgency==='expired'?'renew':row.task
+        const task=row.renewing?'renewing':urgency==='expired'?'renew':row.task
         return <li key={row.clientId} className="flex flex-wrap items-center justify-between gap-2 py-3">
           <div className="min-w-0 space-y-1">
             <p className="break-words font-semibold">{row.name} · {t('entry',{n:row.version})}</p>
             <p>{t('task.'+task)}{row.mine && <span className="ml-2 font-semibold">{t('yours')}</span>}</p>
             {!!row.open && <p className="text-xs text-tone-warning-fg">{t(row.carried?'carried':'open',{n:row.open})}</p>}
+            {row.escalation!=='none' && <p className="text-xs font-semibold">{t('escalation.'+row.escalation)}</p>}
             <p className={'text-xs tabular-nums '+(urgency==='later'?'text-muted-foreground':'font-semibold text-tone-warning-fg')}>
               {t('time.'+urgency,{date:row.reviewUntil.slice(0,16).replace('T',' ')})}
             </p>
           </div>
-          <a className={control} href={guidedAssistantConnectionsHref(lang,row.clientId)}>{t('openReview')}</a>
+          <div className="flex flex-wrap gap-2">
+            {row.canTake && <button className={control} type="button" disabled={busy || saving}
+              onClick={()=>act(row,'take')}>{t('take')}</button>}
+            {row.canRelease && <button className={control} type="button" disabled={busy || saving}
+              onClick={()=>act(row,'release')}>{t('release')}</button>}
+            {row.canRenew && confirm!==rowKey(row) && <button className={control} type="button" disabled={busy || saving}
+              onClick={()=>setConfirm(rowKey(row))}>{t(row.renewing?'takeOver':'renew')}</button>}
+            <a className={control} href={guidedAssistantConnectionsHref(lang,row.clientId)}>{t('openReview')}</a>
+          </div>
+          {row.canRenew && confirm===rowKey(row) && <div className="w-full space-y-2 rounded-lg border border-border p-3">
+            <p>{t('confirm')}</p>
+            <div className="flex flex-wrap gap-2">
+              <button className={control} type="button" disabled={busy || saving} onClick={()=>setConfirm(undefined)}>{t('cancel')}</button>
+              <button className={control} type="button" disabled={busy || saving} onClick={()=>act(row,'renew')}>{t('start')}</button>
+            </div>
+          </div>}
         </li>
       })}
     </ul>
     {(page>0 || data?.more) && <div className="flex flex-wrap gap-2">
-      <button type="button" className={control} disabled={busy || !page} onClick={()=>move(page-1)}>{t('previous')}</button>
-      <button type="button" className={control} disabled={busy || !data?.more} onClick={()=>move(page+1)}>{t('next')}</button>
+      <button type="button" className={control} disabled={busy || saving || !page} onClick={()=>move(page-1)}>{t('previous')}</button>
+      <button type="button" className={control} disabled={busy || saving || !data?.more} onClick={()=>move(page+1)}>{t('next')}</button>
     </div>}
   </section>
 }

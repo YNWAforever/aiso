@@ -2,6 +2,8 @@
 
 **Offline exercise only. Providers are disabled. The connected pilot and both human sign-offs are pending.**
 
+See [pilot operations](creativemax-operations.md) for workload suggestions, the overdue queue, renewal and the operational checklist.
+
 ## Assign an independent reviewer
 
 1. As an enterprise manager, open the brand's connection settings. Complete the [local exercise](creativemax-provenance.md), load both evidence files and save the six follow-ups. Refresh after another manager changes the record.
@@ -14,7 +16,7 @@ The manager list and assigned name are visible only in the authorised workflow. 
 
 ## Reminders and deadlines
 
-The dashboard shows one row per active brand with a saved pilot entry. It reads the latest entry independently of the recovery filter. Pages contain up to 20 items, ordered by expiry, responsibility, open findings and deadline. Refresh manually or return to the tab for a new read. While visible, the inbox refreshes each minute and at warning and expiry boundaries. The feature creates no delivery, external message, background task or approval.
+The dashboard shows one row per active brand with a saved pilot entry. It reads the latest entry independently of the recovery filter. Pages contain up to 20 items, ordered by expiry, responsibility, open findings and deadline. Refresh manually or return to the tab for a new read. While visible, the inbox refreshes each minute and at warning and expiry boundaries. Polling creates no delivery, external message, background task or approval. Explicitly claiming, releasing or renewing an entry records a local event.
 
 | What appears | Who should act |
 | --- | --- |
@@ -33,7 +35,7 @@ The warning starts four hours before the UTC deadline. The end instant is exclus
 
 Within the same account, brand and grant revision, unresolved independent findings remain due when a new validation, diagnostic or follow-up supersedes the previous one. They can be older than the ten entries displayed in the panel. Only the latest reviewed findings are carried. A new review must identify the exact prior entry and all outstanding positions. An issue marked clear by the eligible independent reviewer stops carrying forward. A new or continuing issue remains due.
 
-The new entry starts without an assignment. The old file comparison cannot be reused for a new validation. Compare both files again and arrange an independent reviewer. A new grant revision starts a separate history. It does not inherit the prior grant's assignment, findings or evidence.
+The new entry starts without an assignment. A renewal also requires a new validation and a new validation-specific comparison. The old file comparison cannot be reused for a new validation. Compare both files again and arrange an independent reviewer. A new grant revision starts a separate history. It does not inherit the prior grant's assignment, findings or evidence.
 
 ## Local verification and rollback
 
@@ -46,7 +48,7 @@ node node_modules/vitest/vitest.mjs run __tests__/weekly-review/pilot-assignment
 node node_modules/vitest/vitest.mjs run --config tests/weekly-review/vitest.config.ts --testTimeout=600000 --hookTimeout=180000
 ~~~
 
-The browser captures are in `artifacts/weekly-review-s28/`. The deadline test uses a disposable fixture to show a one-hour warning followed by expiry. No hosting, real login, external transport or human approval is part of the test. Leave the weekly feature disabled in environments missing migration 150. For rollback, hide the feature and retain the ledgers.
+The browser captures are in `artifacts/weekly-review-s29/`. The deadline test uses a disposable fixture to show a one-hour warning followed by expiry. No hosting, real login, external transport or human approval is part of the test. Leave the weekly feature disabled in environments missing migrations through 151. For rollback, hide the feature and retain the ledgers.
 
 ## 繁體中文操作指引
 

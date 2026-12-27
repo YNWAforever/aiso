@@ -30,6 +30,7 @@ export function WeeklyPeerReview({entry,handover,eligible,disabled,refresh,revie
   const task=entry?.current?entry.assignment:null
   const urgency=expiryState(handover.reviewUntil,Date.parse(handover.observedAt))
   const assigned=task?.state==='assigned'
+  const suggestion=reviewers.find(person=>person.suggested)
   const canAssign=entry?.authored && !entry.review && handover.checks.saved && handover.independent==='waiting'
   const [values,setValues]=useState<(Finding|'')[]>(()=>handover.decisions.map(()=>''))
   const [confirmed,setConfirmed]=useState<number[]>([])
@@ -52,13 +53,32 @@ export function WeeklyPeerReview({entry,handover,eligible,disabled,refresh,revie
           ? task.mine?t('assignment.mine'):t('assignment.owner',{name:task.name??''})
           : t(task?.state==='inactive'?'assignment.inactive':'assignment.open')}</p>
         {canAssign && <>
+          {reviewers.length>0 && <div data-testid="reviewer-workload" className="space-y-2">
+            <p className="font-medium">{t('assignment.workload')}</p>
+            <ul className="max-h-60 divide-y divide-border overflow-auto rounded-lg bg-muted/60 px-3">
+              {reviewers.map(person=><li key={person.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <div className="min-w-0 break-words">
+                  <p className="font-medium">{person.name}</p>
+                  <p className="text-xs">{t('assignment.totals',{work:person.work,reviews:person.assigned,urgent:person.urgent})}</p>
+                </div>
+                <div className="text-xs font-semibold">
+                  {person.current && <p>{t('assignment.current')}</p>}
+                  {person.maximum!==null && <p>{t('assignment.capacity',{n:person.maximum})}</p>}
+                  {person.full && <p className="text-tone-warning-fg">{t('assignment.full')}</p>}
+                  {person.suggested && <p className="text-tone-success-fg">{t('assignment.suggested')}</p>}
+                </div>
+              </li>)}
+            </ul>
+            {suggestion && <button type="button" className={button} disabled={disabled || selected===suggestion.id}
+              onClick={()=>setSelected(suggestion.id)}>{t('assignment.select',{name:suggestion.name})}</button>}
+          </div>}
           <div className="flex flex-wrap items-center gap-2">
             <label className="text-xs" htmlFor="pilot-assignee">{t('assignment.reviewer')}</label>
             <select id="pilot-assignee" value={selected} disabled={disabled || !reviewers.length}
               className="min-h-11 min-w-0 max-w-full rounded-lg border border-border bg-card px-2 text-sm"
               onChange={event=>setSelected(event.target.value)}>
               <option value="">{t(reviewers.length?'assignment.choose':'assignment.none')}</option>
-              {reviewers.map(person=><option key={person.id} value={person.id}>{person.name}</option>)}
+              {reviewers.map(person=><option key={person.id} value={person.id} disabled={person.current}>{person.name}</option>)}
             </select>
             <button type="button" className={button} disabled={disabled || !selected}
               onClick={()=>assign(selected)}>{t(assigned?'assignment.change':'assignment.assign')}</button>
@@ -104,6 +124,7 @@ export function WeeklyPeerReview({entry,handover,eligible,disabled,refresh,revie
     <section data-testid="pilot-handover" className="space-y-3 border-t border-border pt-3">
       <h6 className="font-semibold">{t('peer.handover')}</h6>
       <p role="status" className="font-medium">{t('peer.next.'+handover.next)}</p>
+      {handover.renewal.fromVersion && <p className="text-xs">{t('assignment.renewed',{n:handover.renewal.fromVersion})}</p>}
       {handover.rechecks.length>0 && <div data-testid="exception-rechecks" className="space-y-2 text-xs">
         <p className="font-semibold">{t('freshness.rechecks')}</p>
         {handover.rechecks.some(row=>row.carried) && <p className="text-tone-warning-fg">{t('assignment.carried')}</p>}
@@ -130,7 +151,7 @@ export function WeeklyPeerReview({entry,handover,eligible,disabled,refresh,revie
         {urgency!=='later' && <p role="status" className="text-xs font-semibold text-tone-warning-fg">
           {t('inbox.time.'+urgency,{date:stamp(handover.reviewUntil)})}</p>}
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={button} disabled={disabled || urgency==='expired'} onClick={download}>{t('peer.download')}</button>
+          <button type="button" className={button} disabled={disabled || urgency==='expired' || handover.next==='renewing'} onClick={download}>{t('peer.download')}</button>
           <label className={button+' relative overflow-hidden focus-within:ring-2'}>
             {t('freshness.pick')}
             <input type="file" accept=".json,application/json" disabled={disabled} className="absolute inset-0 h-full w-full cursor-pointer opacity-0"

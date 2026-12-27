@@ -24,7 +24,7 @@ import {signedExample} from './intake-fixture'
 import origins from './fixtures/origin-examples.json'
 import {addPilotReviewer} from '../../__tests__/weekly-review/peer-fixture'
 
-const output = 'artifacts/weekly-review-s28'
+const output = 'artifacts/weekly-review-s29'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -86,10 +86,19 @@ it.each(['en','zh-HK'])('monitors carried exceptions, personal reminders and exp
   session.user=peer
   const page=await browser.newPage({locale:lang,viewport:{width:1180,height:872}})
   const errors:string[]=[]
+  const writes:string[]=[]
   page.on('pageerror',e=>errors.push(e.message))
   await page.route('**/*',async handler=>{
     const req=handler.request(),url=new URL(req.url())
-    if(req.method()!=='GET' || url.origin!=='http://localhost'){errors.push('unexpected request');return handler.abort()}
+    if(url.origin!=='http://localhost'){errors.push('external request');return handler.abort()}
+    if(req.method()==='POST' && url.pathname===path && req.postDataJSON().op==='managePilot'){
+      const value=req.postDataJSON()
+      if(Object.keys(value).sort().join(',')!=='expectedRevision,kind,op,revision,version') errors.push('unexpected fields')
+      writes.push(value.kind)
+      const response=await route(new Request(req.url(),{method:'POST',headers:req.headers(),body:req.postData()}))
+      return handler.fulfill({status:response.status,contentType:'application/json',body:await response.text()})
+    }
+    if(req.method()!=='GET'){errors.push('unexpected write');return handler.abort()}
     if(url.pathname==='/app.js') return handler.fulfill({contentType:'text/javascript',body:js})
     if(url.pathname==='/app.css') return handler.fulfill({contentType:'text/css',body:css})
     if(url.pathname==='/api/dashboard/weekly-reviews'){
@@ -103,6 +112,16 @@ it.each(['en','zh-HK'])('monitors carried exceptions, personal reminders and exp
   try{
     await page.goto('http://localhost/'+lang+'/dashboard')
     const box=page.getByTestId('pilot-reminders')
+    const downloadSummary=async(name:string)=>{
+      const [file]=await Promise.all([page.waitForEvent('download'),box.getByRole('button',{name:t.download}).click()])
+      const raw=readFileSync(await file.path(),'utf8')
+      expect(raw).not.toMatch(/clientId|reviewer|actor|accountId|Harbour Bags|Second manager|packet|digest|signature|pairCheck/i)
+      const report=JSON.parse(raw)
+      expect(report).toMatchObject({format:'weekly-pilot-operations.v1',pilot:'hold',humanSignoff:'pending',
+        liveRelease:'blocked',vendorConnected:false,externalSpend:0})
+      writeFileSync(output+'/operations-'+name+'-'+lang+'.json',raw)
+      return report
+    }
     const capture=async(name:string)=>{
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
       expect(await box.innerText()).not.toContain('weeklyReview.')
@@ -114,6 +133,7 @@ it.each(['en','zh-HK'])('monitors carried exceptions, personal reminders and exp
     await box.getByText(t.yours).waitFor()
     expect(await box.getByRole('listitem').count()).toBe(1)
     await capture('reminder-mine')
+    expect(await downloadSummary('personal')).toMatchObject({scope:'mine',counts:{total:1,soon:1,open:2}})
     await page.setViewportSize({width:375,height:812})
     await capture('reminder-mobile')
     await page.addScriptTag({content:axe.source})
@@ -133,10 +153,49 @@ it.each(['en','zh-HK'])('monitors carried exceptions, personal reminders and exp
     await box.getByRole('button',{name:t.refresh}).click()
     await box.getByText(t.task.renew,{exact:false}).waitFor()
     await capture('reminder-expired')
+    expect(await downloadSummary('expired')).toMatchObject({scope:'account',priority:'claim',counts:{overdue:1,unowned:1}})
     await box.getByLabel(t.mine).check()
     await box.getByText(t.empty).waitFor()
+    expect(writes).toEqual([])
+    await box.getByLabel(t.mine).uncheck()
+    const press=async(name:string)=>box.getByRole('button',{name,exact:true}).click()
+    await press(t.take)
+    await box.getByText(t.escalation.owned).waitFor()
+    await capture('escalation-owned')
+    await press(t.release)
+    await box.getByText(t.escalation.unowned).waitFor()
+    await press(t.take)
+    await press(t.renew)
+    await box.getByText(t.confirm).waitFor()
+    await capture('renewal-confirm')
+    await press(t.cancel)
+    expect(writes).toEqual(['take','release','take'])
+    await press(t.renew)
+    await press(t.start)
+    await box.getByText(t.task.renewing,{exact:false}).waitFor()
+    await capture('renewal-started')
+    expect(await downloadSummary('renewing')).toMatchObject({priority:'renewal',counts:{renewing:1,unowned:0}})
+    await page.setViewportSize({width:375,height:812})
+    await capture('renewal-mobile')
+    expect(writes).toEqual(['take','release','take','renew'])
+    expect(await box.getByRole('button',{name:t.release,exact:true}).count()).toBe(0)
+    expect(session.tasks).toHaveLength(0)
+    resetActor()
+    expect((await call({...base,op:'validateSandbox',validationVersion:2})).status).toBe(200)
+    const replacement=await save(3,'c'.repeat(64))
+    expect(replacement.status).toBe(200)
+    const updated=await replacement.json()
+    expect(updated.history[0]).toMatchObject({version:3,renewedFrom:2,assignment:null,review:null,prior:{version:1,carried:true}})
+    expect(updated).toMatchObject({liveRelease:'blocked',humanSignoff:'pending',externalSpend:0})
+    await press(t.refresh)
+    await box.getByText(t.task.assign,{exact:false}).waitFor()
+    await page.setViewportSize({width:1180,height:872})
+    await capture('renewal-replacement')
+    expect(await box.getByText(t.saved.renew).count()).toBe(0)
+    expect(await downloadSummary('replacement')).toMatchObject({priority:'findings',counts:{renewing:0,overdue:0,open:2}})
+    expect(await box.getByRole('listitem').count()).toBe(1)
     expect(errors).toEqual([])
-    console.log(lang,'reminders: two carried findings, one assigned row, expired at refresh, no external calls or writes')
+    console.log(lang,'reminders: two carried findings, one owner, cancelled then renewed, one replacement, no external calls')
   }finally{await page.close();resetActor()}
 })
 
@@ -695,6 +754,7 @@ async function exercise(lang:string,acceptance:boolean) {
       const records=pilot.getByTestId('pilot-history')
       const exercise=pilot.getByTestId('pilot-acceptance')
       const peer=await addPilotReviewer()
+      const backup=await addPilotReviewer('Third manager')
       await button(a.save).click()
       await records.locator('summary').first().waitFor()
       expect(await button(a.save).isDisabled()).toBe(true)
@@ -704,7 +764,8 @@ async function exercise(lang:string,acceptance:boolean) {
       const panel=pilot.getByTestId('peer-review')
       const handover=pilot.getByTestId('pilot-handover')
       const assignReviewer=async()=>{
-        await panel.getByLabel(t.assignment.reviewer,{exact:true}).selectOption(peer)
+        await panel.getByTestId('reviewer-workload').getByRole('button',{name:t.assignment.select.replace('{name}','Second manager')}).click()
+        expect(await panel.getByLabel(t.assignment.reviewer,{exact:true}).inputValue()).toBe(peer)
         await button(t.assignment.assign).click()
         await button(t.assignment.release).waitFor()
       }
@@ -739,6 +800,9 @@ async function exercise(lang:string,acceptance:boolean) {
       await capture('peer-author','peer-review')
       await assignReviewer()
       await capture('assigned-reviewer','pilot-assignment')
+      await panel.getByTestId('reviewer-workload').getByText(t.assignment.current).waitFor()
+      await panel.getByTestId('reviewer-workload').getByRole('button',{name:t.assignment.select.replace('{name}','Third manager')}).waitFor()
+      await capture('reviewer-balance','reviewer-workload')
       await button(t.assignment.release).click()
       await panel.getByText(t.assignment.open).waitFor()
       await assignReviewer()
@@ -874,6 +938,8 @@ async function exercise(lang:string,acceptance:boolean) {
       await pg.exec('reset role')
       await pg.query("select enterprise_set_role($1,$2,$3,'viewer',1,$4,'End reviewer fixture')",
         [ids.account,ids.manager,peer,randomUUID()])
+      await pg.query("select enterprise_set_role($1,$2,$3,'viewer',1,$4,'End backup fixture')",
+        [ids.account,ids.manager,backup,randomUUID()])
       await pg.exec('set role aeo_app')
       expect(historyBodies).toHaveLength(2)
       for(const value of historyBodies){

@@ -21,7 +21,7 @@ export function canReview(entry:PilotEntry|undefined,assessment:Assessment){
   const task=entry?.assignment
   if(task && task.state!=='released' && (task.state!=='assigned' || !task.mine)) return false
   if(Date.parse(assessment.observedAt)>=Date.parse(assessment.reviewUntil)) return false
-  return !!entry && entry.authored===false && entry.pair==='matched' && assessment.checks.pair &&
+  return !!entry && !entry.renewing && entry.authored===false && entry.pair==='matched' && assessment.checks.pair &&
     reviewState(entry)==='waiting' && !assessment.comparison &&
     contract.status==='matched' && contract.revision===entry.contractRevision && contract.source===entry.source
 }
@@ -70,7 +70,8 @@ export function pilotHandover(local:ReturnType<typeof pilotReport>,files:Deliver
     return [{gate:row.gate,owner:row.owner,followUp,selected:row.followUp,
       finding:finding && finding!=='clear'?finding:null,fromVersion:finding && finding!=='clear'?(inherited?prior.version:entry.version):null}]
   })
-  const next=Date.parse(assessment.reviewUntil)<=now?'renew':
+  const next=entry?.current && entry.renewing?'renewing':
+    Date.parse(assessment.reviewUntil)<=now?'renew':
     !assessment.checks.revision?'revision':
     pair==='different' || pair==='required'?'match':
     state==='inactive'?'replace':
@@ -87,6 +88,7 @@ export function pilotHandover(local:ReturnType<typeof pilotReport>,files:Deliver
   }))
   return {
     format:'weekly-pilot-handover.v2',mode:'offline',observedAt:assessment.observedAt,reviewUntil:assessment.reviewUntil,
+    renewal:{pending:!!entry?.renewing,fromVersion:entry?.renewedFrom??null},
     pair,rechecks,
     assignment:entry?.current && entry.assignment?{version:entry.assignment.version,state:entry.assignment.state}:null,
     status:next==='handover'?'prepared':'blocked',next,version:entry?.version??null,independent:state,

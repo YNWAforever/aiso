@@ -19,6 +19,23 @@ const entry:PilotEntry={version:1,authored:false,authorActive:true,current:true,
 const checked={...entry,review:{recordedAt,active:true,findings:clean}}
 const returned:PilotEntry={...entry,review:{recordedAt,active:true,findings:['missing','mismatch','clear','escalate','clear','clear']}}
 
+it('holds a started renewal without extending the deadline and requires a new independent check',async()=>{
+  const {local,files}=await scenario()
+  const before=pilotHandover(local,files,{},[checked],now)!
+  const started=pilotHandover(local,files,{},[{...checked,renewing:true}],now)!
+  expect(started).toMatchObject({status:'blocked',next:'renewing',reviewUntil:before.reviewUntil,
+    renewal:{pending:true,fromVersion:null},pilot:'hold',humanSignoff:'pending'})
+  expect(compareHandover(JSON.stringify(before),started,now)).toBe('changed')
+  const pending={...entry,renewing:true}
+  expect(canReview(pending,pilotAcceptance(local,files,{},[pending],now)!)).toBe(false)
+  const next={...entry,version:2,renewedFrom:1,renewing:false}
+  const refreshed=pilotHandover(local,files,{},[next],now)!
+  expect(refreshed).toMatchObject({status:'blocked',next:'independent',renewal:{pending:false,fromVersion:1}})
+  const complete=pilotHandover(local,files,{},[{...next,review:checked.review}],now)!
+  expect(complete).toMatchObject({status:'prepared',acceptance:'held',renewal:{pending:false,fromVersion:1}})
+  expect(complete.languages).toEqual({en:'pending','zh-HK':'pending'})
+})
+
 async function scenario(){
   const raw=signedExample()
   const contract=await checkIntake(raw.contract,sampleProfile,now)
