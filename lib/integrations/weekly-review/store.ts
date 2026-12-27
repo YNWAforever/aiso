@@ -78,12 +78,13 @@ export async function sourceControls(key: Key, start: string, end: string, bound
   const [row] = await sql`
     select b.*,s.* from weekly_review_grants g
     cross join lateral (
-      select count(*)::int events, count(distinct (page_url,occurred_at::date))::int cells,
-        count(*) filter (where page_url=any(g.pages) and occurred_at=date_trunc('day',occurred_at))::int mapped,
+      select count(*)::int events, count(distinct (page_url,(occurred_at at time zone 'UTC')::date))::int cells,
+        count(*) filter (where page_url=any(g.pages) and occurred_at=date_trunc('day',occurred_at,'UTC'))::int mapped,
         bool_and(currency=g.currency) as "currencyMatches", sum(sessions)::float8 sessions,
         sum(conversions)::float8 conversions, sum(revenue_minor)::float8 revenue
       from outcome_events where account_id=g.account_id and client_id=g.client_id and kind='analytics'
-        and occurred_at>=${start}::date and occurred_at<${end}::date+1
+        and occurred_at>=(${start}::date::timestamp at time zone 'UTC')
+        and occurred_at<((${end}::date+1)::timestamp at time zone 'UTC')
     ) b
     cross join lateral (
       select count(distinct date)::int as "searchDays", sum(clicks)::float8 clicks, sum(impressions)::float8 impressions

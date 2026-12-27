@@ -13,9 +13,10 @@ import type { DraftSnapshotV1 } from '@/lib/opportunities/types'
  * forever.
  *
  * loadSuggestionSources is the one genuinely new read: nothing existing lists
- * every live work_item_sources row for a whole client (listLiveSources in
+ * the live scan and pulse sources for a whole client (listLiveSources in
  * lib/work-items/sources.ts is scoped to one item), which a cross-item
- * suggestion needs. evidence_snapshot is a full, versioned DraftSnapshotV1;
+ * suggestion needs. Only those sources carry a full, versioned DraftSnapshotV1.
+ * Weekly review sources have a private work reference instead of page evidence.
  * buildMergeSuggestions only needs the two fields that place a source on a
  * page, so this is the one place that reaches into snapshot.evidence to pull
  * them into the flat shape it expects.
@@ -43,6 +44,7 @@ export async function loadSuggestionSources(accountId: string, clientId: string)
     select work_item_id, opportunity_key, source_kind, evidence_snapshot
     from work_item_sources
     where account_id = ${accountId} and client_id = ${clientId} and withdrawn_at is null
+      and source_kind in ('scan-check','pulse-metric')
     order by work_item_id, opportunity_key
   `
   return rows.map(row => {

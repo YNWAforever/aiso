@@ -34,6 +34,12 @@ describe('activation milestones', () => {
     expect(mocks.sql).toHaveBeenCalledOnce()
   })
 
+  it('counts only ordinary improvement drafts toward dashboard activation', async () => {
+    await readActivation(ACCOUNT)
+    const statement = (mocks.sql.mock.calls[0][0] as TemplateStringsArray).join('?')
+    expect(statement).toMatch(/from evidence_work_items where account_id=\?\s+and source_kind <> 'agent-recommendation'\) as first_improvement/)
+  })
+
   it('reports a milestone that has not happened as null, never as a zero', async () => {
     rows({ first_scan: at(1) })
 

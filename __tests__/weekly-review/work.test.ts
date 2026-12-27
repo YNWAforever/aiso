@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { call, report, seed, session, settings } from './fixture'
 import { ids } from '../enterprise/fixture'
+import { loadSuggestionSources } from '@/lib/assets/suggestion-inputs'
 
 beforeAll(async () => { await seed() })
 afterAll(async () => { await session.pg?.close() })
@@ -27,4 +28,11 @@ it('converts a current accepted recommendation once, with an explicit editor act
   expect((await session.pg!.query('select * from evidence_work_items')).rows).toHaveLength(1)
   expect((await session.pg!.query('select * from work_item_sources')).rows).toHaveLength(1)
   expect((await session.pg!.query('select * from weekly_review_work_events')).rows).toHaveLength(1)
+  // Brand Assets reads all live suggestion sources, including after a feature rollback.
+  expect(await loadSuggestionSources(ids.account,ids.client)).toEqual([])
+  const flag=process.env.FEATURE_WEEKLY_REVIEW
+  try {
+    process.env.FEATURE_WEEKLY_REVIEW='0'
+    expect(await loadSuggestionSources(ids.account,ids.client)).toEqual([])
+  } finally {process.env.FEATURE_WEEKLY_REVIEW=flag}
 })

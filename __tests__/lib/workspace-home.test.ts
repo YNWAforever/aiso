@@ -78,7 +78,9 @@ describe('owned workspace loader', () => {
       expect(workspace).not.toHaveProperty('savedWork')
       expect(buildWorkspaceHome(workspace)).not.toHaveProperty('savedWork')
       expect(state.calls.filter(call => call.text.includes('select w.id, w.title, w.check_key,'))).toHaveLength(0)
-      expect(state.calls.filter(call => call.text.includes('select count(*)::int as n from evidence_work_items'))).toHaveLength(withTaskCount ? 1 : 0)
+      const counts = state.calls.filter(call => call.text.includes('select count(*)::int as n from evidence_work_items'))
+      expect(counts).toHaveLength(withTaskCount ? 1 : 0)
+      if (withTaskCount) expect(counts[0].text).toContain("source_kind <> 'agent-recommendation'")
     }
   })
   it('loads the existing bounded task statement once after ownership and keeps public overview unchanged', async () => {
