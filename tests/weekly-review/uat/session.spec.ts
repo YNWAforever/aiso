@@ -4,7 +4,7 @@ import {readFileSync,writeFileSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {bundle,output,startDemo,saveGuide} from './host'
-import {samplePages,scenarios,type Locale} from './scenarios'
+import {samplePages,scenarios,sourceBuild,type Locale} from './scenarios'
 import {editor,session} from '../../../__tests__/weekly-review/fixture'
 import {ids} from '../../../__tests__/enterprise/fixture'
 import axe from 'axe-core'
@@ -319,6 +319,60 @@ if(process.env.WEEKLY_UAT_SERVE==='1') {
   afterAll(async()=>{await browser?.close();await server?.close()})
 
   it('makes the bilingual print workbook',async()=>createWorkbook(browser,output))
+
+  it('preserves a changed storage record and leaves the stale draft exportable',async()=>{
+    const context=await browser.newContext()
+    const first=await context.newPage()
+    const other=await context.newPage()
+    const key='weekly-uat-v1-'+sourceBuild
+    try{
+      for(const page of [first,other]){
+        await page.goto(server.origin+'/#en/sign')
+        await page.locator('.uat-fields input').first().waitFor()
+      }
+      await first.locator('.uat-fields input').first().fill('QA first')
+      const saved=await first.evaluate(k=>localStorage.getItem(k),key)
+      await other.locator('.uat-fields input').first().fill('QA second')
+      expect(await first.evaluate(k=>localStorage.getItem(k),key)).toBe(saved)
+      await other.getByRole('alert').waitFor()
+      const [file]=await Promise.all([other.waitForEvent('download'),other.getByRole('button',{name:'Export results'}).click()])
+      const exportData=JSON.parse(readFileSync(await file.path(),'utf8'))
+      expect(exportData.reviews[0]).toMatchObject({name:'QA second',verdict:'pending'})
+      expect(exportData.liveApproval).toBe(false)
+      expect(await other.getByRole('button',{name:'Accept offline build'}).isDisabled()).toBe(true)
+    }finally{await context.close()}
+  })
+
+  it.each(locales)('keeps a damaged checklist pending and isolates the intact language in %s',async lang=>{
+    const page=await browser.newPage()
+    const key='weekly-uat-v1-'+sourceBuild
+    const intact=lang==='en'?'zh-HK':'en'
+    try{
+      await page.goto(server.origin+'/#'+intact+'/sign')
+      await page.locator('.uat-fields input').first().fill('QA retained')
+      const raw=await page.evaluate(([storage,locale])=>{
+        const books=JSON.parse(localStorage.getItem(storage)!)
+        books[locale].checks=[]
+        books[locale].unexpected='ignored-field'
+        const damaged=JSON.stringify(books)
+        localStorage.setItem(storage,damaged)
+        return damaged
+      },[key,lang])
+      await page.goto('about:blank')
+      await page.goto(server.origin+'/#'+lang+'/sign')
+      await page.locator('.uat-sign').waitFor()
+      expect(await page.getByRole('alert').count()).toBe(1)
+      expect(await page.locator('.uat-check input:checked').count()).toBe(0)
+      await page.locator('.uat-fields input').first().fill('QA temporary')
+      expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(raw)
+      const [file]=await Promise.all([page.waitForEvent('download'),page.locator('.uat-bar .uat-btn').last().click()])
+      const text=readFileSync(await file.path(),'utf8')
+      expect(text).not.toContain('ignored-field')
+      const results=JSON.parse(text).reviews
+      expect(results.find((v:{language:string})=>v.language===intact).name).toBe('QA retained')
+      expect(results.every((v:{verdict:string})=>v.verdict==='pending')).toBe(true)
+    }finally{await page.close()}
+  })
 
   it.each(locales)('checks case links and keyboard transitions in %s',async lang=>{
     const page=await browser.newPage({viewport:{width:1280,height:940},locale:lang})

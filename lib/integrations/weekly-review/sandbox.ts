@@ -42,8 +42,9 @@ export async function rehearseSandbox(release: Release) {
     const port=creativeMaxPreview([offlineMapping],exchange)
     if (!port) return
     const a=receipt(await port.submit(inputs[0]))
+    if (!a) return
     const b=receipt(await port.submit(inputs[1]))
-    if (!a || !b || a===b) return
+    if (!b || a===b) return
     checks.distinct=true
     const first=recommend(inputs[0]), second=recommend(inputs[1])
     checks.pending=readDecision(await port.read(a),a,first,1).state==='waiting'

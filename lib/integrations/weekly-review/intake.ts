@@ -3,6 +3,7 @@ import {matches,protocol,record} from './contract'
 import {catalogueLimit,expectedCatalogue,verifyContract,type SchemaFinding} from './sandbox-catalogue'
 import {inspectSessions,interopLimit,type InteropVerdict} from './sandbox-interop'
 import {profileIssue,type MappingProfile} from './sandbox-mapping'
+import {controlNames,exerciseCaptureControls,type ControlVerdict} from './sandbox-playback'
 
 export const intakeLimits={contract:catalogueLimit,capture:interopLimit,origin:4096}
 type Source='fixture'|'sanitised'
@@ -11,7 +12,7 @@ type IntakeMeta={source:Source;revision:number;issuedAt:string;validUntil:string
 export type Intake={status:Rejection;findings:SchemaFinding[]} |
   (IntakeMeta & {status:'matched';findings:SchemaFinding[];sameProfile:(profile:MappingProfile)=>boolean})
 type CaptureIssue='size'|'format'|'binding'|'contract'|'expired'|'timeline'|Exclude<InteropVerdict['status'],'matched'>
-export type Capture={status:CaptureIssue} | {status:'matched';digest:string;captureDigest?:string;frames:number;sessions:number;
+export type Capture={status:CaptureIssue} | {status:'matched';digest:string;captureDigest?:string;playback?:ControlVerdict;frames:number;sessions:number;
   submissions:number;reads:number;startedAt:string;finishedAt:string}
 
 const base={provider:'CreativeMax',protocol,mode:'offline',maxUnits:0}
@@ -73,6 +74,11 @@ export async function checkIntake(text:string|null,profile:MappingProfile,now=Da
 
 /** Accept ordered, sanitised messages, never an AISO acceptance packet or bound local replay. */
 export function checkCapture(text:string|null,contract:Intake,profile:MappingProfile,now=Date.now()):Capture {
+  return inspectCapture(text,contract,profile,now)
+}
+
+function inspectCapture(text:string|null,contract:Intake,profile:MappingProfile,now:number,
+  verified?:(sessions:unknown)=>void):Capture {
   if(contract.status!=='matched' || !contract.sameProfile(profile)) return {status:'contract'}
   if(!(Date.parse(contract.issuedAt)<=now && now<Date.parse(contract.validUntil))) return {status:'expired'}
   if(text===null || encoder.encode(text).length>interopLimit) return {status:'size'}
@@ -99,15 +105,22 @@ export function checkCapture(text:string|null,contract:Intake,profile:MappingPro
     }))
     const verdict=inspectSessions(sessions,profile,'capture')
     if(verdict.status!=='matched') return {status:verdict.status}
+    verified?.(sessions)
     return {status:'matched',digest:contract.digest,frames:frames.length,sessions:verdict.connections,
       submissions:verdict.submissions,reads:verdict.reads,startedAt:frames[0].at,finishedAt:frames[21].at}
   }catch{return {status:'format'}}
 }
 
 export async function readCapture(text:string|null,contract:Intake,profile:MappingProfile,now=Date.now()):Promise<Capture>{
-  const verdict=checkCapture(text,contract,profile,now)
-  if(verdict.status!=='matched' || !text) return verdict
-  try {return {...verdict,captureDigest:await fingerprint(text)}}
+  let frames:unknown
+  const verdict=inspectCapture(text,contract,profile,now,sessions=>{frames=sessions})
+  if(verdict.status!=='matched' || !text || contract.status!=='matched') return verdict
+  try {
+    const [captureDigest,playback]=await Promise.all([
+      fingerprint(text),exerciseCaptureControls(frames,profile,contract.issuedAt,contract.validUntil,now),
+    ])
+    return {...verdict,captureDigest,playback}
+  }
   catch {return {status:'unavailable'}}
 }
 
@@ -118,8 +131,12 @@ export function deliveryReport(contract?:Intake,capture?:Capture,now=Date.now())
     Date.parse(capture.finishedAt)<=now && !expired
   const status=!accepted?'contract':expired?'expired':!paired?'capture':
     accepted.source==='fixture'?'fixtureOnly':'review'
+  const result=paired && capture?.status==='matched'?capture.playback:undefined
+  const passed=controlNames.filter(key=>result?.checks[key]===true)
+  const missing=controlNames.filter(key=>!passed.includes(key))
   return {
     format:'weekly-intake-review.v1',mode:'offline',protocol,status,observedAt:new Date(now).toISOString(),
+    playback:{status:!result?'missing':result.passed && !missing.length?'passed':'failed',passed,missing},
     contract:{status:expired?'expired':contract?.status??'missing',findings:contract?.findings??[],
       pages:accepted?.pages??0,revision:accepted?.revision??null,source:accepted?.source??null,
       issuedAt:accepted?.issuedAt??null,validUntil:accepted?.validUntil??null},

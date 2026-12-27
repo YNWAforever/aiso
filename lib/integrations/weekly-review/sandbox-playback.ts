@@ -5,11 +5,12 @@ import {matches,record} from './contract'
 import {recommend,type Counts} from './project'
 import {classifyRead} from './read-decision'
 import {validateCatalogue} from './sandbox-catalogue'
-import {currentEvidence,inspectInterop,probeCounts} from './sandbox-interop'
+import {currentEvidence,inspectInterop,inspectSessions,probeCounts} from './sandbox-interop'
 import type {MappingProfile} from './sandbox-mapping'
 
 type Case = 0|1
 type Phase = 'ready'|'waiting'|'paused'|'resuming'|'complete'|'stopped'
+type VerifiedSessions={calls:{response:{result?:{structuredContent:Record<string,unknown>}}}[]}[]
 
 /** Replay one fixed synthetic job. No tool dispatch, network, account data or runtime registration. */
 export function openPlayback(binding:CompatibilityBinding,profile:MappingProfile,catalogue:string,trace:string,
@@ -17,23 +18,25 @@ export function openPlayback(binding:CompatibilityBinding,profile:MappingProfile
   if ((job!==0 && job!==1) || !validateCatalogue(catalogue,profile).passed ||
     !inspectInterop(trace,binding,profile,clock()).passed) return null
 
-  // Only extract fields after the entire two-session sequence passes strict validation.
-  const parsed=parseStrictJson(trace) as {sessions:{calls:{response:{
-    result?:{structuredContent:Record<string,unknown>}
-  }}[]}[]}
-  const [first,second]=parsed.sessions
+  const parsed=parseStrictJson(trace) as {sessions:VerifiedSessions}
+  const scope={...binding}
+  return playback(parsed.sessions,profile,job,()=>currentEvidence(scope,clock()))
+}
+
+// Only extract fields after the entire two-session sequence passes strict validation.
+function playback(sessions:VerifiedSessions,profile:MappingProfile,job:Case,valid:()=>boolean) {
+  const [first,second]=sessions
   const ack=first.calls[job].response.result!.structuredContent
   const initial=first.calls[2+job].response.result?.structuredContent
   const final=second.calls[1-job].response.result!.structuredContent
   const a=structuredClone(profile.aliases)
-  const scope={...binding}
   const expected=structuredClone(probeCounts[job])
   const reference=ack[a.reply.reference] as string
   let phase:Phase='ready', submissions=0, reads=0
 
   function stop(){phase='stopped'}
   function active(){
-    if (!currentEvidence(scope,clock())) stop()
+    if (!valid()) stop()
     return phase!=='stopped' && phase!=='complete'
   }
   function checkReference(value:string) {
@@ -87,12 +90,29 @@ export type ControlVerdict={passed:boolean;checks:Record<typeof controlNames[num
 /** Independent one-job trials. No transcript, reference or user-provided identifier leaves this function. */
 export async function exerciseControls(binding:CompatibilityBinding,profile:MappingProfile,catalogue:string,trace:string,
   now=Date.now()):Promise<ControlVerdict> {
+  return runControls((job,clock)=>openPlayback(binding,profile,catalogue,trace,job,clock),now,Date.parse(binding.validUntil))
+}
+
+/** Captures have their own validity window. They never acquire a local grant or enter a transport. */
+export function exerciseCaptureControls(sessions:unknown,profile:MappingProfile,issuedAt:string,validUntil:string,now:number){
+  const copy=structuredClone(sessions)
+  const mapping=structuredClone(profile)
+  const start=Date.parse(issuedAt),end=Date.parse(validUntil)
+  const valid=start<=now && now<end && inspectSessions(copy,mapping,'capture').passed
+  return runControls((job,clock)=>valid?playback(copy as VerifiedSessions,mapping,job,()=>{
+    const time=clock()
+    return start<=time && time<end
+  }):null,now,end)
+}
+
+async function runControls(create:(job:Case,clock:()=>number)=>ReturnType<typeof openPlayback>,
+  now:number,deadline:number):Promise<ControlVerdict>{
   const checks={projection:false,singleSubmit:false,completion:false,readLimit:false,
     reconciliation:false,isolation:false,stop:false,expiry:false}
   const failed=()=>({passed:false,checks})
   try {
     let time=now
-    const open=(job:Case)=>openPlayback(binding,profile,catalogue,trace,job,()=>time)
+    const open=(job:Case)=>create(job,()=>time)
     const ticket=(ack:unknown)=>record(ack) && typeof ack.reference==='string'?ack.reference:null
     const [a,b]=probeCounts
     const invalid=open(0)
@@ -137,7 +157,7 @@ export async function exerciseControls(binding:CompatibilityBinding,profile:Mapp
     const expired=open(0)
     if(!expired) return failed()
     await expired.adapter.submit(a)
-    time=Date.parse(binding.validUntil)
+    time=deadline
     checks.expiry=await expired.adapter.read(one)===null && expired.stats().phase==='stopped' && expired.stats().reads===0
     return {passed:controlNames.every(key=>checks[key]),checks}
   } catch {return failed()}

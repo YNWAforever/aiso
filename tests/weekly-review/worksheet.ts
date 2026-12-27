@@ -5,7 +5,7 @@ import {checkOrigin,compareRevision,originReview,type Origin} from '@/lib/integr
 import {catalogueLimit,expectedCatalogue,verifyContract} from '@/lib/integrations/weekly-review/sandbox-catalogue'
 type Copy=Pick<typeof import('@/messages/en.json')['weeklyReview'],'pilotTitle'|'pilotGate'|'aliasGroup'|'profileRules'|
   'catalogueMatch'|'catalogueHelp'|'catalogueLoad'|'catalogueDownload'|'schemaIssue'|'boundaryName'|'contractRule'|'verificationExport'|
-  'intake'|'interopStatus'|'assurance'>
+  'intake'|'interopStatus'|'assurance'|'brief'>
 declare const WORKSHEET_COPY:[Copy,Copy]
 
 // Local file only. No API, storage, credentials, customer data or recorded acceptance.
@@ -97,7 +97,7 @@ function showIntake(blocked:boolean){
   const details=[t.help]
   if(report.contract.source) details.push(t.source[report.contract.source]+' · '+
     t.summary.replace('{revision}',String(report.contract.revision)).replace('{pages}',String(report.contract.pages)))
-  if(status==='matched') details.push(t.counts)
+  if(status==='matched') details.push(t.counts,copy().brief.capture+' · '+report.playback.passed.length+' / 8 · '+copy().brief[report.playback.status])
   else if(status!=='missing') details.push(labels[status])
   for(const row of report.contract.findings)
     details.push(copy().boundaryName[row.boundary]+' · '+row.field+' · '+copy().contractRule[row.rule])

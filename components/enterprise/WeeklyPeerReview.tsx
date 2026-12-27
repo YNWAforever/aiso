@@ -20,10 +20,11 @@ type Props={
   freshness?:Freshness
   compare:(file:File)=>Promise<void>
   download:()=>Promise<void>
+  brief:()=>Promise<void>
 }
 const button='inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60'
 
-export function WeeklyPeerReview({entry,handover,eligible,disabled,refresh,review,download,freshness,compare,
+export function WeeklyPeerReview({entry,handover,eligible,disabled,refresh,review,download,brief,freshness,compare,
   reviewers,assign,observedAt}:Props){
   const t=useTranslations('weeklyReview')
   const [selected,setSelected]=useState('')
@@ -166,6 +167,8 @@ export function WeeklyPeerReview({entry,handover,eligible,disabled,refresh,revie
           {t('inbox.time.'+urgency,{date:stamp(handover.reviewUntil)})}</p>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className={button} disabled={disabled || urgency==='expired' || handover.next==='renewing'} onClick={download}>{t('peer.download')}</button>
+          <button type="button" className={button} disabled={disabled || urgency==='expired' || handover.renewal.pending}
+            onClick={brief}>{t('brief.download')}</button>
           <label className={button+' relative overflow-hidden focus-within:ring-2'}>
             {t('freshness.pick')}
             <input type="file" accept=".json,application/json" disabled={disabled} className="absolute inset-0 h-full w-full cursor-pointer opacity-0"

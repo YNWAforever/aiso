@@ -33,6 +33,25 @@
       "failed": "部分控制測試未通過，試行維持暫緩。",
       "passed": "八項控制測試均在本機通過。試行維持暫緩。"
     },
+    "brief": {
+      "download": "下載列印版摘要",
+      "title": "試點交接",
+      "offline": "只限離線審閱",
+      "boundary": "供應商已停用。供應商身分、合約及沙盒存取權尚未核實。未授權任何開支或發佈。",
+      "asOf": "核對時間",
+      "until": "審閱期限",
+      "revision": "修訂版本",
+      "evidence": "MCP 佐證",
+      "local": "本機演練",
+      "capture": "匯入的擷取記錄",
+      "missing": "待核對",
+      "failed": "核對未通過",
+      "passed": "核對通過",
+      "pending": "待決事項及負責人",
+      "saved": "已儲存",
+      "carried": "沿用上次問題",
+      "instructions": "請連同交接 JSON 檔案一併保存。使用前請按原始檔案和最新審閱記錄重新核對。到期或有變動時，請更新佐證並重新安排獨立審閱。"
+    },
     "drillCase": {
       "projection": "只限五項數字",
       "singleSubmit": "拒絕重複提交",

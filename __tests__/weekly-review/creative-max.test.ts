@@ -11,6 +11,75 @@ vi.mock('server-only', () => ({}))
 afterEach(() => { vi.restoreAllMocks() })
 const valid = { present: 18, classified: 30, unknown: 2, included: 32, available: 32 }
 
+it('never continues discovery after a delayed handshake exceeds its deadline', async()=>{
+  vi.useFakeTimers()
+  try {
+    let release!:()=>void
+    const wait=new Promise<void>(resolve=>{release=resolve})
+    const exchange=vi.fn<OfflineExchange>(async message=>{
+      if(message.method==='initialize') await wait
+      return fixtureExchange(message)
+    })
+    const pending=preflight(exchange)
+    await vi.advanceTimersByTimeAsync(1501)
+    expect(await pending).toBe('unavailable')
+    release()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(exchange.mock.calls.map(([message])=>message.method)).toEqual(['initialize'])
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {vi.useRealTimers()}
+})
+
+it('checks elapsed time even when a busy event loop delays the timeout callback',async()=>{
+  const clock=vi.spyOn(performance,'now').mockReturnValue(0)
+  const late=vi.fn<OfflineExchange>(async message=>{
+    if(message.method==='initialize') clock.mockReturnValue(1500)
+    return fixtureExchange(message)
+  })
+  expect(await preflight(late)).toBe('unavailable')
+  expect(late).toHaveBeenCalledOnce()
+  const adapter=creativeMaxPreview([offlineMapping],async message=>{
+    const response=await fixtureExchange(message)
+    if(message.method==='tools/call') clock.mockReturnValue(4000)
+    return response
+  })!
+  expect(await adapter.submit(valid)).toBeNull()
+})
+
+it('bounds an unanswered tool call, returns no receipt and never retries',async()=>{
+  vi.useFakeTimers()
+  try {
+    const exchange=vi.fn<OfflineExchange>(async message=>message.method==='tools/call'?
+      new Promise(()=>{}):fixtureExchange(message))
+    const adapter=creativeMaxPreview([offlineMapping],exchange)!
+    let result:unknown='waiting'
+    void adapter.submit(valid).then(value=>{result=value})
+    await vi.advanceTimersByTimeAsync(2501)
+    expect(result).toBeNull()
+    expect(exchange.mock.calls.filter(([m])=>m.method==='tools/call')).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {vi.useRealTimers()}
+})
+
+it('discards a tool response if the mapping changes while the call is pending',async()=>{
+  const entry=structuredClone(offlineMapping)
+  const adapter=creativeMaxPreview([entry],async message=>{
+    const reply=await fixtureExchange(message)
+    if(message.method==='tools/call') Object.assign(entry,{maxUnits:1})
+    return reply
+  })!
+  expect(await adapter.submit(valid)).toBeNull()
+})
+
+it('requires the offline UUID shape before attempting to read a receipt',async()=>{
+  const exchange=vi.fn(fixtureExchange)
+  const adapter=creativeMaxPreview([offlineMapping],exchange)!
+  for(const reference of ['-'.repeat(36)+'.0','a'.repeat(36)+'.1']){
+    await expect(adapter.read(reference)).rejects.toThrow('INVALID_RECEIPT')
+  }
+  expect(exchange).not.toHaveBeenCalled()
+})
+
 it('checks all four actions with a bounded in-process diagnostic and omits receipts and input', async () => {
   expect(await diagnoseFixture()).toEqual({ status: 'ready', passed: 4, total: 4, protocol: '2025-06-18' })
   const corrupt: OfflineExchange = async message => message.method === 'tools/call' && message.params.name === 'offline_weekly_read'

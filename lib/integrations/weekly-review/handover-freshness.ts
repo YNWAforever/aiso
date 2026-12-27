@@ -4,6 +4,7 @@ import {currentEvidence,evidenceFor} from './sandbox-interop'
 import type {CompatibilityBinding} from './compatibility'
 import type {Delivery} from './pilot-governance'
 import type {pilotHandover} from './pilot-handover'
+import {controlNames} from './sandbox-playback'
 
 const encoder=new TextEncoder()
 export const handoverLimit=64*1024
@@ -13,6 +14,7 @@ export const handoverLimit=64*1024
 export async function pairComparison(binding:CompatibilityBinding,files:Delivery,now=Date.now()){
   const {contract,capture}=files
   if(!currentEvidence(binding,now) || contract?.status!=='matched' || capture?.status!=='matched' ||
+    !capture.playback?.passed || !controlNames.every(name=>capture.playback?.checks[name]===true) ||
     capture.digest!==contract.digest || !capture.captureDigest ||
     !(Date.parse(contract.issuedAt)<=now && Date.parse(capture.finishedAt)<=now && now<Date.parse(contract.validUntil))) return
   const input=JSON.stringify(['weekly-pair-check.v1',evidenceFor(binding),contract.source,contract.revision,

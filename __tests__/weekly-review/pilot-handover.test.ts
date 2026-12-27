@@ -1,7 +1,8 @@
 import {expect,it} from 'vitest'
 import {signedExample} from '../../tests/weekly-review/intake-fixture'
 import proofs from '../../tests/weekly-review/fixtures/origin-examples.json'
-import {checkIntake,readCapture} from '@/lib/integrations/weekly-review/intake'
+import {checkCapture,checkIntake,deliveryReport,readCapture} from '@/lib/integrations/weekly-review/intake'
+import {pilotBrief} from '@/lib/integrations/weekly-review/pilot-brief'
 import {sampleProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
 import {checkOrigin} from '@/lib/integrations/weekly-review/provenance'
 import {pilotAcceptance,type PilotEntry} from '@/lib/integrations/weekly-review/pilot-governance'
@@ -51,6 +52,42 @@ async function scenario(){
       checks:Object.fromEntries(controlNames.map(key=>[key,true])) as Record<typeof controlNames[number],boolean>}})
   return {local,files:{contract,capture,origin},binding}
 }
+
+it('requires all eight checks on the imported messages even after a successful local run',async()=>{
+  const {local,files,binding}=await scenario()
+  const {contract,capture}=files
+  if(capture.status!=='matched' || !capture.playback || contract.status!=='matched') throw Error('Missing playback')
+  const report=deliveryReport(contract,capture,now)
+  expect(report.playback).toEqual({status:'passed',passed:controlNames,missing:[]})
+  expect(deliveryReport(contract,capture,Date.parse(contract.validUntil)).playback.passed).toEqual([])
+  const structural=checkCapture(JSON.stringify(signedExample().capture,null,2),contract,sampleProfile,now)
+  expect(structural.status).toBe('matched')
+  expect(deliveryReport(contract,structural,now).playback.status).toBe('missing')
+  for(const name of controlNames){
+    const playback={passed:true,checks:{...capture.playback.checks,[name]:false}}
+    const incomplete={...files,capture:{...capture,playback}}
+    expect(await pairComparison(binding,incomplete,now)).toBeUndefined()
+    const handover=pilotHandover(local,incomplete,{},[checked],now)!
+    expect(handover).toMatchObject({status:'blocked',checks:{pair:false,saved:false},humanSignoff:'pending',
+      evidence:{playback:{status:'failed',missing:[name]}}})
+  }
+})
+
+it('exports only a dated reading copy and withholds it during renewal or after expiry',async()=>{
+  const {local,files}=await scenario()
+  const report=pilotHandover(local,files,{},[returned],now)!
+  const label=(key:string)=>key==='brief.title'?'<unsafe & label>':key
+  const html=pilotBrief(report,'zh-HK',label,now)!
+  expect(html).toContain('&lt;unsafe &amp; label&gt;')
+  expect(html).toContain('peer.next.correct')
+  expect(html).toContain('peer.finding.mismatch')
+  expect(html).toContain('brief.capture　8 / 8')
+  expect(html).not.toMatch(/<script|<unsafe|<form|href=|src=|accountId|private-binding|ticket|capture-1|digest/i)
+  expect(pilotBrief(report,'en',label,now-1)).toBeNull()
+  expect(pilotBrief(report,'en',label,Date.parse(report.reviewUntil))).toBeNull()
+  const renewing=pilotHandover(local,files,{},[{...checked,renewing:true}],now)!
+  expect(pilotBrief(renewing,'en',label,now)).toBeNull()
+})
 
 it('keeps handover distinct from approval and redacts account, reviewer and file identifiers',async()=>{
   const {local,files}=await scenario()

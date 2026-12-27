@@ -14,9 +14,9 @@ import origins from './fixtures/origin-examples.json'
 /** Standalone preparatory worksheet. No approval binding, server, storage or mock pilot session. */
 export async function checkWorksheet(browser:Browser,output:string) {
   const labels=({pilotTitle,pilotGate,aliasGroup,profileRules,catalogueMatch,catalogueHelp,catalogueLoad,
-    catalogueDownload,schemaIssue,boundaryName,contractRule,verificationExport,intake,interopStatus,assurance}:typeof en.weeklyReview)=>({
+    catalogueDownload,schemaIssue,boundaryName,contractRule,verificationExport,intake,interopStatus,assurance,brief}:typeof en.weeklyReview)=>({
       pilotTitle,pilotGate,aliasGroup,profileRules,catalogueMatch,catalogueHelp,catalogueLoad,catalogueDownload,
-      schemaIssue,boundaryName,contractRule,verificationExport,intake,interopStatus,assurance})
+      schemaIssue,boundaryName,contractRule,verificationExport,intake,interopStatus,assurance,brief})
   const result=await build({
     configFile:false,logLevel:'error',resolve:{alias:{'@':resolve('.')}},
     define:{WORKSHEET_COPY:JSON.stringify([labels(en.weeklyReview),labels(zh.weeklyReview)])},
@@ -78,9 +78,11 @@ export async function checkWorksheet(browser:Browser,output:string) {
       const [file]=await Promise.all([page.waitForEvent('download'),page.locator('#intake-download').click()])
       const text=readFileSync(await file.path(),'utf8')
       expect(JSON.parse(text)).toMatchObject({format:'weekly-intake-review.v2',status:'fixtureOnly',origin:'unverified',pilot:'hold',
-        provenance:{status:'example'},
+        provenance:{status:'example'},playback:{status:'passed',missing:[]},
         contract:{revision:7,pages:2},capture:{status:'matched',frames:22},humanSignoff:'pending'})
       expect(text).not.toMatch(/sample_start|capture-1|ticket|page-2|sha256|digest/i)
+      expect(JSON.parse(text).playback.passed).toHaveLength(8)
+      expect(await page.locator('#intake-details').textContent()).toContain(labels.brief.capture+' · 8 / 8')
       writeFileSync(output+'/intake-review-'+lang+'.json',text)
       await loadIntake('candidate',newer.contract)
       await page.getByText(labels.assurance.comparison.newer,{exact:false}).waitFor()

@@ -67,13 +67,30 @@ async function negotiate(exchange: OfflineExchange, entries: unknown): Promise<P
   } catch { return 'unavailable' }
 }
 
+const negotiationMs = 1500
+const toolMs = 2500
+
 export async function preflight(exchange: OfflineExchange = fixtureExchange, entries: unknown = [offlineMapping]): Promise<Preflight> {
   let timer: ReturnType<typeof setTimeout> | undefined
+  let closed = false
+  // An awaited response can resume before an overdue timer gets a turn.
+  const deadline = performance.now() + negotiationMs
+  const current = () => !closed && performance.now() < deadline && checkCreativeMaxMapping(entries, simulation) === 'ready'
+  const guarded: OfflineExchange = async message => {
+    if (!current()) throw Error('CHECK_ENDED')
+    const reply = await exchange(message)
+    if (!current()) throw Error('CHECK_ENDED')
+    return reply
+  }
   try {
-    return await Promise.race([negotiate(exchange, entries), new Promise<'unavailable'>(resolve => {
-      timer = setTimeout(() => resolve('unavailable'), 1500)
+    const result = await Promise.race([negotiate(guarded, entries), new Promise<'unavailable'>(resolve => {
+      timer = setTimeout(() => resolve('unavailable'), negotiationMs)
     })])
-  } finally { clearTimeout(timer) }
+    return performance.now() < deadline ? result : 'unavailable'
+  } finally {
+    closed = true
+    clearTimeout(timer)
+  }
 }
 
 /** Never parse a model response out of descriptive text or use an MCP error as a receipt. */
@@ -93,10 +110,20 @@ export function creativeMaxPreview(entries: unknown, exchange: OfflineExchange =
   async function invoke(params: OfflineCall) {
     if (await preflight(exchange, entries) !== 'ready' || !available()) throw Error('OFFLINE_MAPPING_UNAVAILABLE')
     const id = randomUUID()
-    const reply = await exchange({ jsonrpc: '2.0', id, method: 'tools/call', params })
-    const result = resultOf(reply,id)
-    if (!result || !isDeepStrictEqual(result, { structuredContent:result.structuredContent, content:[], isError:false })) return null
-    return decodeStructuredResult(result)
+    // The worker allows four seconds total, including the 1.5 second preflight.
+    // An uncertain submission must reconcile. Do not retry or consume a late acknowledgement.
+    const deadline = performance.now() + toolMs
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const reply = await Promise.race([
+        exchange({ jsonrpc: '2.0', id, method: 'tools/call', params }),
+        new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), toolMs) }),
+      ])
+      if (performance.now() >= deadline || !available()) return null
+      const result = resultOf(reply,id)
+      if (!result || !isDeepStrictEqual(result, { structuredContent:result.structuredContent, content:[], isError:false })) return null
+      return decodeStructuredResult(result)
+    } finally { clearTimeout(timer) }
   }
   return {
     ...simulation,
@@ -107,7 +134,8 @@ export function creativeMaxPreview(entries: unknown, exchange: OfflineExchange =
     },
     async read(reference) {
       // This format belongs only to the local simulator, including Sprint 1 receipts.
-      if (!available() || !/^[a-f0-9-]{36}\.[0-3]$/.test(reference)) throw Error('INVALID_RECEIPT')
+      if (!available() || typeof reference!=='string' ||
+        !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.[0-3]$/.test(reference)) throw Error('INVALID_RECEIPT')
       return invoke({ name: 'offline_weekly_read', arguments: { reference } })
     },
   }

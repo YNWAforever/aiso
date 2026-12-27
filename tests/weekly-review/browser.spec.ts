@@ -4,6 +4,7 @@ import { checkWorksheet } from './worksheet-check'
 import axe from 'axe-core'
 import { build } from 'vite'
 import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { call, editor, pages, path, report, resetActor, route, scope, seed, session,settings } from '../../__tests__/weekly-review/fixture'
 import { randomUUID } from 'node:crypto'
@@ -24,8 +25,7 @@ import {signedExample} from './intake-fixture'
 import origins from './fixtures/origin-examples.json'
 import {addPilotReviewer} from '../../__tests__/weekly-review/peer-fixture'
 
-const output = process.env.WEEKLY_UAT_WALKTHROUGH==='retest'
-  ? 'artifacts/weekly-review-s30-uat/application' : 'artifacts/weekly-review-s30'
+const output = 'artifacts/weekly-review-s31'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -633,6 +633,25 @@ async function exercise(lang:string,acceptance:boolean) {
         const [file]=await Promise.all([page.waitForEvent('download'),button(name).click()])
         return readFileSync(await file.path(),'utf8')
       }
+      const verifyBrief=async(state:'blocked'|'prepared')=>{
+        const html=await pilotFile(t.brief.download)
+        expect(html).not.toMatch(/<script|<form|href=|src=|weeklyReview\.|accountId|clientId|ticket|capture-1|sha256|digest/i)
+        const stem=resolve(output,'brief-'+state+'-'+lang)
+        writeFileSync(stem+'.html',html)
+        const copy=await browser.newPage({offline:true,viewport:{width:880,height:960}})
+        try{
+          await copy.goto(pathToFileURL(stem+'.html').href)
+          const body=await copy.locator('body').innerText()
+          expect(body).toContain(t.peer.pending)
+          expect(body).toContain(t.peer.next[state==='blocked'?'correct':'handover'])
+          expect(body).toContain(state==='blocked'?t.peer.finding.mismatch:t.freshness.outcome.resolved)
+          expect(await copy.locator('ol li').count()).toBe(6)
+          expect(await copy.locator('ul li').count()).toBe(8)
+          await copy.screenshot({path:stem+'.png',fullPage:true})
+          await copy.setViewportSize({width:360,height:800})
+          expect(await copy.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+        }finally{await copy.close()}
+      }
       const loadPilot=(name:string,text:string)=>page.getByLabel(name).setInputFiles({
         name:'mapping.json',mimeType:'application/json',buffer:Buffer.from(text),
       })
@@ -745,6 +764,12 @@ async function exercise(lang:string,acceptance:boolean) {
       await discovery.getByText(a.origin.example).waitFor()
       await capture('origin-verified','origin')
       await capture('intake-match','intake')
+      const playback=page.getByTestId('capture-playback')
+      await playback.locator('summary').click()
+      expect(await playback.innerText()).toContain(t.brief.passed)
+      expect(await playback.locator('li').count()).toBe(8)
+      await capture('capture-playback','capture-playback')
+      await playback.locator('summary').click()
       expect(await register.getByRole('combobox').count()).toBe(6)
       await register.getByLabel(t.pilotGate.sandboxAccess).selectOption('correct')
       await register.getByLabel(t.pilotGate.operations).selectOption('escalate')
@@ -837,6 +862,7 @@ async function exercise(lang:string,acceptance:boolean) {
       expect(firstCheck).toMatchObject({status:'blocked',next:'correct',independent:'returned',acceptance:'held',
         exceptions:[{gate:'sandboxAccess',finding:'mismatch'},{gate:'operations',finding:'escalate'}]})
       writeFileSync(output+'/handover-blocked-'+lang+'.json',blocked)
+      await verifyBrief('blocked')
       await changeReviewer(ids.manager)
       await register.getByLabel(t.pilotGate.sandboxAccess).selectOption('request')
       await register.getByLabel(t.pilotGate.operations).selectOption('request')
@@ -869,6 +895,8 @@ async function exercise(lang:string,acceptance:boolean) {
       expect(packet).not.toMatch(/author_id|reviewer_id|accountId|clientId|sha256|digest|signature|packet|capture-1|local_start/i)
       expect(packet).not.toContain(peer)
       writeFileSync(output+'/handover-'+lang+'.json',packet)
+      expect(finalCheck.evidence.playback).toMatchObject({status:'passed',missing:[]})
+      await verifyBrief('prepared')
       await loadPilot(t.freshness.pick,blocked)
       await handover.getByText(t.freshness.result.changed).waitFor()
       await capture('handover-superseded','freshness')
@@ -936,7 +964,7 @@ async function exercise(lang:string,acceptance:boolean) {
       await button(t.profileReset).click()
       expect(await button(t.pilotExport).count()).toBe(0)
       expect(await pilot.getByTestId('governance').count()).toBe(0)
-      expect(pilotBodies).toHaveLength(41)
+      expect(pilotBodies).toHaveLength(43)
       expect(assignments.map(raw=>JSON.parse(raw).choice.assignmentVersion)).toEqual([0,1,2,0])
       for(const raw of assignments){
         const assignment=JSON.parse(raw).choice

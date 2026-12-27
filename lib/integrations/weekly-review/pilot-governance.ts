@@ -76,13 +76,13 @@ export function pilotAcceptance(local:ReturnType<typeof pilotReport>,files:Deliv
       latest.source===register.review.contract.source?Date.parse(latest.reviewUntil):Infinity)
   if(!Number.isFinite(deadline)) return null
   const choice=pendingChoice(files,actions,now)
-  const saved=now<deadline && !!choice && !!latest?.current && !latest.renewing && latest.pair==='matched' && register.review.capture.status==='matched' &&
+  const saved=now<deadline && !!choice && !!latest?.current && !latest.renewing && latest.pair==='matched' && register.review.playback.status==='passed' &&
     latest.source===choice.source &&
     latest.contractRevision===choice.contractRevision && latest.actions.length===pilotGates.length &&
     latest.actions.every((value,i)=>value===choice.actions[i])
   const checks={
     local:local.controlledTest.passed.length===8 && local.controlledTest.missing.length===0,
-    pair:register.review.status==='fixtureOnly' || register.review.status==='review',
+    pair:register.review.playback.status==='passed' && (register.review.status==='fixtureOnly' || register.review.status==='review'),
     origin:provenance.status==='example',
     revision:!!choice && !history.some(row=>row.current && row.source===choice.source &&
       row.contractRevision>choice.contractRevision),

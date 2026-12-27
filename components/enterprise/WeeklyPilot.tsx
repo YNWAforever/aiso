@@ -1,7 +1,8 @@
 'use client'
 
 import {useEffect,useRef,useState} from 'react'
-import {useTranslations} from 'next-intl'
+import {useLocale,useTranslations} from 'next-intl'
+import {pilotBrief} from '@/lib/integrations/weekly-review/pilot-brief'
 import {matches} from '@/lib/integrations/weekly-review/contract'
 import {aliasGroups,checkMappedSample,inspectProfile,mappedLimit,mappedSample,profileLimit,sampleProfile,
   type MappingProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
@@ -29,6 +30,7 @@ const fileStyle='absolute inset-0 w-full cursor-pointer opacity-0'
 
 export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,download}:Props) {
   const t=useTranslations('weeklyReview')
+  const locale=useLocale()
   const [profile,setProfile]=useState<MappingProfile|null>(sampleProfile)
   const [problem,setProblem]=useState<string>()
   const [trial,setTrial]=useState<Comparison>()
@@ -83,7 +85,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   }
 
   async function prepare(action:'kit'|'compare'|'export'|'template'|'validate'|'run'|'replay'|'controls'|'verify'|'refresh'|
-    'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'review'|'handover'|'checkFile'|'assign',
+    'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'review'|'handover'|'brief'|'checkFile'|'assign',
     file?:File,findings?:Finding[],confirmed:number[]=[],assignee?:string|null,backup?:string) {
     if (!profile || busy || working || stale) return
     setFreshness(undefined)
@@ -203,9 +205,18 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
         }
       }
       else if(origin) setFiles({...files,origin})
-      else if(action==='checkFile' || action==='handover'){
+      else if(action==='checkFile' || action==='handover' || action==='brief'){
         const result=pilotHandover(snapshot,files,actions,records)
         if(action==='checkFile') setFreshness(compareHandover(text,result))
+        else if(result && action==='brief'){
+          const html=pilotBrief(result,locale,key=>t(key))
+          if(!html) return
+          const link=document.createElement('a')
+          link.href=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}))
+          link.download='weekly-pilot-brief-'+locale+'.html'
+          link.click()
+          setTimeout(()=>URL.revokeObjectURL(link.href),2000)
+        }
         else if(result) download(result,'weekly-pilot-handover.json')
       }
       else if(action==='assessment'){

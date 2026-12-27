@@ -21,7 +21,7 @@ type Props={
   assign:(id:string|null,backup?:string)=>Promise<void>
   changed:boolean
   freshness?:Freshness
-  prepare:(action:'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'refresh'|'review'|'handover'|'checkFile',
+  prepare:(action:'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'refresh'|'review'|'handover'|'brief'|'checkFile',
     file?:File,findings?:Finding[],confirmed?:number[])=>Promise<void>
   clear:()=>void
 }
@@ -45,7 +45,7 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
   if(!assessment || !handover) return null
   const reissue=assessment.checks.saved && (handover.independent==='inactive' || handover.independent==='returned')
   const {register:report,comparison,provenance}=assessment
-  const {contract,capture,status}=report.review
+  const {contract,capture,status,playback}=report.review
   const error=contract.status!=='matched'?contract.status:capture.status
   const pick=(kind:'contract'|'capture'|'candidate'|'origin')=><label className={button+' relative overflow-hidden focus-within:ring-2'}>
     {kind==='candidate'?t('assurance.compare'):kind==='origin'?t('assurance.pick'):t('intake.'+kind)}
@@ -75,6 +75,11 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
           {' '}<code>{item.field}</code> · {t('contractRule.'+item.rule)}</p>)}
       </div>
       <p className="text-xs text-muted-foreground">{t('intake.help')}</p>
+      {capture.status==='matched' && <details data-testid="capture-playback" className="rounded-lg bg-muted/60 p-3 text-xs">
+        <summary className="cursor-pointer font-semibold">{t('brief.capture')} · {playback.passed.length} / 8 · {t('brief.'+playback.status)}</summary>
+        <ul className="mt-2 grid gap-2 sm:grid-cols-2">{[...playback.passed,...playback.missing].map(key=>
+          <li key={key}>{t('drillCase.'+key)} · {t(playback.passed.includes(key)?'assurance.yes':'assurance.no')}</li>)}</ul>
+      </details>}
       {comparison && <div data-testid="revision" className="space-y-2 rounded-lg border border-border p-3 text-xs">
         {'from' in comparison && <p className="font-semibold">{t('assurance.delta',{from:comparison.from!,to:comparison.to!})}</p>}
         <p role="status">{t('assurance.comparison.'+comparison.status)}</p>
@@ -165,6 +170,6 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
       entry={history[0]} handover={handover} eligible={canReview(history[0],assessment)}
       disabled={disabled} refresh={()=>prepare('refresh')} review={(values,confirmed)=>prepare('review',undefined,values,confirmed)}
       freshness={tick>Date.parse(local.observedAt)?undefined:freshness} compare={file=>prepare('checkFile',file)}
-      download={()=>prepare('handover')}/>
+      download={()=>prepare('handover')} brief={()=>prepare('brief')}/>
   </>
 }

@@ -42,15 +42,41 @@ type Books=Record<Locale,RecordBook>
 const blank=():RecordBook=>({name:'',date:'',device:'',notes:'',checks:checks(translate('en')).map(()=>false),
   verdict:'pending',signed:'',cases:Object.fromEntries(scenarios.map(s=>[s.id,{state:'untested',actual:'',issue:'',updated:''}]))})
 const storage='weekly-uat-v1-'+sourceBuild
-function readBooks():Books {
-  try {
-    const value=JSON.parse(localStorage.getItem(storage)??'null') as Books|null
-    if(value && locales.every(l=>value[l] && scenarios.every(c=>results.includes(value[l].cases[c.id]?.state)))) return value
-  } catch { /* Storage may be unavailable for local files. */ }
-  return {en:blank(),'zh-HK':blank()}
-}
 const eligible=(book:RecordBook)=>book.name.trim() && book.date && book.device.trim() &&
-  book.checks.every(Boolean) && scenarios.every(s=>book.cases[s.id].state==='pass' && book.cases[s.id].actual.trim())
+  book.checks.length===checks(translate('en')).length && book.checks.every(Boolean) &&
+  scenarios.every(s=>book.cases[s.id].state==='pass' && book.cases[s.id].actual.trim())
+const textField=(value:unknown,max:number)=>typeof value==='string' && value.length<=max
+const stamp=(value:string)=>typeof value==='string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString()===value
+const exact=(value:unknown,keys:string[])=>!!value && typeof value==='object' && !Array.isArray(value) &&
+  Object.keys(value).length===keys.length && keys.every(key=>Object.hasOwn(value,key))
+function validBook(book:RecordBook){
+  return exact(book,Object.keys(blank())) && textField(book.name,100) && textField(book.device,100) && textField(book.notes,2000) &&
+    (book.date==='' || (textField(book.date,10) && stamp(book.date+'T00:00:00.000Z'))) &&
+    Array.isArray(book.checks) && book.checks.length===checks(translate('en')).length && book.checks.every(c=>typeof c==='boolean') &&
+    exact(book.cases,scenarios.map(s=>s.id)) && scenarios.every(s=>{
+      const row=book.cases[s.id]
+      return exact(row,['state','actual','issue','updated']) && results.includes(row.state) &&
+        textField(row.actual,1500) && textField(row.issue,160) && (row.updated==='' || stamp(row.updated)) &&
+        (row.state==='untested' || (row.actual.trim() && row.updated && (row.state==='pass' || row.issue.trim())))
+    }) && (book.verdict==='pending' ? book.signed==='' : stamp(book.signed) &&
+      (book.verdict==='accept' ? eligible(book) : book.verdict==='hold' && book.name.trim() && book.date && book.notes.trim()))
+}
+type StorageIssue='damaged'|'unavailable'|'conflict'|null
+function readBooks():{books:Books;raw:string|null;issue:StorageIssue}{
+  const books={en:blank(),'zh-HK':blank()}
+  let raw=null
+  try {
+    raw=localStorage.getItem(storage)
+    if(raw===null) return {books,raw,issue:null}
+    const value=JSON.parse(raw)
+    let issue:StorageIssue=exact(value,locales)?null:'damaged'
+    for(const lang of locales){
+      if(validBook(value?.[lang])) books[lang]=value[lang]
+      else issue='damaged'
+    }
+    return {books,raw,issue}
+  } catch {return {books,raw,issue:raw===null?'unavailable':'damaged'}}
+}
 function exportBook(books:Books) {
   const reviews=locales.map(lang=>({language:lang,...books[lang],
     checks:checks(translate(lang)).map((item,i)=>({item,confirmed:books[lang].checks[i]})),
@@ -65,7 +91,7 @@ function exportBook(books:Books) {
   setTimeout(()=>URL.revokeObjectURL(url),2000)
 }
 
-function Signoff({lang,books,save,go}:{lang:Locale;books:Books;save:(b:RecordBook)=>void;go:(id:string)=>void}) {
+function Signoff({lang,books,save,go,locked}:{lang:Locale;books:Books;save:(b:RecordBook)=>void;go:(id:string)=>void;locked:boolean}) {
   const t=translate(lang),book=books[lang]
   const change=(patch:Partial<RecordBook>)=>save({...book,...patch,verdict:'pending',signed:''})
   const decide=(verdict:'accept'|'hold')=>{
@@ -96,8 +122,8 @@ function Signoff({lang,books,save,go}:{lang:Locale;books:Books;save:(b:RecordBoo
       <textarea className="uat-field" rows={3} value={book.notes} maxLength={2000} onChange={e=>change({notes:e.target.value})}/></label>
     <p className="uat-muted">{t('Acceptance needs all 15 passes with observations, the three reviewer fields and every check. Hold requires a reviewer, date and reason. Editing a result reopens sign-off.','接受須有 15 項通過及觀察記錄、三個審閱員欄位和全部勾選項。暫緩須填寫審閱員、日期及原因。修改結果會重新開啟簽核。')}</p>
     <div className="uat-controls">
-      <button className="uat-btn solid" disabled={!eligible(book)} onClick={()=>decide('accept')}>{t('Accept offline build','接受離線版本')}</button>
-      <button className="uat-btn" disabled={!book.name.trim() || !book.date || !book.notes.trim()} onClick={()=>decide('hold')}>{t('Place on hold','暫緩驗收')}</button>
+      <button className="uat-btn solid" disabled={locked || !eligible(book)} onClick={()=>decide('accept')}>{t('Accept offline build','接受離線版本')}</button>
+      <button className="uat-btn" disabled={locked || !book.name.trim() || !book.date || !book.notes.trim()} onClick={()=>decide('hold')}>{t('Place on hold','暫緩驗收')}</button>
       <button className="uat-btn" onClick={()=>window.print()}><Printer/>{t('Print record','列印記錄')}</button>
     </div>
     <p role="status">{verdict[book.verdict]} {book.signed && new Date(book.signed).toLocaleString(lang)}</p>
@@ -295,8 +321,17 @@ function Desk() {
   const initial=location.hash.slice(1).split('/')
   const [lang,language]=useState<Locale>(initial[0]==='zh-HK'?'zh-HK':'en')
   const [id,select]=useState(initial[1]==='sign'||scenarios.some(s=>s.id===initial[1])?initial[1]:'01')
-  const [books,setBooks]=useState<Books>(readBooks)
-  const [temporary,setTemporary]=useState(false)
+  const [snapshot]=useState(readBooks)
+  const [books,setBooks]=useState(snapshot.books)
+  const raw=useRef(snapshot.raw)
+  const [issue,warnStorage]=useState(snapshot.issue)
+  useEffect(()=>{
+    const changed=(event:StorageEvent)=>{
+      if((event.key===storage || event.key===null) && event.newValue!==raw.current) warnStorage('conflict')
+    }
+    window.addEventListener('storage',changed)
+    return ()=>window.removeEventListener('storage',changed)
+  },[])
   const [reset,restart]=useState(0)
   const [navigation,navigate]=useState(0)
   const [record,open]=useState(false)
@@ -366,8 +401,18 @@ function Desk() {
   },[menu])
   const save=(next:RecordBook)=>{
     const updated={...books,[lang]:next}
-    setBooks(updated)
-    try {localStorage.setItem(storage,JSON.stringify(updated))} catch {setTemporary(true)}
+    try {
+      if(!issue && localStorage.getItem(storage)===raw.current){
+        const data=JSON.stringify(updated)
+        localStorage.setItem(storage,data)
+        raw.current=data
+        setBooks(updated)
+        return true
+      }
+      if(!issue) warnStorage('conflict')
+    } catch {warnStorage('unavailable')}
+    setBooks({...books,[lang]:{...next,verdict:'pending',signed:''}})
+    return false
   }
   useEffect(()=>{
     document.documentElement.lang=lang
@@ -432,7 +477,11 @@ function Desk() {
       </header>
       <div className="uat-content">
         {stopped && <p role="status" className="uat-warning">{t('Local demo ended. You can still export results.','本機示範已結束。你仍可匯出結果。')}</p>}
-        {temporary && <p role="alert">{t('Browser storage is unavailable. Export before closing.','無法使用瀏覽器儲存空間。請在關閉前匯出。')}</p>}
+        {issue && <p role="alert" className="uat-warning">{{
+          conflict:t('Another tab changed this record. Export your draft before reloading the saved copy.','另一分頁已修改記錄。請先匯出草稿，再重新載入已儲存的版本。'),
+          damaged:t('A saved checklist is incomplete. The original is unchanged. Export this draft and ask the review owner to check the record.','已儲存的清單不完整，原本的記錄未有改動。請匯出草稿並交由驗收負責人核對。'),
+          unavailable:t('Browser storage is unavailable. Export before closing.','無法使用瀏覽器儲存空間。請在關閉前匯出。'),
+        }[issue]} {t('Changes are temporary. Sign-off is paused.','更改只會暫時保留，簽核已暫停。')}</p>}
         {test ? <>
           <div className="uat-chrome uat-head">
             <div><div className="uat-kicker">UAT {test.id} / {scenarios.length}　·　{roleLabel(t,test.role)}</div>
@@ -463,13 +512,13 @@ function Desk() {
             {examples[id+'-'+lang] && <picture><img src={examples[id+'-'+lang]} alt={test[lang][0]}/></picture>}
           </section> : !stopped && <LivePanel key={[lang,id,reset,navigation].join('/')} test={test} lang={lang} reset={reset}/>}
           {record && <ResultDialog key={lang+id} test={test} lang={lang} value={book.cases[id]} close={()=>open(false)}
-            save={value=>{save({...book,cases:{...book.cases,[id]:value},signed:'',verdict:'pending'})
-              message(t('Recorded in this browser. Export a copy before closing.','已在此瀏覽器記錄。關閉前請匯出副本。'))}}/>}
+            save={value=>{const saved=save({...book,cases:{...book.cases,[id]:value},signed:'',verdict:'pending'})
+              message(saved?t('Recorded in this browser. Export a copy before closing.','已在此瀏覽器記錄。關閉前請匯出副本。'):'')}}/>}
         </> : <>
-          <Signoff lang={lang} books={books} save={save} go={go}/>
+          <Signoff lang={lang} books={books} save={save} go={go} locked={!!issue}/>
           <button className="uat-btn uat-chrome uat-clear" onClick={clear}>{t('Clear this language’s record','清除此語言的記錄')} · {lang}</button>
         </>}
-        <div className="uat-foot uat-chrome">{t('Harbour Bags · Example data only','海港手袋 · 只限範例資料')}　·　Sprint 30　{sourceBuild}</div>
+        <div className="uat-foot uat-chrome">{t('Harbour Bags · Example data only','海港手袋 · 只限範例資料')}　·　Sprint 31　{sourceBuild}</div>
       </div>
     </main>
   </div>

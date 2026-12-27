@@ -33,6 +33,25 @@
       "failed": "Some controls failed. Keep the pilot on hold.",
       "passed": "All eight controls passed locally. The pilot stays on hold."
     },
+    "brief": {
+      "download": "Download printable brief",
+      "title": "Pilot handover",
+      "offline": "Offline review only",
+      "boundary": "Providers off. Vendor identity, contract and sandbox access remain unverified. No spending or release authorised.",
+      "asOf": "Checked",
+      "until": "Review before",
+      "revision": "Revision",
+      "evidence": "MCP evidence",
+      "local": "Local rehearsal",
+      "capture": "Imported capture",
+      "missing": "Awaiting checks",
+      "failed": "Checks incomplete",
+      "passed": "Checks passed",
+      "pending": "Pending decisions by owner",
+      "saved": "Saved",
+      "carried": "Carried forward",
+      "instructions": "Keep the handover JSON with this copy. Recheck it against the original files and latest review before use. After expiry or a change, renew the evidence and request a new independent review."
+    },
     "drillCase": {
       "projection": "Only five counts",
       "singleSubmit": "Duplicate submission refused",
