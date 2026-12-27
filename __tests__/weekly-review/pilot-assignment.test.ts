@@ -1,0 +1,150 @@
+import {randomUUID} from 'node:crypto'
+import {afterAll,beforeAll,beforeEach,expect,it} from 'vitest'
+import {ids} from '../enterprise/fixture'
+import {call,editor,otherBrand,resetActor,seed,session,settings} from './fixture'
+import {addPilotReviewer} from './peer-fixture'
+import {GET} from '@/app/api/dashboard/weekly-reviews/route'
+
+let first:string,second:string
+let base:{revision:number;runVersion:number;reviewVersion:number;validationVersion:number;diagnosticAt:string}
+const clean=Array<string>(6).fill('clear')
+const pairCheck='a'.repeat(64)
+const save=(expectedRevision=0,reviewUntil?:string)=>call({...base,op:'recordPilotFollowup',expectedRevision,pairCheck,
+  choice:{contractRevision:7,source:'fixture',actions:Array(6).fill('request'),reviewUntil}})
+const input=(assignee:string|null,assignmentVersion=0,expectedRevision=1)=>({...base,op:'assignPilotReviewer',expectedRevision,
+  pairCheck,choice:{assignee,assignmentVersion}})
+const assign=(assignee:string|null,assignmentVersion=0)=>call(input(assignee,assignmentVersion))
+const review=(assignmentVersion=0,expectedRevision=1,findings=clean,recheck?:object)=>call({...base,op:'recordPilotReview',
+  expectedRevision,pairCheck,choice:{findings,assignmentVersion,recheck}})
+const current=async()=> (await call({...base,op:'preparePilot',pairCheck})).json()
+const dashboard=(query='group=pilot')=>GET(new Request('http://localhost/api/dashboard/weekly-reviews?'+query))
+const reminders=async(query?:string)=> (await dashboard(query)).json()
+beforeAll(async()=>{await seed();first=await addPilotReviewer();second=await addPilotReviewer()})
+afterAll(async()=>{await session.pg?.close()})
+beforeEach(async()=>{
+  resetActor()
+  const {revision}=await (await call({op:'grant',revision:(await (await call()).json()).revision,settings})).json()
+  await call({op:'diagnose'})
+  const diagnosticAt=(await (await call({op:'rehearseSandbox',revision})).json()).diagnostic.checkedAt
+  await call({op:'rehearseSandbox',revision,diagnosticAt,runVersion:1})
+  base={revision,diagnosticAt,runVersion:2,reviewVersion:1,validationVersion:1}
+  await call({op:'decideSandbox',revision,diagnosticAt,runVersion:2,reviewVersion:0,decision:'accept'})
+  await call({...base,op:'validateSandbox',validationVersion:0})
+})
+
+it('assigns only another eligible manager, rejects stale saves and enforces the latest reviewer',async()=>{
+  expect((await save()).status).toBe(200)
+  const options=(await current()).reviewers
+  expect(options.map((p:{id:string})=>p.id).sort()).toEqual([first,second].sort())
+  for(const target of [ids.manager,editor,ids.outsider,null]) expect((await assign(target)).status).toBe(409)
+  expect((await call(input(first),undefined,otherBrand)).status).toBe(409)
+  expect((await call({...input(first),pairCheck:'c'.repeat(64)})).status).toBe(409)
+  expect((await call({...input(first),choice:{assignee:first,assignmentVersion:0,actorId:ids.manager}})).status).toBe(400)
+  const races=await Promise.all([assign(first),assign(first)])
+  expect(races.map(r=>r.status).sort()).toEqual([200,409])
+  expect((await assign(first,1)).status).toBe(409)
+  session.user=second
+  expect((await current()).reviewers).toEqual([])
+  expect((await assign(first,1)).status).toBe(409)
+  expect((await review(1)).status).toBe(409)
+  resetActor()
+  expect((await assign(second,1)).status).toBe(200)
+  session.user=first
+  expect((await review(2)).status).toBe(409)
+  session.user=second
+  expect((await review(1)).status).toBe(409)
+  expect((await review(2)).status).toBe(200)
+  resetActor()
+  expect((await assign(null,2)).status).toBe(409)
+  const pg=session.pg!
+  await expect(pg.exec('delete from weekly_review_pilot_assignments')).rejects.toThrow(/permission denied/i)
+  await expect(pg.exec('update weekly_review_pilot_assignments set version=9')).rejects.toThrow(/permission denied/i)
+})
+
+it('routes dashboard reminders without leaking evidence, creating jobs or sending notifications',async()=>{
+  await save()
+  expect(await reminders()).toMatchObject({rows:[{clientId:ids.client,task:'assign',mine:true}]})
+  await assign(first)
+  expect((await reminders('group=pilot&mine=1')).rows).toEqual([])
+  session.user=first
+  const response=await dashboard('group=pilot&mine=1')
+  expect(response.headers.get('cache-control')).toContain('no-store')
+  const inbox=await response.json()
+  expect(inbox.rows).toMatchObject([{task:'review',mine:true,version:1,open:0}])
+  expect(JSON.stringify(inbox)).not.toContain(pairCheck)
+  expect(JSON.stringify(inbox)).not.toMatch(/actor_id|assignee|packet|session|findings|digest|signature|account_id/i)
+  expect((await reminders()).rows).toHaveLength(1)
+  session.user=editor
+  expect((await dashboard()).status).toBe(403)
+  resetActor()
+  expect((await dashboard('group=pilot&mine=2')).status).toBe(400)
+  expect((await dashboard('group=pilot&extra=1')).status).toBe(400)
+  expect((await dashboard('group=pilot&page=1')).status).toBe(200)
+  expect((await reminders('group=pilot&page=1')).rows).toHaveLength(0)
+  expect((await session.pg!.query('select count(*)::int as n from enterprise_deliveries where account_id=$1',[ids.account])).rows).toEqual([{n:0}])
+  expect(session.tasks).toHaveLength(0)
+  await call({op:'revoke',revision:base.revision})
+  expect((await reminders()).rows).toEqual([])
+  process.env.FEATURE_WEEKLY_REVIEW='0'
+  expect((await dashboard()).status).toBe(404)
+})
+
+it('requires reassignment if the reviewer role changes and allows author release',async()=>{
+  await save()
+  await assign(first)
+  const pg=session.pg!
+  await pg.exec('reset role')
+  for(const [i,role] of ['editor','manager'].entries()){
+    await pg.query("select enterprise_set_role($1,$2,$3,$4,$5,$6,'Reviewer change')",[ids.account,ids.manager,first,role,i+1,randomUUID()])
+  }
+  await pg.exec('set role aeo_app')
+  session.user=first
+  expect((await review(1)).status).toBe(409)
+  resetActor()
+  expect((await reminders()).rows).toMatchObject([{task:'reassign',mine:true}])
+  expect((await assign(null,1)).status).toBe(200)
+  session.user=second
+  expect((await review(2)).status).toBe(200)
+})
+
+it('carries only unresolved findings across validations and never the old assignment or file match',async()=>{
+  await save()
+  await assign(first)
+  session.user=first
+  expect((await review(1,1,['missing',...clean.slice(1)])).status).toBe(200)
+  resetActor()
+  expect((await reminders()).rows).toMatchObject([{task:'correct',open:1}])
+  expect((await call({...base,op:'validateSandbox'})).status).toBe(200)
+  base.validationVersion=2
+  expect((await reminders()).rows).toMatchObject([{task:'renew',open:1}])
+  expect((await save(1)).status).toBe(200)
+  const latest=(await current()).history[0]
+  expect(latest.prior).toMatchObject({version:1,carried:true})
+  expect(latest.assignment).toBeNull()
+  expect((await call(input(second,0,2))).status).toBe(200)
+  session.user=second
+  expect((await reminders()).rows).toMatchObject([{task:'recheck',open:1,mine:true}])
+  expect((await review(1,2)).status).toBe(409)
+  expect((await review(1,2,clean,{version:1,indices:[0]})).status).toBe(200)
+  expect((await reminders()).rows).toMatchObject([{task:'watch',open:0}])
+  resetActor()
+  const {revision}=await (await call({op:'grant',revision:base.revision,settings})).json()
+  expect(revision).toBeGreaterThan(base.revision)
+  expect((await reminders()).rows).toHaveLength(0)
+})
+
+it('caps the saved deadline, surfaces approaching and expired windows and rejects late writes',async()=>{
+  const until=new Date(Date.now()+3600000).toISOString()
+  expect((await save(0,'invalid')).status).toBe(400)
+  expect((await save(0,new Date(Date.now()-1000).toISOString())).status).toBe(409)
+  expect((await save(0,until)).status).toBe(200)
+  expect((await reminders()).rows).toMatchObject([{urgency:'soon',reviewUntil:until}])
+  const pg=session.pg!
+  await pg.exec('reset role')
+  await pg.query("update weekly_review_pilot_history set review_until=clock_timestamp()-interval '1 second' where account_id=$1 and client_id=$2 and grant_revision=$3",[ids.account,ids.client,base.revision])
+  await pg.exec('set role aeo_app')
+  expect((await reminders()).rows).toMatchObject([{urgency:'expired',task:'renew'}])
+  expect((await assign(first)).status).toBe(409)
+  session.user=first
+  expect((await review()).status).toBe(409)
+})

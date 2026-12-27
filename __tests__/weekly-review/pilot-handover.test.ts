@@ -9,6 +9,7 @@ import {pilotReport} from '@/lib/integrations/weekly-review/pilot'
 import {controlNames} from '@/lib/integrations/weekly-review/sandbox-playback'
 import {canReview,pilotHandover,reviewState,validFindings} from '@/lib/integrations/weekly-review/pilot-handover'
 import {compareHandover,pairComparison} from '@/lib/integrations/weekly-review/handover-freshness'
+import {expiryState,nextExpiryChange,warningWindow} from '@/lib/integrations/weekly-review/pilot-expiry'
 
 const now=Date.UTC(2026,11,20)
 const recordedAt=new Date(now).toISOString()
@@ -135,4 +136,36 @@ it('requires each previous exception and keeps unresolved rechecks in the handov
   expect(after.rechecks.map(r=>r.status)).toEqual(['resolved','open','resolved'])
   expect(after.exceptions).toMatchObject([{gate:'sandboxAccess',fromVersion:22,finding:'expired'}])
   expect(after.status).toBe('blocked')
+})
+
+it('shows a saved deadline up to its exclusive boundary, then blocks reviews and handover',async()=>{
+  const {local,files}=await scenario()
+  const reviewUntil=new Date(now+1000).toISOString()
+  const history=[{...checked,reviewUntil}]
+  expect(pilotHandover(local,files,{},history,now+999)).toMatchObject({status:'prepared',reviewUntil})
+  expect(pilotHandover(local,files,{},history,now+1000)).toMatchObject({status:'blocked',next:'renew'})
+  expect(canReview({...entry,reviewUntil},pilotAcceptance(local,files,{},history,now+1000)!)).toBe(false)
+  expect(expiryState(reviewUntil,now+1000)).toBe('expired')
+  expect(expiryState(reviewUntil,now+1000-warningWindow)).toBe('soon')
+  expect(expiryState(reviewUntil,now+999-warningWindow)).toBe('later')
+  expect(nextExpiryChange(reviewUntil,now)).toBe(now+1000)
+  expect(nextExpiryChange(reviewUntil,now-warningWindow)).toBe(now+1000-warningWindow)
+  expect(expiryState('bad',now)).toBe('expired')
+})
+
+it('restricts assigned reviews, redacts names and preserves open issues on validation changes',async()=>{
+  const {local,files}=await scenario()
+  const assignment={version:2,state:'assigned' as const,mine:false,name:'Private assignee',recordedAt}
+  const assessment=pilotAcceptance(local,files,{},[entry],now)!
+  expect(canReview({...entry,assignment},assessment)).toBe(false)
+  expect(canReview({...entry,assignment:{...assignment,mine:true}},assessment)).toBe(true)
+  expect(canReview({...entry,assignment:{...assignment,state:'inactive',mine:true}},assessment)).toBe(false)
+  const snapshot=pilotHandover(local,files,{},[{...entry,assignment}],now)!
+  expect(snapshot.assignment).toEqual({version:2,state:'assigned'})
+  expect(JSON.stringify(snapshot)).not.toMatch(/Private assignee|"mine"/)
+  const stale=pilotHandover(local,files,{},[{...returned,assignment,current:false}],now)!
+  expect(stale.assignment).toBeNull()
+  expect(stale.rechecks).toHaveLength(3)
+  expect(stale.rechecks.every(item=>item.carried && item.status==='pending')).toBe(true)
+  expect(stale.exceptions).toHaveLength(3)
 })

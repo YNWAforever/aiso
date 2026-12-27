@@ -53,7 +53,7 @@ The manager can record **Request evidence**, **Request correction** or **Escalat
 | Operations | Operations lead | Monitoring responsibilities, reconciliation and rollback |
 | Sign-off | English and zh-HK reviewers | Two human decisions and joint release decision |
 
-`weekly-intake-review.v2` summarises file checks. A matched example is labelled `fixtureOnly`. A matched sanitised declaration is marked `review` and still needs independent review. `weekly-pilot-governance.v1` adds versions, deadlines, limits and six pending follow-ups. A missing, rejected or expired file can be recorded for correction. No combination of inputs permits activation. Checks and downloads send version metadata and a validation-specific comparison code when a pair is available. Saving adds six fixed follow-ups, a declared source and contract revision. The server records the actor, scope, versions and timestamp. No file content, signature, individual file hash or approval is saved. Migrations 147 through 149 are required for the manager workflow. Keep all live providers off.
+`weekly-intake-review.v2` summarises file checks. A matched example is labelled `fixtureOnly`. A matched sanitised declaration is marked `review` and still needs independent review. `weekly-pilot-governance.v1` adds versions, deadlines, limits and six pending follow-ups. A missing, rejected or expired file can be recorded for correction. No combination of inputs permits activation. Checks and downloads send version metadata and a validation-specific comparison code when a pair is available. Saving adds six fixed follow-ups, a declared source, contract revision and bounded evidence deadline. Assignments are separate manager actions. The server records the actor, scope, versions and timestamp. No file content, signature, individual file hash or approval is saved. Migrations 147 through 150 are required for the manager workflow. Keep all live providers off.
 
 ## 繁體中文操作指引
 
@@ -67,7 +67,7 @@ The manager can record **Request evidence**, **Request correction** or **Escalat
 
 ## Local verification
 
-Use Node 24, the CI network guard, disabled telemetry and locally installed Chrome. The browser harness creates the standalone worksheet and examples under `artifacts/weekly-review-s27/`.
+Use Node 24, the CI network guard, disabled telemetry and locally installed Chrome. The browser harness creates the standalone worksheet and examples under `artifacts/weekly-review-s28/`.
 
 ~~~sh
 node node_modules/vitest/vitest.mjs run __tests__/weekly-review/intake.test.ts __tests__/weekly-review/pilot-controls.test.ts __tests__/weekly-review/sandbox-interop.test.ts __tests__/weekly-review/sandbox-worker.test.ts --maxWorkers=2

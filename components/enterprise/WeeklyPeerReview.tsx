@@ -2,12 +2,16 @@
 
 import {useState} from 'react'
 import {useTranslations} from 'next-intl'
-import {reviewFindings,type Finding,type PilotEntry} from '@/lib/integrations/weekly-review/pilot-governance'
+import {reviewFindings,type Finding,type PilotEntry,type PilotReviewer} from '@/lib/integrations/weekly-review/pilot-governance'
+import {expiryState} from '@/lib/integrations/weekly-review/pilot-expiry'
 import {validFindings,type pilotHandover} from '@/lib/integrations/weekly-review/pilot-handover'
 import type {Freshness} from '@/lib/integrations/weekly-review/handover-freshness'
 
 type Props={
   entry?:PilotEntry
+  reviewers:PilotReviewer[]
+  assign:(id:string|null)=>Promise<void>
+  observedAt:string
   handover:NonNullable<ReturnType<typeof pilotHandover>>
   eligible:boolean
   disabled:boolean
@@ -19,8 +23,14 @@ type Props={
 }
 const button='inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60'
 
-export function WeeklyPeerReview({entry,handover,eligible,disabled,refresh,review,download,freshness,compare}:Props){
+export function WeeklyPeerReview({entry,handover,eligible,disabled,refresh,review,download,freshness,compare,
+  reviewers,assign,observedAt}:Props){
   const t=useTranslations('weeklyReview')
+  const [selected,setSelected]=useState('')
+  const task=entry?.current?entry.assignment:null
+  const urgency=expiryState(handover.reviewUntil,Date.parse(handover.observedAt))
+  const assigned=task?.state==='assigned'
+  const canAssign=entry?.authored && !entry.review && handover.checks.saved && handover.independent==='waiting'
   const [values,setValues]=useState<(Finding|'')[]>(()=>handover.decisions.map(()=>''))
   const [confirmed,setConfirmed]=useState<number[]>([])
   const stamp=(value:string)=>value.slice(0,16).replace('T',' ')
@@ -35,8 +45,29 @@ export function WeeklyPeerReview({entry,handover,eligible,disabled,refresh,revie
         <p data-testid="pair-match">{t('freshness.pair.'+handover.pair)}</p>
         <p className="font-semibold">{t('peer.status.'+handover.independent)}</p>
         {entry?.authored && handover.independent==='waiting' && <p>{t('peer.separation')}</p>}
-        {entry && !entry.authored && !eligible && handover.independent==='waiting' && <p>{t('peer.match')}</p>}
+        {entry && !entry.authored && !eligible && handover.independent==='waiting' && handover.pair!=='matched' && <p>{t('peer.match')}</p>}
       </div>
+      {(task || canAssign) && <div data-testid="pilot-assignment" className="space-y-2">
+        <p role="status" className="text-sm font-medium">{assigned
+          ? task.mine?t('assignment.mine'):t('assignment.owner',{name:task.name??''})
+          : t(task?.state==='inactive'?'assignment.inactive':'assignment.open')}</p>
+        {canAssign && <>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-xs" htmlFor="pilot-assignee">{t('assignment.reviewer')}</label>
+            <select id="pilot-assignee" value={selected} disabled={disabled || !reviewers.length}
+              className="min-h-11 min-w-0 max-w-full rounded-lg border border-border bg-card px-2 text-sm"
+              onChange={event=>setSelected(event.target.value)}>
+              <option value="">{t(reviewers.length?'assignment.choose':'assignment.none')}</option>
+              {reviewers.map(person=><option key={person.id} value={person.id}>{person.name}</option>)}
+            </select>
+            <button type="button" className={button} disabled={disabled || !selected}
+              onClick={()=>assign(selected)}>{t(assigned?'assignment.change':'assignment.assign')}</button>
+            {task && task.state!=='released' && <button type="button" className={button}
+              disabled={disabled} onClick={()=>assign(null)}>{t('assignment.release')}</button>}
+          </div>
+          <p className="text-xs text-muted-foreground">{t('assignment.scope')}</p>
+        </>}
+      </div>}
       {eligible && entry && <>
         <p className="text-xs">{t('peer.scope')}</p>
         <div className="divide-y divide-border">
@@ -75,6 +106,7 @@ export function WeeklyPeerReview({entry,handover,eligible,disabled,refresh,revie
       <p role="status" className="font-medium">{t('peer.next.'+handover.next)}</p>
       {handover.rechecks.length>0 && <div data-testid="exception-rechecks" className="space-y-2 text-xs">
         <p className="font-semibold">{t('freshness.rechecks')}</p>
+        {handover.rechecks.some(row=>row.carried) && <p className="text-tone-warning-fg">{t('assignment.carried')}</p>}
         {handover.rechecks.map(row=><div key={row.gate} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/60 p-2">
           <div>
             <p className="font-medium">{t('pilotGate.'+row.gate)}</p>
@@ -94,9 +126,11 @@ export function WeeklyPeerReview({entry,handover,eligible,disabled,refresh,revie
       </div>}
       <p className="text-xs text-tone-warning-fg">{t('peer.pending')}</p>
       <div data-testid="freshness" className="space-y-2 border-t border-border pt-3">
-        <p className="text-xs">{t('freshness.window',{checked:stamp(handover.observedAt),until:stamp(handover.reviewUntil)})}</p>
+        <p className="text-xs">{t('freshness.window',{checked:stamp(observedAt),until:stamp(handover.reviewUntil)})}</p>
+        {urgency!=='later' && <p role="status" className="text-xs font-semibold text-tone-warning-fg">
+          {t('inbox.time.'+urgency,{date:stamp(handover.reviewUntil)})}</p>}
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={button} disabled={disabled} onClick={download}>{t('peer.download')}</button>
+          <button type="button" className={button} disabled={disabled || urgency==='expired'} onClick={download}>{t('peer.download')}</button>
           <label className={button+' relative overflow-hidden focus-within:ring-2'}>
             {t('freshness.pick')}
             <input type="file" accept=".json,application/json" disabled={disabled} className="absolute inset-0 h-full w-full cursor-pointer opacity-0"

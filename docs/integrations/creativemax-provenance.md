@@ -59,7 +59,7 @@ The browser test first records a correction and an escalation, verifies an incom
 
 Migration `147_weekly_review_pilot_history.sql` follows 146. The application role has SELECT and INSERT only. Each row references the exact validation and account-scoped actor. Migration 149 adds a validation-specific comparison code. No evidence file, individual file digest, signature, free text, authority decision or secret is stored. The existing manager operation reads history. The explicit `recordPilotFollowup` operation submits only fixed choices, declared source, contract revision, the comparison code and existing version metadata. The account lock serialises updates and the write checks the latest applicable versions again.
 
-This sprint exercised migrations only in disposable local databases. No hosted migration was applied. Keep the feature disabled in environments missing migrations 147 through 149. For rollback, hide the feature and preserve the append-only history. No schema removal is needed.
+This sprint exercised migrations only in disposable local databases. No hosted migration was applied. Keep the feature disabled in environments missing migrations 147 through 150. For rollback, hide the feature and preserve the append-only history. No schema removal is needed.
 
 ### Local tests
 

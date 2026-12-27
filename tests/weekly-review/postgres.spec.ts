@@ -112,7 +112,7 @@ afterEach(async()=>{
   }
 })
 
-it('installs 131–149 and serialises duplicate requests, worker claims, decisions and rollback across connections',async()=>{
+it('installs 131–150 and serialises duplicate requests, worker claims, decisions and rollback across connections',async()=>{
   const pg=await seed()
   const {revision}=await (await call({op:'grant',revision:0,settings})).json()
   const release=await report()
@@ -189,8 +189,17 @@ it('serialises pilot history inserts and keeps both sign-offs outside the databa
   console.log('Pilot history: four writers, one pending record, three stale writes rejected')
   const check={...input,op:'recordPilotReview',expectedRevision:1,choice:{findings:['missing',...Array(5).fill('clear')]}}
   expect((await call(check)).status).toBe(409)
+  const assigned=await addPilotReviewer()
+  const assign={...input,op:'assignPilotReviewer',expectedRevision:1,choice:{assignee:assigned,assignmentVersion:0}}
+  const competing=await Promise.all([call(assign),call(assign)])
+  expect(competing.map(r=>r.status).sort()).toEqual([200,409])
+  const assignedCheck={...check,choice:{...check.choice,assignmentVersion:1}}
   session.user=await addPilotReviewer()
-  const attempts=await Promise.all(Array.from({length:4},()=>call(check)))
+  expect((await call(assignedCheck)).status).toBe(409)
+  session.user=assigned
+  expect((await call(check)).status).toBe(409)
+  console.log('Assignment: one concurrent assignment, stale and unassigned reviews rejected')
+  const attempts=await Promise.all(Array.from({length:4},()=>call(assignedCheck)))
   expect(attempts.map(r=>r.status).sort()).toEqual([200,409,409,409])
   expect(await attempts.find(r=>r.ok)!.json()).toMatchObject({humanSignoff:'pending',liveRelease:'blocked',
     history:[{version:1,authored:false,review:{active:true,findings:check.choice.findings}}]})
@@ -211,7 +220,7 @@ it('serialises pilot history inserts and keeps both sign-offs outside the databa
   console.log('Recheck: mismatched files and skipped exception rejected, one new review linked to entry 1')
 })
 
-it('upgrades a populated 133 fixture through 149 and preserves the historical measurement',async()=>{
+it('upgrades a populated 133 fixture through 150 and preserves the historical measurement',async()=>{
   const pg=await seed({sprint3:true})
   await changeGrant({...scope,actor:ids.manager,domain:'example.com'},0,settings)
   const id=await pastWork(1,'legacy')
@@ -219,8 +228,8 @@ it('upgrades a populated 133 fixture through 149 and preserves the historical me
   const before=await read()
   expect(before).toHaveLength(1)
   await pg.exec('reset role')
-  const migrations=readdirSync('supabase/migrations').filter(path=>/^(13[4-9]|14[0-9])_weekly_review_.*\.sql$/.test(path)).sort()
-  expect(migrations).toHaveLength(16)
+  const migrations=readdirSync('supabase/migrations').filter(path=>/^(13[4-9]|14[0-9]|150)_weekly_review_.*\.sql$/.test(path)).sort()
+  expect(migrations).toHaveLength(17)
   for(const path of migrations) await pg.exec(readFileSync('supabase/migrations/'+path,'utf8'))
   await pg.exec('set role aeo_app')
   expect(await read()).toEqual(before)

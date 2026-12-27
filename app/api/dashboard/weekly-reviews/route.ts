@@ -1,6 +1,7 @@
 import { getProfile } from '@/lib/auth'
 import { enterpriseHeaders, enterpriseErrorResponse, enterpriseRole, requireEnterpriseRole } from '@/lib/enterprise/guard'
 import { weeklyEnabled } from '@/lib/integrations/weekly-review/policy'
+import { pilotReminders } from '@/lib/integrations/weekly-review/pilot-reminders'
 import { captureHealth, customerPage } from '@/lib/integrations/weekly-review/customers'
 import { object, OutcomeError } from '@/lib/outcome-integrations/input'
 import { readOutcomeJson } from '@/lib/outcome-integrations/request'
@@ -25,6 +26,13 @@ async function handle(request: Request) {
     }
     const page = params.get('page') ?? '0'
     const group = params.get('group') ?? 'all'
+    if(group==='pilot'){
+      const mine=params.get('mine')??'0'
+      if(params.size!==1+Number(params.has('page'))+Number(params.has('mine')) ||
+        !/^(0|[1-9]\d{0,4})$/.test(page) || !/^[01]$/.test(mine)) throw new OutcomeError('INVALID_WEEKLY_INPUT')
+      return Response.json(await pilotReminders(profile.account_id,profile.id,Number(page),mine==='1'),
+        {headers:enterpriseHeaders})
+    }
     if (params.size !== Number(params.has('page')) + Number(params.has('group')) ||
       !/^(0|[1-9]\d{0,4})$/.test(page) || (group !== 'all' && group !== 'start' && group !== 'active' &&
       group !== 'due' && group !== 'recovered' && group !== 'watch' && group !== 'mine' && group !== 'actions' &&

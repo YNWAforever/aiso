@@ -4,6 +4,8 @@
 
 Sprint 27 checks whether a saved report still describes the current local review. Its examples are simulated. The comparison cannot establish a vendor's identity, verify that a person read a document, or grant approval.
 
+See [reviewer assignments and dashboard reminders](creativemax-reviewer-assignment.md) for the current assignment, deadline and carryover rules.
+
 ## Reopen the review in a separate session
 
 1. Complete the [local checks](creativemax-provenance.md) as the author. Load both original evidence files and save the six follow-ups. Keep the matching origin receipt for independent verification.
@@ -28,7 +30,7 @@ The scope includes the current validation and the two exact UTF-8 files. The bro
 
 The [independent review workflow](creativemax-independent-review.md) still requires all six findings. Each unresolved finding from the previous review also has a confirmation next to its control. Choose the new finding first, then confirm the recheck. Changing the finding resets that confirmation.
 
-The server verifies the previous reviewed entry and the exact set of previously flagged gates under the existing account lock. Confirmation indices follow the six displayed decisions in order, starting at zero. A missing, duplicated, extra or stale confirmation fails. A corrected issue is shown as resolved only after an active independent review. An issue still open is carried forward into the next review. The application looks up the most recent applicable review even if intervening edits have moved it outside the ten displayed entries.
+The server verifies the previous reviewed entry and the exact set of previously flagged gates under the existing account lock. Confirmation indices follow the six displayed decisions in order, starting at zero. A missing, duplicated, extra or stale confirmation fails. A corrected issue is shown as resolved only after an active independent review. An issue still open is carried forward into the next review. The application looks up the last reviewed entry for the current grant even after revalidation or more than ten edits. Previous findings carry forward. Assignments and file comparisons require fresh entries.
 
 In the sample, entry 1 reports a sandbox mismatch and an operational escalation. Entry 2 records both rechecks. The two findings stay open while the second check is pending. A prepared snapshot still has six pending decisions and two pending language reviews.
 

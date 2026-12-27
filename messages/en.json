@@ -269,6 +269,48 @@
         "unavailable": "The current review has expired. Run a fresh check."
       }
     },
+    "assignment": {
+      "reviewer": "Reviewer",
+      "open": "Open to an independent manager",
+      "mine": "Assigned to you",
+      "owner": "Assigned to {name}",
+      "inactive": "Reviewer access changed. Choose another manager or release the assignment.",
+      "choose": "Choose a manager",
+      "none": "No other eligible manager",
+      "assign": "Assign reviewer",
+      "change": "Change reviewer",
+      "release": "Release assignment",
+      "scope": "Only the assigned manager can review this entry. Reminders appear in the dashboard. No message is sent.",
+      "carried": "Unresolved findings from the previous validation still need an independent check."
+    },
+    "inbox": {
+      "title": "Pilot reminders",
+      "mine": "My reminders",
+      "refresh": "Refresh reminders",
+      "error": "Could not load pilot reminders. Refresh to try again.",
+      "empty": "No reminders in this view.",
+      "entry": "Entry {n}",
+      "yours": "For you",
+      "open": "Open findings · {n}",
+      "carried": "Findings carried forward · {n}",
+      "openReview": "Open connections",
+      "previous": "Previous reminders",
+      "next": "Next reminders",
+      "task": {
+        "assign": "Choose an independent reviewer",
+        "review": "Review the latest follow-ups",
+        "reassign": "Replace the unavailable reviewer",
+        "recheck": "Recheck the previous findings",
+        "correct": "Address returned findings",
+        "renew": "Refresh the evidence and save a new entry",
+        "watch": "Monitor the handover deadline"
+      },
+      "time": {
+        "later": "Review before {date} UTC",
+        "soon": "Expires within 4 hours · {date} UTC",
+        "expired": "Expired · {date} UTC"
+      }
+    },
     "peer": {
       "title": "Independent review",
       "refresh": "Refresh review",
@@ -300,6 +342,8 @@
         "escalate": "Escalation needed"
       },
       "next": {
+        "renew": "The handover deadline has passed. Refresh the evidence before review.",
+        "reassign": "Choose another eligible reviewer for this entry.",
         "match": "Match the original discovery and capture files before handover.",
         "revision": "Resolve the contract revision before handover.",
         "replace": "Save a fresh entry after the change in manager access.",

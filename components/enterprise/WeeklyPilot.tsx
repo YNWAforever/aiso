@@ -16,7 +16,7 @@ import {governanceReport,pendingChoice,pilotAcceptance,type Delivery,type Follow
 import {WeeklyIntake} from './WeeklyIntake'
 import {canReview,pilotHandover,requiredRecheck,validFindings} from '@/lib/integrations/weekly-review/pilot-handover'
 import {compareHandover,handoverLimit,pairComparison,type Freshness} from '@/lib/integrations/weekly-review/handover-freshness'
-import type {Finding} from '@/lib/integrations/weekly-review/pilot-governance'
+import type {Finding,PilotReviewer} from '@/lib/integrations/weekly-review/pilot-governance'
 
 type Props={
   clientId:string;revision:number;diagnosticAt:string;binding:PilotContext['binding'];busy:boolean
@@ -37,6 +37,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   const [files,setFiles]=useState<Delivery>({})
   const [actions,setActions]=useState<FollowUps>({})
   const [history,setHistory]=useState<PilotEntry[]>([])
+  const [reviewers,setReviewers]=useState<PilotReviewer[]>([])
   const [changed,setChanged]=useState(false)
   const [freshness,setFreshness]=useState<Freshness>()
   function resetFiles(next:Delivery={}){
@@ -82,8 +83,8 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   }
 
   async function prepare(action:'kit'|'compare'|'export'|'template'|'validate'|'run'|'replay'|'controls'|'verify'|'refresh'|
-    'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'review'|'handover'|'checkFile',
-    file?:File,findings?:Finding[],confirmed:number[]=[]) {
+    'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'review'|'handover'|'checkFile'|'assign',
+    file?:File,findings?:Finding[],confirmed:number[]=[],assignee?:string|null) {
     if (!profile || busy || working || stale) return
     setFreshness(undefined)
     const id=++turn.current
@@ -112,15 +113,19 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
         ?await pairComparison(binding,capture?{contract:files.contract,capture}:files):undefined
       if (id!==turn.current) return
       const choice=action==='save'?pendingChoice(files,actions):null
-      if(action==='save' && !choice) return
+      const snapshotBefore=pilotAcceptance(report??null,files,actions,history)
+      if(action==='save' && (!choice || !pairCheck || !snapshotBefore || Date.parse(snapshotBefore.reviewUntil)<=Date.now())) return
+      if(action==='assign' && (!pairCheck || assignee===undefined || !history[0]?.authored ||
+        !snapshotBefore?.checks.saved || history[0].review)) return
       if(action==='refresh') setChanged(false)
       if(action==='review'){
-        const local=pilotAcceptance(report??null,files,actions,history)
-        if(!pairCheck || !local || !canReview(history[0],local) || !findings || !validFindings(history[0],findings,confirmed)) return
+        if(!pairCheck || !snapshotBefore || !canReview(history[0],snapshotBefore) || !findings || !validFindings(history[0],findings,confirmed)) return
       }
-      const write=action==='review'?{op:'recordPilotReview',expectedRevision:history[0].version,
-        choice:{findings,recheck:requiredRecheck(history[0])}}:
-        choice?{op:'recordPilotFollowup',expectedRevision:history[0]?.version??0,choice}:null
+      const assignmentVersion=history[0]?.assignment?.version??0
+      const write=action==='assign'?{op:'assignPilotReviewer',expectedRevision:history[0].version,choice:{assignee,assignmentVersion}}:
+        action==='review'?{op:'recordPilotReview',expectedRevision:history[0].version,
+          choice:{findings,recheck:requiredRecheck(history[0]),assignmentVersion}}:
+        choice?{op:'recordPilotFollowup',expectedRevision:history[0]?.version??0,choice:{...choice,reviewUntil:snapshotBefore?.reviewUntil}}:null
       const send=(save:boolean)=>fetch('/api/dashboard/clients/'+encodeURIComponent(clientId)+'/weekly-review',{
         method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({...(save?write:{op:'preparePilot'}),pairCheck,
@@ -140,6 +145,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
       if(!matches(binding,context.binding) || Date.parse(binding.validUntil)<=Date.now()) throw Error('Expired')
       const records=context.history??[]
       setHistory(records)
+      setReviewers(context.reviewers??[])
       if(action==='kit') {
         download(mappedSample(binding,profile),'weekly-sandbox-mapped.json')
         return
@@ -334,7 +340,8 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
       </ul>}
     </section>}
     {report?.localReview==='complete' && <WeeklyIntake local={report} files={files} actions={actions}
-      history={history} changed={changed} freshness={freshness}
+      history={history} changed={changed} freshness={freshness} reviewers={reviewers}
+      assign={id=>prepare('assign',undefined,undefined,[],id)}
       disabled={disabled} prepare={prepare} clear={()=>resetFiles()}
       setActions={values=>{setFreshness(undefined);setActions(values)}}/>}
     <section data-testid="pilot-readiness" className="space-y-2 rounded-xl border border-border p-3">

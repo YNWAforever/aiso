@@ -5,7 +5,7 @@ import axe from 'axe-core'
 import { build } from 'vite'
 import { resolve } from 'node:path'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { call, editor, pages, path, report, resetActor, route, scope, seed, session } from '../../__tests__/weekly-review/fixture'
+import { call, editor, pages, path, report, resetActor, route, scope, seed, session,settings } from '../../__tests__/weekly-review/fixture'
 import { randomUUID } from 'node:crypto'
 import { POST as approve } from '@/app/api/clients/[clientId]/enterprise/[action]/route'
 import { GET as customers, POST as snapshotHealth } from '@/app/api/dashboard/weekly-reviews/route'
@@ -24,7 +24,7 @@ import {signedExample} from './intake-fixture'
 import origins from './fixtures/origin-examples.json'
 import {addPilotReviewer} from '../../__tests__/weekly-review/peer-fixture'
 
-const output = 'artifacts/weekly-review-s27'
+const output = 'artifacts/weekly-review-s28'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -58,6 +58,87 @@ afterEach(async () => { await session.pg?.close() })
 afterAll(async () => { await browser?.close() })
 
 it('validates and exports names in the offline mapping worksheet',async()=>checkWorksheet(browser,output))
+
+it.each(['en','zh-HK'])('monitors carried exceptions, personal reminders and expiry in %s',async lang=>{
+  const t=(lang==='en'?en:zh).weeklyReview.inbox
+  const peer=await addPilotReviewer()
+  const {revision}=await (await call({op:'grant',revision:0,settings})).json()
+  await call({op:'diagnose'})
+  const diagnosticAt=(await (await call({op:'rehearseSandbox',revision})).json()).diagnostic.checkedAt
+  await call({op:'rehearseSandbox',revision,diagnosticAt,runVersion:1})
+  const base={revision,diagnosticAt,runVersion:2,reviewVersion:1,validationVersion:1}
+  await call({op:'decideSandbox',revision,diagnosticAt,runVersion:2,reviewVersion:0,decision:'accept'})
+  await call({...base,op:'validateSandbox',validationVersion:0})
+  const save=(validationVersion:number,pairCheck:string)=>call({...base,validationVersion,pairCheck,op:'recordPilotFollowup',
+    expectedRevision:validationVersion-1,choice:{contractRevision:7,source:'fixture',actions:Array(6).fill('request'),
+      reviewUntil:new Date(Date.now()+3600000).toISOString()}})
+  expect((await save(1,'a'.repeat(64))).status).toBe(200)
+  session.user=peer
+  expect((await call({...base,pairCheck:'a'.repeat(64),op:'recordPilotReview',expectedRevision:1,
+    choice:{findings:['clear','mismatch','clear','clear','escalate','clear']}})).status).toBe(200)
+  resetActor()
+  expect((await call({...base,op:'validateSandbox'})).status).toBe(200)
+  const pairCheck='b'.repeat(64)
+  expect((await save(2,pairCheck)).status).toBe(200)
+  const assigned=await call({...base,pairCheck,validationVersion:2,op:'assignPilotReviewer',expectedRevision:2,
+    choice:{assignee:peer,assignmentVersion:0}})
+  expect((await assigned.json()).history[0].prior.carried).toBe(true)
+  session.user=peer
+  const page=await browser.newPage({locale:lang,viewport:{width:1180,height:872}})
+  const errors:string[]=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.route('**/*',async handler=>{
+    const req=handler.request(),url=new URL(req.url())
+    if(req.method()!=='GET' || url.origin!=='http://localhost'){errors.push('unexpected request');return handler.abort()}
+    if(url.pathname==='/app.js') return handler.fulfill({contentType:'text/javascript',body:js})
+    if(url.pathname==='/app.css') return handler.fulfill({contentType:'text/css',body:css})
+    if(url.pathname==='/api/dashboard/weekly-reviews'){
+      const res=await customers(new Request(req.url()))
+      const body=await res.text()
+      if(url.searchParams.get('group')==='pilot' && /pairCheck|findings|assignee|digest|signature|ticket|packet/i.test(body)) errors.push('private data')
+      return handler.fulfill({status:res.status,contentType:'application/json',body})
+    }
+    return handler.fulfill({contentType:'text/html',body:'<!doctype html><html lang="'+lang+'"><head><meta charset="utf-8"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div><script src="/app.js"></script></body></html>'})
+  })
+  try{
+    await page.goto('http://localhost/'+lang+'/dashboard')
+    const box=page.getByTestId('pilot-reminders')
+    const capture=async(name:string)=>{
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+      expect(await box.innerText()).not.toContain('weeklyReview.')
+      await box.screenshot({path:output+'/'+name+'-'+lang+'.png'})
+    }
+    await box.getByText(t.task.recheck,{exact:false}).waitFor()
+    await box.getByText(t.carried.replace('{n}','2')).waitFor()
+    await box.getByLabel(t.mine).check()
+    await box.getByText(t.yours).waitFor()
+    expect(await box.getByRole('listitem').count()).toBe(1)
+    await capture('reminder-mine')
+    await page.setViewportSize({width:375,height:812})
+    await capture('reminder-mobile')
+    await page.addScriptTag({content:axe.source})
+    const audit=await box.evaluate(async el=>{
+      const r=await (window as unknown as {axe:typeof axe}).axe.run(el,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}})
+      return {violations:r.violations.map(v=>v.id),incomplete:r.incomplete.map(v=>v.id),passed:r.passes.length}
+    })
+    writeFileSync(output+'/axe-reminders-'+lang+'.json',JSON.stringify(audit))
+    expect(audit.violations).toEqual([])
+    await box.getByLabel(t.mine).uncheck()
+    await box.getByText(t.yours).waitFor()
+    await page.setViewportSize({width:1180,height:872})
+    const pg=session.pg!
+    await pg.exec('reset role')
+    await pg.query("update weekly_review_pilot_history set review_until=clock_timestamp()-interval '1 second' where account_id=$1 and client_id=$2 and grant_revision=$3 and version=2",[ids.account,ids.client,revision])
+    await pg.exec('set role aeo_app')
+    await box.getByRole('button',{name:t.refresh}).click()
+    await box.getByText(t.task.renew,{exact:false}).waitFor()
+    await capture('reminder-expired')
+    await box.getByLabel(t.mine).check()
+    await box.getByText(t.empty).waitFor()
+    expect(errors).toEqual([])
+    console.log(lang,'reminders: two carried findings, one assigned row, expired at refresh, no external calls or writes')
+  }finally{await page.close();resetActor()}
+})
 
 // Browser requests go straight to the real route functions with an isolated test session and PGlite.
 // No web server, remote service, storage state or test login path is exposed.
@@ -155,6 +236,7 @@ async function exercise(lang:string,acceptance:boolean) {
   const pilotBodies:string[]=[]
   const historyBodies:string[]=[]
   const peerBodies:string[]=[]
+  const assignments:string[]=[]
   let failSnapshot = false
   let failAnswers = false
   page.on('pageerror', err => errors.push(err.message))
@@ -175,6 +257,7 @@ async function exercise(lang:string,acceptance:boolean) {
       if (req.method()==='POST' && req.postDataJSON()?.op==='preparePilot') pilotBodies.push(req.postData()!)
       if (req.method()==='POST' && req.postDataJSON()?.op==='recordPilotFollowup') historyBodies.push(req.postData()!)
       if (req.method()==='POST' && req.postDataJSON()?.op==='recordPilotReview') peerBodies.push(req.postData()!)
+      if (req.method()==='POST' && req.postDataJSON()?.op==='assignPilotReviewer') assignments.push(req.postData()!)
       if (failSnapshot && url.pathname==='/api/dashboard/weekly-reviews' && req.method()==='POST') {
         failSnapshot=false
         return intercept.fulfill({ status:500,contentType:'application/json',body:'{}' })
@@ -611,15 +694,20 @@ async function exercise(lang:string,acceptance:boolean) {
       writeFileSync(output+'/origin-'+lang+'.json',JSON.stringify(origins.edited7,null,2))
       const records=pilot.getByTestId('pilot-history')
       const exercise=pilot.getByTestId('pilot-acceptance')
+      const peer=await addPilotReviewer()
       await button(a.save).click()
       await records.locator('summary').first().waitFor()
       expect(await button(a.save).isDisabled()).toBe(true)
       const held=JSON.parse(await pilotFile(a.export))
       expect(held.outstanding).toEqual(['followUps'])
       expect(held.history).toHaveLength(1)
-      const peer=await addPilotReviewer()
       const panel=pilot.getByTestId('peer-review')
       const handover=pilot.getByTestId('pilot-handover')
+      const assignReviewer=async()=>{
+        await panel.getByLabel(t.assignment.reviewer,{exact:true}).selectOption(peer)
+        await button(t.assignment.assign).click()
+        await button(t.assignment.release).waitFor()
+      }
       const changeReviewer=async(user:string)=>{
         session.user=user
         await button(t.peer.refresh).click()
@@ -649,7 +737,13 @@ async function exercise(lang:string,acceptance:boolean) {
       await panel.getByText(t.peer.separation).waitFor()
       expect(await button(t.peer.record).count()).toBe(0)
       await capture('peer-author','peer-review')
+      await assignReviewer()
+      await capture('assigned-reviewer','pilot-assignment')
+      await button(t.assignment.release).click()
+      await panel.getByText(t.assignment.open).waitFor()
+      await assignReviewer()
       await changeReviewer(peer)
+      await panel.getByText(t.assignment.mine).waitFor()
       await assess(['clear','mismatch','clear','clear','escalate','clear'])
       expect(await panel.locator('select').nth(1).locator('[value="clear"]').isDisabled()).toBe(true)
       await capture('peer-findings','peer-review')
@@ -671,6 +765,7 @@ async function exercise(lang:string,acceptance:boolean) {
       await handover.getByText(t.peer.next.independent).waitFor()
       expect(await handover.getByTestId('peer-exceptions').count()).toBe(1)
       await capture('handover-recheck','pilot-handover')
+      await assignReviewer()
       await changeReviewer(peer)
       await assess(Array(6).fill('clear'))
       await button(t.peer.record).click()
@@ -687,6 +782,8 @@ async function exercise(lang:string,acceptance:boolean) {
         languages:{en:'pending','zh-HK':'pending'},humanSignoff:'pending',externalSpend:0,exceptions:[],
         reviews:[{version:2,state:'checked'},{version:1,state:'returned'}]})
       expect(finalCheck.pending).toHaveLength(6)
+      expect(finalCheck.assignment).toEqual({version:1,state:'assigned'})
+      expect(packet).not.toContain('Second manager')
       expect(packet).not.toMatch(/author_id|reviewer_id|accountId|clientId|sha256|digest|signature|packet|capture-1|local_start/i)
       expect(packet).not.toContain(peer)
       writeFileSync(output+'/handover-'+lang+'.json',packet)
@@ -758,10 +855,16 @@ async function exercise(lang:string,acceptance:boolean) {
       expect(await button(t.pilotExport).count()).toBe(0)
       expect(await pilot.getByTestId('governance').count()).toBe(0)
       expect(pilotBodies).toHaveLength(40)
+      expect(assignments.map(raw=>JSON.parse(raw).choice.assignmentVersion)).toEqual([0,1,2,0])
+      for(const raw of assignments){
+        expect(Object.keys(JSON.parse(raw).choice).sort()).toEqual(['assignee','assignmentVersion'])
+        expect(raw).not.toMatch(/digest|signature|ticket|packet|accountId|clientId|sha256|capture-1|local_start/i)
+      }
       expect(peerBodies).toHaveLength(2)
       for(const [i,body] of peerBodies.entries()){
         const parsed=JSON.parse(body)
-        expect(Object.keys(parsed.choice).sort()).toEqual(i?['findings','recheck']:['findings'])
+        expect(Object.keys(parsed.choice).sort()).toEqual(i?['assignmentVersion','findings','recheck']:['assignmentVersion','findings'])
+        expect(parsed.choice.assignmentVersion).toBe(i?1:3)
         if(i) expect(parsed.choice.recheck).toEqual({version:1,indices:[1,4]})
         expect(parsed.pairCheck).toBe(JSON.parse(historyBodies[i]).pairCheck)
         expect(parsed.expectedRevision).toBe(i+1)
@@ -775,7 +878,7 @@ async function exercise(lang:string,acceptance:boolean) {
       expect(historyBodies).toHaveLength(2)
       for(const value of historyBodies){
         expect(JSON.parse(value).pairCheck).toMatch(/^[a-f0-9]{64}$/)
-        expect(Object.keys(JSON.parse(value).choice).sort()).toEqual(['actions','contractRevision','source'])
+        expect(Object.keys(JSON.parse(value).choice).sort()).toEqual(['actions','contractRevision','reviewUntil','source'])
         expect(value).not.toMatch(/digest|signature|ticket|packet|accountId|clientId|sha256|capture-1|local_start/i)
       }
       for(const value of pilotBodies){

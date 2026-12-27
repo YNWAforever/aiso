@@ -4,6 +4,8 @@
 
 A second manager checks the six saved follow-ups on the latest entry. A completed check does not approve the underlying evidence, exercise any vendor authority or enable a connection. The signed examples belong to the local rehearsal. No CreativeMax key or connected sandbox evidence has been supplied.
 
+The author can now [assign a reviewer and monitor the handover](creativemax-reviewer-assignment.md). When assigned, only the selected active manager may record findings.
+
 ## Rehearse with two managers
 
 Use separate authorised manager accounts for the same brand. Do not share logins. The automated browser exercise uses two distinct profiles in a disposable local account. It sends no invitations or notifications.
@@ -23,6 +25,8 @@ The [freshness check](creativemax-freshness.md) uses `weekly-pilot-handover.v2`.
 | --- | --- |
 | revision | Check the contract, expiry and any unresolved revision comparison. |
 | match | Restore the exact discovery and capture files used for this validation. |
+| reassign | The selected manager no longer holds the original role. Change or release the assignment. |
+| renew | The saved deadline has passed. Refresh evidence before reviewing. |
 | replace | An author or reviewer is no longer eligible. Save a new entry and arrange a fresh independent check. |
 | save | No current record matches the selected version, source and actions. |
 | correct | The independent review has exceptions. Address each issue with the named role. |
@@ -37,7 +41,7 @@ The review covers the saved follow-up instructions and their version. Each brows
 - The server resolves both identities from the authenticated manager and the stored author. Only the exact latest entry in the active account, brand, grant, diagnostic, local decision and validation can be checked. The database account lock serialises writes. Concurrent or out-of-date writes return a conflict and the UI refreshes once without repeating a write.
 - The existing manager endpoint accepts `recordPilotReview` with six controlled findings in register order. They are `clear`, `missing`, `mismatch`, `expired` and `escalate`. Earlier exceptions require the prior entry version and the exact ordered list of rechecked gates. There are no free-text, identity, waiver or approval fields. A correction or escalation requires a non-clear finding. Missing access, superseded evidence, a busy queue and expired evidence block writes.
 - Migration `148_weekly_review_pilot_reviews.sql` follows 147. One review is linked to the exact stored author and history version. The database rejects self-review. Both manager role revisions are recorded. Access changes invalidate earlier checks even after the role is restored. The application role can select and insert only. Prior entries remain historical when a new validation replaces the old one.
-- Migration 149 adds a comparison code and the parent review version. Keep the feature off in environments missing migrations 147 through 149. To roll back, disable the weekly review feature and keep the ledgers. Only disposable databases were used here. No production migration, vendor call, delivery or human decision is part of this rehearsal.
+- Migration 149 adds a comparison code and the parent review version. Keep the feature off in environments missing migrations 147 through 150. To roll back, disable the weekly review feature and keep the ledgers. Only disposable databases were used here. No production migration, vendor call, delivery or human decision is part of this rehearsal.
 
 ## 繁體中文交接指引
 
@@ -51,7 +55,7 @@ The review covers the saved follow-up instructions and their version. Each brows
 
 ## Local checks
 
-Use Node 24, the CI network guard, disabled telemetry and local Chrome. Run from the isolated worktree. The browser evidence is under `artifacts/weekly-review-s27/`.
+Use Node 24, the CI network guard, disabled telemetry and local Chrome. Run from the isolated worktree. The browser evidence is under `artifacts/weekly-review-s28/`.
 
 ~~~sh
 node node_modules/vitest/vitest.mjs run __tests__/weekly-review/pilot-review.test.ts __tests__/weekly-review/pilot-handover.test.ts __tests__/weekly-review/pilot-history.test.ts --maxWorkers=2

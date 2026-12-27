@@ -8,6 +8,7 @@ import type { CustomerRow, Customers, RecoveryGroup, RecoveryActionEvent } from 
 import type { Step } from '@/lib/integrations/weekly-review/recovery-advice'
 import { guidedActionsHref, guidedExecutiveReportHref, guidedAssistantConnectionsHref } from '@/lib/operating-loop/links'
 import { prioritiseRecovery } from '@/lib/integrations/weekly-review/recovery-advice'
+import {WeeklyPilotReminders} from './WeeklyPilotReminders'
 
 const button = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-60'
 
@@ -236,6 +237,7 @@ export function WeeklyCustomers() {
     </p>}
     {notice && <p role="status" className="text-sm font-medium">{notice}</p>}
     {failed ? <p role="alert">{t('error')}</p> : !data ? <p role="status">{t('loading')}</p> : <>
+      <WeeklyPilotReminders/>
       {data.summary.actionOutcomes.length>0 && <details className="rounded-xl bg-muted/60 px-4 text-sm" data-testid="action-outcomes">
         <summary className="cursor-pointer py-3 font-semibold">{t('stepOutcomes')}</summary>
         <p className="text-xs text-muted-foreground">{t('stepScope')}</p>

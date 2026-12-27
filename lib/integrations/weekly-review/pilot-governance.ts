@@ -5,14 +5,17 @@ import {compareRevision,originReview,type Origin} from './provenance'
 export const followUps=['request','correct','escalate'] as const
 type Gate=typeof pilotGates[number]
 export type FollowUps=Partial<Record<Gate,typeof followUps[number]>>
-export type PilotChoice={contractRevision:number;source:'fixture'|'sanitised';actions:(typeof followUps[number])[]}
+export type PilotChoice={contractRevision:number;source:'fixture'|'sanitised';actions:(typeof followUps[number])[];reviewUntil?:string}
+export type PilotReviewer={id:string;name:string}
+export type Assignment={version:number;state:'assigned'|'released'|'inactive';mine:boolean;name:string|null;recordedAt:string}
 export const reviewFindings=['clear','missing','mismatch','expired','escalate'] as const
 export type Finding=typeof reviewFindings[number]
 export type PeerReview={recordedAt:string;active:boolean;findings:Finding[];recheckOf?:number|null}
 export type Recheck={version:number;indices:number[]}
 export type PairState='unbound'|'required'|'different'|'matched'
 export type PilotEntry=PilotChoice & {version:number;current:boolean;recordedAt:string;
-  pair?:PairState;prior?:{version:number;findings:Finding[]}|null
+  pair?:PairState;prior?:{version:number;findings:Finding[];carried?:boolean}|null
+  assignment?:Assignment|null
   authored?:boolean;authorActive?:boolean;review?:PeerReview|null}
 export type Delivery={contract?:Intake;capture?:Capture;origin?:Origin;candidate?:Intake}
 const owners={
@@ -63,8 +66,13 @@ export function pilotAcceptance(local:ReturnType<typeof pilotReport>,files:Deliv
   const provenance=originReview(files.contract,files.capture,files.origin,now)
   const comparison=files.candidate && files.contract?compareRevision(files.contract,files.candidate,now):null
   const latest=history[0]
+  const deadline=Math.min(Date.parse(register.reviewUntil),
+    provenance.status==='example'?Date.parse(provenance.validUntil):Infinity,
+    latest?.current && latest.reviewUntil && latest.contractRevision===register.review.contract.revision &&
+      latest.source===register.review.contract.source?Date.parse(latest.reviewUntil):Infinity)
+  if(!Number.isFinite(deadline)) return null
   const choice=pendingChoice(files,actions,now)
-  const saved=!!choice && !!latest?.current && latest.pair==='matched' && register.review.capture.status==='matched' &&
+  const saved=now<deadline && !!choice && !!latest?.current && latest.pair==='matched' && register.review.capture.status==='matched' &&
     latest.source===choice.source &&
     latest.contractRevision===choice.contractRevision && latest.actions.length===pilotGates.length &&
     latest.actions.every((value,i)=>value===choice.actions[i])
@@ -79,8 +87,7 @@ export function pilotAcceptance(local:ReturnType<typeof pilotReport>,files:Deliv
   const outstanding=criteria.filter(key=>!checks[key])
   return {
     format:'weekly-pilot-acceptance.v1',mode:'offline',observedAt:register.observedAt,
-    reviewUntil:provenance.status==='example' && Date.parse(provenance.validUntil)<Date.parse(register.reviewUntil)
-      ?provenance.validUntil:register.reviewUntil,
+    reviewUntil:new Date(deadline).toISOString(),
     exercise:outstanding.length?'incomplete':'complete',checks,outstanding,provenance,comparison,
     history:history.map(({version,contractRevision,source,current,actions,recordedAt})=>
       ({version,contractRevision,source,current,actions,recordedAt})),
