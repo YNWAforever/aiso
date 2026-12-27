@@ -3,6 +3,8 @@
 import {useEffect,useRef,useState} from 'react'
 import {useLocale,useTranslations} from 'next-intl'
 import {pilotBrief} from '@/lib/integrations/weekly-review/pilot-brief'
+import {createReference,readReference,type ReferenceStatus} from '@/lib/integrations/weekly-review/contract-recheck'
+import {pilotChecklist} from '@/lib/integrations/weekly-review/pilot-checklist'
 import {readDelivery,type SetIssue} from '@/lib/integrations/weekly-review/delivery-set'
 import {matches} from '@/lib/integrations/weekly-review/contract'
 import {aliasGroups,checkMappedSample,inspectProfile,mappedLimit,mappedSample,profileLimit,sampleProfile,
@@ -44,7 +46,9 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   const [reviewers,setReviewers]=useState<PilotReviewer[]>([])
   const [changed,setChanged]=useState(false)
   const [freshness,setFreshness]=useState<Freshness>()
+  const [fileCheck,setFileCheck]=useState<ReferenceStatus>()
   function resetFiles(next:Delivery={}){
+    setFileCheck(undefined)
     showIssue(undefined)
     setFreshness(undefined)
     setChanged(false)
@@ -88,12 +92,14 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
   }
 
   async function prepare(action:'kit'|'compare'|'export'|'template'|'validate'|'run'|'replay'|'controls'|'verify'|'refresh'|
-    'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'review'|'handover'|'brief'|'checkFile'|'assign',
+    'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'review'|'handover'|'brief'|'checkFile'|'assign'|
+    'comparisonFile'|'checkOriginals'|'checklist',
     selected?:File|File[],findings?:Finding[],confirmed:number[]=[],assignee?:string|null,backup?:string) {
     if (!profile || busy || working || stale) return
     const group=Array.isArray(selected)?selected:null
     const file=Array.isArray(selected)?undefined:selected
     if(group && (action!=='contract' || files.contract?.status==='matched')) return
+    if(['checkOriginals','origin','candidate','adopt','dismiss'].includes(action)) setFileCheck(undefined)
     setFreshness(undefined)
     const id=++turn.current
     setWorking(true)
@@ -113,7 +119,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
       if(id!==turn.current) return
       if(batch && batch.status!=='matched'){showIssue(batch);return}
       const limit=action==='checkFile'?handoverLimit:action==='validate'?catalogueLimit:action==='replay'?interopLimit:mappedLimit
-      const text=file && (action==='contract' || action==='capture' || action==='candidate' || action==='origin')
+      const text=action==='checkOriginals'?null:file && (action==='contract' || action==='capture' || action==='candidate' || action==='origin')
         ? await intakeText(file,action==='candidate'?'contract':action) :
         file && file.size<=limit ? await file.text() : null
       if (id!==turn.current) return
@@ -215,6 +221,17 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
         }
       }
       else if(origin) setFiles({...files,origin})
+      else if(action==='comparisonFile' || action==='checkOriginals'){
+        const output=action==='comparisonFile'?await createReference(files):null
+        const status=action==='checkOriginals' && file?await readReference(file,files):undefined
+        if(id!==turn.current || Date.now()>=Date.parse(binding.validUntil)) return
+        if(output) download(output,'weekly-contract-comparison.json')
+        else setFileCheck(status??'unavailable')
+      }
+      else if(action==='checklist'){
+        const result=pilotHandover(snapshot,files,actions,records)
+        if(result) download(pilotChecklist(result,fileCheck,Date.now()),'weekly-pilot-checklist.json')
+      }
       else if(action==='checkFile' || action==='handover' || action==='brief'){
         const result=pilotHandover(snapshot,files,actions,records)
         if(action==='checkFile') setFreshness(compareHandover(text,result))
@@ -362,7 +379,7 @@ export function WeeklyPilot({clientId,revision,diagnosticAt,binding,busy,downloa
         </li>)}
       </ul>}
     </section>}
-    {report?.localReview==='complete' && <WeeklyIntake local={report} files={files} actions={actions} setIssue={setIssue}
+    {report?.localReview==='complete' && <WeeklyIntake local={report} files={files} actions={actions} setIssue={setIssue} fileCheck={fileCheck}
       history={history} changed={changed} freshness={freshness} reviewers={reviewers}
       assign={(id,backup)=>prepare('assign',undefined,undefined,[],id,backup)}
       disabled={disabled} prepare={prepare} clear={()=>resetFiles()}

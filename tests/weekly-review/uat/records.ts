@@ -24,7 +24,7 @@ export const eligible=(book:RecordBook)=>book.name.trim() && book.date && book.d
   book.checks.length===checks(translate('en')).length && book.checks.every(Boolean) &&
   scenarios.every(s=>book.cases[s.id].state==='pass' && book.cases[s.id].actual.trim())
 const textField=(value:unknown,max:number)=>typeof value==='string' && value.length<=max
-const stamp=(value:string)=>typeof value==='string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString()===value
+export const stamp=(value:string)=>typeof value==='string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString()===value
 export const exact=(value:unknown,keys:string[])=>!!value && typeof value==='object' && !Array.isArray(value) &&
   Object.keys(value).length===keys.length && keys.every(key=>Object.hasOwn(value,key))
 export function validBook(book:RecordBook){

@@ -6,7 +6,7 @@ The worksheet and manager panel read a sanitised discovery and capture locally. 
 
 ## Start with the review kit
 
-For a complete delivery, follow the [Sprint 33 runbook](creativemax-s33-handover.md). Select two to four files in any order. The optional flat catalogue uses `weekly-tool-catalogue.v1` and has a separate 32 KiB limit. Its two tools and four schemas must match the current mapping, as must the discovery pages and both captured sessions. Any mismatch rejects the selection. A separate catalogue does not extend the scope of an origin receipt.
+For a complete delivery, follow the [Sprint 34 runbook](creativemax-s34-handover.md). Select two to four files in any order. The optional flat catalogue uses `weekly-tool-catalogue.v1` and has a separate 32 KiB limit. Its two tools and four schemas must match the current mapping, as must the discovery pages and both captured sessions. Any mismatch rejects the selection. A separate catalogue does not extend the scope of an origin receipt. To compare the complete selection, save an offline comparison file and check it against independently reloaded originals. This file covers exact bytes and optional file membership. It cannot establish vendor identity.
 
 Open `Mapping-worksheet.html` locally and keep the example names. Use the **Review a contract and sandbox capture** panel. The earlier schema panel accepts a different, flat catalogue.
 

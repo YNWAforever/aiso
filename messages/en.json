@@ -52,6 +52,32 @@
       "carried": "Carried forward",
       "instructions": "Keep the handover JSON with this copy. Recheck it against the original files and latest review before use. After expiry or a change, renew the evidence and request a new independent review."
     },
+    "evidenceCheck": {
+      "title": "Compare original files",
+      "help": "Share a comparison file with the next reviewer. They must load the same originals first. A match confirms identical files only. It cannot establish who supplied them.",
+      "save": "Save comparison file",
+      "load": "Check comparison file",
+      "status": {
+        "unchecked": "Awaiting a comparison file",
+        "matched": "Exact files match · Vendor unverified",
+        "changed": "Files or selection differ. Check the original bytes, including any catalogue or receipt.",
+        "future": "The comparison is dated in the future. Check the clock.",
+        "expired": "The comparison has expired. Recheck current evidence.",
+        "format": "Select an unedited comparison JSON file.",
+        "size": "The comparison file exceeds 4 KiB.",
+        "unavailable": "Load a valid delivery and resolve any revision or receipt issues."
+      },
+      "checklist": "Pilot follow-up checklist",
+      "export": "Download pilot checklist",
+      "pending": "All six decisions and both language sign-offs are pending. Providers remain off.",
+      "next": {
+        "renew": "Refresh the expired review before using its findings.",
+        "recheck": "Resolve the file comparison before handover.",
+        "review": "Complete the outstanding review steps below.",
+        "compare": "Compare the originals with the other reviewer’s file.",
+        "owners": "Send the six outstanding decisions for human review only after checking the originals."
+      }
+    },
     "deliverySet": {
       "pick": "Check delivery files together",
       "help": "Select discovery and capture together. You can include an origin receipt and a separate tool catalogue. Choose one file of each type.",

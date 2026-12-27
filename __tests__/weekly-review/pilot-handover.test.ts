@@ -3,6 +3,7 @@ import {signedExample} from '../../tests/weekly-review/intake-fixture'
 import proofs from '../../tests/weekly-review/fixtures/origin-examples.json'
 import {checkCapture,checkIntake,deliveryReport,readCapture} from '@/lib/integrations/weekly-review/intake'
 import {pilotBrief} from '@/lib/integrations/weekly-review/pilot-brief'
+import {pilotChecklist} from '@/lib/integrations/weekly-review/pilot-checklist'
 import {sampleProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
 import {checkOrigin} from '@/lib/integrations/weekly-review/provenance'
 import {pilotAcceptance,type PilotEntry} from '@/lib/integrations/weekly-review/pilot-governance'
@@ -52,6 +53,27 @@ async function scenario(){
       checks:Object.fromEntries(controlNames.map(key=>[key,true])) as Record<typeof controlNames[number],boolean>}})
   return {local,files:{contract,capture,origin},binding}
 }
+
+it('keeps all owner decisions pending after matching the files and invalidates stale checklist credit',async()=>{
+  const {local,files}=await scenario()
+  const report=pilotHandover(local,files,{},[checked],now)!
+  const ready=pilotChecklist(report,'matched',now)
+  expect(ready).toMatchObject({comparison:'matched',next:'owners',checks:8,exceptions:0,
+    pilot:'hold',humanSignoff:'pending',jointDecision:'pending',liveRelease:'blocked',liveApproval:false,
+    providersEnabled:false,sandboxVerified:false,vendorContractVerified:false,externalSpend:0})
+  expect(ready.decisions).toHaveLength(6)
+  expect(ready.decisions.every(row=>row.decision==='pending')).toBe(true)
+  expect(JSON.stringify(ready)).not.toMatch(/signature|nonce|digest|packet|ticket|private-binding|sha256|capture-1|author_id/i)
+  expect(pilotChecklist(report,undefined,now).next).toBe('compare')
+  expect(pilotChecklist(report,'changed',now).next).toBe('recheck')
+  expect(pilotChecklist(report,'matched',Date.parse(report.reviewUntil))).toMatchObject({next:'renew',comparison:'expired',checks:0})
+  const lapsed=pilotChecklist({...report,provenance:{status:'window'}},'matched',now)
+  expect(lapsed).toMatchObject({comparison:'expired',next:'recheck',pilot:'hold'})
+  expect(pilotChecklist({...report,checks:{...report.checks,pair:false}},'matched',now).comparison).toBe('unavailable')
+  const blocked=pilotChecklist(pilotHandover(local,files,{},[returned],now)!,'matched',now)
+  expect(blocked.next).toBe('review')
+  expect(blocked.decisions[0].finding).toBe('missing')
+})
 
 it('requires all eight checks on the imported messages even after a successful local run',async()=>{
   const {local,files,binding}=await scenario()

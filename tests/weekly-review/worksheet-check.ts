@@ -14,9 +14,9 @@ import origins from './fixtures/origin-examples.json'
 /** Standalone preparatory worksheet. No approval binding, server, storage or mock pilot session. */
 export async function checkWorksheet(browser:Browser,output:string) {
   const labels=({pilotTitle,pilotGate,aliasGroup,profileRules,catalogueMatch,catalogueHelp,catalogueLoad,
-    catalogueDownload,schemaIssue,boundaryName,contractRule,verificationExport,intake,interopStatus,assurance,brief,deliverySet}:typeof en.weeklyReview)=>({
+    catalogueDownload,schemaIssue,boundaryName,contractRule,verificationExport,intake,interopStatus,assurance,brief,deliverySet,evidenceCheck}:typeof en.weeklyReview)=>({
       pilotTitle,pilotGate,aliasGroup,profileRules,catalogueMatch,catalogueHelp,catalogueLoad,catalogueDownload,
-      schemaIssue,boundaryName,contractRule,verificationExport,intake,interopStatus,assurance,brief,deliverySet})
+      schemaIssue,boundaryName,contractRule,verificationExport,intake,interopStatus,assurance,brief,deliverySet,evidenceCheck})
   const result=await build({
     configFile:false,logLevel:'error',resolve:{alias:{'@':resolve('.')}},
     define:{WORKSHEET_COPY:JSON.stringify([labels(en.weeklyReview),labels(zh.weeklyReview)])},
@@ -71,12 +71,28 @@ export async function checkWorksheet(browser:Browser,output:string) {
     await together(contract,evidence,JSON.stringify({...JSON.parse(independent),maxUnits:1}))
     await page.getByText(en.weeklyReview.schemaIssue.allowance,{exact:false}).waitFor()
     expect(await page.locator('#intake-download').isVisible()).toBe(false)
-    await together(JSON.stringify(origins.default7),evidence,contract,independent)
+    const originalReceipt=readFileSync(output+'/origin-example.json','utf8')
+    await together(originalReceipt,evidence,contract,independent)
     await page.getByText(en.weeklyReview.deliverySet.next.example,{exact:false}).waitFor()
     expect(await page.locator('#intake-details').textContent()).toContain(en.weeklyReview.deliverySet.coverage.matched)
     const [selection]=await Promise.all([page.waitForEvent('download'),page.locator('#intake-download').click()])
     const summary=JSON.parse(readFileSync(await selection.path(),'utf8'))
     expect(summary.intake.catalogue).toEqual({status:'matched',boundaries:['submitInput','submitOutput','readInput','readOutput']})
+    const [reference]=await Promise.all([page.waitForEvent('download'),page.locator('#file-save').click()])
+    const raw=readFileSync(await reference.path(),'utf8')
+    expect(JSON.parse(raw)).toMatchObject({revision:7,catalogue:true,origin:true,liveApproval:false,vendorContractVerified:false})
+    expect(raw).not.toMatch(/sample_start|capture-1|ticket|sha256|digest|signature/i)
+    writeFileSync(output+'/worksheet-comparison.json',raw)
+    await page.locator('#clear-intake').click()
+    await together(independent,evidence,contract,originalReceipt)
+    await page.locator('#file-compare').waitFor()
+    await loadIntake('file-load',raw)
+    await page.getByText(en.weeklyReview.evidenceCheck.status.matched).waitFor()
+    await loadIntake('origin',originalReceipt+' ')
+    await page.getByText(en.weeklyReview.assurance.origin.example,{exact:false}).waitFor()
+    expect(await page.locator('#file-status').textContent()).toBe(en.weeklyReview.evidenceCheck.status.unchecked)
+    await loadIntake('file-load',raw)
+    await page.getByText(en.weeklyReview.evidenceCheck.status.changed).waitFor()
     expect(JSON.stringify(summary)).not.toMatch(/sample_start|capture-1|ticket|page-2|sha256|digest/i)
     await loadIntake('capture',evidence)
     await page.getByText(en.weeklyReview.intake.state.fixtureOnly).waitFor()

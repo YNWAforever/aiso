@@ -77,6 +77,15 @@ button:disabled,.file:has(:disabled){opacity:.6;cursor:default}
     <div class="tools"><button type="button" id="adopt"></button><button type="button" id="dismiss"></button></div>
   </div>
   <button type="button" id="intake-download" hidden></button>
+  <div id="file-compare" hidden>
+    <h3 id="file-title"></h3>
+    <p id="file-help"></p>
+    <div class="tools">
+      <button type="button" id="file-save"></button>
+      <label class="file"><span id="file-label"></span><input id="file-load" type="file" accept=".json,application/json"></label>
+    </div>
+    <p id="file-status" role="status"></p>
+  </div>
 </div>
 <p id="rules"></p><div id="groups"></div>
 <footer data-en="In the private connections panel, complete the offline validation and conformance checks, then load the profile to rehearse it. This worksheet cannot validate vendor behaviour or grant live access." data-zh="在私人連接設定完成離線驗證與合規檢查後，載入對應檔進行演練。此工作表無法驗證供應商行為或授予實際連線權限。"></footer>

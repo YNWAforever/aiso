@@ -1,6 +1,6 @@
 import {parseStrictJson} from '@/lib/security/strict-json'
 import {matches,record} from './contract'
-import {intakeLimits,type Intake,type Capture} from './intake'
+import {fingerprint,intakeLimits,type Intake,type Capture} from './intake'
 
 // This key authenticates only the examples in the local kit. No vendor key or trust-on-import path exists.
 const examplePublicKey='746efe83c523d6adc04e38da7fcfc9ce46a9ebeab35a6b2e1d62ea601b889db6'
@@ -8,7 +8,7 @@ const bytes=(hex:string)=>Uint8Array.from(hex.match(/../g)!,pair=>parseInt(pair,
 const encoder=new TextEncoder()
 type Failure='size'|'format'|'untrusted'|'pair'|'window'|'invalid'|'unavailable'
 export type Origin={status:Failure}|{status:'example';issuedAt:string;validUntil:string;
-  applies:(contract:Intake,capture:Capture)=>boolean}
+  applies:(contract:Intake,capture:Capture)=>boolean;fileId:()=>string}
 
 export async function checkOrigin(text:string|null,contract:Intake,capture:Capture,now=Date.now()):Promise<Origin>{
   if(text===null || encoder.encode(text).length>intakeLimits.origin) return {status:'size'}
@@ -33,7 +33,8 @@ export async function checkOrigin(text:string|null,contract:Intake,capture:Captu
       const key=await crypto.subtle.importKey('raw',bytes(examplePublicKey),'Ed25519',false,['verify'])
       if(!await crypto.subtle.verify('Ed25519',key,bytes(signature),payload)) return {status:'invalid'}
     }catch{return {status:'unavailable'}}
-    return {status:'example',issuedAt,validUntil,applies:(a,b)=>a.status==='matched' && b.status==='matched' &&
+    const id=await fingerprint(text)
+    return {status:'example',issuedAt,validUntil,fileId:()=>id,applies:(a,b)=>a.status==='matched' && b.status==='matched' &&
       a.digest===expected.contractSha256 && b.digest===a.digest && b.captureDigest===expected.captureSha256}
   }catch{return {status:'format'}}
 }

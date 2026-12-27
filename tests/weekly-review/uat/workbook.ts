@@ -56,7 +56,7 @@ export async function createWorkbook(browser:Browser,folder:string) {
   for (const lang of ['en','zh-HK'] as Locale[]) {
     const t=(en:string,zh:string)=>lang==='en'?en:zh
     function page(type:string,title:string,sub:string,body:string) {
-      pages.push(`<section class="${type}" lang="${lang}"><header><span>AISO × FIMMICK AIP</span><span>SPRINT 33　/　${lang==='en'?'ENGLISH':'繁體中文（香港）'}</span></header>
+      pages.push(`<section class="${type}" lang="${lang}"><header><span>AISO × FIMMICK AIP</span><span>SPRINT 34　/　${lang==='en'?'ENGLISH':'繁體中文（香港）'}</span></header>
         <h1>${title}</h1><p class="eyebrow">${sub}</p><main>${body}</main>
         <footer><span>${t('Local acceptance • Providers off','本機驗收 • 供應商已停用')}　/　${sourceBuild}</span><b>${String(pages.length+1).padStart(2,'0')}　/　15</b></footer></section>`)
     }
@@ -104,10 +104,10 @@ export async function createWorkbook(browser:Browser,folder:string) {
       <div class="choice">${choice(t('Accept offline build','接受離線版本'))}${choice(t('Hold and retest','暫緩並重測'))}</div>
       ${row(t('Signature and date','簽署及日期'))}`)
   }
-  pages.push(`<section class="ops"><header>AISO × FIMMICK AIP <span>SPRINT 33　/　${sourceBuild}</span></header>
+  pages.push(`<section class="ops"><header>AISO × FIMMICK AIP <span>SPRINT 34　/　${sourceBuild}</span></header>
     <h1>Joint review · 聯合覆核</h1>
     <p class="eyebrow">Operations and product leads · 營運及產品負責人</p>
-    <main><div class="box">Check both exports, retests and signed originals before this joint decision. Provider access and deployment remain off.<br>聯合決定前請核對兩份匯出檔、重測結果及簽核正本。供應商連線及部署維持停用。</div>
+    <main><div class="box">Check both exports, follow-ups and signed originals before this joint decision. Provider access and deployment remain off.<br>聯合決定前請核對兩份匯出檔、跟進事項及簽核正本。供應商連線及部署維持停用。</div>
     ${checklist([
       'English and zh-HK reviewers have accepted the offline build. All 30 results have evidence.<br>英文及繁體中文審閱員均已接受離線版本，30 項測試結果有佐證。',
       'Review the ranking rule. At least five changed pairs over two weeks and a 95% interval excluding 50% are needed for advice.<br>覆核排序規則。至少兩週內有五組配對次序改變，且 95% 區間不包含 50%，才會提供建議。',

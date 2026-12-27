@@ -423,6 +423,47 @@ if(process.env.WEEKLY_UAT_SERVE==='1') {
         expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
         await box.screenshot({path:output+'/retests-'+width+'-'+lang+'.png'})
       }
+      const queue=box.getByTestId('follow-up-queue')
+      const row=(key:string)=>queue.locator('[data-case-key="'+key+'"]')
+      expect(await queue.locator('li').count()).toBe(3)
+      expect(await row('en-02').count()).toBe(0)
+      const date=(offset:number)=>new Date(Date.now()+offset*86400000).toISOString().slice(0,10)
+      const loadPlan=async(raw:string)=>queue.locator('input[type=file]').setInputFiles({
+        name:'sample.json',mimeType:'application/json',buffer:Buffer.from(raw),
+      })
+      await loadPlan(text)
+      await queue.getByRole('alert').waitFor()
+      expect(await row('en-01').locator('select').inputValue()).toBe('unassigned')
+      const yesterday=date(-1)
+      for(const [key,owner,due] of [['en-01','engineering',yesterday],['en-03','qa',date(0)],['zh-HK-04','product',date(1)]]){
+        await row(key).locator('select').selectOption(owner)
+        await row(key).locator('input[type=date]').fill(due)
+      }
+      expect(await queue.locator('[data-timing=overdue]').count()).toBe(1)
+      const [file]=await Promise.all([page.waitForEvent('download'),queue.getByRole('button').click()])
+      const plan=readFileSync(await file.path(),'utf8')
+      expect(plan).not.toMatch(/private|secret-ID|issue.png|notes|reviewer|updated|observations|actual/)
+      expect(JSON.parse(plan)).toMatchObject({build:sourceBuild,items:[
+        {id:'01',language:'en',owner:'engineering',due:yesterday},{id:'03',owner:'qa'},{id:'04',language:'zh-HK',owner:'product'},
+      ],jointDecision:'pending',humanSignoff:'pending',liveApproval:false})
+      writeFileSync(output+'/practice-plan-'+lang+'.json',plan)
+      await box.locator('button').last().click()
+      await load(0,current)
+      await load(1,exportRecord(books,'zh-HK'))
+      await loadPlan(plan)
+      await row('en-03').waitFor()
+      expect(await row('en-01').locator('select').inputValue()).toBe('engineering')
+      expect(await row('en-01').locator('input[type=date]').inputValue()).toBe(yesterday)
+      for(const locale of locales) await baseline(locale,exportRecord(first,locale,earlierTime))
+      await box.getByTestId('retest-delta').nth(1).waitFor()
+      for(const width of [1280,375]){
+        await page.setViewportSize({width,height:920})
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+        await queue.screenshot({path:output+'/followup-'+width+'-'+lang+'.png'})
+      }
+      const planAudit=await auditComparison()
+      expect(planAudit).toEqual({violations:[],incomplete:[]})
+      writeFileSync(output+'/plan-scan-'+lang+'.json',JSON.stringify(planAudit))
       await box.locator('[data-language="en"] .uat-retests button').click()
       expect(await box.getByTestId('retest-delta').count()).toBe(1)
       await load(1,{...record,build:'other'})

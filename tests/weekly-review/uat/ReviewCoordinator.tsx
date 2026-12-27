@@ -1,6 +1,8 @@
 import {useRef,useState} from 'react'
 import {locales,readRecord,reviewSummary,translate,type Inspections} from './records'
 import {sourceBuild,type Locale} from './scenarios'
+import {buildPlan,followUps,readPlan,type Assignment,type Task} from './followup'
+import {FollowUpQueue} from './FollowUpQueue'
 
 export function ReviewCoordinator({lang,download}:{lang:Locale;download:(data:object,name:string)=>void}){
   const t=translate(lang)
@@ -8,9 +10,33 @@ export function ReviewCoordinator({lang,download}:{lang:Locale;download:(data:ob
   const [earlier,setEarlier]=useState<Inspections>({})
   const [pending,wait]=useState<Record<string,boolean>>({})
   const turn=useRef<Record<string,number>>({})
+  const [assignments,assign]=useState<Assignment[]>([])
+  const [planState,planStatus]=useState<'idle'|'loading'|'invalid'>('idle')
   const summary=reviewSummary(loaded,earlier)
   const busy=Object.values(pending).some(Boolean)
+  const tasks=followUps(loaded,summary,assignments)
+  const nextStep=tasks.some(r=>r.reason==='recheck')?'retest':summary.next
+  function changeTask(row:Task,patch:Partial<Pick<Assignment,'owner'|'due'>>){
+    const {items}=buildPlan(tasks)
+    assign(items.map(item=>item.id===row.id && item.language===row.language?{...item,...patch}:item))
+  }
+  function savePlan(){
+    const plan=buildPlan(tasks)
+    assign(plan.items)
+    download(plan,'follow-up-')
+  }
+  async function importPlan(file:File){
+    const id=(turn.current.plan??0)+1
+    turn.current.plan=id
+    planStatus('loading')
+    const plan=await readPlan(file)
+    if(id!==turn.current.plan) return
+    planStatus(plan?'idle':'invalid')
+    if(plan) assign(plan.items)
+  }
   async function inspect(locale:Locale,round:'current'|'earlier',file?:File){
+    turn.current.plan=(turn.current.plan??0)+1
+    planStatus('idle')
     const key=locale+round
     const id=(turn.current[key]??0)+1
     turn.current[key]=id
@@ -27,6 +53,8 @@ export function ReviewCoordinator({lang,download}:{lang:Locale;download:(data:ob
     for(const key of Object.keys(turn.current)) turn.current[key]++
     set({})
     setEarlier({})
+    assign([])
+    planStatus('idle')
     wait({})
   }
   const problem={
@@ -102,10 +130,14 @@ export function ReviewCoordinator({lang,download}:{lang:Locale;download:(data:ob
         </div>}
       </article>
     })}</div>
-    <output>{busy?t('Checking…','核對中…'):next[summary.next]}</output>
+    <output>{busy || planState==='loading'?t('Checking…','核對中…'):next[nextStep]}</output>
+    {!busy && summary.next!=='collect' && summary.next!=='compare' && <FollowUpQueue lang={lang} rows={tasks}
+      changed={assignments.length>0} invalid={planState==='invalid'} loading={planState==='loading'}
+      importFile={importPlan} edit={changeTask} save={savePlan}/>}
     <p>{t('Joint decision pending · Connected pilot on hold','聯合決定待簽核 · 連線試點暫緩')}</p>
     <div className="uat-controls">
-      <button className="uat-btn solid" disabled={busy || summary.next==='collect' || summary.next==='compare'} onClick={()=>download(summary,'coordination-')}>
+      <button className="uat-btn solid" disabled={busy || planState==='loading' || summary.next==='collect' || summary.next==='compare'}
+        onClick={()=>download({...summary,next:nextStep},'coordination-')}>
         {t('Download anonymised checklist','下載匿名核對清單')}</button>
       <button className="uat-btn" onClick={clear}>{t('Clear comparison','清除核對資料')}</button>
     </div>

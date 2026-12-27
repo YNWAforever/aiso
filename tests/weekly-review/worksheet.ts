@@ -1,12 +1,13 @@
 import {aliasGroups,inspectProfile,profileLimit,sampleProfile,type AliasGroup,type MappingProfile} from '@/lib/integrations/weekly-review/sandbox-mapping'
 import {pilotGates} from '@/lib/integrations/weekly-review/pilot'
+import {canCompare,createReference,readReference,type ReferenceStatus} from '@/lib/integrations/weekly-review/contract-recheck'
 import {readDelivery,intakePlan,type SetIssue,type CatalogueCheck} from '@/lib/integrations/weekly-review/delivery-set'
 import {readCapture,checkIntake,deliveryReport,intakeText,type Intake,type Capture} from '@/lib/integrations/weekly-review/intake'
 import {checkOrigin,compareRevision,originReview,type Origin} from '@/lib/integrations/weekly-review/provenance'
 import {catalogueLimit,expectedCatalogue,verifyContract} from '@/lib/integrations/weekly-review/sandbox-catalogue'
 type Copy=Pick<typeof import('@/messages/en.json')['weeklyReview'],'pilotTitle'|'pilotGate'|'aliasGroup'|'profileRules'|
   'catalogueMatch'|'catalogueHelp'|'catalogueLoad'|'catalogueDownload'|'schemaIssue'|'boundaryName'|'contractRule'|'verificationExport'|
-  'intake'|'interopStatus'|'assurance'|'brief'|'deliverySet'>
+  'intake'|'interopStatus'|'assurance'|'brief'|'deliverySet'|'evidenceCheck'>
 declare const WORKSHEET_COPY:[Copy,Copy]
 
 // Local file only. No API, storage, credentials, customer data or recorded acceptance.
@@ -50,7 +51,15 @@ let candidate:Intake|undefined
 let expiry:ReturnType<typeof setTimeout>|undefined
 let setIssue:SetIssue|undefined
 let supplement:CatalogueCheck|undefined
+let fileCheck:ReferenceStatus|undefined
+let checkTurn=0
+const selection=()=>({contract:discovery,capture,origin:receipt,candidate,catalogue:supplement})
+function resetComparison(){
+  ++checkTurn
+  fileCheck=undefined
+}
 function clearIntake(){
+  resetComparison()
   clearTimeout(expiry)
   setIssue=undefined
   supplement=undefined
@@ -81,7 +90,16 @@ function showIntake(blocked:boolean){
       errors.push(copy().boundaryName[item.boundary]+' · '+item.field+' · '+copy().contractRule[item.rule])
   }
   byId('set-error').textContent=errors.join(' ')
-  const plan=intakePlan({contract:discovery,capture,origin:receipt,candidate,catalogue:supplement})
+  const plan=intakePlan(selection())
+  const check=copy().evidenceCheck
+  const comparable=!blocked && canCompare(selection(),Date.now())
+  if(!comparable) resetComparison()
+  byId('file-compare').hidden=!comparable
+  byId('file-title').textContent=check.title
+  byId('file-help').textContent=check.help
+  byId('file-save').textContent=check.save
+  byId('file-label').textContent=check.load
+  byId('file-status').textContent=check.status[fileCheck??'unchecked']
   byId('set-next').textContent=discovery?t.owner[plan.owner]+' · '+set.next[plan.next]:''
   byId('discovery-label').textContent=t.contract
   byId<HTMLInputElement>('discovery').disabled=blocked
@@ -275,6 +293,28 @@ exportReport.onclick=()=>{
   if(checked && !exportReport.hidden) download(checked,'weekly-contract-verification.json')
 }
 byId('clear-intake').onclick=()=>{++importId;clearIntake();validate()}
+async function compareFiles(source?:File){
+  if(!validate()) return
+  const current=selection()
+  if(!canCompare(current,Date.now())) return
+  const turn=++checkTurn
+  const id=importId
+  if(source){fileCheck=undefined;validate()}
+  const result=source?await readReference(source,current):undefined
+  const output=source?null:await createReference(current)
+  if(turn!==checkTurn || id!==importId || current.contract!==discovery || current.capture!==capture ||
+    current.origin!==receipt || current.candidate!==candidate || current.catalogue!==supplement) return
+  if(output) download(output,'weekly-contract-comparison.json')
+  else fileCheck=result??'unavailable'
+  validate()
+}
+byId('file-save').onclick=()=>void compareFiles()
+const original=byId<HTMLInputElement>('file-load')
+original.onchange=()=>{
+  const file=original.files?.[0]
+  original.value=''
+  if(file) void compareFiles(file)
+}
 const delivery=byId<HTMLInputElement>('delivery')
 delivery.onchange=async()=>{
   const group=Array.from(delivery.files??[])
@@ -294,7 +334,7 @@ delivery.onchange=async()=>{
   } else setIssue=result
   validate()
 }
-byId('dismiss').onclick=()=>{++importId;candidate=undefined;validate()}
+byId('dismiss').onclick=()=>{++importId;resetComparison();candidate=undefined;validate()}
 byId('adopt').onclick=()=>{
   if(!candidate || !discovery || compareRevision(discovery,candidate).status!=='newer') return
   ++importId
@@ -308,7 +348,7 @@ byId('adopt').onclick=()=>{
 byId('intake-download').onclick=()=>{
   const now=Date.now()
   if(discovery && validate()) download({...deliveryReport(discovery,capture,now),format:'weekly-intake-review.v2',
-    intake:intakePlan({contract:discovery,capture,origin:receipt,candidate,catalogue:supplement},now),
+    intake:intakePlan(selection(),now),
     provenance:originReview(discovery,capture,receipt,now),comparison:candidate?compareRevision(discovery,candidate,now):null},
     'weekly-intake-review.json')
 }
@@ -320,6 +360,7 @@ for(const kind of ['contract','capture','origin','candidate'] as const){
     const profile=validate()
     if(!source || !profile) return
     const id=++importId
+    resetComparison()
     if(kind==='contract') clearIntake()
     if(kind==='capture'){capture=undefined;receipt=undefined;supplement=undefined}
     if(kind==='origin') receipt=undefined

@@ -1,6 +1,6 @@
-export const sourceBuild='S33-RC2.3'
+export const sourceBuild='S34-RC2.4'
 // Keep the walkthrough separate from the original UAT server and its browser records.
-export const demoUrl='http://127.0.0.1:41934/'
+export const demoUrl='http://127.0.0.1:41935/'
 export const samplePages=['https://example.com/bags','https://example.com/travel']
 export type Locale='en'|'zh-HK'
 export type Screen='access'|'report'|'work'|'customers'

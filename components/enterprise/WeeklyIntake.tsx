@@ -10,6 +10,8 @@ import {canReview,pilotHandover,reviewState} from '@/lib/integrations/weekly-rev
 import {WeeklyPeerReview} from './WeeklyPeerReview'
 import type {Freshness} from '@/lib/integrations/weekly-review/handover-freshness'
 import type {SetIssue} from '@/lib/integrations/weekly-review/delivery-set'
+import {canCompare,type ReferenceStatus} from '@/lib/integrations/weekly-review/contract-recheck'
+import {pilotChecklist} from '@/lib/integrations/weekly-review/pilot-checklist'
 
 type Props={
   local:NonNullable<ReturnType<typeof pilotReport>>
@@ -22,14 +24,16 @@ type Props={
   assign:(id:string|null,backup?:string)=>Promise<void>
   changed:boolean
   freshness?:Freshness
-  prepare:(action:'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'refresh'|'review'|'handover'|'brief'|'checkFile',
+  fileCheck?:ReferenceStatus
+  prepare:(action:'contract'|'capture'|'register'|'origin'|'candidate'|'adopt'|'dismiss'|'save'|'assessment'|'refresh'|'review'|'handover'|'brief'|'checkFile'|
+    'comparisonFile'|'checkOriginals'|'checklist',
     file?:File|File[],findings?:Finding[],confirmed?:number[])=>Promise<void>
   setIssue?:SetIssue
   clear:()=>void
 }
 const button='inline-flex min-h-11 items-center rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60'
 
-export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,clear,history,changed,freshness,reviewers,assign,setIssue}:Props){
+export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,clear,history,changed,freshness,reviewers,assign,setIssue,fileCheck}:Props){
   const t=useTranslations('weeklyReview')
   const [tick,setTick]=useState(0)
   const now=Math.max(tick,Date.parse(local.observedAt))
@@ -45,6 +49,7 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
   },[deadline,local.validUntil])
   const handover=pilotHandover(local,files,actions,history,now)
   if(!assessment || !handover) return null
+  const checklist=pilotChecklist(handover,fileCheck,now)
   const reissue=assessment.checks.saved && (handover.independent==='inactive' || handover.independent==='returned')
   const {register:report,comparison,provenance}=assessment
   const {contract,capture,status,playback}=report.review
@@ -126,6 +131,19 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
         {pick('origin')}
         <p role="status" className="text-xs font-medium">{t('assurance.origin.'+provenance.status)}</p>
       </div>}
+      {canCompare(files,now) && <div className="space-y-2 rounded-lg border border-border p-3 text-xs" data-testid="contract-compare">
+        <h6 className="font-semibold">{t('evidenceCheck.title')}</h6>
+        <p>{t('evidenceCheck.help')}</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={button} disabled={disabled} onClick={()=>prepare('comparisonFile')}>{t('evidenceCheck.save')}</button>
+          <label className={button+' relative overflow-hidden focus-within:ring-2'}>{t('evidenceCheck.load')}
+            <input type="file" accept=".json,application/json" disabled={disabled}
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(file) void prepare('checkOriginals',file)}}/>
+          </label>
+        </div>
+        <p role="status" className="font-semibold">{t('evidenceCheck.status.'+(fileCheck??'unchecked'))}</p>
+      </div>}
     </section>
     <section data-testid="governance" className="space-y-3 border-t border-border pt-3">
       <h6 className="font-semibold">{t('intake.governance')}</h6>
@@ -187,6 +205,16 @@ export function WeeklyIntake({local,files,actions,setActions,disabled,prepare,cl
         <dd className="font-semibold">{t(assessment.checks[key]?'assurance.yes':'assurance.no')}</dd>
       </div>)}</dl>
       <button type="button" className={button} disabled={disabled} onClick={()=>prepare('assessment')}>{t('assurance.export')}</button>
+      <details className="rounded-lg bg-muted/60 p-3 text-xs" data-testid="pilot-checklist">
+        <summary className="cursor-pointer font-semibold">{t('evidenceCheck.checklist')}</summary>
+        <p className="mt-2 font-medium">{t('evidenceCheck.next.'+checklist.next)}</p>
+        <p className="mt-1">{t('evidenceCheck.pending')}</p>
+        <ul className="my-2 divide-y divide-border">{checklist.decisions.map(row=><li key={row.gate}
+          className="flex flex-wrap justify-between gap-1 py-2">
+          <span>{t('pilotGate.'+row.gate)}</span><span>{t('intake.owner.'+row.owner)} · {t('intake.action.'+row.followUp)}</span>
+        </li>)}</ul>
+        <button className={button} type="button" disabled={disabled} onClick={()=>prepare('checklist')}>{t('evidenceCheck.export')}</button>
+      </details>
     </section>
     <WeeklyPeerReview key={[history[0]?.version,history[0]?.authored,history[0]?.assignment?.version,
       history[0]?.assignment?.state,handover.independent,handover.pair,assessment.checks.revision].join('-')}
