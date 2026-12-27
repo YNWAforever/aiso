@@ -1,5 +1,7 @@
 # Private weekly reviews
 
+The [Sprint 30 RC2 walkthrough](weekly-review-s30-walkthrough.md) records the local regression results and outstanding human decisions.
+
 Sprint 30 adds [backup reviewer coverage, renewal ownership checks and final UAT](creativemax-final-uat.md) to [pilot operations](creativemax-operations.md). The [release checklist](weekly-review-release.md) and [human acceptance walkthrough](weekly-review-uat-walkthrough.md) remain separate. Both UAT decisions are pending and all providers remain off.
 
 ## Access and setup

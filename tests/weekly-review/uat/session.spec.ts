@@ -10,6 +10,7 @@ import {ids} from '../../../__tests__/enterprise/fixture'
 import axe from 'axe-core'
 import {createWorkbook} from './workbook'
 import {walkLinks} from './navigation'
+import {walkTransitions} from './walkthrough'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
@@ -25,7 +26,7 @@ async function runCases(page:Page,lang:Locale) {
   const work=page.locator('article[id^="weekly-"]').first()
   const panel=page.getByTestId('weekly-panel')
   const app=page.getByTestId('uat-app')
-  type Totals=Record<'jobs'|'dispatched'|'created'|'measured'|'snapshots'|'deliveries',number>
+  type Totals=Record<'jobs'|'dispatched'|'created'|'measured'|'snapshots'|'deliveries'|'recovery'|'operations',number>
   const observations:(Totals & {caseId:string;view:string;screenText:string;mobileOverflow:number;violations:unknown[]})[]=[]
   const countRows=async()=>{
     const [totals]=(await session.pg!.query<Totals>(`
@@ -34,6 +35,8 @@ async function runCases(page:Page,lang:Locale) {
         (select count(*)::int from weekly_review_work_events where account_id=$1 and client_id=$2 and kind='created') created,
         (select count(*)::int from weekly_review_work_events where account_id=$1 and client_id=$2 and kind='measured') measured,
         (select count(*)::int from weekly_review_health_history where account_id=$1 and client_id=$2) snapshots,
+      (select count(*)::int from weekly_review_recovery_events where account_id=$1 and client_id=$2) recovery,
+      (select count(*)::int from weekly_review_pilot_operations where account_id=$1 and client_id=$2) operations,
         (select count(*)::int from enterprise_deliveries where account_id=$1) deliveries`,[ids.account,ids.client])).rows
     expect(totals).toMatchObject({dispatched:0,deliveries:0})
     return totals
@@ -144,6 +147,7 @@ async function runCases(page:Page,lang:Locale) {
     await page.reload()
     await panel.getByText(t.history).waitFor()
     expect(await panel.locator('ol li').first().innerText()).toContain(t.result[decision])
+    expect(await btn(t[decision]).isDisabled()).toBe(true)
   }
   expect(await panel.locator('ol li').count()).toBe(3)
   expect(await btn(t.accept).isDisabled()).toBe(true)
@@ -188,6 +192,9 @@ async function runCases(page:Page,lang:Locale) {
   await shot('08',work)
   await page.reload()
   await btn(t.measureWork).waitFor()
+  expect(await work.innerText()).toContain(t.stage.done)
+  expect(await work.locator('table').count()).toBe(0)
+  expect(await countRows()).toMatchObject({measured:0})
   await current('09')
   await btn(t.measureWork).click()
   await work.getByText(t.outcome,{exact:true}).waitFor()
@@ -205,6 +212,7 @@ async function runCases(page:Page,lang:Locale) {
   await btn(t.startRecovery).click()
   await btn(t.checkRecovery).click()
   await page.getByText(t.recoveryConflict).waitFor()
+  expect(await countRows()).toMatchObject({recovery:1})
   const disconnected=page.locator('li[id^="recovery-"]').filter({hasText:lang==='en'?'Trail Essentials':'行山用品'})
   expect(await disconnected.innerText()).toContain(t.connectionState.disconnected)
   await btn(t.healthSave).click()
@@ -219,6 +227,8 @@ async function runCases(page:Page,lang:Locale) {
   await btn(t.checkRecovery).click()
   await page.getByText(t.recoveryDone.split('{date}')[0]).waitFor()
   expect(await page.getByTestId('customer-recovery').innerText()).toContain('1 → 0')
+  expect(await countRows()).toMatchObject({recovery:2,snapshots:1})
+  expect(await disconnected.innerText()).toContain(t.connectionState.disconnected)
   await shot('10',page.getByTestId('customer-recovery').first())
   await current('11')
   await panel.getByText(t.hold.approval).waitFor()
@@ -262,24 +272,34 @@ async function runCases(page:Page,lang:Locale) {
   await inbox.getByText(ops.standby).waitFor()
   await inbox.getByLabel(ops.mine).check()
   await inbox.getByText(ops.standby).waitFor()
-  expect((await readOps()).counts.covered).toBe(1)
+  expect(await readOps()).toMatchObject({scope:'mine',counts:{total:1,covered:1,exposed:0}})
+  expect(await countRows()).toMatchObject({operations:0})
   await shot('13',inbox)
   await current('14')
+  await btn(ops.take).waitFor()
+  const deadline=(await inbox.innerText()).split('\n').find(line=>line.includes('UTC'))
+  expect(deadline).toBeTruthy()
   await btn(ops.take).click()
   await btn(ops.release).waitFor()
   await btn(ops.refresh).click()
+  expect((await readOps()).counts).toMatchObject({overdue:1,unowned:0})
   await btn(ops.release).click()
   await inbox.getByText(ops.escalation.unowned).waitFor()
   expect((await readOps()).counts).toMatchObject({overdue:1,unowned:1})
+  expect(await inbox.innerText()).toContain(deadline!)
+  expect(await countRows()).toMatchObject({operations:2})
   await shot('14',inbox)
   await current('15')
   await btn(ops.renew).click()
   await inbox.getByRole('button',{name:ops.cancel,exact:true}).click()
+  expect((await readOps()).counts.renewing).toBe(0)
+  expect(await countRows()).toMatchObject({operations:1})
   await btn(ops.renew).click()
   await btn(ops.start).click()
   await inbox.getByText(ops.task.renewing,{exact:false}).waitFor()
   await btn(ops.refresh).click()
   expect((await readOps()).counts).toMatchObject({overdue:1,renewing:1,open:2})
+  expect(await countRows()).toMatchObject({operations:2})
   await shot('15',inbox)
 }
 
@@ -299,6 +319,12 @@ if(process.env.WEEKLY_UAT_SERVE==='1') {
   afterAll(async()=>{await browser?.close();await server?.close()})
 
   it('makes the bilingual print workbook',async()=>createWorkbook(browser,output))
+
+  it.each(locales)('checks case links and keyboard transitions in %s',async lang=>{
+    const page=await browser.newPage({viewport:{width:1280,height:940},locale:lang})
+    page.setDefaultTimeout(45000)
+    try{await walkTransitions(page,server.origin,lang)}finally{await page.close()}
+  })
 
   it.each(locales)('checks contextual navigation and reload in %s',async lang=>{
     const page=await browser.newPage({viewport:{width:1280,height:800},locale:lang})

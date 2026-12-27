@@ -1,19 +1,23 @@
 # Weekly review UAT | 每週檢視用戶驗收
 
-**Scope** — Sprint 30 candidate `S30-RC1`, English and Traditional Chinese (Hong Kong). All data is synthetic. Human approval is pending. This exercise cannot approve a deployment or activate a provider.
+**Scope** — Sprint 30 candidate `S30-RC2`, English and Traditional Chinese (Hong Kong). All data is synthetic. Human approval is pending. This exercise cannot approve a deployment or activate a provider.
 
-**範圍** — Sprint 30 候選版本 `S30-RC1`，英文及繁體中文（香港）。全部使用模擬資料，尚待真人驗收。本次測試不會批准部署或啟用任何供應商。
+**範圍** — Sprint 30 候選版本 `S30-RC2`，英文及繁體中文（香港）。全部使用模擬資料，尚待真人驗收。本次測試不會批准部署或啟用任何供應商。
+
+See the [RC2 walkthrough and retest](weekly-review-s30-walkthrough.md). RC2 has its own local port and browser record. The RC1 records are unchanged.
+
+請參閱 [RC2 演練及重測](weekly-review-s30-walkthrough.md)。RC2 使用獨立連接埠及瀏覽器記錄，不會改寫 RC1 資料。
 
 ## Start | 開始
 
 1. In the prepared Windows checkout, double-click [Start UAT.cmd](../../tests/weekly-review/uat/Start%20UAT.cmd). If the demo is already running, skip this step. Keep the terminal open.
-2. Open [English](http://127.0.0.1:41930/#en/01) or [繁體中文](http://127.0.0.1:41930/#zh-HK/01) in Chrome or Edge on the same computer. Use one tab and one tester at a time. Allow about 45–60 minutes per language.
+2. Open [English](http://127.0.0.1:41931/#en/01) or [繁體中文](http://127.0.0.1:41931/#zh-HK/01) in Chrome or Edge on the same computer. Use one tab and one tester at a time. Allow about 45–60 minutes per language.
 3. Choose a case. The left menu changes the test case. The tabs above the application change screens within that case. The starting role and any previous decisions are simulated. Wait for the local sample to load.
 4. **Reset sample** restores the current case. A normal reload retains the selected screen and current sample while the server is running. Changing cases or languages replaces the sample. Recorded findings are independent of the sample and survive a reset.
 5. Use **Record result** after each case. Click **Export results** before changing browser, machine or file location. Select **End local demo** to stop the listener, or press Ctrl+C in the launcher terminal. Closing a tab alone leaves the listener running.
 
 1. 在準備好的 Windows 專案內雙擊 [Start UAT.cmd](../../tests/weekly-review/uat/Start%20UAT.cmd)。如示範已經啟動，可略過這一步。請保持終端機開啟。
-2. 在同一部電腦用 Chrome 或 Edge 開啟[繁體中文](http://127.0.0.1:41930/#zh-HK/01)或[英文](http://127.0.0.1:41930/#en/01)。每次只用一個分頁，由一名測試員操作。每種語言預留約 45 至 60 分鐘。
+2. 在同一部電腦用 Chrome 或 Edge 開啟[繁體中文](http://127.0.0.1:41931/#zh-HK/01)或[英文](http://127.0.0.1:41931/#en/01)。每次只用一個分頁，由一名測試員操作。每種語言預留約 45 至 60 分鐘。
 3. 由左方選單選擇情境。使用應用程式上方的分頁切換同一情境內的畫面。起始角色及既有審閱決定均為模擬，請等候範例載入。
 4. 「重設範例」會還原目前情境。伺服器運行期間，重新載入頁面會保留目前分頁及範例狀態。切換情境或語言會更換範例。已記錄的驗收結果會保留。
 5. 每個情境完成後按「記錄結果」。轉換瀏覽器、電腦或檔案位置前請「匯出結果」。選擇「結束本機示範」或在終端機按 Ctrl+C 停止服務。只關閉分頁不會停止服務。
@@ -63,7 +67,7 @@ Run from the worktree root with Node 24, locked dependencies, `CI=1`, telemetry 
 node node_modules/vitest/vitest.mjs run --config tests/weekly-review/uat/config.ts
 ~~~
 
-The separate test configuration creates the illustrated guide, empty JSON template and workbook in `artifacts/weekly-review-s30/uat/`. For the interactive session set `WEEKLY_UAT_SERVE=1` for this command only. The launcher sets this automatically.
+The separate test configuration creates the illustrated guide, empty JSON template and workbook in `artifacts/weekly-review-s30-uat/retest/`. For the interactive session set `WEEKLY_UAT_SERVE=1` for this command only. The launcher sets this automatically.
 
 The listener binds to IPv4 loopback only. The test identity and PGlite database are disposable. Interactive requests use a null adapter and only the sample grant is allowed. Cases 13–15 use the in-process test adapter during fixture setup. No provider receives a request. It has no hosted sign-in, deployment, delivery, live sandbox or paid-provider path. The guide works from disk without the listener and contains screenshots, instructions and blank forms. The hands-on screens require the local launcher and the prepared checkout. No production application routes are added.
 

@@ -1,6 +1,6 @@
-export const sourceBuild='S30-RC1'
+export const sourceBuild='S30-RC2'
 // Keep the walkthrough separate from the original UAT server and its browser records.
-export const demoUrl='http://127.0.0.1:41930/'
+export const demoUrl='http://127.0.0.1:41931/'
 export const samplePages=['https://example.com/bags','https://example.com/travel']
 export type Locale='en'|'zh-HK'
 export type Screen='access'|'report'|'work'|'customers'
@@ -132,11 +132,11 @@ export const scenarios:Scenario[]=[
     en:['Claim an overdue item','One overdue entry has no operational owner.',[
       'Take ownership. Refresh the reminders and check that the item is still yours.',
       'Release ownership and check the overdue count.',
-    ],'One overdue item remains. The owner count returns to zero. The deadline stays unchanged.'],
+    ],'One overdue item remains without an owner. The deadline stays unchanged.'],
     'zh-HK':['認領逾期事項','一項逾期記錄尚未認領。',[
       '認領逾期事項。重新載入提醒，確認仍由自己負責。',
       '解除認領並核對逾期數量。',
-    ],'仍有一項逾期記錄，負責人數回到零，期限不變。']},
+    ],'仍有一項逾期記錄尚未認領，期限不變。']},
   {id:'15',role:'manager',view:'customers',stage:'renewal',
     en:['Start handover renewal','You own an expired entry with two findings.',[
       'Start renewal and cancel once. Reopen the confirmation and confirm renewal.',

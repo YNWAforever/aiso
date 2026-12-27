@@ -298,6 +298,7 @@ function Desk() {
   const [books,setBooks]=useState<Books>(readBooks)
   const [temporary,setTemporary]=useState(false)
   const [reset,restart]=useState(0)
+  const [navigation,navigate]=useState(0)
   const [record,open]=useState(false)
   const [menu,toggle]=useState(false)
   const rail=useRef<HTMLDivElement>(null)
@@ -309,6 +310,30 @@ function Desk() {
   const index=scenarios.findIndex(s=>s.id===id)
   const test=scenarios[index]
   const done=Object.values(book.cases).filter(c=>c.state!=='untested').length
+  // Pasting a second case URL or using Back can change only the fragment. Read
+  // the destination again so the selected role, screen and sample stay together.
+  useEffect(()=>{
+    const follow=(event:HashChangeEvent)=>{
+      const [locale,next,screen,...extra]=location.hash.slice(1).split('/')
+      const item=scenarios.find(s=>s.id===next)
+      if((locale!=='en' && locale!=='zh-HK') || (!item && next!=='sign') || extra.length ||
+        (screen && (!item || !['access','work','report','customers'].includes(screen) ||
+          (screen==='customers' && item.role!=='manager')))){
+        history.replaceState(null,'',new URL(event.oldURL).hash)
+        return
+      }
+      toggle(false)
+      open(false)
+      message('')
+      restart(0)
+      language(locale)
+      select(next)
+      navigate(sequence=>sequence+1)
+      window.scrollTo(0,0)
+    }
+    window.addEventListener('hashchange',follow)
+    return ()=>window.removeEventListener('hashchange',follow)
+  },[])
   useEffect(()=>{
     if(!menu) return
     const opener=menuButton.current
@@ -436,7 +461,7 @@ function Desk() {
             <p>{t('This file is a guide. Start the local demo for hands-on testing. Use just one copy of the results form.','此檔案是指南。請啟動本機示範進行操作測試，並只用一份表格記錄結果。')}</p>
             <a className="uat-btn" href={demoUrl+'#'+lang+'/'+id} target="_blank" rel="noreferrer">{t('Open running demo','開啟已啟動的示範')}<ExternalLink/></a>
             {examples[id+'-'+lang] && <picture><img src={examples[id+'-'+lang]} alt={test[lang][0]}/></picture>}
-          </section> : !stopped && <LivePanel key={lang+id+reset} test={test} lang={lang} reset={reset}/>}
+          </section> : !stopped && <LivePanel key={[lang,id,reset,navigation].join('/')} test={test} lang={lang} reset={reset}/>}
           {record && <ResultDialog key={lang+id} test={test} lang={lang} value={book.cases[id]} close={()=>open(false)}
             save={value=>{save({...book,cases:{...book.cases,[id]:value},signed:'',verdict:'pending'})
               message(t('Recorded in this browser. Export a copy before closing.','已在此瀏覽器記錄。關閉前請匯出副本。'))}}/>}

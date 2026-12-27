@@ -24,7 +24,8 @@ import {signedExample} from './intake-fixture'
 import origins from './fixtures/origin-examples.json'
 import {addPilotReviewer} from '../../__tests__/weekly-review/peer-fixture'
 
-const output = 'artifacts/weekly-review-s30'
+const output = process.env.WEEKLY_UAT_WALKTHROUGH==='retest'
+  ? 'artifacts/weekly-review-s30-uat/application' : 'artifacts/weekly-review-s30'
 let browser: Browser
 let css = '', js = ''
 beforeAll(async () => {
@@ -151,6 +152,8 @@ it.each(['en','zh-HK'])('monitors carried exceptions, personal reminders and exp
     session.user=reserve
     await box.getByRole('button',{name:t.refresh}).click()
     await box.getByText(t.standby).waitFor()
+    expect(await box.innerText()).not.toContain(t.task.recheck)
+    expect(await box.innerText()).toContain(t.cover.covered)
     await capture('coverage-standby')
     session.user=peer
     const pg=session.pg!

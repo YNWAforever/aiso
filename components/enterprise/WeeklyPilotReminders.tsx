@@ -1,6 +1,6 @@
 'use client'
 
-import {useCallback,useEffect,useRef,useState} from 'react'
+import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {useLocale,useTranslations} from 'next-intl'
 import type {PilotInbox,PilotOperation,PilotReminder} from '@/lib/integrations/weekly-review/pilot-reminders'
 import {expiryState,nextExpiryChange} from '@/lib/integrations/weekly-review/pilot-expiry'
@@ -10,6 +10,8 @@ import {guidedAssistantConnectionsHref} from '@/lib/operating-loop/links'
 const control='inline-flex min-h-11 items-center rounded-lg border border-border bg-card px-3 font-semibold disabled:opacity-60'
 
 const rowKey=(row:PilotReminder)=>[row.clientId,row.revision,row.version,row.operationVersion].join('/')
+const entryKey=(row:PilotReminder)=>[row.clientId,row.revision,row.version].join('/')
+type NextControl='take'|'release'|'renew'|'cancel'|'connections'
 
 function downloadSummary(inbox:PilotInbox,mine:boolean){
   const report=operationsReport(inbox,mine)
@@ -33,6 +35,26 @@ export function WeeklyPilotReminders(){
   const [notice,setNotice]=useState<{message:string;key?:string}>()
   const [confirm,setConfirm]=useState<string>()
   const writing=useRef(false)
+  const panel=useRef<HTMLElement>(null)
+  const pendingFocus=useRef<{entry:string;control:NextControl}|null>(null)
+  // An action replaces its own button. Restore focus only for that entry and never
+  // move it away from a control the user chose while the request was in flight.
+  useLayoutEffect(()=>{
+    const pending=pendingFocus.current
+    if(!pending || busy || saving) return
+    pendingFocus.current=null
+    if(document.activeElement!==document.body) return
+    const row=Array.from(panel.current?.querySelectorAll<HTMLElement>('[data-reminder]')??[])
+      .find(element=>element.dataset.reminder===pending.entry)
+    const target=row?.querySelector<HTMLElement>('[data-action="'+pending.control+'"]') ??
+      row?.querySelector<HTMLElement>('[data-action="connections"]') ??
+      panel.current?.querySelector<HTMLElement>('[data-action="refresh"]')
+    target?.focus()
+  },[busy,saving,data,confirm])
+  function toggleRenewal(row:PilotReminder,open:boolean){
+    pendingFocus.current={entry:entryKey(row),control:open?'cancel':'renew'}
+    setConfirm(open?rowKey(row):undefined)
+  }
   const [clock,setClock]=useState(0)
   const request=useRef<AbortController|null>(null)
   const refresh=useCallback(async(exportReport=false)=>{
@@ -59,6 +81,7 @@ export function WeeklyPilotReminders(){
   async function act(row:PilotReminder,kind:PilotOperation){
     if(writing.current || busy) return
     writing.current=true
+    pendingFocus.current={entry:entryKey(row),control:kind==='take'?'release':kind==='release'?'take':'connections'}
     setSaving(true)
     setConfirm(undefined)
     setNotice(undefined)
@@ -109,7 +132,7 @@ export function WeeklyPilotReminders(){
     setPage(index)
     setMine(own)
   }
-  return <section className="space-y-3 rounded-xl border border-border p-4 text-sm" data-testid="pilot-reminders"
+  return <section ref={panel} className="space-y-3 rounded-xl border border-border p-4 text-sm" data-testid="pilot-reminders"
     aria-busy={busy || saving}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-semibold">{t('title')}</h3>
@@ -118,7 +141,7 @@ export function WeeklyPilotReminders(){
           <input type="checkbox" className="h-4 w-4" disabled={saving} checked={mine} onChange={event=>move(0,event.target.checked)}/>
           {t('mine')}
         </label>
-        <button type="button" className={control} disabled={busy || saving} onClick={()=>refresh()}>{t('refresh')}</button>
+        <button type="button" className={control} data-action="refresh" disabled={busy || saving} onClick={()=>refresh()}>{t('refresh')}</button>
         <button type="button" className={control} disabled={busy || saving || !data} onClick={()=>refresh(true)}>{t('download')}</button>
       </div>
     </div>
@@ -140,11 +163,11 @@ export function WeeklyPilotReminders(){
       {data?.rows.map(row=>{
         const urgency=expiryState(row.reviewUntil,clock)
         const task=row.renewing?'renewing':urgency==='expired'?'renew':row.task
-        return <li key={row.clientId} className="flex flex-wrap items-center justify-between gap-2 py-3">
+        return <li key={row.clientId} data-reminder={entryKey(row)} className="flex flex-wrap items-center justify-between gap-2 py-3">
           <div className="min-w-0 space-y-1">
             <p className="break-words font-semibold">{row.name} · {t('entry',{n:row.version})}</p>
-            <p>{t('task.'+task)}{row.mine && <span className="ml-2 font-semibold">{t('yours')}</span>}</p>
-            {row.coverage!=='closed' && <p className="text-xs font-medium">{t(row.standby?'standby':'cover.'+row.coverage)}</p>}
+            <p>{t(row.standby?'standby':'task.'+task)}{row.mine && <span className="ml-2 font-semibold">{t('yours')}</span>}</p>
+            {row.coverage!=='closed' && <p className="text-xs font-medium">{t('cover.'+row.coverage)}</p>}
             {!!row.open && <p className="text-xs text-tone-warning-fg">{t(row.carried?'carried':'open',{n:row.open})}</p>}
             {row.escalation!=='none' && <p className="text-xs font-semibold">{t('escalation.'+row.escalation)}</p>}
             <p className={'text-xs tabular-nums '+(urgency==='later'?'text-muted-foreground':'font-semibold text-tone-warning-fg')}>
@@ -152,18 +175,21 @@ export function WeeklyPilotReminders(){
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {row.canTake && <button className={control} type="button" disabled={busy || saving}
+            {row.canTake && <button className={control} type="button" data-action="take" disabled={busy || saving}
               onClick={()=>act(row,'take')}>{t('take')}</button>}
-            {row.canRelease && <button className={control} type="button" disabled={busy || saving}
+            {row.canRelease && <button className={control} type="button" data-action="release" disabled={busy || saving}
               onClick={()=>act(row,'release')}>{t('release')}</button>}
-            {row.canRenew && confirm!==rowKey(row) && <button className={control} type="button" disabled={busy || saving}
-              onClick={()=>setConfirm(rowKey(row))}>{t(row.renewing?'takeOver':'renew')}</button>}
-            <a className={control} href={guidedAssistantConnectionsHref(lang,row.clientId)}>{t('openReview')}</a>
+            {row.canRenew && confirm!==rowKey(row) && <button className={control} type="button" data-action="renew" disabled={busy || saving}
+              onClick={()=>toggleRenewal(row,true)}>{t(row.renewing?'takeOver':'renew')}</button>}
+            <a className={control} data-action="connections" href={guidedAssistantConnectionsHref(lang,row.clientId)}>{t('openReview')}</a>
           </div>
-          {row.canRenew && confirm===rowKey(row) && <div className="w-full space-y-2 rounded-lg border border-border p-3">
-            <p>{t('confirm')}</p>
+          {row.canRenew && confirm===rowKey(row) && <div className="w-full space-y-2 rounded-lg border border-border p-3"
+            role="group" aria-labelledby={'renewal-'+row.clientId}
+            onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();toggleRenewal(row,false)}}}>
+            <p id={'renewal-'+row.clientId}>{t('confirm')}</p>
             <div className="flex flex-wrap gap-2">
-              <button className={control} type="button" disabled={busy || saving} onClick={()=>setConfirm(undefined)}>{t('cancel')}</button>
+              <button className={control} data-action="cancel" type="button" disabled={busy || saving}
+                onClick={()=>toggleRenewal(row,false)}>{t('cancel')}</button>
               <button className={control} type="button" disabled={busy || saving} onClick={()=>act(row,'renew')}>{t('start')}</button>
             </div>
           </div>}

@@ -15,8 +15,7 @@ import {GET as portfolio,POST as capture} from '@/app/api/dashboard/weekly-revie
 import {demoUrl,samplePages,scenarios,type Locale,type Scenario} from './scenarios'
 
 const run=process.env.WEEKLY_UAT_WALKTHROUGH
-export const output=run==='baseline' || run==='retest'
-  ? 'artifacts/weekly-review-walkthrough/'+run : 'artifacts/weekly-review-s30/uat'
+export const output='artifacts/weekly-review-s30-uat/'+(run==='baseline'?'baseline':'retest')
 const customers='/api/dashboard/weekly-reviews'
 const operations=new Set(['grant','revoke','request','decide','createWork','assignWork','startWork','completeWork',
   'measureWork','acknowledgeWork','escalateWork','startRecovery','checkRecovery','captureHealth','trackRecovery'])
