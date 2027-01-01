@@ -15,6 +15,7 @@ describe('one suggested page', () => {
     expect(normalizeReviewOrigin('https://Catalog.Example:443/')).toBe(origin)
     expect(normalizeSuggestedPage(origin, `${origin}/#top`)).toBe(`${origin}/`)
     expect(normalizeSuggestedPage(origin, 'https://Catalog.Example:443/products/mini#terms')).toBe(`${origin}/products/mini`)
+    expect(normalizeSuggestedPage(origin, `${origin}/sale-25%25`)).toBe(`${origin}/sale-25%25`)
     expect(normalizeSuggestedPage(`${origin}:8080`, `${origin}:8080/zh-HK/安裝`)).toBe(`${origin}:8080/zh-HK/%E5%AE%89%E8%A3%9D`)
     expect(network).not.toHaveBeenCalled()
   })
@@ -34,6 +35,7 @@ describe('one suggested page', () => {
     'https://user:pass@catalog.example/mini', 'https://@catalog.example/mini', 'https://%63atalog.example/mini',
     `${origin}?`, `${origin}/products?private=1#anchor`, `${origin}/file.PDF`, `${origin}/file%2Epdf`,
     `${origin}/photo.webp`, `${origin}/inventory.csv`, `${origin}/offer%ZZ`, `${origin}/product\nname`,
+    `${origin}/offer%3Fadmin`, `${origin}/offer%23frag`, `${origin}/%5Cother`, `${origin}/brochure%252Epdf`,
     `${origin}/bad path`, `${origin}/\\other.example`, `${origin}/${'long'.repeat(520)}`,
   ])('refuses a non-page, malformed or foreign direct suggestion (%#)', url => {
     expect(normalizeSuggestedPage(origin, url)).toBeNull()
@@ -85,5 +87,12 @@ describe('the private prompt-bank read', () => {
       expect(await readReviewQuestions('brand', signal)).toEqual({ state: 'error' })
     }
     expect(await readReviewQuestions('brand', signal)).toEqual({ state: 'ready', questions: [] })
+  })
+
+  it('keeps legacy questions usable with explicit unspecified context', async () => {
+    answer({ prompts: [{ ...active, language: null, market: null }, { ...active, id: 'bad', language: 17 }] })
+    expect(await readReviewQuestions('brand', signal)).toEqual({ state: 'error' })
+    answer({ prompts: [{ ...active, language: null, market: null }] })
+    expect(await readReviewQuestions('brand', signal)).toMatchObject({ state: 'ready', questions: [{ language: null, market: null }] })
   })
 })

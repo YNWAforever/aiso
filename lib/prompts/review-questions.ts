@@ -1,6 +1,6 @@
 import type { PromptBankItem } from '@/lib/types'
 
-export type ReviewQuestion = Pick<PromptBankItem, 'id' | 'question' | 'language' | 'market'>
+export type ReviewQuestion = Pick<PromptBankItem, 'id' | 'question'> & { language: string | null; market: string | null }
 export type ReviewQuestions =
   | { state: 'ready'; questions: ReviewQuestion[] }
   | { state: 'denied' | 'error' }
@@ -23,8 +23,8 @@ export async function readReviewQuestions(clientId: string, signal: AbortSignal)
       if (!row.is_active) continue
       const { id, question, language, market } = row
       if (typeof id !== 'string' || !id || typeof question !== 'string' || !question.trim()
-        || typeof language !== 'string' || (market != null && typeof market !== 'string')) return { state: 'error' }
-      questions.push({ id, question, language, market })
+        || (language != null && typeof language !== 'string') || (market != null && typeof market !== 'string')) return { state: 'error' }
+      questions.push({ id, question: question.trim(), language: language ?? null, market: market ?? null })
     }
     return { state: 'ready', questions }
   } catch {

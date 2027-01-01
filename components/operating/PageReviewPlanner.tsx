@@ -102,7 +102,7 @@ function ReviewForm({ origin, questions, clear }: { origin: string; questions: R
           <label className="block font-semibold">
             {translate('url')}
             <textarea {...privateInput} className={`${field} resize-y wrap-anywhere`} dir="ltr" inputMode="url" rows={2}
-              placeholder={`${origin}/`} maxLength={2049} value={input} aria-invalid={!!input && !url}
+              placeholder={`${origin}/`} maxLength={2048} value={input} aria-invalid={!!input && !url}
               aria-describedby="page-review-guidance" onChange={event => { setInput(event.target.value); setPreview(false) }} />
           </label>
           <p id="page-review-guidance" role="status" className="wrap-anywhere text-muted-foreground">
@@ -160,7 +160,7 @@ function PageLists({ origin, selectedUrl, onSelect }: {
               {translate(key)}
               <textarea {...privateInput} className={field} dir="ltr" rows={4} value={lists[key].text}
                 onChange={event => {
-                  setLists({ ...lists, [key]: boundList(event.target.value) })
+                  setLists(current => ({ ...current, [key]: boundList(event.target.value) }))
                   setSample(null)
                   onSelect(null)
                 }} />

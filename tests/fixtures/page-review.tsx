@@ -4,6 +4,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import { PageReviewPlanner } from '@/components/operating/PageReviewPlanner'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
+import '@/app/globals.css'
 
 function Fixture() {
   const [client, setClient] = useState('aurora')

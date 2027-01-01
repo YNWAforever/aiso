@@ -115,10 +115,21 @@ export function normalizeSuggestedPage(origin: string, input: string): string | 
   if (!site || input.length > MAX_URL_LENGTH) return null
   const authority = /^https?:\/\/[^/?#]+/i.exec(input.trim())?.[0]
   if (normalizeReviewOrigin(authority) !== site) return null
+  if (/%(?:3f|23|5c)/i.test(input)) return null
   const result = readReference(input, new URL(site), 'suggestion')
   if ('reason' in result) return null
   try {
-    const path = decodeURIComponent(result.url.pathname)
+    let path = result.url.pathname
+    for (let pass = 0; pass < 3; pass++) {
+      try {
+        const decoded = decodeURIComponent(path)
+        if (decoded === path) break
+        path = decoded
+      } catch {
+        break
+      }
+    }
+    if (/[?#\\]/.test(path)) return null
     if (nonPageExtension.test(path) || /\.(?:csv|docx?|xlsx?|pptx?|rar|7z)$/i.test(path)) return null
     return result.url.href
   } catch {
