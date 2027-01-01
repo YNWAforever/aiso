@@ -78,17 +78,20 @@ function ReviewForm({ origin, questions, clear }: { origin: string; questions: R
   return (
     <>
       {questions.length > 0 ? (
-        <label className="block font-semibold">
-          {translate('question')}
-          <select className={field} autoComplete="off" value={choice} onChange={event => {
-            setChoice(event.target.value)
-            setPreview(false)
-          }}>
-            <option value="">{translate('choose')}</option>
-            {questions.map(item => <option key={item.id} value={item.id}>{context(item)} · {item.question}</option>)}
-            <option value="temporary">{translate('temporary')}</option>
-          </select>
-        </label>
+        <>
+          <label className="block font-semibold">
+            {translate('question')}
+            <select className={field} autoComplete="off" value={choice} onChange={event => {
+              setChoice(event.target.value)
+              setPreview(false)
+            }}>
+              <option value="">{translate('choose')}</option>
+              {questions.map(item => <option key={item.id} value={item.id}>{context(item)} · {item.question}</option>)}
+              <option value="temporary">{translate('temporary')}</option>
+            </select>
+          </label>
+          {saved && <p className="wrap-anywhere text-muted-foreground">{context(saved)} · {saved.question}</p>}
+        </>
       ) : <p role="status" className="text-muted-foreground">{translate('empty')}</p>}
       {choice === 'temporary' && (
         <label className="block font-semibold">
@@ -187,7 +190,7 @@ function Brief({ question, context, target }: { question: string; context: strin
 
   return (
     <section aria-labelledby="page-brief-title" className="space-y-3 wrap-anywhere rounded-lg bg-neutral-2 p-4">
-      <h3 id="page-brief-title" className="scroll-mt-24 text-base font-semibold" tabIndex={-1} ref={heading}>
+      <h3 id="page-brief-title" className="w-fit max-w-full scroll-mt-24 rounded-sm text-base font-semibold outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring" tabIndex={-1} ref={heading}>
         {translate('provisional')}
       </h3>
       <p><span className="block text-muted-foreground">{context}</span>{question}</p>
