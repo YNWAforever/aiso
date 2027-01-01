@@ -820,8 +820,11 @@ Plan and rationale: `docs/ux/` (audit, target IA, visual system). Live gallery a
 
 ## Secrets Hygiene
 
-- **`.mcp.json` is git-tracked. It no longer contains a literal token** — it interpolates
-  `${N8N_MCP_TOKEN}` and `${DATABASE_URL}` — but the old n8n bearer JWT is still reachable in
+- **Aiso currently connects to no n8n server.** This repository is public: never commit an n8n
+  address. The `n8n/` scripts read it from the private `N8N_BASE_URL` (no default), and an n8n
+  MCP server is added at local scope only (`docs/runbooks/secure-n8n-scan-webhook.md`).
+- **`.mcp.json` is git-tracked. It contains no literal token** — it interpolates
+  `${DATABASE_URL}` — but the old n8n bearer JWT is still reachable in
   history at `bcbe9dc`, and it carries no `exp` claim, so it never self-expires. **Rotating it
   in n8n is still owed**; removing it from HEAD achieved nothing on its own.
 - **`neondb_owner`'s password was rotated on 2026-08-16.** The new password lives in

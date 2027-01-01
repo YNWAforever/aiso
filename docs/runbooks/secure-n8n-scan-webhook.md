@@ -1,5 +1,9 @@
 # Secure the optional n8n scan webhook
 
+**Aiso currently connects to no n8n server.** The old server was deleted, and no
+server address is kept in this public repository. Use this procedure only if an
+owner decides to connect one.
+
 This procedure changes a deployed integration. The audit PR does not execute it.
 Read finding A01 and the A08 summary-schema limitation in
 [the audit](../audits/2026-10-25-full-audit.md) first.
@@ -27,16 +31,16 @@ the export-assumed schema and proves parameter safety, not schema equivalence.
    Verify its actual role and database binding separately; URL parsing cannot
    prove the connected role. Changing a shared Postgres credential can affect
    other workflows that use it.
-4. Supply `N8N_API_KEY`, `DATABASE_URL`, `OPENROUTER_KEY`, and
+4. Supply `N8N_BASE_URL`, `N8N_API_KEY`, `DATABASE_URL`, `OPENROUTER_KEY`, and
    `N8N_SCAN_WEBHOOK_SECRET` through the environment, then run
    `bash n8n/configure-credentials.sh`. It validates the local authenticated
    export, confirms the remote workflow is inactive, provisions credentials,
    installs the local graph and activates only after successful responses.
    Any failure after deactivation leaves it stopped. An older unsupported n8n
    API can fail here; inspect the response/control plane before retrying.
-5. If creating a workflow instead, `bash n8n/deploy-workflows.sh` requires the
-   management API key and dedicated shared secret, creates it **inactive**, and
-   returns an ID. Re-running creates a duplicate. Pass that ID to the
+5. If creating a workflow instead, `bash n8n/deploy-workflows.sh` requires
+   `N8N_BASE_URL`, the management API key and dedicated shared secret, creates it
+   **inactive**, and returns an ID. Re-running creates a duplicate. Pass that ID to the
    configurator after selecting a valid Postgres credential. Do not activate
    the template manually before binding all credentials.
 6. Verify in a sandbox first: missing and wrong authorization must return
@@ -51,6 +55,26 @@ the export-assumed schema and proves parameter safety, not schema equivalence.
    test scan end to end.
    Inspect authenticated workflow execution and database state; never infer
    success from the browser result or the immediate webhook response alone.
+
+`N8N_BASE_URL` is the server's https address, without credentials or `/api/v1`; a
+trailing slash is fine. Keep it in `.env.local` or your shell, never in Git. Both
+scripts stop before any request if it is missing, invalid or names the deleted
+server. The app does not read it: `N8N_SCAN_WEBHOOK_URL` is a separate setting.
+
+## Optional: n8n MCP tools on your own machine
+
+`.mcp.json` has no n8n entry, because Claude Code would try to start one even with
+its variables unset. To use an n8n MCP server, export `N8N_BASE_URL` and
+`N8N_MCP_TOKEN` in your shell, then add it privately from the repository folder:
+
+    claude mcp add --scope local --transport http n8n-mcp \
+      "${N8N_BASE_URL%/}/mcp-server/http" --header 'Authorization: Bearer ${N8N_MCP_TOKEN}'
+
+Local scope writes to `~/.claude.json`, not to the repository. The single quotes
+store the variable's name, not the token. Remove it with
+`claude mcp remove n8n-mcp --scope local`.
+
+## Safeguards and rollback
 
 The app rejects non-HTTPS or malformed webhook URLs before scheduling dispatch,
 so a configuration mistake cannot send the bearer credential over plain HTTP.
