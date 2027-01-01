@@ -74,7 +74,7 @@ export const LIFECYCLE_INVENTORY: readonly LifecycleInventoryEntry[] = [
     trigger: '/api/cron/evaluate-alerts (Worker 47 7 * * 1)',
     cadence: 'weekly_worker',
     preference: 'alert_configs.notify_email per brand',
-    dedupe: 'alert_email_deliveries unique (client_id,type,scan_week); claim released on send failure',
+    dedupe: 'alert_email_deliveries unique (client_id,type,scan_week); sent_at retained; expired unsent lease recoverable within 23 hours',
     localeSupport: 'english_only',
     notes: 'Existing SoV channel; excluded from lifecycle to avoid duplicate mail.',
   },

@@ -100,6 +100,7 @@ describe('webSearchAllowance and outreach runs', () => {
         create table pulse_runs(id uuid, account_id uuid, scan_week date, purpose text);
         create table pulse_run_items(id uuid, account_id uuid, run_id uuid);
         create table pulse_item_attempts(id uuid, account_id uuid, item_id uuid, grounding text);
+        create table grounded_search_reservations(id uuid primary key, account_id uuid, scan_week date, source text);
         insert into pulse_runs values
           ('30000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','2026-10-05','canonical'),
           ('30000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001','2026-10-05','outreach');

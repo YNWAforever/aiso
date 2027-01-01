@@ -41,7 +41,8 @@ vi.mock('next/server', async importOriginal => ({
 }))
 
 const getProfileMock = vi.hoisted(() => vi.fn(async () => state.profile))
-const clientLookupMock = vi.hoisted(() => vi.fn((id: string) => (state.client && state.client.id === id ? [state.client] : [])))
+const clientLookupMock = vi.hoisted(() => vi.fn((id: string, accountId: string) =>
+  state.client?.id === id && state.client.account_id === accountId ? [state.client] : []))
 
 const fetchPublicUrlMock = vi.hoisted(() =>
   vi.fn((input: string | URL | Request, init?: RequestInit) => fetch(input, init)))
@@ -56,6 +57,7 @@ vi.mock('@/lib/security/authenticated-scan-quota', () => ({
     allowed: true,
     remaining: 2,
     resetAt: 2_000_000_000,
+    monthStart: '2026-12-01',
   }),
   authenticatedScanQuotaHeaders: () => new Headers({
     'RateLimit-Limit': '3',
@@ -102,7 +104,10 @@ vi.mock('@/lib/db', () => {
     }
     if (/insert into scans/i.test(query)) { state.insertValues = values; return [{ id: `scan-${state.rateCount}` }] }
     if (/select plan from accounts/i.test(query)) return [{ plan: 'basic' }]
-    if (/from clients/i.test(query)) return clientLookupMock(values[0] as string)
+    if (/from clients/i.test(query)) {
+      expect(strings.join('?')).toMatch(/\bwhere\s+id\s*=\s*\?\s+and\s+account_id\s*=\s*\?/i)
+      return clientLookupMock(values[0] as string, values[1] as string)
+    }
     return []
   }
   return { db: () => sql }
@@ -199,10 +204,11 @@ describe('POST /api/scan security boundaries', () => {
     const response = await scan({ url: 'https://example.com', clientId: '11111111-1111-4111-8111-111111111111' })
 
     expect(response.status).toBe(404)
+    await expect(response.json()).resolves.toEqual({ error: 'Client not found' })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('returns 403 before scanning when the client belongs to another account', async () => {
+  it('returns the same 404 before scanning when the client belongs to another account', async () => {
     state.profile = {
       account_id: 'account-a',
       accounts: {
@@ -221,8 +227,10 @@ describe('POST /api/scan security boundaries', () => {
 
     const response = await scan({ url: 'https://example.com', clientId: state.client.id })
 
-    expect(response.status).toBe(403)
+    expect(response.status).toBe(404)
+    await expect(response.json()).resolves.toEqual({ error: 'Client not found' })
     expect(fetchMock).not.toHaveBeenCalled()
+    expect(state.insertValues).toEqual([])
   })
 
   it('allows a dashboard scan only after db ownership verification', async () => {
@@ -246,7 +254,7 @@ describe('POST /api/scan security boundaries', () => {
 
     expect(response.status).toBe(200)
     expect(clientLookupMock).toHaveBeenCalledTimes(1)
-    expect(clientLookupMock).toHaveBeenCalledWith(state.client.id)
+    expect(clientLookupMock).toHaveBeenCalledWith(state.client.id, state.profile.account_id)
     await expect(response.json()).resolves.toEqual({
       id: 'scan-0',
       score: expect.any(Number),

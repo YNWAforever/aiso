@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { matchesCronSecret } from '@/lib/security/cron-secret'
 import { cronSecret, markCompleteIfAllPresent, type AgentRequirements } from '@/lib/agents'
 
 export const dynamic = 'force-dynamic'
@@ -23,7 +24,7 @@ export async function POST(
     console.error('[agents/recommendations] CRON_SECRET is unset or shorter than 16 characters')
     return NextResponse.json({ error: 'Server misconfiguration' }, { status: 500 })
   }
-  if (req.headers.get('x-cron-secret') !== secret) {
+  if (!matchesCronSecret(req.headers.get('x-cron-secret'), secret)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 

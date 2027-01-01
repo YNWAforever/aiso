@@ -9,7 +9,7 @@ import { readPulseTarget } from './queue'
 import { hasReservedRecheckRun } from './recheck-guard'
 import type { LeasedItem, ProviderEvidence, PulseScope } from './schema'
 import { promptCollectionMessages,isPromptLanguage,isPromptMarket } from '@/lib/prompts/context'
-import { groundingFor, webSearchAllowance } from '@/lib/pulse/grounding'
+import { groundingFor, reserveWebSearches } from '@/lib/pulse/grounding'
 import { pulseAnswerMaxTokens } from '@/lib/pulse/limits'
 import { aioErrorCodes, aioRetryable } from './collection-reason'
 import { aioContextFor, isSupportedAioContext, currentPulseModel, LEGACY_AIO_MODEL } from '../aio-keys'
@@ -117,7 +117,7 @@ async function processAiOverviewItem(item: LeasedItem, deadlineAt: number) {
     retryAt:result.retryAt})
 }
 
-export async function processLeasedItem(item: LeasedItem, deadlineAt: number, collector: CollectAnswer = collect) {
+export async function processLeasedItem(item: LeasedItem, deadlineAt: number, injectedCollector?: CollectAnswer) {
   const gate = pulseExecutionGate()
   if (gate.state === 'blocked') return commitAttempt(item, { kind: 'blocked', errorCode: gate.code })
   const pilot = gate.state === 'pilot'
@@ -127,6 +127,7 @@ export async function processLeasedItem(item: LeasedItem, deadlineAt: number, co
   }
   const outreach = item.runPurpose === 'outreach'
   const recheck = item.runPurpose === 'recheck'
+  let collector = injectedCollector ?? collect
   // The flag gates every outreach spend; blocked this way, the item is re-queued if it returns.
   if (outreach && !isFeatureEnabled('citation_outreach')) return commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})
   // An unreserved recheck direct entry is left untouched. A valid acquired
@@ -153,6 +154,12 @@ export async function processLeasedItem(item: LeasedItem, deadlineAt: number, co
   else if (recheck && defaultCollectors.has(collector)) collector = collectWith(recheckGrounding === 'web')
   // A pilot answer is never searched, even when the grounding flag is on.
   if (pilot && defaultCollectors.has(collector)) collector = collect
+  if (!injectedCollector && !pilot && !outreach && !recheck && isFeatureEnabled('pulse_grounding') && groundingFor(item.platform, true) === 'web') {
+    const reserved = await reserveWebSearches(db(), {
+      accountId: item.accountId, scanWeek: item.scanWeek, count: 1, source: 'pulse', reservationId: item.attemptId,
+    })
+    collector = collectWith(reserved.allowed)
+  }
   const requestedWebSearch = (outreach && groundingFor(item.platform, true) === 'web') || (recheck && recheckGrounding === 'web')
   if(!isPromptLanguage(item.snapshot.language)||!isPromptMarket(item.snapshot.market))return commitAttempt(item,{kind:'blocked',errorCode:'PULSE_CONTEXT_UNCONFIRMED'})
   let evidence: ProviderEvidence
@@ -199,12 +206,6 @@ export async function runPulseChunk(scope: PulseScope, options: { scanWeek:strin
   if (pilot && purpose !== 'canonical') throw new Error('PULSE_PILOT_SCOPE_DENIED')
   if (purpose === 'recheck' && !isFeatureEnabled('pulse_answer_recheck')) throw new Error('Run scope unavailable')
   if (purpose === 'recheck' && !(await hasReservedRecheckRun(scope, run.id))) throw new Error('Run scope unavailable')
-  // Decided once per chunk against this week's grounded-answer cap; an injected
-  // collector (tests) is used as given. Recheck web requests use their own
-  // reserved work, never the generic monitoring web-search allowance.
-  const chunkCollector = collector ?? (pilot || purpose === 'recheck'
-    ? collect
-    : collectWith((await webSearchAllowance(db(),scope.accountId,run.scanWeek)).allowed))
   const items = await claimDueItems(scope,run.id,{owner:`http:${crypto.randomUUID()}`,leaseUntil:new Date(options.deadlineAt),limit:Math.min(5,Math.max(1,options.limit))})
   // Resumed manifests are immutable and can still include a previous plan's models.
   const results = await Promise.allSettled(items.map(async item => {
@@ -212,16 +213,16 @@ export async function runPulseChunk(scope: PulseScope, options: { scanWeek:strin
     if(pilot){
       const allowed=live?.accountId===scope.accountId&&live.allowedPlatforms.includes(PILOT_PLATFORM)
         &&item.platform===PILOT_PLATFORM&&currentPulseModel(item.model)===PILOT_MODEL
-      return allowed?processLeasedItem(item,options.deadlineAt,chunkCollector):commitAttempt(item,{kind:'blocked',errorCode:'PULSE_PILOT_SCOPE_DENIED'})
+      return allowed?processLeasedItem(item,options.deadlineAt,collector):commitAttempt(item,{kind:'blocked',errorCode:'PULSE_PILOT_SCOPE_DENIED'})
     }
     if(item.runPurpose==='recheck'){
       // Exact baseline platform/model pair: no legacy Google remap or substitute.
       const allowed=live?.accountId===scope.accountId&&isFeatureEnabled('pulse_answer_recheck')&&live.allowedPlatforms.includes(item.platform)
         &&pulseManifestFor(live.allowedPlatforms).some(v=>v.platform===item.platform&&v.model===item.model)
-      return allowed?processLeasedItem(item,options.deadlineAt,chunkCollector):commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})
+      return allowed?processLeasedItem(item,options.deadlineAt,collector):commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})
     }
     const allowed=live?.accountId===scope.accountId&&(item.runPurpose!=='outreach'||isOutreachEntitled(live))&&allowedModels.has(currentPulseModel(item.model))&&pulseManifestFor(live.allowedPlatforms).some(v=>v.model===currentPulseModel(item.model))
-    return allowed?processLeasedItem(item,options.deadlineAt,chunkCollector):commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})
+    return allowed?processLeasedItem(item,options.deadlineAt,collector):commitAttempt(item,{kind:'blocked',errorCode:'PLAN_HAS_NO_PLATFORMS'})
   }))
   const live=await readPulseTarget(scope.clientId)
   if(live?.accountId===scope.accountId&&live.allowedPlatforms.length&&(purpose!=='recheck'||isFeatureEnabled('pulse_answer_recheck')))await classifySavedAnswers(scope,run.id,options.deadlineAt)

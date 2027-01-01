@@ -53,7 +53,7 @@ import { fetchPublicUrl } from '@/lib/security/public-url'
 // meter event after the response; both are mocked here so the fix-pack path is
 // tested without Stripe and without a request scope for `after()`.
 const billingMocks = vi.hoisted(() => ({
-  enqueueFixPackUsage: vi.fn(),
+  saveGeneratedFixPack: vi.fn(),
   reportFixPackUsage: vi.fn(),
 }))
 vi.mock('@/lib/billing/usage', () => billingMocks)
@@ -95,8 +95,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   queries.length = 0
   nextResults = []
-  billingMocks.enqueueFixPackUsage.mockReset()
-  billingMocks.enqueueFixPackUsage.mockResolvedValue(null)
+  billingMocks.saveGeneratedFixPack.mockReset()
+  billingMocks.saveGeneratedFixPack.mockResolvedValue(null)
   billingMocks.reportFixPackUsage.mockReset()
   afterMock.mockClear()
   vi.mocked(fetchPublicUrl).mockResolvedValue(new Response('<title>Example</title>'))
@@ -147,6 +147,34 @@ describe('POST /api/fix', () => {
     expect(pack.llms_txt).not.toContain('Secret admin policy')
     expect(JSON.parse(pack.faq_schema).mainEntity).toEqual([])
     expect(pack.robots_patch).not.toMatch(/^(Allow|Disallow):/m)
+    expect(billingMocks.saveGeneratedFixPack).not.toHaveBeenCalled()
+    expect(afterMock).not.toHaveBeenCalled()
+  })
+  it('saves nothing for an unavailable page and meters a later successful fetch once', async () => {
+    vi.mocked(getProfile).mockResolvedValue(PROFILE as never)
+    vi.mocked(fetchPublicUrl).mockResolvedValueOnce(new Response('', { status: 503 }))
+    nextResults = [[{ id: 'scan-1' }], [], [SCAN_ROW]]
+    const { POST } = await import('@/app/api/fix/route')
+
+    expect((await POST(post('/api/fix', { scanId: 'scan-1' }))).status).toBe(200)
+    expect(billingMocks.saveGeneratedFixPack).not.toHaveBeenCalled()
+
+    vi.mocked(fetchPublicUrl).mockResolvedValueOnce(new Response('<title>Available</title>'))
+    nextResults = [[{ id: 'scan-1' }], [], [SCAN_ROW]]
+    expect((await POST(post('/api/fix', { scanId: 'scan-1' }))).status).toBe(200)
+    expect(billingMocks.saveGeneratedFixPack).toHaveBeenCalledTimes(1)
+  })
+  it('returns the previous pack without saving when the page later becomes unavailable', async () => {
+    vi.mocked(getProfile).mockResolvedValue(PROFILE as never)
+    vi.mocked(fetchPublicUrl).mockResolvedValueOnce(new Response('', { status: 503 }))
+    nextResults = [[{ id: 'scan-1' }], [GROUNDED_PACK], [SCAN_ROW]]
+    const { POST } = await import('@/app/api/fix/route')
+
+    const response = await POST(post('/api/fix', { scanId: 'scan-1' }))
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(GROUNDED_PACK)
+    expect(billingMocks.saveGeneratedFixPack).not.toHaveBeenCalled()
   })
   it('does not turn a bare page title into invented pages, policies or FAQ claims', async () => {
     vi.mocked(getProfile).mockResolvedValue(PROFILE as never)
@@ -232,7 +260,6 @@ describe('POST /api/fix', () => {
       [{ id: 'scan-1' }], // ownership check
       [], // cache miss
       [SCAN_ROW], // scan read
-      [{ id: 'fp-1' }], // cache write
     ]
     const { POST } = await import('@/app/api/fix/route')
 
@@ -241,37 +268,32 @@ describe('POST /api/fix', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual(GROUNDED_PACK)
     expect(callOpenRouter).not.toHaveBeenCalled()
-    expect(queries).toHaveLength(4)
-    expect(queries[3]).toMatch(/insert into fix_packs/i)
-    // No account/client on the scan row: a free or anonymous scan is never billed.
-    expect(billingMocks.enqueueFixPackUsage).not.toHaveBeenCalled()
+    expect(billingMocks.saveGeneratedFixPack).toHaveBeenCalledWith('scan-1', 'acc-1', GROUNDED_PACK)
+    expect(afterMock).not.toHaveBeenCalled()
   })
 
   it('records one billable fix pack and schedules its meter event only for an owned metered scan', async () => {
     vi.mocked(getProfile).mockResolvedValue(PROFILE as never)
-    billingMocks.enqueueFixPackUsage.mockResolvedValue('ev-1')
+    billingMocks.saveGeneratedFixPack.mockResolvedValue('ev-1')
     const METERED_SCAN = { ...SCAN_ROW, account_id: 'acc-1', client_id: 'client-1' }
     nextResults = [
       [{ id: 'scan-1' }], // ownership check
       [], // cache miss
       [METERED_SCAN], // owned scan with brand + account
-      [{ id: 'fp-1' }], // cache write returning id
     ]
     const { POST } = await import('@/app/api/fix/route')
 
     const res = await POST(post('/api/fix', { scanId: 'scan-1' }))
 
     expect(res.status).toBe(200)
-    expect(billingMocks.enqueueFixPackUsage).toHaveBeenCalledWith({
-      fixPackId: 'fp-1', accountId: 'acc-1', clientId: 'client-1',
-    })
+    expect(billingMocks.saveGeneratedFixPack).toHaveBeenCalledWith('scan-1', 'acc-1', GROUNDED_PACK)
     expect(afterMock).toHaveBeenCalledTimes(1)
     expect(billingMocks.reportFixPackUsage).toHaveBeenCalledWith('ev-1')
   })
 
-  it('still returns the fix pack when the billing ledger write fails', async () => {
+  it('returns a retryable failure when the billing ledger write fails', async () => {
     vi.mocked(getProfile).mockResolvedValue(PROFILE as never)
-    billingMocks.enqueueFixPackUsage.mockRejectedValue(new Error('connection terminated'))
+    billingMocks.saveGeneratedFixPack.mockRejectedValue(new Error('connection terminated'))
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const METERED_SCAN = { ...SCAN_ROW, account_id: 'acc-1', client_id: 'client-1' }
     nextResults = [[{ id: 'scan-1' }], [], [METERED_SCAN], [{ id: 'fp-1' }]]
@@ -279,8 +301,8 @@ describe('POST /api/fix', () => {
 
     const res = await POST(post('/api/fix', { scanId: 'scan-1' }))
 
-    expect(res.status).toBe(200)
-    expect(await res.json()).toEqual(GROUNDED_PACK)
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: 'Could not save fix pack' })
     expect(billingMocks.reportFixPackUsage).not.toHaveBeenCalled()
     consoleError.mockRestore()
   })
@@ -290,6 +312,17 @@ describe('POST /api/fix', () => {
     const { POST } = await import('@/app/api/fix/route')
 
     const res = await POST(post('/api/fix', {}))
+
+    expect(res.status).toBe(400)
+    expect(sqlMock).not.toHaveBeenCalled()
+    expect(callOpenRouter).not.toHaveBeenCalled()
+  })
+
+  it.each(['{', 'null', '[]', '{"scanId":42}'])('returns 400 for malformed body %s without touching the DB', async raw => {
+    vi.mocked(getProfile).mockResolvedValue(PROFILE as never)
+    const { POST } = await import('@/app/api/fix/route')
+
+    const res = await POST(new NextRequest('http://localhost/api/fix', { method: 'POST', body: raw }))
 
     expect(res.status).toBe(400)
     expect(sqlMock).not.toHaveBeenCalled()
@@ -323,23 +356,6 @@ describe('POST /api/fix', () => {
     expect(callOpenRouter).not.toHaveBeenCalled()
   })
 
-  it('still returns the generated fix pack when the cache write fails', async () => {
-    vi.mocked(getProfile).mockResolvedValue(PROFILE as never)
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    nextResults = [
-      [{ id: 'scan-1' }], // ownership check
-      [], // cache miss
-      [SCAN_ROW], // scan read
-      new Error('connection terminated') as never, // cache write fails
-    ]
-    const { POST } = await import('@/app/api/fix/route')
-
-    const res = await POST(post('/api/fix', { scanId: 'scan-1' }))
-
-    expect(res.status).toBe(200)
-    expect(await res.json()).toEqual(GROUNDED_PACK)
-    consoleError.mockRestore()
-  })
 })
 
 // Restored from the Supabase-to-Neon fence (2026-08-23) ??was

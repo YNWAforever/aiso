@@ -135,6 +135,17 @@ describe('GET /api/cron/trial-emails', () => {
     expect(updateMasks).toEqual([8])
   })
 
+  it('uses one stable idempotency key for concurrent sends of the same notice', async () => {
+    rows = [accountRow()]
+    const { GET } = await importRoute()
+
+    await Promise.all([GET(request('test-cron-secret-0123')), GET(request('test-cron-secret-0123'))])
+
+    expect(h.sendTrialEmail).toHaveBeenCalledTimes(2)
+    expect(h.sendTrialEmail.mock.calls.map(([input]) => input.idempotencyKey))
+      .toEqual(['trial-email:account-1:8', 'trial-email:account-1:8'])
+  })
+
   it('continues past one failed send, and still sends the rest ??exactly one short', async () => {
     rows = [accountRow({ id: 'account-1' }), accountRow({ id: 'account-2' })]
     h.sendTrialEmail

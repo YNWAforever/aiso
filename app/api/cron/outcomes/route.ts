@@ -1,4 +1,5 @@
 import { isFeatureEnabled } from '@/lib/flags'
+import { matchesCronSecret } from '@/lib/security/cron-secret'
 import { startCronRun, finishCronRun } from '@/lib/cron/recordRun'
 import { runOutcomeEvaluations } from '@/lib/outcome-integrations/evaluate'
 import { runVisibilityRevalidations } from '@/lib/visibility/cron'
@@ -7,7 +8,7 @@ export const dynamic = 'force-dynamic'
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET
   if (!secret || secret.length < 16) return Response.json({ error: 'CRON_MISCONFIGURED' }, { status: 503 })
-  if (request.headers.get('authorization') !== `Bearer ${secret}`) return Response.json({ error: 'UNAUTHENTICATED' }, { status: 401 })
+  if (!matchesCronSecret(request.headers.get('authorization'), `Bearer ${secret}`)) return Response.json({ error: 'UNAUTHENTICATED' }, { status: 401 })
   const outcomes=isFeatureEnabled('outcome_integrations'),visibility=isFeatureEnabled('closed_loop_visibility'),enterprise=isFeatureEnabled('enterprise_os')
   if (!outcomes&&!visibility&&!enterprise) return Response.json({ skipped: 'flag_off' })
   const runId = await startCronRun('/api/cron/outcomes')

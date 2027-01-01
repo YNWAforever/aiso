@@ -58,19 +58,32 @@ describe('runGate', () => {
     }
   })
 
-  it('degrades to a warning, with the credential redacted, when the ledger cannot be read', async () => {
+  it('fails a production build, with the credential redacted, when the ledger cannot be read', async () => {
     const h = harness(new Error('connect failed for postgresql://app:hunter2@ep-x.neon.tech/db'))
-    expect(await runGate({ env: production, files, ...h })).toBe(0)
-    expect(h.log.warn).toHaveBeenCalledTimes(1)
+    expect(await runGate({ env: production, files, ...h })).toBe(1)
+    expect(h.log.error).toHaveBeenCalledTimes(1)
     expect(h.printed()).not.toContain('hunter2')
+    expect(h.printed()).toContain('schema compatibility is unverified')
   })
 
-  it('degrades to a warning when DATABASE_URL is absent', async () => {
+  it('fails a production build when DATABASE_URL is absent', async () => {
     const h = harness([])
     const { DATABASE_URL: _url, ...env } = production
     void _url
-    expect(await runGate({ env, files, ...h })).toBe(0)
+    expect(await runGate({ env, files, ...h })).toBe(1)
+    expect(h.log.error).toHaveBeenCalledTimes(1)
     expect(h.readLedger).not.toHaveBeenCalled()
+  })
+
+  it('keeps preview verification non-blocking when the ledger cannot be read or URL is absent', async () => {
+    const unreadable = harness(new Error('connect failed'))
+    expect(await runGate({ env: preview, files, ...unreadable })).toBe(0)
+    expect(unreadable.log.warn).toHaveBeenCalledTimes(1)
+    const missing = harness([])
+    const { DATABASE_URL: _url, ...env } = preview
+    void _url
+    expect(await runGate({ env, files, ...missing })).toBe(0)
+    expect(missing.log.warn).toHaveBeenCalledTimes(1)
   })
 })
 

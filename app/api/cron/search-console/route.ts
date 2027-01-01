@@ -1,5 +1,6 @@
 import { appOrigin } from '@/lib/app-origin'
 import { isFeatureEnabled } from '@/lib/flags'
+import { matchesCronSecret } from '@/lib/security/cron-secret'
 import { startCronRun, finishCronRun } from '@/lib/cron/recordRun'
 import { assertVaultConfigured, openToken, VaultError } from '@/lib/integrations/google/vault'
 import { googleOAuthConfig, refreshAccessToken } from '@/lib/integrations/google/oauth'
@@ -43,7 +44,7 @@ export async function GET(req: Request) {
     console.error('[cron/search-console] CRON_SECRET is unset or shorter than 16 characters')
     return Response.json({ error: 'Server misconfiguration' }, { status: 500 })
   }
-  if (req.headers.get('authorization') !== `Bearer ${secret}`) {
+  if (!matchesCronSecret(req.headers.get('authorization'), `Bearer ${secret}`)) {
     return Response.json({ error: 'Unauthorized' }, { status: 401 })
   }
   if (!isFeatureEnabled('search_console')) return Response.json({ skipped: 'flag_off' })

@@ -95,7 +95,12 @@ async function verifyBinding(raw: Sql): Promise<void> {
 }
 
 function verified(raw: Sql): Promise<void> {
-  _verified ??= verifyBinding(raw)
+  if (!_verified) {
+    _verified = verifyBinding(raw).catch(error => {
+      _verified = null
+      throw error
+    })
+  }
   return _verified
 }
 

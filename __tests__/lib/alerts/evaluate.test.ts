@@ -56,10 +56,11 @@ function portsFor(data: AlertSnapshot = snapshot()) {
     // Fake the unique index: the first claim for a key wins, later ones do not.
     claimEmailDelivery: vi.fn(async key => {
       const id = `${key.client_id}:${key.type}:${key.scan_week}`
-      if (claimed.has(id)) return false
+      if (claimed.has(id)) return null
       claimed.add(id)
-      return true
+      return 'lease'
     }),
+    recordEmailSent: vi.fn(async () => {}),
     releaseEmailDelivery: vi.fn(async key => {
       claimed.delete(`${key.client_id}:${key.type}:${key.scan_week}`)
     }),
@@ -548,6 +549,7 @@ describe('email idempotence', () => {
     expect(ports.releaseEmailDelivery).toHaveBeenCalledTimes(1)
     expect(ports.releaseEmailDelivery).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'sov_threshold', scan_week: '2026-08-10' }),
+      'lease',
     )
 
     // Prove the release actually enables a retry, not just that it was called.

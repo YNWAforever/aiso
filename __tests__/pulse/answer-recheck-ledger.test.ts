@@ -128,7 +128,8 @@ beforeAll(async () => {
     '061_competitors.sql', '062_pulse_grounding.sql', '063_search_execution_evidence.sql', '065_pulse_run_identity_and_repair.sql',
     '066_pulse_attempt_grounding_grant.sql', '067_user_pulse_intents.sql', '110_pulse_ai_overview_absent.sql',
     '111_pulse_collection_outcome.sql', '112_pulse_decline_run_scope.sql', '113_pulse_legacy_aio_dispatch.sql',
-    '119_pulse_mention_conflicts.sql', '121_citation_outreach.sql', '126_answer_evidence_rechecks.sql']) {
+    '119_pulse_mention_conflicts.sql', '121_citation_outreach.sql', '126_answer_evidence_rechecks.sql',
+    '132_grounded_search_reservations.sql']) {
     await state.pg.exec(readFileSync(`supabase/migrations/${file}`, 'utf8'))
   }
 })

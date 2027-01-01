@@ -68,6 +68,7 @@ export interface AlertEmailInput {
  * The delivery key is independent of the evidence payload.
  */
 export interface AlertEmailDeliveryKey {
+  account_id: string
   client_id: string
   type: AlertType
   scan_week: string
@@ -77,11 +78,10 @@ export interface AlertEmailDeliveryKey {
 export interface AlertEvaluationPorts {
   loadSnapshot: () => Promise<AlertSnapshot>
   upsertNotification: (notification: AlertNotificationInput) => Promise<void>
-  /** Insert the ledger row. Returns false when a row for this key already exists. */
-  claimEmailDelivery: (key: AlertEmailDeliveryKey) => Promise<boolean>
-  /** Undo a claim whose send then failed, so a later run can retry it. */
-  releaseEmailDelivery: (key: AlertEmailDeliveryKey) => Promise<void>
-  sendAlertEmail: (email: AlertEmailInput) => Promise<void>
+  claimEmailDelivery: (key: AlertEmailDeliveryKey) => Promise<string | null>
+  recordEmailSent: (key: AlertEmailDeliveryKey, leaseToken: string) => Promise<void>
+  releaseEmailDelivery: (key: AlertEmailDeliveryKey, leaseToken: string) => Promise<void>
+  sendAlertEmail: (email: AlertEmailInput & { idempotencyKey: string }) => Promise<void>
 }
 
 interface AlertAction {
@@ -306,54 +306,41 @@ export async function runAlertEvaluation(
 
 type EmailDeliveryOutcome = 'sent' | 'suppressed' | 'failed'
 
-/**
- * Send one alert email at most once per client, type and week.
- *
- * Claim first, then send. The reverse order would re-send every alert whenever
- * a run was retried, which is what happened before the ledger existed: the
- * notification insert deduped through its unique index while the email did not.
- *
- * The guarantee below covers only sends that raise an exception inside this
- * process: the claim is handed back so a later run can retry, turning the
- * loss into a delayed email rather than a permanently swallowed one. It does
- * NOT cover a process death between a successful claim and the send call
- * (function timeout, redeploy, host crash) — the claim row is left behind
- * with no compensating release, the unique index then blocks re-claiming it,
- * and that one alert goes permanently unsent for the rest of that scan_week.
- * That is the correct, inherent behaviour of claim-then-send without a lease;
- * fixing it would mean adding a lease/TTL, which is out of scope here.
- *
- * A failed claim sends nothing at all -- a dead ledger cannot record what
- * went out, so proceeding would reintroduce the same duplicate-send bug with
- * no record to stop it. The caller must surface 'failed' outcomes rather than
- * treat them as silently equivalent to 'suppressed': an outage and a healthy
- * re-run both send zero emails, and only the outcome distinguishes them.
- */
 async function deliverEmail(
   ports: AlertEvaluationPorts,
   email: AlertEmailInput,
   key: AlertEmailDeliveryKey,
 ): Promise<EmailDeliveryOutcome> {
-  let claimed = false
+  let leaseToken: string | null
   try {
-    claimed = await ports.claimEmailDelivery(key)
+    leaseToken = await ports.claimEmailDelivery(key)
   } catch (error) {
     console.error('[alerts] email claim failed:', error)
     return 'failed'
   }
 
-  if (!claimed) return 'suppressed'
+  if (!leaseToken) return 'suppressed'
 
   try {
-    await ports.sendAlertEmail(email)
-    return 'sent'
+    await ports.sendAlertEmail({
+      ...email,
+      idempotencyKey: `alert-email:${key.client_id}:${key.type}:${key.scan_week}`,
+    })
   } catch (error) {
     console.error('[alerts] email failed:', error)
     try {
-      await ports.releaseEmailDelivery(key)
+      await ports.releaseEmailDelivery(key, leaseToken)
     } catch (releaseError) {
       console.error('[alerts] email claim release failed:', releaseError)
     }
+    return 'failed'
+  }
+
+  try {
+    await ports.recordEmailSent(key, leaseToken)
+    return 'sent'
+  } catch (error) {
+    console.error('[alerts] email acceptance could not be recorded:', error)
     return 'failed'
   }
 }
@@ -415,6 +402,7 @@ function buildAction({
     email,
     emailKey: email
       ? {
+          account_id: config.client.account_id,
           client_id: config.client_id,
           type,
           scan_week: latest.scan_week,

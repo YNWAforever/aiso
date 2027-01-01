@@ -1,6 +1,7 @@
 import { NextResponse, after, type NextRequest } from 'next/server'
 
 import { appOrigin } from '@/lib/app-origin'
+import { matchesCronSecret } from '@/lib/security/cron-secret'
 import { startCronRun, finishCronRun } from '@/lib/cron/recordRun'
 import { db } from '@/lib/db'
 import { countConfiguredClients, currentScanWeek, selectPendingClientPage, type CandidateCursor, type PendingClientPage } from '@/lib/pulse/schedule'
@@ -97,7 +98,7 @@ export async function GET(req: NextRequest) {
   // Compared against a known-present secret, so an unset var can never make an
   // absent header match — the pre-fence trial-emails route compared against
   // `Bearer undefined` and would have accepted that literal string.
-  if (req.headers.get('authorization') !== `Bearer ${cronSecret}`) {
+  if (!matchesCronSecret(req.headers.get('authorization'), `Bearer ${cronSecret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 

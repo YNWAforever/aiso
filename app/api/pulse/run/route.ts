@@ -17,7 +17,8 @@ import { runPulseChunk } from '@/lib/pulse/runs/service'
 import { currentScanWeek } from '@/lib/pulse/schedule'
 import { isoDate } from '@/lib/iso-date'
 import { mergeCompetitorRefs, type CompetitorRef } from '@/lib/competitors/schema'
-import { webSearchAllowance } from '@/lib/pulse/grounding'
+import { groundingFor, reserveWebSearches } from '@/lib/pulse/grounding'
+import { matchesCronSecret } from '@/lib/security/cron-secret'
 import { pilotAllowsClient, pulseExecutionGate } from '@/lib/pulse/pilot/gate'
 
 export const dynamic = 'force-dynamic'
@@ -82,7 +83,7 @@ export async function POST(req: NextRequest) {
     console.error('[pulse/run] CRON_SECRET is unset or shorter than 16 characters')
     return NextResponse.json({ error: 'Server misconfiguration' }, { status: 500 })
   }
-  if (req.headers.get('x-cron-secret') !== cronSecret) {
+  if (!matchesCronSecret(req.headers.get('x-cron-secret'), cronSecret)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
   const gate = pulseExecutionGate()
@@ -218,10 +219,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Prompt lookup failed' }, { status: 503 })
   }
 
-  // Decided once per chunk against this account's weekly grounded-answer cap.
-  // Fails closed inside webSearchAllowance: no usage, no search.
-  const webSearch = (await webSearchAllowance(sql, client.account_id, scanWeek)).allowed
-
   const slice = prompts.slice(cursor, cursor + chunk)
   const nextCursor = cursor + slice.length < prompts.length ? cursor + slice.length : null
   const pulseRunId = crypto.randomUUID()
@@ -256,6 +253,13 @@ export async function POST(req: NextRequest) {
       const missingPlatforms = platforms.filter(platform => !savedPlatforms.has(platform))
       // Raw answers remain authoritative even while their classification is unknown.
       if (missingPlatforms.length === 0) continue
+
+      const searchable = missingPlatforms.filter(platform => groundingFor(platform, true) === 'web')
+      const reserved = searchable.length
+        ? await reserveWebSearches(sql, { accountId: client.account_id, scanWeek, count: searchable.length, source: 'legacy' })
+        : { allowed: false, reservationIds: [] as string[] }
+      const webSearch = reserved.allowed
+      const reservationByPlatform = new Map(searchable.map((platform, index) => [platform, reserved.reservationIds[index]!]))
 
       // A platform outage must not abort the chunk — callMultiPlatform already
       // drops rejected platforms, and this catches a total failure.
@@ -379,6 +383,7 @@ export async function POST(req: NextRequest) {
             and exists (select 1 from clients c where c.id = pulse_metrics.client_id and c.account_id = ${client.account_id})
         `,
           sql`
+          with inserted as (
           insert into pulse_metrics (
             client_id, prompt_id, platform, question, raw_answer,
             brand_mentioned, sentiment, mention_position, competitors_mentioned, scan_week,
@@ -404,6 +409,13 @@ export async function POST(req: NextRequest) {
                 ))
             )
           returning id
+          ), released as (
+            delete from grounded_search_reservations
+            where id = ${webSearch ? reservationByPlatform.get(response.platform) ?? null : null}::uuid
+              and account_id = ${client.account_id}::uuid and scan_week = ${scanWeek}::date and source = 'legacy'
+              and ${response.grounding === 'web'}::boolean and exists (select 1 from inserted)
+          )
+          select id from inserted
         `,
           ...(response.platform===AIO_PLATFORM && aioToken ? [finishLegacyAio(slot,aioToken)] : []),
         ])

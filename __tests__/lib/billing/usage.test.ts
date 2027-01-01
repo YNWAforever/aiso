@@ -24,13 +24,10 @@ vi.mock('@/lib/stripe', () => ({
 
 import {
   FIX_METER_IDENTIFIER_PREFIX,
-  enqueueFixPackUsage,
   fixMeterIdentifier,
   reportFixPackUsage,
   retryFixPackUsage,
 } from '@/lib/billing/usage'
-
-const REF = { fixPackId: 'fp-1', accountId: 'acc-1', clientId: 'client-1' }
 
 const LEDGER_ROW = {
   id: 'ev-1',
@@ -38,6 +35,7 @@ const LEDGER_ROW = {
   attempts: 0,
   identifier: `${FIX_METER_IDENTIFIER_PREFIX}fp-1`,
   customer_id: 'cus_1',
+  created_at: '2026-05-31T23:58:00.000Z',
 }
 
 beforeEach(() => {
@@ -56,31 +54,6 @@ describe('fixMeterIdentifier', () => {
   })
 })
 
-describe('enqueueFixPackUsage', () => {
-  it('only writes a ledger row when the account is on metered billing', async () => {
-    nextResults = [[{ id: 'ev-1' }]]
-    await enqueueFixPackUsage(REF)
-
-    const query = queries[0]!
-    expect(query).toMatch(/insert into fix_billing_events/i)
-    expect(query).toMatch(/from account_billing b/i)
-    expect(query).toMatch(/b\.mode = 'metered'/i)
-    expect(query).toMatch(/on conflict \(fix_pack_id\) do nothing/i)
-    const [, ...params] = sqlMock.mock.calls[0]!
-    expect(params).toEqual(['acc-1', 'client-1', 'fp-1', 'fixbilling:fp-1', 'acc-1'])
-  })
-
-  it('returns null when the account is not metered or the pack was already recorded', async () => {
-    nextResults = [[]]
-    await expect(enqueueFixPackUsage(REF)).resolves.toBeNull()
-  })
-
-  it('returns the ledger row id when the insert succeeded', async () => {
-    nextResults = [[{ id: 'ev-1' }]]
-    await expect(enqueueFixPackUsage(REF)).resolves.toBe('ev-1')
-  })
-})
-
 describe('reportFixPackUsage', () => {
   it('sends the meter event and marks the row reported', async () => {
     nextResults = [[LEDGER_ROW], [{ id: 'ev-1' }]]
@@ -89,6 +62,7 @@ describe('reportFixPackUsage', () => {
     expect(stripeMock.create).toHaveBeenCalledWith({
       event_name: 'fix_pack_generated',
       identifier: 'fixbilling:fp-1',
+      timestamp: LEDGER_ROW.created_at,
       payload: { stripe_customer_id: 'cus_1', value: '1' },
     })
     const update = queries[1]!
@@ -137,10 +111,17 @@ describe('retryFixPackUsage', () => {
     await expect(retryFixPackUsage('ev-missing')).resolves.toEqual({ status: 'not_found' })
   })
 
-  it('refuses a row that already reached Stripe', async () => {
+  it('acknowledges a row that already reached Stripe', async () => {
     nextResults = [[{ id: 'ev-1', state: 'reported', attempts: 1, created_at: new Date().toISOString() }]]
-    await expect(retryFixPackUsage('ev-1')).resolves.toEqual({ status: 'not_retryable' })
+    await expect(retryFixPackUsage('ev-1')).resolves.toEqual({ status: 'reported' })
     expect(stripeMock.create).not.toHaveBeenCalled()
+  })
+
+  it.each(['reported', 'failed'])('returns the persisted %s result after a competing update', async state => {
+    const row = { ...LEDGER_ROW, state: 'pending', created_at: new Date().toISOString() }
+    nextResults = [[row], [row], [], [{ state }]]
+    if (state === 'failed') stripeMock.create.mockRejectedValueOnce(new Error('provider unavailable'))
+    await expect(retryFixPackUsage('ev-1')).resolves.toEqual({ status: state })
   })
 
   it('refuses a row older than the 24-hour identifier window', async () => {
@@ -155,13 +136,15 @@ describe('retryFixPackUsage', () => {
     await expect(retryFixPackUsage('ev-1')).resolves.toEqual({ status: 'attempts_exhausted' })
   })
 
-  it('retries a failed row within the window and reports success', async () => {
+  it('reports May usage at its original timestamp when retried in June', async () => {
+    vi.spyOn(Date, 'now').mockReturnValueOnce(Date.parse('2026-06-01T00:02:00Z'))
     nextResults = [
-      [{ id: 'ev-1', state: 'failed', attempts: 1, created_at: new Date().toISOString() }],
+      [{ ...LEDGER_ROW, state: 'failed', attempts: 1 }],
       [LEDGER_ROW],
       [{ id: 'ev-1' }],
     ]
     await expect(retryFixPackUsage('ev-1')).resolves.toEqual({ status: 'reported' })
-    expect(stripeMock.create).toHaveBeenCalledTimes(1)
+    expect(stripeMock.create).toHaveBeenCalledWith(expect.objectContaining({ timestamp: LEDGER_ROW.created_at, identifier: LEDGER_ROW.identifier }))
+    vi.restoreAllMocks()
   })
 })

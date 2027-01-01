@@ -133,7 +133,6 @@ export async function POST(req: NextRequest) {
 
   type OwnedClient = {
     id: string
-    account_id: string
     webhook_url: string | null
     brand_name: string | null
   }
@@ -148,20 +147,14 @@ export async function POST(req: NextRequest) {
     }
 
     try {
-      // Filter by id only here — account ownership is verified explicitly
-      // below so a not-found id (404) stays distinguishable from a client
-      // that exists but belongs to another account (403).
       const rows = await sql`
-        select id, account_id, webhook_url, brand_name
+        select id, webhook_url, brand_name
         from clients
-        where id = ${requestedClientId}
+        where id = ${requestedClientId} and account_id = ${profile.account_id}
         limit 1
       `
       const clientRow = rows[0] as OwnedClient | undefined
       if (!clientRow) return NextResponse.json({ error: 'Client not found' }, { status: 404 })
-      if (clientRow.account_id !== profile.account_id) {
-        return NextResponse.json({ error: 'Client access forbidden' }, { status: 403 })
-      }
       ownedClient = clientRow
     } catch (error) {
       console.error('[scan] client ownership verification failed:', (error as Error)?.message ?? String(error))

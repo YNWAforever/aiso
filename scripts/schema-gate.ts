@@ -23,10 +23,9 @@
  * - anywhere else (local, CI): skip. CI builds use a fixture DATABASE_URL.
  * - SCHEMA_GATE=off: skip. An emergency valve, set deliberately in Vercel.
  *
- * If the ledger cannot be read (no DATABASE_URL, connection or permission
- * error) the gate warns and lets the build through: a Neon blip must not
- * block an urgent fix. A definite "these migrations are missing" is what
- * fails the build.
+ * In production, an unreadable ledger (no DATABASE_URL, connection or
+ * permission error) fails the build just like a recorded-gap: the gate cannot
+ * prove the schema matches this candidate. Preview builds warn and continue.
  *
  * A migration whose objects exist but whose ledger row does not (hand-applied
  * SQL) also fails the gate. That is deliberate: record it with
@@ -69,7 +68,12 @@ export async function runGate({ env, files, readLedger, log }: GateInput): Promi
   }
   const url = env.DATABASE_URL
   if (!url) {
-    log.warn('schema gate: DATABASE_URL is not set, so the migration ledger could not be checked. Continuing.')
+    const message = 'schema gate: DATABASE_URL is not set, so the migration ledger could not be checked.'
+    if (mode === 'enforce') {
+      log.error(`${message} Failing the production build because schema compatibility is unverified.`)
+      return 1
+    }
+    log.warn(`${message} Preview build: warning only.`)
     return 0
   }
   let ledger: string[]
@@ -77,7 +81,11 @@ export async function runGate({ env, files, readLedger, log }: GateInput): Promi
     ledger = await readLedger(url)
   } catch (error) {
     const message = redactSecrets(error instanceof Error ? error.message : String(error))
-    log.warn(`schema gate: could not read schema_migrations (${message}). Continuing without the check.`)
+    if (mode === 'enforce') {
+      log.error(`schema gate: could not read schema_migrations (${message}). Failing the production build because schema compatibility is unverified.`)
+      return 1
+    }
+    log.warn(`schema gate: could not read schema_migrations (${message}). Preview build: warning only.`)
     return 0
   }
   const missing = planMigrations(files, ledger)

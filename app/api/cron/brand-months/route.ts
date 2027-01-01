@@ -1,5 +1,6 @@
 import { startCronRun, finishCronRun } from '@/lib/cron/recordRun'
 import { resolveCommercialEntitlement } from '@/lib/tier'
+import { matchesCronSecret } from '@/lib/security/cron-secret'
 import { hongKongMonthKey, periodOf, shiftMonth } from '@/lib/brand-month/period'
 import { loadDueMonthBrands } from '@/lib/brand-month/queue'
 import { recordDueSnapshots } from '@/lib/brand-month/store'
@@ -29,7 +30,7 @@ export async function GET(req: Request) {
     console.error('[cron/brand-months] CRON_SECRET is unset or shorter than 16 characters')
     return Response.json({ error: 'Server misconfiguration' }, { status: 500 })
   }
-  if (req.headers.get('authorization') !== `Bearer ${secret}`) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!matchesCronSecret(req.headers.get('authorization'), `Bearer ${secret}`)) return Response.json({ error: 'Unauthorized' }, { status: 401 })
 
   const runId = await startCronRun('/api/cron/brand-months')
   const started = Date.now(), now = new Date()

@@ -47,9 +47,9 @@ export function groundedAnswersCap(env: Record<string, string | undefined> = pro
  * are under the cap. Decided once per chunk, so a chunk can overshoot by at most
  * its own size. Fails closed: if usage cannot be read, nothing is searched.
  *
- * Counts provider attempts (a failed web search still cost money) plus legacy
- * writer rows; ledger projections into pulse_metrics carry a run_item_id and
- * are excluded so they are not counted twice. Outreach-run attempts are
+ * Counts provider attempts (a failed web search still cost money), legacy
+ * writer rows and active reservations; ledger projections carry a run_item_id
+ * and are excluded so they are not counted twice. Outreach-run attempts are
  * excluded too: they spend their own per-brand allowance
  * (lib/outreach/allowance.ts), so buying questions never starve monitoring.
  * Recheck attempts are excluded: each recheck spends only its own reserved
@@ -70,6 +70,9 @@ export async function webSearchAllowance(sql: Sql, accountId: string, scanWeek: 
         join pulse_runs r on r.id = i.run_id and r.account_id = a.account_id
         where a.account_id = ${accountId} and r.scan_week = ${scanWeek}::date and a.grounding = 'web'
           and r.purpose in ('canonical','retest')
+      ) + (
+        select count(*)::int from grounded_search_reservations r
+        where r.account_id = ${accountId}::uuid and r.scan_week = ${scanWeek}::date
       ) as used
     `
     const raw=(row as {used?:unknown}|undefined)?.used;const used=raw===null||raw===undefined?null:Number(raw)
@@ -82,6 +85,55 @@ export async function webSearchAllowance(sql: Sql, accountId: string, scanWeek: 
 }
 
 export type SearchEvidence = {aioContext?:import('./aio-keys').AioContext;requested:'web'|'native'|'none'|'unknown';execution:'confirmed'|'unknown';basis:'provider-search-event'|'request-only'|'legacy'}
+export type SearchReservationSource = 'pulse' | 'studio' | 'legacy'
+
+export async function reserveWebSearches(
+  sql: Sql,
+  args: { accountId: string; scanWeek: string; count: number; source: SearchReservationSource; reservationId?: string },
+): Promise<{ allowed: boolean; reservationIds: string[] }> {
+  const { accountId, scanWeek, count, source, reservationId = null } = args
+  const cap = groundedAnswersCap()
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+  if (!isFeatureEnabled('pulse_grounding') || cap === 0 || !accountId
+    || !/^\d{4}-\d{2}-\d{2}$/.test(scanWeek) || !Number.isSafeInteger(count) || count < 1 || count > cap
+    || !['pulse', 'studio', 'legacy'].includes(source)
+    || (reservationId !== null && (!uuid.test(reservationId) || source !== 'pulse' || count !== 1))
+    || (source === 'pulse' && reservationId === null)) return { allowed: false, reservationIds: [] }
+  try {
+    const [, rows] = await sql.transaction([
+      sql`select pg_advisory_xact_lock(pg_catalog.hashtextextended(${`grounded-search:${accountId}:${scanWeek}`}, 0))`,
+      sql`
+        with usage as (
+          select (
+            (select count(*)::int from pulse_metrics m join clients c on c.id = m.client_id
+              where c.account_id = ${accountId}::uuid and m.scan_week = ${scanWeek}::date
+                and m.grounding = 'web' and m.run_item_id is null)
+            + (select count(*)::int from pulse_item_attempts a
+              join pulse_run_items i on i.id = a.item_id and i.account_id = a.account_id
+              join pulse_runs r on r.id = i.run_id and r.account_id = a.account_id
+              where a.account_id = ${accountId}::uuid and r.scan_week = ${scanWeek}::date
+                and a.grounding = 'web' and r.purpose in ('canonical','retest'))
+            + (select count(*)::int from grounded_search_reservations r
+              where r.account_id = ${accountId}::uuid and r.scan_week = ${scanWeek}::date)
+          ) as used
+        ), inserted as (
+          insert into grounded_search_reservations (id, account_id, scan_week, source)
+          select coalesce(${reservationId}::uuid, gen_random_uuid()), ${accountId}::uuid, ${scanWeek}::date, ${source}
+          from usage, generate_series(1, ${count})
+          where used + ${count} <= ${cap} and (${reservationId}::uuid is null or generate_series = 1)
+          returning id
+        )
+        select id::text as id from inserted
+      `,
+    ])
+    const reservationIds = ((rows ?? []) as Array<{ id: string }>).map(row => row.id)
+    return { allowed: reservationIds.length === (reservationId ? 1 : count), reservationIds }
+  } catch (error) {
+    console.error('[pulse] grounded-search reservation failed; web search disabled', error instanceof Error ? error.name : 'Error')
+    return { allowed: false, reservationIds: [] }
+  }
+}
+
 /** OpenRouter documents usage.server_tool_use.web_search_requests. Citations alone never prove execution. */
 export function searchEvidenceFor(grounding:Grounding|null|undefined,usage?:unknown):SearchEvidence {
  const value=(usage as {server_tool_use?:{web_search_requests?:unknown}}|null)?.server_tool_use?.web_search_requests

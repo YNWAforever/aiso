@@ -1,3 +1,4 @@
+import type { GroundedFixPack } from '@/lib/fix/grounded-pack'
 import { db } from '@/lib/db'
 import { fixPackMeterConfig, stripe } from '@/lib/stripe'
 
@@ -5,52 +6,46 @@ import { fixPackMeterConfig, stripe } from '@/lib/stripe'
  * Per-fix billing, model B (metered). Design:
  * docs/superpowers/specs/2026-11-11-per-fix-billing-design.md.
  *
- * Two steps, deliberately separate:
- *   1. `enqueueFixPackUsage` writes the pending ledger row synchronously, so a
- *      generated fix pack is recorded even if the request dies before reporting.
- *   2. `reportFixPackUsage` sends the Stripe v2 meter event afterwards. It is
- *      idempotent: the ledger's unique(fix_pack_id) admits one row, and the
- *      meter-event identifier is minted from that same fix-pack id.
- *
- * Nothing here may fail the caller's fix-pack response. Failures are recorded in
- * the ledger (`state='failed'`, bounded `last_error_code`) for the admin to
- * retry, never silently charged and never silently reported as billed.
+ * Pack storage and ledger creation commit together. Stripe reporting uses the
+ * durable ledger id after commit and can be retried independently.
  */
 
 export const FIX_METER_IDENTIFIER_PREFIX = 'fixbilling:'
 export const MAX_METER_ATTEMPTS = 10
 export const METER_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000
 
-export type FixPackBillingRef = {
-  fixPackId: string
-  accountId: string
-  clientId: string
-}
-
 export function fixMeterIdentifier(fixPackId: string): string {
   return `${FIX_METER_IDENTIFIER_PREFIX}${fixPackId}`
 }
 
-/**
- * Record one billable fix pack. Returns the ledger row id, or null when the
- * account is not on metered billing or the pack was already recorded.
- */
-export async function enqueueFixPackUsage(ref: FixPackBillingRef): Promise<string | null> {
-  const rows = await db()`
-    insert into fix_billing_events (
-      account_id, client_id, fix_pack_id, stripe_meter_event_identifier
+export async function saveGeneratedFixPack(scanId: string, accountId: string, pack: GroundedFixPack): Promise<string | null> {
+  const sql = db()
+  // Lock the scan before comparing its latest pack. Under READ COMMITTED the
+  // next statement sees a competing generation that committed while we waited.
+  const [owned, events] = await sql.transaction([
+    sql`select id from scans where id = ${scanId} and (account_id is null or account_id = ${accountId}) for update`,
+    sql`with owned as (
+      select id, account_id, client_id from scans where id = ${scanId}
+        and (account_id is null or account_id = ${accountId})
+    ), latest as (
+      select f.llms_txt, f.robots_patch, f.faq_schema from fix_packs f join owned s on s.id = f.scan_id
+      order by f.created_at desc, f.id desc limit 1
+    ), stored as (
+      insert into fix_packs (scan_id, llms_txt, robots_patch, faq_schema, created_at)
+      select id, ${pack.llms_txt}, ${pack.robots_patch}, ${pack.faq_schema}, clock_timestamp() from owned
+      where not exists (select 1 from latest where llms_txt = ${pack.llms_txt}
+        and robots_patch = ${pack.robots_patch} and faq_schema = ${pack.faq_schema})
+      returning id, scan_id
     )
-    select ${ref.accountId}::uuid, ${ref.clientId}::uuid, ${ref.fixPackId}::uuid,
-           ${fixMeterIdentifier(ref.fixPackId)}
-    where exists (
-      select 1 from account_billing b
-      where b.account_id = ${ref.accountId}::uuid and b.mode = 'metered'
-    )
-    on conflict (fix_pack_id) do nothing
-    returning id
-  `
-  const row = rows[0] as { id?: string } | undefined
-  return row?.id ?? null
+    insert into fix_billing_events (account_id, client_id, fix_pack_id, stripe_meter_event_identifier)
+    select a.id, s.client_id, f.id, ${FIX_METER_IDENTIFIER_PREFIX}::text || f.id from stored f join owned s on s.id = f.scan_id
+    join accounts a on a.id = s.account_id join account_billing b on b.account_id = a.id
+    where s.client_id is not null and b.mode = 'metered' and a.status <> 'cancelled'
+      and nullif(a.stripe_subscription_id, '') = b.stripe_subscription_id
+    returning id`,
+  ], { isolationLevel: 'ReadCommitted' })
+  if (!owned.length) throw new Error('Scan ownership changed')
+  return events[0]?.id ?? null
 }
 
 export type MeterReportOutcome = 'reported' | 'failed' | 'skipped'
@@ -60,16 +55,17 @@ type LedgerRow = {
   state: string
   attempts: number
   identifier: string
+  created_at: Date | string
   customer_id: string | null
 }
 
 /**
  * Send the meter event for one ledger row. Callers pass the id returned by
- * `enqueueFixPackUsage`, or the row id the admin retry names.
+ * `saveGeneratedFixPack`, or the row id the admin retry names.
  */
 export async function reportFixPackUsage(eventId: string): Promise<MeterReportOutcome> {
   const rows = await db()`
-    select e.id, e.state, e.attempts,
+    select e.id, e.state, e.attempts, e.created_at,
            e.stripe_meter_event_identifier as identifier,
            a.stripe_customer_id as customer_id
     from fix_billing_events e
@@ -91,6 +87,7 @@ export async function reportFixPackUsage(eventId: string): Promise<MeterReportOu
     await stripe.v2.billing.meterEvents.create({
       event_name: eventName,
       identifier: row.identifier,
+      timestamp: new Date(row.created_at).toISOString(),
       payload: { stripe_customer_id: row.customer_id, value: '1' },
     })
   } catch (error) {
@@ -150,7 +147,7 @@ export async function retryFixPackUsage(eventId: string): Promise<MeterRetryOutc
     | { id: string; state: string; attempts: number; created_at: string | Date }
     | undefined
   if (!row) return { status: 'not_found' }
-  if (row.state === 'reported') return { status: 'not_retryable' }
+  if (row.state === 'reported') return { status: 'reported' }
   if (row.state !== 'pending' && row.state !== 'failed') return { status: 'not_retryable' }
   if (Number(row.attempts) >= MAX_METER_ATTEMPTS) return { status: 'attempts_exhausted' }
 
@@ -160,5 +157,9 @@ export async function retryFixPackUsage(eventId: string): Promise<MeterRetryOutc
   }
 
   const outcome = await reportFixPackUsage(eventId)
-  return outcome === 'reported' ? { status: 'reported' } : { status: 'failed' }
+  if (outcome === 'reported') return { status: 'reported' }
+  // Another worker may have won the conditional update while Stripe was responding.
+  const [current] = await db()`select state from fix_billing_events where id = ${eventId}::uuid`
+  if (!current) return { status: 'not_found' }
+  return { status: current.state === 'reported' ? 'reported' : 'failed' }
 }

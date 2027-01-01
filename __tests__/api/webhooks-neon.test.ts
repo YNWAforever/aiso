@@ -56,7 +56,10 @@ describe('POST /api/webhooks/neon', () => {
       // Return value of the insert-building calls is never read by the route.
       return Promise.resolve([])
     })
-    transactionMock.mockResolvedValue([[], []])
+    transactionMock.mockImplementation(async () => {
+      profileRows = [{ id: 'user-123' }]
+      return [[], []]
+    })
   })
 
   it('returns 200 received/handled:false for an event type it does not handle', async () => {
@@ -169,9 +172,10 @@ describe('POST /api/webhooks/neon', () => {
     expect(res.status).toBe(200)
     expect((await res.json()).ok).toBe(true)
 
-    // 1 auth-DB lookup + 1 idempotency check + 5 queries built for the batch
-    // (lock, accounts, profiles, invitation acceptance, orphan cleanup).
-    expect(sqlMock).toHaveBeenCalledTimes(7)
+    // 1 auth-DB lookup + 1 idempotency check + 6 queries built for the batch
+    // (two locks, accounts, profiles, invitation acceptance, orphan cleanup)
+    // + 1 post-commit profile check.
+    expect(sqlMock).toHaveBeenCalledTimes(9)
     expect(transactionMock).toHaveBeenCalledTimes(1)
 
     const [authStrings, authUserId] = sqlMock.mock.calls[0]
@@ -187,7 +191,12 @@ describe('POST /api/webhooks/neon', () => {
     expect(queryText(lockStrings)).toMatch(/pg_advisory_xact_lock/i)
     expect(lockUserId).toBe('user-123')
 
-    const [accountStrings, accountId] = sqlMock.mock.calls[3]
+    const [invitationLockStrings, lockedEmail] = sqlMock.mock.calls[3]
+    expect(queryText(invitationLockStrings)).toMatch(/from account_invitations i/i)
+    expect(queryText(invitationLockStrings)).toMatch(/for update/i)
+    expect(lockedEmail).toBe('new@example.com')
+
+    const [accountStrings, accountId] = sqlMock.mock.calls[4]
     expect(queryText(accountStrings)).toMatch(/insert into accounts/i)
     expect(typeof accountId).toBe('string')
     expect((accountId as string).length).toBeGreaterThan(0)
@@ -196,7 +205,7 @@ describe('POST /api/webhooks/neon', () => {
     // between the user id and the fallback account id, and the account id and
     // address each appear twice (once in the SELECT, once in the WHERE).
     const [profileStrings, profileUserId, lookupEmail, fallbackAccountId, profileName, guardAccountId]
-      = sqlMock.mock.calls[4]
+      = sqlMock.mock.calls[5]
     expect(queryText(profileStrings)).toMatch(/insert into profiles/i)
     expect(profileUserId).toBe('user-123')
     expect(profileName).toBe('New User')
@@ -206,10 +215,10 @@ describe('POST /api/webhooks/neon', () => {
     expect(fallbackAccountId).toBe(accountId)
     expect(guardAccountId).toBe(accountId)
 
-    // Lock + both inserts + invitation acceptance + orphan cleanup, submitted
+    // Two locks + both inserts + invitation acceptance + orphan cleanup, submitted
     // together as a single atomic transaction.
     const [txnQueries] = transactionMock.mock.calls[0]
-    expect(txnQueries).toHaveLength(5)
+    expect(txnQueries).toHaveLength(6)
   })
 
   /**
@@ -223,7 +232,7 @@ describe('POST /api/webhooks/neon', () => {
     authUserRows = [{ id: 'user-123', email: 'New@Example.com' }]
     await POST(userCreatedRequest({ email: ' new@example.com ' }))
 
-    const profilesInsert = sqlMock.mock.calls[4]
+    const profilesInsert = sqlMock.mock.calls[5]
     expect(queryText(profilesInsert[0])).toMatch(/account_invitations/i)
     // The address the auth database returned, normalised — never the claimed one.
     expect(profilesInsert).toContain('new@example.com')
@@ -233,7 +242,7 @@ describe('POST /api/webhooks/neon', () => {
     const { POST } = await import('@/app/api/webhooks/neon/route')
     await POST(userCreatedRequest())
 
-    const acceptance = queryText(sqlMock.mock.calls[5][0])
+    const acceptance = queryText(sqlMock.mock.calls[6][0])
     expect(acceptance).toMatch(/update account_invitations/i)
     expect(acceptance).toMatch(/accepted_profile_id/i)
     // Without this guard a profile that already existed elsewhere would consume
@@ -245,12 +254,12 @@ describe('POST /api/webhooks/neon', () => {
     const { POST } = await import('@/app/api/webhooks/neon/route')
     await POST(userCreatedRequest())
 
-    const [cleanupStrings, cleanupAccountId] = sqlMock.mock.calls[6]
+    const [cleanupStrings, cleanupAccountId] = sqlMock.mock.calls[7]
     const cleanup = queryText(cleanupStrings)
     expect(cleanup).toMatch(/delete from accounts/i)
     expect(cleanup).toMatch(/not exists/i)
     // Scoped to this call's own uuid — the same one the accounts insert used.
-    expect(cleanupAccountId).toBe(sqlMock.mock.calls[3][1])
+    expect(cleanupAccountId).toBe(sqlMock.mock.calls[4][1])
   })
 
   // Shape assertions, not a real race — the mock harness has one shared
@@ -261,7 +270,7 @@ describe('POST /api/webhooks/neon', () => {
     const { POST } = await import('@/app/api/webhooks/neon/route')
     await POST(userCreatedRequest())
 
-    const accountsInsert = queryText(sqlMock.mock.calls[3][0])
+    const accountsInsert = queryText(sqlMock.mock.calls[4][0])
     expect(accountsInsert).toMatch(/where not exists/i)
     expect(accountsInsert).toMatch(/from profiles/i)
     expect(accountsInsert).toMatch(/account_id is not null/i)
@@ -273,7 +282,7 @@ describe('POST /api/webhooks/neon', () => {
 
     // Without this the FK could see a dangling account_id when the accounts
     // insert was suppressed by the guard above.
-    expect(queryText(sqlMock.mock.calls[4][0])).toMatch(/where exists/i)
+    expect(queryText(sqlMock.mock.calls[5][0])).toMatch(/where exists/i)
   })
 
   it('short-circuits to 200 without provisioning when the profile already exists (redelivered webhook)', async () => {
@@ -302,5 +311,19 @@ describe('POST /api/webhooks/neon', () => {
     const json = await res.json()
     expect(json.error).toBe('Provisioning failed')
     expect(JSON.stringify(json)).not.toMatch(/foreign key|profiles_account_id_fkey|account-abc/i)
+  })
+
+  it('returns 500 so Neon retries when provisioning leaves no owned profile', async () => {
+    const { POST } = await import('@/app/api/webhooks/neon/route')
+    transactionMock.mockImplementationOnce(async () => {
+      profileRows = []
+      return [[], []]
+    })
+
+    const res = await POST(userCreatedRequest())
+
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'Provisioning failed' })
+    expect(queryText(sqlMock.mock.calls.at(-1)![0])).toMatch(/select id\s+from profiles/i)
   })
 })

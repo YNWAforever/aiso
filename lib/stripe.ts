@@ -31,8 +31,8 @@ export const STRIPE_PRICES: StripePriceMap = {
 // 2026-11-11-per-fix-billing-design.md).
 export function fixPackMeterConfig(): { priceId: string; eventName: string } {
   return {
-    priceId: process.env.STRIPE_PRICE_FIX_METERED ?? '',
-    eventName: process.env.STRIPE_FIX_METER_EVENT_NAME ?? '',
+    priceId: process.env.STRIPE_PRICE_FIX_METERED?.trim() ?? '',
+    eventName: process.env.STRIPE_FIX_METER_EVENT_NAME?.trim() ?? '',
   }
 }
 
@@ -44,8 +44,10 @@ export const DEFAULT_INVOICE_DAYS_UNTIL_DUE = 14
  * after the customer/customer lookup already happened.
  */
 export function invoiceDaysUntilDue(): number {
-  const parsed = Number.parseInt(process.env.STRIPE_INVOICE_DAYS_UNTIL_DUE ?? '', 10)
-  if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 90) return parsed
+  const value = process.env.STRIPE_INVOICE_DAYS_UNTIL_DUE?.trim() ?? ''
+  if (!/^\d+$/.test(value)) return DEFAULT_INVOICE_DAYS_UNTIL_DUE
+  const days = Number(value)
+  if (days >= 1 && days <= 90) return days
   return DEFAULT_INVOICE_DAYS_UNTIL_DUE
 }
 
