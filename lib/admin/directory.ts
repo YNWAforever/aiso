@@ -84,6 +84,7 @@ export async function readAdminDirectory({ view, q, page, accountId }: Directory
       rows = await sql`select w.id, w.account_id, w.title as name, c.brand_name as brand, w.status, w.updated_at
         from evidence_work_items w join clients c on c.id = w.client_id and c.account_id = w.account_id
         where (${accountId}::uuid is null or w.account_id = ${accountId}::uuid) and (w.title ilike ${term} or c.brand_name ilike ${term})
+          and w.source_kind <> 'agent-recommendation'
         order by w.created_at desc, w.id desc limit ${limit} offset ${offset}`
       break
   }

@@ -23,7 +23,7 @@ beforeAll(async () => {
     create table pulse_metrics(id uuid primary key, client_id uuid, question text, platform text, scan_week date, raw_answer text, brand_mentioned boolean, classification_status text, created_at timestamptz default now());
     create table pulse_runs(id uuid primary key, account_id uuid, client_id uuid, status text, scan_week date, created_at timestamptz default now(), updated_at timestamptz default now());
     create table client_sources(id uuid primary key, account_id uuid, client_id uuid, label text, kind text, latest_version int, agent_use_allowed boolean, revoked_at timestamptz, created_at timestamptz default now(), updated_at timestamptz default now());
-    create table evidence_work_items(id uuid primary key, account_id uuid, client_id uuid, title text, status text, created_at timestamptz default now(), updated_at timestamptz default now());
+    create table evidence_work_items(id uuid primary key, account_id uuid, client_id uuid, title text, status text, created_at timestamptz default now(), updated_at timestamptz default now(), source_kind text default 'scan-check');
   `)
   for (const id of [a, b]) {
     await state.pg.query("insert into accounts(id,plan,status,stripe_subscription_id) values($1,'pro','active','sub_synthetic')", [id])

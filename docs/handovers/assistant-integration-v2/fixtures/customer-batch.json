@@ -1,0 +1,172 @@
+{
+  "events": [
+    {
+      "eventId": "store:bags:2026-12-14",
+      "occurredAt": "2026-12-14T00:00:00Z",
+      "pageUrl": "https://shop.example/hk/bags",
+      "sessions": 84,
+      "conversions": 1,
+      "revenueMinor": 50000,
+      "currency": "HKD",
+      "goalConversions": {
+        "orders": 1
+      }
+    },
+    {
+      "eventId": "store:travel:2026-12-14",
+      "occurredAt": "2026-12-14T00:00:00Z",
+      "pageUrl": "https://shop.example/hk/travel",
+      "sessions": 56,
+      "conversions": 2,
+      "revenueMinor": 100000,
+      "currency": "HKD",
+      "goalConversions": {
+        "orders": 2
+      }
+    },
+    {
+      "eventId": "store:bags:2026-12-15",
+      "occurredAt": "2026-12-15T00:00:00Z",
+      "pageUrl": "https://shop.example/hk/bags",
+      "sessions": 93,
+      "conversions": 2,
+      "revenueMinor": 100000,
+      "currency": "HKD",
+      "goalConversions": {
+        "orders": 2
+      }
+    },
+    {
+      "eventId": "store:travel:2026-12-15",
+      "occurredAt": "2026-12-15T00:00:00Z",
+      "pageUrl": "https://shop.example/hk/travel",
+      "sessions": 62,
+      "conversions": 2,
+      "revenueMinor": 100000,
+      "currency": "HKD",
+      "goalConversions": {
+        "orders": 2
+      }
+    },
+    {
+      "eventId": "store:bags:2026-12-16",
+      "occurredAt": "2026-12-16T00:00:00Z",
+      "pageUrl": "https://shop.example/hk/bags",
+      "sessions": 99,
+      "conversions": 3,
+      "revenueMinor": 150000,
+      "currency": "HKD",
+      "goalConversions": {
+        "orders": 3
+      }
+    },
+    {
+      "eventId": "store:travel:2026-12-16",
+      "occurredAt": "2026-12-16T00:00:00Z",
+      "pageUrl": "https://shop.example/hk/travel",
+      "sessions": 66,
+      "conversions": 3,
+      "revenueMinor": 150000,
+      "currency": "HKD",
+      "goalConversions": {
+        "orders": 3
+      }
+    },
+    {
+      "eventId": "store:bags:2026-12-17",
+      "occurredAt": "2026-12-17T00:00:00Z",
+      "pageUrl": "https://shop.example/hk/bags",
+      "sessions": 114,
+      "conversions": 4,
+      "revenueMinor": 200000,
+      "currency": "HKD",
+      "goalConversions": {
+        "orders": 4
+      }
+    },
+    {
+      "eventId": "store:travel:2026-12-17",
+      "occurredAt": "2026-12-17T00:00:00Z",
+      "pageUrl": "https://shop.example/hk/travel",
+      "sessions": 76,
+      "conversions": 4,
+      "revenueMinor": 200000,
+      "currency": "HKD",
+      "goalConversions": {
+        "orders": 4
+      }
+    },
+    {
+      "eventId": "store:bags:2026-12-18",
+      "occurredAt": "2026-12-18T00:00:00Z",
+      "pageUrl": "https://shop.example/hk/bags",
+      "sessions": 105,
+      "conversions": 3,
+      "revenueMinor": 150000,
+      "currency": "HKD",
+      "goalConversions": {
+        "orders": 3
+      }
+    },
+    {
+      "eventId": "store:travel:2026-12-18",
+      "occurredAt": "2026-12-18T00:00:00Z",
+      "pageUrl": "https://shop.example/hk/travel",
+      "sessions": 70,
+      "conversions": 2,
+      "revenueMinor": 100000,
+      "currency": "HKD",
+      "goalConversions": {
+        "orders": 2
+      }
+    },
+    {
+      "eventId": "store:bags:2026-12-19",
+      "occurredAt": "2026-12-19T00:00:00Z",
+      "pageUrl": "https://shop.example/hk/bags",
+      "sessions": 111,
+      "conversions": 2,
+      "revenueMinor": 100000,
+      "currency": "HKD",
+      "goalConversions": {
+        "orders": 2
+      }
+    },
+    {
+      "eventId": "store:travel:2026-12-19",
+      "occurredAt": "2026-12-19T00:00:00Z",
+      "pageUrl": "https://shop.example/hk/travel",
+      "sessions": 74,
+      "conversions": 2,
+      "revenueMinor": 100000,
+      "currency": "HKD",
+      "goalConversions": {
+        "orders": 2
+      }
+    },
+    {
+      "eventId": "store:bags:2026-12-20",
+      "occurredAt": "2026-12-20T00:00:00Z",
+      "pageUrl": "https://shop.example/hk/bags",
+      "sessions": 114,
+      "conversions": 3,
+      "revenueMinor": 150000,
+      "currency": "HKD",
+      "goalConversions": {
+        "orders": 3
+      }
+    },
+    {
+      "eventId": "store:travel:2026-12-20",
+      "occurredAt": "2026-12-20T00:00:00Z",
+      "pageUrl": "https://shop.example/hk/travel",
+      "sessions": 76,
+      "conversions": 3,
+      "revenueMinor": 180000,
+      "currency": "HKD",
+      "goalConversions": {
+        "orders": 3
+      }
+    }
+  ]
+}

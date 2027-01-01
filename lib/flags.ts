@@ -1,4 +1,4 @@
-export type FeatureFlag = 'search_console' | 'pulse_attempts' | 'pulse_answer_recheck' | 'pulse_grounding' | 'outcome_integrations' | 'closed_loop_visibility' | 'enterprise_os' | 'conversation_studio' | 'conversation_studio_live' | 'conversation_studio_mcp' | 'studio_streaming' | 'citation_outreach' | 'activation_continuity' | 'pulse_first_answer' | 'pulse_competitor_trust' | 'delivery_verification' | 'admin_activation_health' | 'admin_activation_cohorts'
+export type FeatureFlag = 'search_console' | 'pulse_attempts' | 'pulse_answer_recheck' | 'pulse_grounding' | 'outcome_integrations' | 'closed_loop_visibility' | 'enterprise_os' | 'weekly_review' | 'conversation_studio' | 'conversation_studio_live' | 'conversation_studio_mcp' | 'studio_streaming' | 'citation_outreach' | 'activation_continuity' | 'pulse_first_answer' | 'pulse_competitor_trust' | 'delivery_verification' | 'admin_activation_health' | 'admin_activation_cohorts'
 
 export function isFeatureEnabled(flag: FeatureFlag): boolean {
   if (flag === 'pulse_answer_recheck' && !isFeatureEnabled('pulse_attempts')) return false

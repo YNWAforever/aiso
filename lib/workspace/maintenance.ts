@@ -24,7 +24,8 @@ export async function loadMaintenanceSnapshot(accountId:string,clientId:string,e
    group by r.id,r.scan_week,r.manifest`,
   sql`select s.id,v.id as version_id from client_sources s join client_source_versions v on v.account_id=s.account_id and v.client_id=s.client_id and v.source_id=s.id and v.version_number=s.latest_version
    where s.account_id=${accountId} and s.client_id=${clientId} and s.revoked_at is null and v.approved_at is null order by s.updated_at desc,s.id desc limit 1`,
-  sql`select id from evidence_work_items where account_id=${accountId} and client_id=${clientId} and status='draft' order by updated_at desc,id desc limit 1`,
+  sql`select id from evidence_work_items where account_id=${accountId} and client_id=${clientId} and status='draft'
+    and source_kind <> 'agent-recommendation' order by updated_at desc,id desc limit 1`,
  ])
  let latestRun:MaintenanceRun|null=null,runRead:'ok'|'error'=runs.status==='fulfilled'?'ok':'error'
  if(runs.status==='fulfilled'&&runs.value[0]){

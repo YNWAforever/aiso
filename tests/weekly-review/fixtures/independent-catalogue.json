@@ -1,0 +1,81 @@
+{
+  "format": "weekly-tool-catalogue.v1",
+  "protocol": "2025-06-18",
+  "mode": "offline",
+  "maxUnits": 0,
+  "capability": "weekly-review-v1",
+  "tools": [
+    {
+      "name": "sample_status",
+      "inputSchema": {
+        "type": "object",
+        "properties": {"ticket": {"type": "string", "minLength": 1, "maxLength": 128}},
+        "required": ["ticket"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "ticket": {"type": "string", "minLength": 1, "maxLength": 128},
+              "phase": {"const": "completed"},
+              "proposal": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "review_role": {"const": "search_editor"},
+                  "step": {
+                    "type": "string",
+                    "enum": ["review_sources", "review_sample", "review_labels", "review_omissions"]
+                  },
+                  "basis": {"const": ["visibility"]}
+                },
+                "required": ["basis", "step", "review_role"]
+              }
+            },
+            "required": ["proposal", "phase", "ticket"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "ticket": {"type": "string", "minLength": 1, "maxLength": 128},
+              "phase": {
+                "type": "string",
+                "enum": ["received", "in_progress", "paused", "budget_hold", "limit_hold", "window_hold", "unresolved", "stopped"]
+              }
+            },
+            "required": ["phase", "ticket"],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "sample_start",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "population": {"type": "integer", "minimum": 0},
+          "sample_size": {"type": "integer", "minimum": 0, "maximum": 500},
+          "mentions": {"anyOf": [{"type": "null"}, {"type": "integer", "minimum": 0}]},
+          "labelled": {"type": "integer", "minimum": 0},
+          "unlabelled": {"type": "integer", "minimum": 0}
+        },
+        "required": ["population", "labelled", "unlabelled", "sample_size", "mentions"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "phase": {"const": "received"},
+          "ticket": {"type": "string", "minLength": 1, "maxLength": 128}
+        },
+        "required": ["phase", "ticket"],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

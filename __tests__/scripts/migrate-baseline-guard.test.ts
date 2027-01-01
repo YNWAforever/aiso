@@ -183,11 +183,68 @@ function allRelations() {
     'funnel_daily_aggregates',
     // 128: Phase 11.1 lifecycle preferences and in-app reminder ledger; authored only.
     'lifecycle_preferences', 'lifecycle_reminders',
+    // 131: private weekly review. Verified in disposable PGlite only.
+    'weekly_review_grants', 'weekly_reviews', 'weekly_review_events',
+    'weekly_review_samples',
+    'weekly_review_work_events',
+    'weekly_review_policy_events', 'weekly_review_diagnostics', 'weekly_review_outcome_holds',
+    'weekly_review_capacity_events', 'weekly_review_health_history', 'weekly_review_exception_events',
+    'weekly_review_recovery_events',
+    'weekly_review_rank_events', 'weekly_review_schedule_events', 'weekly_review_response_targets',
+    'weekly_review_followup_events',
+    'weekly_review_rank_policies', 'weekly_review_forecasts', 'weekly_review_sandbox_runs',
+    'weekly_review_sandbox_decisions',
+    'weekly_review_recovery_actions',
+    'weekly_review_sandbox_validations',
+    'weekly_review_pilot_history',
+    'weekly_review_pilot_reviews',
+    'weekly_review_pilot_assignments',
+    'weekly_review_pilot_operations',
     ...listMigrationFiles().flatMap(f => migrationCreatedIndexes(sqlFor(f))),
   ])
 }
 
 describe('unappliedBaselineClaims', () => {
+  it('requires the pilot ownership and renewal ledger for 151', () => {
+    const relations = allRelations()
+    relations.delete('weekly_review_pilot_operations')
+    expect(unappliedBaselineClaims(entries(listMigrationFiles()), relations)).toEqual([
+      {filename:'151_weekly_review_pilot_operations.sql',missing:['weekly_review_pilot_operations']},
+    ])
+  })
+
+  it('requires the reviewer assignment ledger for 150', () => {
+    const relations = allRelations()
+    relations.delete('weekly_review_pilot_assignments')
+    expect(unappliedBaselineClaims(entries(listMigrationFiles()), relations)).toEqual([
+      {filename:'150_weekly_review_pilot_assignments.sql',missing:['weekly_review_pilot_assignments']},
+    ])
+  })
+
+  it('requires the independent review ledger for 148', () => {
+    const relations = allRelations()
+    relations.delete('weekly_review_pilot_reviews')
+    expect(unappliedBaselineClaims(entries(listMigrationFiles()), relations)).toEqual([
+      {filename:'148_weekly_review_pilot_reviews.sql',missing:['weekly_review_pilot_reviews']},
+    ])
+  })
+
+  it('requires the pending pilot history ledger before baselining 147', () => {
+    const relations = allRelations()
+    relations.delete('weekly_review_pilot_history')
+    expect(unappliedBaselineClaims(entries(listMigrationFiles()), relations)).toEqual([
+      { filename: '147_weekly_review_pilot_history.sql', missing: ['weekly_review_pilot_history'] },
+    ])
+  })
+
+  it('requires the private decision log before baselining weekly reviews', () => {
+    const relations = allRelations()
+    relations.delete('weekly_review_events')
+    expect(unappliedBaselineClaims(entries(listMigrationFiles()), relations)).toEqual([
+      { filename: '131_weekly_reviews.sql', missing: ['weekly_review_events'] },
+    ])
+  })
+
   it('passes a baseline whose objects all exist', () => {
     const files = listMigrationFiles()
 

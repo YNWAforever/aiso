@@ -107,6 +107,7 @@ export async function listTasks(accountId: string, clientId: string): Promise<Ta
       where le.account_id = w.account_id and le.client_id = w.client_id and le.work_item_id = w.id
     ) de on true
     where w.account_id = ${accountId} and w.client_id = ${clientId}
+      and w.source_kind <> 'agent-recommendation'
     order by greatest(w.updated_at, v.submitted_at, d.decided_at, de.recorded_at) desc, w.id desc
     limit ${TASK_LIMIT}
   `

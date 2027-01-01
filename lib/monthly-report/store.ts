@@ -125,6 +125,7 @@ export async function loadOpenWorkItems(accountId: string, clientId: string): Pr
   const rows = await db()`
     select title from evidence_work_items
     where account_id = ${accountId}::uuid and client_id = ${clientId}::uuid and operation_status <> 'done'
+      and source_kind <> 'agent-recommendation'
     order by updated_at desc, id limit ${MONTHLY_OPEN_ITEMS_MAX}`
   return rows.map(r => ({ title: String(r.title ?? '') }))
 }

@@ -7,7 +7,8 @@ function invalid(): never {
   throw new Error('INVALID_STRICT_JSON')
 }
 
-function parseStrictJson(text: string): unknown {
+/** Reject duplicate decoded keys in an already size-limited JSON document. */
+export function parseStrictJson(text: string): unknown {
   const value: unknown = JSON.parse(text)
   const objectKeys: Set<string>[] = []
   // JSON.parse validates the grammar. Scan the original tokens to catch duplicate

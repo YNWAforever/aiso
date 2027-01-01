@@ -14,13 +14,19 @@ import { createEnterpriseWebhook,retryEnterpriseDelivery } from './delivery'
 const json=(value:unknown,status=200)=>Response.json(value,{status,headers:enterpriseHeaders})
 const actions:Record<string,{capability:EnterpriseCapability;role:'viewer'|'editor'|'manager'}>={branding:{capability:'white_label_portals',role:'manager'},reports:{capability:'scheduled_reports',role:'editor'},schedules:{capability:'scheduled_reports',role:'manager'},decision:{capability:'enterprise_workflows',role:'viewer'},publish:{capability:'white_label_portals',role:'manager'},revoke:{capability:'enterprise_workflows',role:'manager'},keys:{capability:'public_api',role:'manager'},webhooks:{capability:'webhooks',role:'manager'},adapters:{capability:'custom_adapters',role:'manager'},'adapter-run':{capability:'custom_adapters',role:'editor'},'draft-review':{capability:'enterprise_workflows',role:'editor'},retry:{capability:'webhooks',role:'manager'}}
 export async function readEnterprise(clientId:string){try{const access=await authorizeEnterprise(clientId);return json(boundEnterpriseWorkspace({...await loadEnterpriseWorkspace(access.scope,access.profile.id,access.role,access.profile.is_admin),platformAdmin:access.profile.is_admin,canManageRoles:access.profile.is_admin||access.role==='manager',accountId:access.profile.is_admin?access.scope.accountId:null,benchmarks:await readMarketBenchmarks(access.scope)}))}catch(error){return enterpriseErrorResponse(error)}}
-export async function mutateEnterprise(clientId:string,action:string,request:Request){try{
+export async function mutateEnterprise(clientId:string,action:string,request:Request,
+ onApproved?: (scope: { accountId: string; clientId: string }, artifactId: string) => void){try{
  const rule=actions[action];if(!rule)missing();const{scope,profile,client}=await authorizeEnterprise(clientId,rule.capability,rule.role),raw=await readOutcomeJson(request),actor=profile.id
  if(client.status!=='active'&&action!=='revoke')throw new OutcomeError('ENTERPRISE_NOT_FOUND',404)
  if(action==='branding')return json(await saveEnterpriseBranding(scope,actor,parsePortalConfig(raw)))
  if(action==='reports'){const b=object(raw,['start','end','locale']),lang=locale(b.locale),params=new URLSearchParams({start:text(b.start,10),end:text(b.end,10)});return json(await createExecutiveReport(scope,actor,parseOutcomeWindow(params),lang),201)}
  if(action==='schedules'){const input=parseExecutiveSchedule(raw);return json(await saveEnterpriseArtifact(scope,actor,'schedule',{...input,branding:{...await readEnterpriseBranding(scope,input.locale),locale:input.locale}}),201)}
- if(action==='decision')return json(await decideEnterpriseArtifact(scope,actor,parseDecision(raw)))
+ if(action==='decision'){
+  const input=parseDecision(raw)
+  const result=await decideEnterpriseArtifact(scope,actor,input)
+  if(input.decision==='approved') onApproved?.(scope,input.artifactId)
+  return json(result)
+ }
  if(action==='publish'){const b=object(raw,['artifactId']);return json(await publishEnterprisePortal(scope,actor,uuid(b.artifactId)),201)}
  if(action==='revoke'){const b=object(raw,['kind','id']);if(!['portal','key','webhook','adapter','schedule'].includes(String(b.kind)))throw new OutcomeError('INVALID_ENTERPRISE_INPUT');return json(await revokeEnterpriseResource(scope,actor,b.kind as 'portal'|'key'|'webhook'|'adapter'|'schedule',uuid(b.id)))}
  if(action==='keys')return json(await createEnterpriseKey(scope,actor,parseEnterpriseKey(raw)),201)

@@ -1,0 +1,46 @@
+{
+  "default7": {
+    "format": "weekly-pair-origin.v1",
+    "issuer": "aiso-offline-example",
+    "source": "fixture",
+    "revision": 7,
+    "contractSha256": "32631549db1ba11afac1b587752c9d95ef6beba89878a89343a7a2226fced886",
+    "captureSha256": "07ea0e581b127c38866eb93d4b267fddc4816678eb3b90e0b19a77b09883621d",
+    "issuedAt": "2026-01-07T01:00:00.000Z",
+    "validUntil": "2030-01-01T00:00:00.000Z",
+    "signature": "b18d46e8d1f4d5cf76361e2803341c85145659fa7867c4e89a9c7a3998d5cea5f3b3dad6c7cb390e359d21812e92cdeffd1da482ac9a4ac9423075fa165d3f0a"
+  },
+  "default8": {
+    "format": "weekly-pair-origin.v1",
+    "issuer": "aiso-offline-example",
+    "source": "fixture",
+    "revision": 8,
+    "contractSha256": "55f9e01e8d30e56a50f16a8f026feac174d9a1b7153c742541252a0341419b0e",
+    "captureSha256": "5b2b1db787e6a92d315e91583db83a7ead1ca3472eddecc5e9b3d96f76cb7d55",
+    "issuedAt": "2026-01-08T01:00:00.000Z",
+    "validUntil": "2030-01-01T00:00:00.000Z",
+    "signature": "578aa40a2993689cc924cfb6d4876c5279ce99216d9622aba98f7e11f489ed0af91ac14aae2dcd3f29987ce61bf3700d791f998f23270810eb1c124ae1ec6106"
+  },
+  "edited7": {
+    "format": "weekly-pair-origin.v1",
+    "issuer": "aiso-offline-example",
+    "source": "fixture",
+    "revision": 7,
+    "contractSha256": "35811a8cb6e5171574d86ee6d21c475b7ae49069b08eceac59f4aced1430ce04",
+    "captureSha256": "b2d199ffaa04420233231bb63c67a440ba3563382d8f749122b554d6052c8bf4",
+    "issuedAt": "2026-01-07T01:00:00.000Z",
+    "validUntil": "2030-01-01T00:00:00.000Z",
+    "signature": "74369c1b73d64a39b6a729a2c4cdb1d79e0202336d73357e83d3f8a25c7ac6f8f60ffcc14a3ea7051e047f63c03c72e514bb952b1570b87643ec1f818727de00"
+  },
+  "edited8": {
+    "format": "weekly-pair-origin.v1",
+    "issuer": "aiso-offline-example",
+    "source": "fixture",
+    "revision": 8,
+    "contractSha256": "85278df6139c408ab93d084fb5882e00a5bfc287c131fcf0b6c9ac9db46c2641",
+    "captureSha256": "292c39241741ecf6f38354c12dd096e4167de1ea2cec25255600e415a154442e",
+    "issuedAt": "2026-01-08T01:00:00.000Z",
+    "validUntil": "2030-01-01T00:00:00.000Z",
+    "signature": "ada3383ded43b367f6b73a751c50a08863bd5cdcba479d856de4dd76650c8955fcb58800aa76fd4cd3d3806f1c82b9c76a54ab3ad6871bd6e886487be048ce04"
+  }
+}

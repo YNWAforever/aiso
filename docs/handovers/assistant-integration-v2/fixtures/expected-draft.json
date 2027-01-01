@@ -1,0 +1,39 @@
+{
+  "state": "DRAFT_FOR_REVIEW",
+  "facts": {
+    "version": "weekly-facts.v1",
+    "period": {
+      "start": "2026-12-14",
+      "end": "2026-12-20"
+    },
+    "search": {
+      "clicks": 480,
+      "impressions": 12000,
+      "days": 7
+    },
+    "business": {
+      "sessions": 1200,
+      "conversions": 36
+    },
+    "visibility": {
+      "present": 18,
+      "classified": 30,
+      "unknown": 2,
+      "available": 32,
+      "included": 32
+    },
+    "caveats": [
+      "association_only",
+      "source_windows_may_differ",
+      "brand_totals_only",
+      "reporting_lag_possible"
+    ]
+  },
+  "proposal": {
+    "action": "REVIEW_UNMENTIONED_ANSWERS",
+    "evidence": [
+      "visibility"
+    ],
+    "owner": "search_editor"
+  }
+}

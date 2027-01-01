@@ -145,7 +145,9 @@ export async function loadOwnedWorkspace({ clientId, profile, scanId, withTaskCo
     read('monitoring', () => readUserPulseOptions({ accountId, clientId }), null),
     // Only whether any task was ever saved: the getting-started checklist's third step.
     withTaskCount ? read('tasks', async () => {
-      const rows = await sql`select count(*)::int as n from evidence_work_items where account_id = ${accountId} and client_id = ${clientId}`
+      const rows = await sql`select count(*)::int as n from evidence_work_items
+        where account_id = ${accountId} and client_id = ${clientId}
+          and source_kind <> 'agent-recommendation'`
       return Number(rows[0]?.n ?? 0)
     }, 0) : undefined,
     withSavedWork ? read('saved work', () => listTasks(accountId, clientId), [] as TaskRow[]) : undefined,
