@@ -19,6 +19,9 @@ things at one that already exists and already works.
 
 ## Consumer 1: n8n's stored Postgres credential
 
+**Skip this consumer for now.** Aiso currently connects to no n8n server, and the
+old one was deleted. The steps below apply only once an n8n server is in use again.
+
 `n8n/configure-credentials.sh` builds n8n's stored credential from whatever
 `DATABASE_URL` is in your shell when you run it. Its own header comment already
 says this should be the `aeo_app` connection string — the question this step
@@ -29,9 +32,10 @@ whether the script is correct.
 
        set -a; . ./.env.local; set +a
 
-2. Re-run the credential configurator. It needs `N8N_API_KEY` (from
-   `https://anfield-n8n.zeabur.app/settings/api`) and `OPENROUTER_KEY` in addition
-   to the `DATABASE_URL` you just loaded. Prompt for both instead of typing them as
+2. Re-run the credential configurator. It needs `N8N_BASE_URL` (the server's https
+   address, kept in `.env.local` and out of Git), `N8N_API_KEY` (from that server's
+   `/settings/api` page) and `OPENROUTER_KEY` in addition to the `DATABASE_URL` you
+   just loaded. Prompt for the two keys instead of typing them as
    inline assignments — `VAR=value cmd` puts the literal value on the command line,
    and both bash and zsh record that full line to shell history by default, the
    same exposure this runbook already routes `DATABASE_URL` around:
@@ -50,7 +54,7 @@ whether the script is correct.
    if you do run it, expect a duplicate OpenRouter credential to appear in the
    n8n UI afterward, which you can delete by hand.
 
-3. In the n8n UI (`https://anfield-n8n.zeabur.app`), open any workflow using the
+3. In your n8n server's UI, open any workflow using the
    "Neon Postgres" credential and execute a single read-only node manually (a
    `SELECT 1`-style test query, or the workflow's own first read step). Confirm it
    succeeds. n8n's credential test button, if the Postgres credential type

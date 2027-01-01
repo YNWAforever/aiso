@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Create the secured local scan workflow INACTIVE. Run configure-credentials.sh
 # with the returned N8N_WORKFLOW_ID only after provisioning matching app/n8n secrets.
-# Required: N8N_API_KEY and N8N_SCAN_WEBHOOK_SECRET (>=32 characters).
+# Required: N8N_BASE_URL (https server address, kept out of Git), N8N_API_KEY and
+# N8N_SCAN_WEBHOOK_SECRET (>=32 characters).
 set -euo pipefail
 umask 077
 
-N8N_BASE="https://anfield-n8n.zeabur.app/api/v1"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPT_DIR/base-url.sh"
+N8N_BASE="$(n8n_api_base)"
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT
 

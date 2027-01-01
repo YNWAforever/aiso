@@ -28,6 +28,10 @@ E2E only: `BASE_URL`, `START_DEV_SERVER`, `CI`, `PLAYWRIGHT_STORAGE_STATE`.
 password sign-in. The authenticated journey replays a captured session
 (`npm run e2e:auth:capture`, then `npm run e2e:authenticated`); see `CLAUDE.md`.
 
+Aiso currently connects to no n8n server, and no n8n address is kept in this public
+repository. `N8N_BASE_URL` is private, has no default, and is read only by the
+scripts in `n8n/`, never by the app.
+
 The optional `N8N_SCAN_WEBHOOK_URL` must be a valid HTTPS URL and requires
 `N8N_SCAN_WEBHOOK_SECRET` (at least 32 characters). The same value must be
 configured in n8n's **AISO Scan Webhook** Header Auth credential as

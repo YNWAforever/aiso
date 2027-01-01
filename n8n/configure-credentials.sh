@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Install the secured local scan workflow, bind its credentials, then activate.
-# Required: N8N_API_KEY, DATABASE_URL (aeo_app), OPENROUTER_KEY,
+# Required: N8N_BASE_URL (https server address, kept out of Git), N8N_API_KEY,
+# DATABASE_URL (aeo_app), OPENROUTER_KEY,
 # N8N_SCAN_WEBHOOK_SECRET (same >=32-character value as the app).
 # N8N_WORKFLOW_ID optionally selects the existing scan workflow.
 set -euo pipefail
 umask 077
 
-N8N_BASE="https://anfield-n8n.zeabur.app/api/v1"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPT_DIR/base-url.sh"
+N8N_BASE="$(n8n_api_base)"
 N8N_WORKFLOW_ID="${N8N_WORKFLOW_ID:-fKyeS2AEBpdTlwsr}"
 PG_CREDENTIAL_ID="${N8N_POSTGRES_CREDENTIAL_ID:-RVz4K04NALUIPrf4}"
 WORK_DIR=$(mktemp -d)

@@ -7,13 +7,19 @@ import { describe, expect, it } from 'vitest'
 const SECRET = 'synthetic-webhook-secret-0000000000000000'
 const API_KEY = 'synthetic-n8n-api-key'
 const PROVIDER_KEY = 'synthetic-provider-key'
+const BASE_URL = 'https://n8n.example.invalid'
+// Distinct from `undefined`, which would select run()'s valid default address.
+const UNSET = '<unset>'
+const SCRIPTS = ['configure-credentials.sh', 'deploy-workflows.sh']
 type Call = { method: string; url: string; args: string[]; body?: Record<string, unknown>; mode?: number }
 
-function run(script: string, failure = '', secret = SECRET, securedGraph = true) {
+function run(script: string, failure = '', secret = SECRET, securedGraph = true, baseUrl = BASE_URL) {
   const dir = mkdtempSync(join(tmpdir(), 'aiso-n8n-deployment-'))
   mkdirSync(join(dir, 'n8n'))
   mkdirSync(join(dir, 'bin'))
-  copyFileSync(join(process.cwd(), 'n8n', script), join(dir, 'n8n', script))
+  for (const file of [script, 'base-url.sh']) {
+    copyFileSync(join(process.cwd(), 'n8n', file), join(dir, 'n8n', file))
+  }
   const workflow = {
     name: 'Synthetic secured local graph',
     nodes: [
@@ -62,7 +68,8 @@ else: sys.stdout.write(response)
       encoding: 'utf8', timeout: 15_000,
       env: { ...process.env, PATH: join(dir, 'bin') + ':' + process.env.PATH, CALLS: join(dir, 'calls.jsonl'), FAILURE: failure,
         N8N_API_KEY: API_KEY, DATABASE_URL: 'postgresql://synthetic:synthetic-password@example.invalid/synthetic',
-        OPENROUTER_KEY: PROVIDER_KEY, N8N_SCAN_WEBHOOK_SECRET: secret, N8N_WORKFLOW_ID: 'synthetic-workflow' },
+        OPENROUTER_KEY: PROVIDER_KEY, N8N_SCAN_WEBHOOK_SECRET: secret, N8N_WORKFLOW_ID: 'synthetic-workflow',
+        N8N_BASE_URL: baseUrl === UNSET ? undefined : baseUrl },
     })
     const calls = (() => { try { return readFileSync(join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line) as Call) } catch { return [] } })()
     return { status: result.status, output: result.stdout + result.stderr, calls }
@@ -80,6 +87,73 @@ else: sys.stdout.write(response)
 const posixHost = process.platform !== 'win32'
 const describeWithBash = posixHost ? describe : describe.skip
 if (!posixHost) console.warn('[n8n-deployment] Windows host: skipping the POSIX shell-script suites.')
+
+/** The deleted server's host, read from a dated record so no current file has to name it. */
+function deletedHost() {
+  const record = readFileSync('docs/superpowers/plans/2026-08-22-least-privilege-role-rollout.md', 'utf8')
+  const host = record.match(/https:\/\/([a-z0-9.-]+)\/settings\/api/)?.[1]
+  if (!host) throw new Error('The dated record no longer names the deleted n8n host')
+  return host
+}
+
+describe('n8n address stays out of the repository', () => {
+  it('.mcp.json keeps the other servers and names no server address', () => {
+    const text = readFileSync('.mcp.json', 'utf8')
+    expect(Object.keys(JSON.parse(text).mcpServers)).toEqual(['neon'])
+    expect(text).not.toMatch(/https?:\/\//)
+  })
+
+  it.each([...SCRIPTS, 'base-url.sh'])('%s contains no server address', file => {
+    expect(readFileSync(join('n8n', file), 'utf8')).not.toMatch(/https?:\/\/[a-z0-9]/i)
+  })
+
+  it('.env.example documents N8N_BASE_URL without a value', () => {
+    expect(readFileSync('.env.example', 'utf8')).toMatch(/^N8N_BASE_URL=\r?$/m)
+  })
+})
+
+describeWithBash('n8n base address', () => {
+  const host = deletedHost()
+  const refused: [string, string, RegExp][] = [
+    ['missing', UNSET, /N8N_BASE_URL is not set/],
+    ['empty', '', /N8N_BASE_URL is not set/],
+    ['plain http', 'http://n8n.example.invalid', /must start with https/],
+    ['no scheme', 'n8n.example.invalid', /must start with https/],
+    ['embedded credentials', 'https://someone:hunter2@n8n.example.invalid', /must not contain credentials/],
+    ['embedded user', 'https://hunter2@n8n.example.invalid', /must not contain credentials/],
+    ['query string', 'https://n8n.example.invalid/?key=hunter2', /not a plain server address/],
+    ['fragment', 'https://n8n.example.invalid/#hunter2', /not a plain server address/],
+    ['no host', 'https://', /not a plain server address/],
+    ['bad port', 'https://n8n.example.invalid:hunter2', /not a plain server address/],
+    ['curl glob', 'https://{n8n,other}.example.invalid', /not a plain server address/],
+    ['line break', 'https://n8n.example.invalid\nhunter2', /not a plain server address/],
+    ['API path', 'https://n8n.example.invalid/api/v1/', /without \/api\/v1/],
+    ['deleted host', `https://${host}`, /deleted/],
+    ['deleted host, other spelling', `HTTPS://${host.toUpperCase()}.:443/`, /deleted/],
+  ]
+
+  describe.each(SCRIPTS)('%s', script => {
+    it.each(refused)('refuses a base address with: %s, before any request', (_name, baseUrl, message) => {
+      const result = run(script, '', SECRET, true, baseUrl)
+      expect(result.status).not.toBe(0)
+      expect(result.output).toMatch(message)
+      expect(result.calls).toEqual([])
+      for (const hidden of ['hunter2', API_KEY, SECRET, PROVIDER_KEY]) expect(result.output).not.toContain(hidden)
+    })
+
+    it.each([
+      [BASE_URL, BASE_URL],
+      [`${BASE_URL}/`, BASE_URL],
+      [`${BASE_URL}//`, BASE_URL],
+      [`${BASE_URL}:8443/tools/`, `${BASE_URL}:8443/tools`],
+    ])('sends every request for %s to its API path', (baseUrl, expected) => {
+      const result = run(script, '', SECRET, true, baseUrl)
+      expect(result.status, result.output).toBe(0)
+      expect(result.calls.length).toBeGreaterThan(0)
+      for (const call of result.calls) expect(call.url.startsWith(`${expected}/api/v1/`), call.url).toBe(true)
+    })
+  })
+})
 
 describeWithBash('n8n deployment security', () => {
   it.each(['configure-credentials.sh', 'deploy-workflows.sh'])('%s refuses a missing webhook secret before any remote action', script => {
