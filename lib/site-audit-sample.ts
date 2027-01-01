@@ -78,7 +78,7 @@ function parseOrigin(value: string): URL | null {
   }
 }
 
-function readReference(value: unknown, base: URL, source: InventorySource): { url: URL } | { reason: Rejection } {
+function readReference(value: unknown, base: URL, source: InventorySource | 'suggestion'): { url: URL } | { reason: Rejection } {
   if (typeof value !== 'string' || value.length > MAX_URL_LENGTH || hasAsciiControl(value)) return { reason: 'invalid' }
   const reference = value.trim().split('#', 1)[0]
   if (!reference || /[\\\s]/.test(reference) || invalidEscape.test(reference)) return { reason: 'invalid' }
@@ -87,7 +87,7 @@ function readReference(value: unknown, base: URL, source: InventorySource): { ur
   if (absolute) {
     const authority = /^https?:\/\/([^/?#]+)/i.exec(reference)?.[1]
     if (!authority || authority.includes('@')) return { reason: 'invalid' }
-  } else if (source === 'sitemap' || reference.startsWith('//')) {
+  } else if (source !== 'homepage_link' || reference.startsWith('//')) {
     return { reason: 'invalid' }
   }
 
@@ -100,6 +100,29 @@ function readReference(value: unknown, base: URL, source: InventorySource): { ur
     return { url }
   } catch {
     return { reason: 'invalid' }
+  }
+}
+
+export function normalizeReviewOrigin(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const base = parseOrigin(value)
+  if (!base || /%|:\/?$/.test(value.trim()) || base.hostname.split('.').includes('')) return null
+  return base.origin
+}
+
+export function normalizeSuggestedPage(origin: string, input: string): string | null {
+  const site = normalizeReviewOrigin(origin)
+  if (!site || input.length > MAX_URL_LENGTH) return null
+  const authority = /^https?:\/\/[^/?#]+/i.exec(input.trim())?.[0]
+  if (normalizeReviewOrigin(authority) !== site) return null
+  const result = readReference(input, new URL(site), 'suggestion')
+  if ('reason' in result) return null
+  try {
+    const path = decodeURIComponent(result.url.pathname)
+    if (nonPageExtension.test(path) || /\.(?:csv|docx?|xlsx?|pptx?|rar|7z)$/i.test(path)) return null
+    return result.url.href
+  } catch {
+    return null
   }
 }
 

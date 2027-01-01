@@ -1,0 +1,122 @@
+import { resolve } from 'node:path'
+import { expect, test } from '@playwright/test'
+import en from '../../messages/en.json'
+import zh from '../../messages/zh-HK.json'
+
+let script: string
+test.beforeAll(async () => {
+  const { build } = await import('vite')
+  const result = await build({
+    configFile: false, envDir: false, logLevel: 'error',
+    resolve: { alias: { '@': resolve('.') } },
+    define: { 'process.env': JSON.stringify({ NODE_ENV: 'production' }) },
+    oxc: { jsx: { development: false } },
+    build: {
+      write: false,
+      lib: { entry: resolve('tests/fixtures/page-review.tsx'), name: 'PageReviewFixture', formats: ['iife'] },
+    },
+  })
+  const output = (Array.isArray(result) ? result[0] : result).output
+  const chunk = output.find(item => item.type === 'chunk')
+  if (!chunk || chunk.type !== 'chunk') throw new Error('Page review fixture failed to bundle')
+  script = chunk.code
+})
+
+const target = 'https://catalog.example/products/mini'
+const active = { id: 'one', client_id: 'aurora', question: 'Installation included?', market: 'HK', language: 'zh-HK', is_active: true }
+
+for (const lang of ['en', 'zh-HK'] as const) {
+  const copy = (lang === 'en' ? en : zh).siteSample.review
+  test(`private page review stays local across edits and client switches (${lang})`, async ({ page }) => {
+    const address = `https://page-review.fixture/${lang}`
+    const reads: string[] = []
+    const unexpected: string[] = []
+    let status = 200
+    page.on('pageerror', () => unexpected.push('browser error'))
+    page.on('console', message => {
+      if (/catalog\.example|Private draft|Private question/.test(message.text())) unexpected.push('private log')
+    })
+    await page.exposeFunction('unexpectedWrite', () => unexpected.push('storage write'))
+    await page.addInitScript(() => {
+      Storage.prototype.setItem = () => (window as Window & { unexpectedWrite?: () => void }).unexpectedWrite?.()
+    })
+    await page.route('**/*', route => {
+      const request = route.request()
+      if (request.method() === 'GET' && request.url() === address) {
+        return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html lang="${lang}"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script>${script.replaceAll('</script', '<\\/script')}</script></html>` })
+      }
+      const match = /^https:\/\/page-review\.fixture\/api\/dashboard\/clients\/(aurora|other)\/prompts$/.exec(request.url())
+      if (request.method() !== 'GET' || !match || request.postData()) {
+        unexpected.push(request.method())
+        return route.abort()
+      }
+      reads.push(match[1])
+      const prompts = match[1] === 'aurora' ? [active, { ...active, id: 'two', question: 'Paused?', is_active: false }] : []
+      return route.fulfill({ status, json: { prompts } })
+    })
+
+    await page.goto(address)
+    const planner = page.getByTestId('page-review')
+    const choose = planner.getByRole('combobox')
+    const url = planner.getByLabel(copy.url, { exact: true })
+    const preview = planner.getByRole('button', { name: copy.preview })
+    const brief = planner.getByRole('region', { name: copy.provisional })
+    await expect(choose).toContainText('HK · zh-HK · Installation included?')
+    await expect(choose).not.toContainText('Paused?')
+    await choose.selectOption('one')
+    await url.fill(target)
+    await expect(planner.getByRole('radio')).toHaveCount(1)
+    await expect(planner.getByRole('radio')).toBeChecked()
+    await expect(planner).toContainText(copy.suggested)
+    await expect(brief).toHaveCount(0)
+    await preview.click()
+    await expect(brief).toContainText(active.question)
+    await expect(brief).toContainText(target)
+    await expect(brief).toContainText(copy.evidence)
+    await expect(brief.getByLabel(copy.proof)).toHaveValue(copy.proofText)
+    await brief.getByLabel(copy.check).fill('Private draft')
+    await page.getByText('Render again').click()
+    await expect(brief.getByLabel(copy.check)).toHaveValue('Private draft')
+    await url.fill(`${target}?invalid=1`)
+    await expect(brief).toHaveCount(0)
+    await expect(preview).toBeDisabled()
+    await url.fill(target)
+    await preview.click()
+    await expect(brief.getByLabel(copy.check)).toHaveValue(copy.checkText)
+    await choose.selectOption('temporary')
+    await expect(brief).toHaveCount(0)
+    await planner.getByRole('textbox', { name: copy.temporary }).fill('Private question')
+    await preview.click()
+    await expect(brief).toContainText('Private question')
+    await page.getByText('Switch client').click()
+    await expect(planner).toContainText(copy.empty)
+    await expect(planner).not.toContainText(active.question)
+    await expect(url).toHaveValue('')
+    await expect(planner.getByRole('textbox', { name: copy.temporary })).toHaveValue('')
+    await expect(brief).toHaveCount(0)
+    await planner.getByRole('textbox', { name: copy.temporary }).fill('Private question')
+    await url.fill(target)
+    await preview.click()
+    await planner.getByText(copy.clear).click()
+    await expect(url).toHaveValue('')
+    await expect(brief).toHaveCount(0)
+    await url.fill(target)
+    await page.getByText('Renew session').click()
+    await expect(url).toHaveValue('')
+    status = 503
+    await page.getByText('Switch client').click()
+    await expect(planner.getByRole('alert')).toHaveText(copy.readError)
+    status = 403
+    await planner.getByText(copy.retry).click()
+    await expect(planner.getByRole('alert')).toHaveText(copy.denied)
+    await expect(planner.getByRole('textbox')).toHaveCount(0)
+    await expect(planner).not.toContainText(active.question)
+    status = 200
+    await page.reload()
+    await expect(choose).toHaveValue('')
+    await expect(url).toHaveValue('')
+    await expect(page).toHaveURL(address)
+    expect(reads).toEqual(['aurora', 'other', 'other', 'aurora', 'aurora', 'aurora'])
+    expect(unexpected).toEqual([])
+  })
+}

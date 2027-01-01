@@ -1,0 +1,146 @@
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
+import { useTranslations } from 'next-intl'
+import { Button } from '@/components/ui/button'
+import { readReviewQuestions, type ReviewQuestion, type ReviewQuestions } from '@/lib/prompts/review-questions'
+import { normalizeSuggestedPage } from '@/lib/site-audit-sample'
+
+type Props = { clientId: string; origin: string }
+type Target = { url: string; source: string }
+
+const field = 'mt-1.5 block min-h-11 w-full min-w-0 rounded-lg border border-neutral-7 bg-background px-3 py-2 text-base font-normal text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:text-sm'
+const privateInput = { autoComplete: 'off', spellCheck: false, autoCorrect: 'off', autoCapitalize: 'none' } as const
+
+export function PageReviewPlanner({ clientId, origin }: Props) {
+  const translate = useTranslations('siteSample.review')
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) setAttempt(previous => previous + 1)
+    }
+    window.addEventListener('pageshow', restore)
+    return () => window.removeEventListener('pageshow', restore)
+  }, [])
+
+  return (
+    <section aria-labelledby="page-review-title" data-testid="page-review" className="mt-6 min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 text-sm text-foreground print:hidden sm:p-6">
+      <h2 className="text-lg font-semibold tracking-tight" id="page-review-title">{translate('title')}</h2>
+      <QuestionBank key={`${clientId}:${origin}:${attempt}`} clientId={clientId} origin={origin}
+        retry={() => setAttempt(previous => previous + 1)} />
+    </section>
+  )
+}
+
+function QuestionBank({ clientId, origin, retry }: Props & { retry: () => void }) {
+  const translate = useTranslations('siteSample.review')
+  const [bank, setBank] = useState<ReviewQuestions | null>(null)
+  const [revision, setRevision] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    void readReviewQuestions(clientId, controller.signal).then(result => {
+      if (!controller.signal.aborted) setBank(result)
+    })
+    return () => controller.abort()
+  }, [clientId])
+
+  if (!bank) return <p role="status">{translate('loading')}</p>
+  if (bank.state === 'denied') return <p role="alert">{translate('denied')}</p>
+  if (bank.state !== 'ready') return (
+    <div className="flex flex-wrap items-center gap-3">
+      <p role="alert">{translate('readError')}</p>
+      <Button type="button" variant="outline" className="min-h-11" onClick={retry}>{translate('retry')}</Button>
+    </div>
+  )
+  return <ReviewForm key={revision} origin={origin} questions={bank.questions} clear={() => setRevision(previous => previous + 1)} />
+}
+
+function ReviewForm({ origin, questions, clear }: { origin: string; questions: ReviewQuestion[]; clear: () => void }) {
+  const translate = useTranslations('siteSample.review')
+  const [choice, setChoice] = useState(questions.length ? '' : 'temporary')
+  const [temporary, setTemporary] = useState('')
+  const [input, setInput] = useState('')
+  const [preview, setPreview] = useState(false)
+  const saved = questions.find(item => item.id === choice)
+  const question = saved?.question ?? (choice === 'temporary' ? temporary.trim() : '')
+  const context = (item: ReviewQuestion) => `${item.market || translate('unknownMarket')} · ${item.language || translate('unknownLanguage')}`
+  const url = normalizeSuggestedPage(origin, input)
+  const target = url ? { url, source: translate('suggested') } : null
+
+  return (
+    <>
+      {questions.length > 0 ? (
+        <label className="block font-semibold">
+          {translate('question')}
+          <select className={field} autoComplete="off" value={choice} onChange={event => {
+            setChoice(event.target.value)
+            setPreview(false)
+          }}>
+            <option value="">{translate('choose')}</option>
+            {questions.map(item => <option key={item.id} value={item.id}>{context(item)} · {item.question}</option>)}
+            <option value="temporary">{translate('temporary')}</option>
+          </select>
+        </label>
+      ) : <p role="status" className="text-muted-foreground">{translate('empty')}</p>}
+      {choice === 'temporary' && (
+        <label className="block font-semibold">
+          {translate('temporary')}
+          <textarea {...privateInput} className={field} rows={2} maxLength={500} value={temporary}
+            onChange={event => { setTemporary(event.target.value); setPreview(false) }} />
+        </label>
+      )}
+      <label className="block font-semibold">
+        {translate('url')}
+        <textarea {...privateInput} className={`${field} resize-y wrap-anywhere`} dir="ltr" inputMode="url" rows={2}
+          placeholder={`${origin}/`} maxLength={2049} value={input} aria-invalid={!!input && !url}
+          aria-describedby="page-review-guidance" onChange={event => { setInput(event.target.value); setPreview(false) }} />
+      </label>
+      <p id="page-review-guidance" role="status" className="wrap-anywhere text-muted-foreground">
+        {input && !url ? translate('invalid', { origin }) : translate('notFetched')}
+      </p>
+      {target && (
+        <label className="flex min-h-11 items-start gap-3 rounded-lg border border-primary bg-primary/5 p-3">
+          <input type="radio" className="mt-1 size-4 shrink-0 accent-primary" checked readOnly />
+          <span className="min-w-0">
+            <span className="block font-medium">{target.source}</span>
+            <bdi dir="ltr" className="wrap-anywhere">{target.url}</bdi>
+          </span>
+        </label>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" disabled={!question || !target || preview} className="min-h-11" onClick={() => setPreview(true)}>
+          {translate('preview')}
+        </Button>
+        <Button type="button" variant="outline" className="min-h-11" onClick={clear}>{translate('clear')}</Button>
+      </div>
+      {preview && target && question && (
+        <Brief question={question} context={saved ? context(saved) : translate('temporary')} target={target} />
+      )}
+    </>
+  )
+}
+
+function Brief({ question, context, target }: { question: string; context: string; target: Target }) {
+  const translate = useTranslations('siteSample.review')
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { heading.current?.focus() }, [])
+
+  return (
+    <section aria-labelledby="page-brief-title" className="space-y-3 wrap-anywhere rounded-lg bg-neutral-2 p-4">
+      <h3 id="page-brief-title" className="scroll-mt-24 text-base font-semibold" tabIndex={-1} ref={heading}>
+        {translate('provisional')}
+      </h3>
+      <p><span className="block text-muted-foreground">{context}</span>{question}</p>
+      <p><span className="block text-muted-foreground">{target.source}</span><bdi dir="ltr">{target.url}</bdi></p>
+      <p className="text-muted-foreground">{translate('evidence')}</p>
+      <label className="block font-semibold">
+        {translate('check')}
+        <textarea {...privateInput} className={field} rows={3} maxLength={1000} defaultValue={translate('checkText')} />
+      </label>
+      <label className="block font-semibold">
+        {translate('proof')}
+        <textarea {...privateInput} className={field} rows={3} maxLength={1000} defaultValue={translate('proofText')} />
+      </label>
+    </section>
+  )
+}

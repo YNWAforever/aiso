@@ -40,7 +40,7 @@ async function render(score: unknown, collectionEvidence: unknown) {
   h.sql.mockImplementation(async (strings: TemplateStringsArray) => {
     const query = strings.join('?')
     if (query.includes('from scans')) {
-      return [{ id: SCAN, account_id: 'account-a', domain: 'example.com', score, grade: 'F', created_at: '2026-10-01T08:00:00.000Z', results: { evidence: collectionEvidence } }]
+      return [{ id: SCAN, account_id: 'account-a', url: 'https://example.com', domain: 'example.com', score, grade: 'F', created_at: '2026-10-01T08:00:00.000Z', results: { evidence: collectionEvidence } }]
     }
     return []
   })
@@ -52,6 +52,7 @@ describe.each(['en', 'zh-HK'] as const)('canonical scan result collection status
   beforeEach(() => { h.lang = lang })
 
   it.each([
+    ['failed', 401, 74],
     ['failed', 403, '14.17'],
     ['blocked', 429, 0],
     ['failed', 503, 52],
@@ -59,6 +60,7 @@ describe.each(['en', 'zh-HK'] as const)('canonical scan result collection status
     const page = await render(score, evidence(collection, httpStatus))
     const rendered = elements(page)
     expect(rendered.some(element => element.type === ResultsStep)).toBe(false)
+    expect(rendered.some(element => element.props.origin)).toBe(false)
     expect(text(page)).toContain((lang === 'en' ? en : zh).portfolio.scanIncomplete)
     expect(rendered.find(element => element.props.href === `/${lang}/dashboard/${CLIENT}/actions/scan?scanId=${SCAN}`)).toBeDefined()
     expect(rendered.some(element => typeof element.props.href === 'string' && element.props.href.includes('/reports/new'))).toBe(false)
@@ -67,6 +69,7 @@ describe.each(['en', 'zh-HK'] as const)('canonical scan result collection status
   it.each([undefined, { schemaVersion: 'unsupported' }])('explains unavailable collection evidence instead of showing a score: %j', async collectionEvidence => {
     const page = await render('14.17', collectionEvidence)
     expect(elements(page).some(element => element.type === ResultsStep)).toBe(false)
+    expect(elements(page).some(element => element.props.origin)).toBe(false)
     expect(text(page)).toContain((lang === 'en' ? en : zh).portfolio.scanUnknown)
     expect(elements(page).some(element => element.props.href === `/${lang}/dashboard/${CLIENT}/actions/scan?scanId=${SCAN}`)).toBe(true)
   })
