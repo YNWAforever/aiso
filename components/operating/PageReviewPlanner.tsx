@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { SiteSamplePreview, type ReviewTarget } from '@/components/operating/SiteSamplePreview'
 import { readReviewQuestions, type ReviewQuestion, type ReviewQuestions } from '@/lib/prompts/review-questions'
 import { normalizeSuggestedPage } from '@/lib/site-audit-sample'
-import { boundList, MAX_LIST_CHARS, splitList } from '@/lib/page-review-lists'
+import { boundList, MAX_LIST_CHARS, splitList, updateBoundList } from '@/lib/page-review-lists'
 
 type Props = { clientId: string; origin: string }
 
@@ -28,15 +28,18 @@ export function PageReviewPlanner({ clientId, origin }: Props) {
     <section aria-labelledby="page-review-title" data-testid="page-review" className="mt-6 min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 text-sm text-foreground print:hidden sm:p-6">
       <h2 className="text-lg font-semibold tracking-tight" id="page-review-title">{translate('title')}</h2>
       <QuestionBank key={`${clientId}:${origin}:${attempt}`} clientId={clientId} origin={origin}
-        retry={() => setAttempt(previous => previous + 1)} />
+        retry={() => setAttempt(previous => previous + 1)} resumeFocus={attempt > 0} />
     </section>
   )
 }
 
-function QuestionBank({ clientId, origin, retry }: Props & { retry: () => void }) {
+function QuestionBank({ clientId, origin, retry, resumeFocus }: Props & { retry: () => void; resumeFocus: boolean }) {
   const translate = useTranslations('siteSample.review')
   const [bank, setBank] = useState<ReviewQuestions | null>(null)
   const [revision, setRevision] = useState(0)
+  const loadingRef = useRef<HTMLParagraphElement>(null)
+  const alertRef = useRef<HTMLParagraphElement>(null)
+  const retryRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     const controller = new AbortController()
     void readReviewQuestions(clientId, controller.signal).then(result => {
@@ -45,18 +48,26 @@ function QuestionBank({ clientId, origin, retry }: Props & { retry: () => void }
     return () => controller.abort()
   }, [clientId])
 
-  if (!bank) return <p role="status">{translate('loading')}</p>
-  if (bank.state === 'denied') return <p role="alert">{translate('denied')}</p>
+  useEffect(() => {
+    if (!resumeFocus) return
+    if (bank === null) loadingRef.current?.focus()
+    else if (bank.state === 'denied') alertRef.current?.focus()
+    else if (bank.state === 'error') retryRef.current?.focus()
+  }, [bank, resumeFocus])
+
+  if (!bank) return <p role="status" tabIndex={-1} ref={loadingRef} className="w-fit rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">{translate('loading')}</p>
+  if (bank.state === 'denied') return <p role="alert" tabIndex={-1} ref={alertRef} className="w-fit rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">{translate('denied')}</p>
   if (bank.state !== 'ready') return (
     <div className="flex flex-wrap items-center gap-3">
-      <p role="alert">{translate('readError')}</p>
-      <Button type="button" variant="outline" className="min-h-11" onClick={retry}>{translate('retry')}</Button>
+      <p role="alert" tabIndex={-1} ref={alertRef} className="w-fit rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">{translate('readError')}</p>
+      <Button ref={retryRef} type="button" variant="outline" className="min-h-11" onClick={retry}>{translate('retry')}</Button>
     </div>
   )
-  return <ReviewForm key={revision} origin={origin} questions={bank.questions} clear={() => setRevision(previous => previous + 1)} />
+  return <ReviewForm key={revision} origin={origin} questions={bank.questions} autoFocus={resumeFocus || revision > 0}
+    clear={() => setRevision(previous => previous + 1)} />
 }
 
-function ReviewForm({ origin, questions, clear }: { origin: string; questions: ReviewQuestion[]; clear: () => void }) {
+function ReviewForm({ origin, questions, clear, autoFocus }: { origin: string; questions: ReviewQuestion[]; clear: () => void; autoFocus: boolean }) {
   const translate = useTranslations('siteSample.review')
   const [choice, setChoice] = useState(questions.length ? '' : 'temporary')
   const [temporary, setTemporary] = useState('')
@@ -64,6 +75,11 @@ function ReviewForm({ origin, questions, clear }: { origin: string; questions: R
   const [preview, setPreview] = useState(false)
   const [usingLists, setUsingLists] = useState(false)
   const [selection, setSelection] = useState<ReviewTarget | null>(null)
+  const selectRef = useRef<HTMLSelectElement>(null)
+  const temporaryRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (autoFocus) (questions.length ? selectRef.current : temporaryRef.current)?.focus()
+  }, [autoFocus, questions.length])
   const saved = questions.find(item => item.id === choice)
   const question = saved?.question ?? (choice === 'temporary' ? temporary.trim() : '')
   const context = (item: ReviewQuestion) => `${item.market || translate('unknownMarket')} · ${item.language || translate('unknownLanguage')}`
@@ -81,7 +97,7 @@ function ReviewForm({ origin, questions, clear }: { origin: string; questions: R
         <>
           <label className="block font-semibold">
             {translate('question')}
-            <select className={field} autoComplete="off" value={choice} onChange={event => {
+            <select ref={selectRef} className={field} autoComplete="off" value={choice} onChange={event => {
               setChoice(event.target.value)
               setPreview(false)
             }}>
@@ -96,7 +112,7 @@ function ReviewForm({ origin, questions, clear }: { origin: string; questions: R
       {choice === 'temporary' && (
         <label className="block font-semibold">
           {translate('temporary')}
-          <textarea {...privateInput} className={field} rows={2} maxLength={500} value={temporary}
+          <textarea {...privateInput} ref={temporaryRef} className={field} rows={2} maxLength={500} value={temporary}
             onChange={event => { setTemporary(event.target.value); setPreview(false) }} />
         </label>
       )}
@@ -114,13 +130,14 @@ function ReviewForm({ origin, questions, clear }: { origin: string; questions: R
         </>
       )}
       {!usingLists && target && (
-        <label className="flex min-h-11 items-start gap-3 rounded-lg border border-primary bg-primary/5 p-3">
-          <input type="radio" className="mt-1 size-4 shrink-0 accent-primary" checked readOnly />
+        <div role="status" data-testid="suggested-page" className="flex min-h-11 items-start gap-3 rounded-lg border border-primary bg-primary/5 p-3">
+          <span aria-hidden="true" className="mt-1 inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-primary text-[10px] font-bold leading-none text-primary-foreground">✓</span>
           <span className="min-w-0">
+            <span className="sr-only">{translate('selectedPage')}</span>
             <span className="block font-medium">{target.source}</span>
             <bdi dir="ltr" className="wrap-anywhere">{target.url}</bdi>
           </span>
-        </label>
+        </div>
       )}
       <details onToggle={event => {
         setUsingLists(event.currentTarget.open)
@@ -163,7 +180,7 @@ function PageLists({ origin, selectedUrl, onSelect }: {
               {translate(key)}
               <textarea {...privateInput} className={field} dir="ltr" rows={4} value={lists[key].text}
                 onChange={event => {
-                  setLists(current => ({ ...current, [key]: boundList(event.target.value) }))
+                  setLists(current => ({ ...current, [key]: updateBoundList(current[key], event.target.value) }))
                   setSample(null)
                   onSelect(null)
                 }} />

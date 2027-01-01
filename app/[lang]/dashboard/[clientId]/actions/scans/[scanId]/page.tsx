@@ -51,6 +51,8 @@ export default async function ActionsScanResultPage({
   const evidence = readScanEvidence(scan.results?.evidence)
   const sameSite = origin && evidence?.requested.origin === origin
     && evidence.evaluated.origin === origin && evidence.final?.origin === origin
+  const redirectedOrigin = !sameSite && origin && evidence?.requested.origin === origin
+    && evidence.evaluated.origin === origin ? normalizeReviewOrigin(evidence.final?.origin) : null
 
   return (
     <main className="mx-auto w-full min-w-0 max-w-3xl px-4 pb-10 sm:px-6">
@@ -67,7 +69,11 @@ export default async function ActionsScanResultPage({
           {sameSite ? (
             <PageReviewPlanner key={crypto.randomUUID()} origin={origin} clientId={clientId} />
           ) : (
-            <p role="status" className="mt-5 text-sm text-muted-foreground print:hidden">{t('page_review_no_origin')}</p>
+            <p role="status" className="mt-5 text-sm text-muted-foreground print:hidden">
+              {redirectedOrigin && redirectedOrigin !== origin
+                ? t('page_review_redirected', { origin: redirectedOrigin })
+                : t('page_review_no_origin')}
+            </p>
           )}
         </>
       ) : (

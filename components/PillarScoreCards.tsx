@@ -1,5 +1,6 @@
 import { useTranslations } from 'next-intl'
-import { resolvePillarScores, isPillarScoreStored, type PillarKey } from '@/lib/pillar-scores'
+import { PILLAR_WEIGHTS, resolvePillarScores, isPillarScoreStored, type PillarEvidenceInputs, type PillarKey } from '@/lib/pillar-scores'
+import { topicalAuthorityState } from '@/lib/topical-authority-evidence'
 
 type Tone = 'light' | 'dashboard'
 
@@ -12,6 +13,33 @@ type Props = {
 }
 
 const PILLAR_ORDER: PillarKey[] = ['seo', 'aeo', 'geo']
+const topicalKey = Object.keys(PILLAR_WEIGHTS.geo).find(key => key.startsWith('c19_'))
+
+/** Display-only count projection: the stored snapshot, pillar score and coverage remain untouched. */
+function displayedPassing(
+  key: PillarKey,
+  passing: number,
+  results: Record<string, unknown>,
+  evidenceInputs?: PillarEvidenceInputs,
+): number {
+  if (key !== 'geo' || !topicalKey || passing === 0) return passing
+  const raw = results[topicalKey]
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || (raw as { status?: unknown }).status !== 'pass'
+    || topicalAuthorityState(raw) === 'observed') return passing
+  const rawEvidence = results.evidence
+  const observations = evidenceInputs ?? (
+    rawEvidence && typeof rawEvidence === 'object' && !Array.isArray(rawEvidence)
+    && 'checks' in rawEvidence && rawEvidence.checks && typeof rawEvidence.checks === 'object' && !Array.isArray(rawEvidence.checks)
+      ? rawEvidence.checks as PillarEvidenceInputs
+      : undefined
+  )
+  const observation = observations?.[topicalKey]
+  const included = observation
+    ? observation.collection === 'complete' && observation.applicability === 'applicable' && observation.assessment === 'pass'
+    : passing > Object.keys(PILLAR_WEIGHTS.geo).filter(other => other !== topicalKey
+      && results[other] && typeof results[other] === 'object' && (results[other] as { status?: unknown }).status === 'pass').length
+  return included ? Math.max(0, passing - 1) : passing
+}
 
 export function PillarScoreCards({ results, tone = 'light', evidenceInputs }: Props) {
   const t = useTranslations('pillarCards')
@@ -36,6 +64,7 @@ export function PillarScoreCards({ results, tone = 'light', evidenceInputs }: Pr
       <div className="grid gap-3 sm:grid-cols-3">
         {PILLAR_ORDER.map((key) => {
           const score = snapshot[key]
+          const passing = displayedPassing(key, score.passing, results, evidenceInputs)
 
           return (
             <article key={key} data-pillar={key} className={cardClass}>
@@ -71,7 +100,7 @@ export function PillarScoreCards({ results, tone = 'light', evidenceInputs }: Pr
 
               <p className={`mt-3 text-xs ${mutedClass}`}>{t('coverage')}: {Math.round(score.coverage * 10000) / 100}%</p>
               <p className={`mt-3 text-xs tabular-nums ${mutedClass}`}>
-                {t('checkCounts', { passing: score.passing, warnings: score.warnings, failing: score.failing })}
+                {t('checkCounts', { passing, warnings: score.warnings, failing: score.failing })}
               </p>
             </article>
           )

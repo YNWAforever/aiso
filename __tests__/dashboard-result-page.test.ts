@@ -108,16 +108,29 @@ describe('canonical scan result page brand scoping', () => {
     },
   )
 
-  it('does not silently switch the proposed site after a cross-origin redirect', async () => {
+  it.each(['en', 'zh-HK'] as const)('does not switch sites after a cross-origin redirect and suggests scanning the final origin (%s)', async lang => {
     const saved = scan()
     saved.results.evidence = buildScanEvidence({
       requestedUrl: saved.url, evaluatedUrl: saved.url, industry: null, region: null, sitemapSource: null,
       checks: {}, observations: [{ check: 'page', collection: 'complete', httpStatus: 200, target: { origin: 'https://redirect.example' } }],
     })
     h.sql.mockResolvedValue([saved])
-    const elements = renderedElements(await renderPage())
+    const elements = renderedElements(await renderPage({ lang }))
     expect(elements.some(element => element.type === ResultsStep)).toBe(true)
     expect(elements.some(element => element.props.origin)).toBe(false)
+    const messages = lang === 'en' ? en : zh
+    const notice = messages.dashboard.page_review_redirected.replace('{origin}', 'https://redirect.example')
+    expect(elements.some(element => element.props.children === notice)).toBe(true)
+    expect(notice).toContain(lang === 'en' ? 'Run a new scan' : '重新掃描')
+    expect(notice).toContain('https://redirect.example')
+  })
+
+  it.each(['en', 'zh-HK'] as const)('keeps the generic unavailable message when no final address can be suggested (%s)', async lang => {
+    h.sql.mockResolvedValue([scan({ url: 'https://example.com/path', domain: 'example.com' })])
+    const elements = renderedElements(await renderPage({ lang }))
+    const messages = lang === 'en' ? en : zh
+    expect(elements.some(element => element.props.origin)).toBe(false)
+    expect(elements.some(element => element.props.children === messages.dashboard.page_review_no_origin)).toBe(true)
   })
 
   it('does not start a scan or question lookup if authentication fails', async () => {

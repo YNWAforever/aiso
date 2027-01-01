@@ -33,6 +33,7 @@ test.beforeAll(async () => {
 
 const target = 'https://catalog.example/products/mini'
 const active = { id: 'one', client_id: 'aurora', question: 'Installation included?', market: 'HK', language: 'zh-HK', is_active: true }
+const warranty = { ...active, id: 'three', question: 'What warranty applies?' }
 
 for (const lang of ['en', 'zh-HK'] as const) {
   const copy = (lang === 'en' ? en : zh).siteSample.review
@@ -64,7 +65,7 @@ for (const lang of ['en', 'zh-HK'] as const) {
         return route.abort()
       }
       reads.push(match[1])
-      const prompts = match[1] === 'aurora' ? [active, { ...active, id: 'two', question: 'Paused?', is_active: false }] : []
+      const prompts = match[1] === 'aurora' ? [active, { ...active, id: 'two', question: 'Paused?', is_active: false }, warranty] : []
       return route.fulfill({ status, json: { prompts } })
     })
 
@@ -76,10 +77,15 @@ for (const lang of ['en', 'zh-HK'] as const) {
     const brief = planner.getByRole('region', { name: copy.provisional })
     await expect(choose).toContainText('HK · zh-HK · Installation included?')
     await expect(choose).not.toContainText('Paused?')
+    await expect(choose).toContainText('What warranty applies?')
     await choose.selectOption('one')
     await url.fill(target)
-    await expect(planner.getByRole('radio')).toHaveCount(1)
-    await expect(planner.getByRole('radio')).toBeChecked()
+    const suggested = planner.getByTestId('suggested-page')
+    await expect(suggested).toHaveAttribute('role', 'status')
+    await expect(suggested.locator('.sr-only')).toHaveText(copy.selectedPage)
+    await expect(suggested).toContainText(copy.suggested)
+    await expect(suggested).toContainText(target)
+    await expect(planner.getByRole('radio')).toHaveCount(0)
     await expect(planner).toContainText(copy.suggested)
     await expect(brief).toHaveCount(0)
     await preview.click()
@@ -90,6 +96,13 @@ for (const lang of ['en', 'zh-HK'] as const) {
     await brief.getByRole('textbox', { name: copy.check, exact: true }).fill('Private draft')
     await page.getByText('Render again').click()
     await expect(brief.getByRole('textbox', { name: copy.check, exact: true })).toHaveValue('Private draft')
+    await planner.getByText(copy.clear).click()
+    await expect(choose).toBeFocused()
+    await expect(choose).toHaveValue('')
+    await expect(url).toHaveValue('')
+    await expect(brief).toHaveCount(0)
+    await choose.selectOption('one')
+    await url.fill(target)
     await url.fill(`${target}?invalid=1`)
     await expect(brief).toHaveCount(0)
     await expect(preview).toBeDisabled()
@@ -147,15 +160,23 @@ for (const lang of ['en', 'zh-HK'] as const) {
     await planner.getByText(copy.clear).click()
     await expect(url).toHaveValue('')
     await expect(brief).toHaveCount(0)
+    await expect(planner.getByRole('textbox', { name: copy.temporary, exact: true })).toBeFocused()
     await url.fill(target)
     await page.getByText('Renew session').click()
     await expect(url).toHaveValue('')
     status = 503
     await page.getByText('Switch client').click()
     await expect(planner.getByRole('alert')).toHaveText(copy.readError)
+    await planner.getByRole('button', { name: copy.retry }).click()
+    await expect(planner.getByRole('button', { name: copy.retry })).toBeFocused()
+    status = 200
+    await planner.getByRole('button', { name: copy.retry }).click()
+    await expect(choose).toBeFocused()
+    await expect(planner).not.toContainText(copy.readError)
     status = 403
-    await planner.getByText(copy.retry).click()
+    await page.getByText('Switch client').click()
     await expect(planner.getByRole('alert')).toHaveText(copy.denied)
+    await expect(planner.getByRole('alert')).toBeFocused()
     await expect(planner.getByRole('textbox')).toHaveCount(0)
     await expect(planner).not.toContainText(active.question)
     status = 200
@@ -163,7 +184,95 @@ for (const lang of ['en', 'zh-HK'] as const) {
     await expect(choose).toHaveValue('')
     await expect(url).toHaveValue('')
     await expect(page).toHaveURL(address)
-    expect(reads).toEqual(['aurora', 'other', 'other', 'aurora', 'aurora', 'aurora'])
+    expect(reads).toEqual(['aurora', 'other', 'other', 'aurora', 'aurora', 'aurora', 'other', 'aurora'])
+    expect(unexpected).toEqual([])
+  })
+}
+
+for (const lang of ['en', 'zh-HK'] as const) {
+  const messages = lang === 'en' ? en : zh
+  const copy = messages.siteSample.review
+  const lists = messages.siteSample.lists
+  test(`review guards stay observable without private storage (${lang})`, async ({ page }) => {
+    const address = `https://page-review.fixture/${lang}/guards`
+    const unexpected: string[] = []
+    page.on('pageerror', () => unexpected.push('browser error'))
+    await page.exposeFunction('unexpectedWrite', () => unexpected.push('storage write'))
+    await page.addInitScript(() => {
+      Storage.prototype.setItem = () => (window as Window & { unexpectedWrite?: () => void }).unexpectedWrite?.()
+    })
+    await page.route('**/*', route => {
+      const request = route.request()
+      if (request.method() === 'GET' && request.url() === address) {
+        return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html lang="${lang}"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script>${script.replaceAll('</script', '<\\/script')}</script></html>` })
+      }
+      if (request.method() === 'GET' && request.url() === 'https://page-review.fixture/fixture.css') return route.fulfill({ contentType: 'text/css', body: sheet })
+      if (request.method() === 'GET' && request.url() === 'https://page-review.fixture/api/dashboard/clients/aurora/prompts') {
+        return route.fulfill({ json: { prompts: [active, warranty] } })
+      }
+      unexpected.push(`${request.method()} ${new URL(request.url()).pathname}`)
+      return route.abort()
+    })
+
+    await page.goto(address)
+    const planner = page.getByTestId('page-review')
+    const choose = planner.getByRole('combobox')
+    const url = planner.getByRole('textbox', { name: copy.url, exact: true })
+    const preview = planner.getByRole('button', { name: copy.preview })
+    const brief = planner.getByRole('region', { name: copy.provisional })
+    await choose.selectOption('one')
+    await url.fill(target)
+
+    const suggested = planner.getByTestId('suggested-page')
+    await expect(suggested).toHaveAttribute('role', 'status')
+    await expect(suggested.locator('.sr-only')).toHaveText(copy.selectedPage)
+    await url.focus()
+    await page.keyboard.press('Tab')
+    await expect(planner.locator('summary')).toBeFocused()
+    await expect(planner.getByRole('radio')).toHaveCount(0)
+
+    await preview.click()
+    await expect(brief).toBeVisible()
+    await page.emulateMedia({ media: 'print' })
+    await expect(planner).toBeHidden()
+    await page.emulateMedia({ media: 'screen' })
+    await expect(planner).toBeVisible()
+
+    await choose.selectOption('three')
+    await expect(brief).toHaveCount(0)
+    await choose.selectOption('temporary')
+    const temporary = planner.getByRole('textbox', { name: copy.temporary, exact: true })
+    await temporary.fill('First temporary question')
+    await preview.click()
+    await expect(brief).toContainText('First temporary question')
+    await temporary.fill('Changed temporary question')
+    await expect(brief).toHaveCount(0)
+    await preview.click()
+    await expect(brief).toContainText('Changed temporary question')
+
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))
+    await expect(choose).toHaveValue('')
+    await expect(url).toHaveValue('')
+    await expect(brief).toHaveCount(0)
+    await expect(temporary).toHaveCount(0)
+
+    await planner.locator('summary').click()
+    const sitemap = planner.getByRole('textbox', { name: lists.sitemap, exact: true })
+    const clipped = planner.getByRole('alert')
+    const shortened = lists.clipped.replace('{count}', '50000')
+    await sitemap.evaluate((element, value) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(element, value)
+      element.dispatchEvent(new Event('input', { bubbles: true }))
+    }, '/help\n'.repeat(9000))
+    await expect(clipped).toHaveText(shortened)
+    const retained = await sitemap.inputValue()
+    expect(retained.length).toBeGreaterThan(0)
+    expect(retained.length).toBeLessThan(50000)
+    await sitemap.press('Backspace')
+    expect((await sitemap.inputValue()).length).toBe(retained.length - 1)
+    await expect(clipped).toHaveText(shortened)
+    await sitemap.fill('')
+    await expect(clipped).toHaveCount(0)
     expect(unexpected).toEqual([])
   })
 }

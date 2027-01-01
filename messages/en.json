@@ -2062,6 +2062,7 @@
   "dashboard": {
     "scan_pass_basis": "Passes / all checks in each group. Missing checks and unverified topical estimates don’t count as passes.",
     "page_review_no_origin": "Page review unavailable: this scan does not identify one unambiguous site address.",
+    "page_review_redirected": "This scan redirected to {origin}. Run a new scan at the final address to review its pages.",
     "nav_start_work": "Start work",
     "nav_start_work_desc": "Conversation demo",
     "choose_saved_scan": "Choose a saved scan",
@@ -7208,6 +7209,7 @@
       "url": "Page URL",
       "invalid": "Enter a full page URL on {origin} without sign-in details, a query string or a file download.",
       "suggested": "Suggested by you",
+      "selectedPage": "Selected page",
       "lists": "Choose from URL lists instead",
       "notFetched": "Private preview only. No pages fetched, no changes saved.",
       "preview": "Preview brief",

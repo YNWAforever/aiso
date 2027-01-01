@@ -148,11 +148,35 @@ describe('client report snapshot', () => {
 
   it('renders truthful zh-HK summary text at runtime', () => {
     const snapshot = buildClientReportSnapshot({ ...input, locale: 'zh-HK', currentScan: {
-      ...input.currentScan, results: { evidence: comparableEvidence, c18_factual_density_data: { uniquenessStatus: 'observed', uniquenessScore: 90, qualityScore: 90 } },
+      ...input.currentScan, results: {
+        evidence: comparableEvidence,
+        c18_factual_density_data: { uniquenessStatus: 'observed', uniquenessScore: 90, qualityScore: 90 },
+        c19_topical_authority: { status: 'pass', message: 'topical_authority_pass', diagnostic: { collection: 'complete' } },
+      },
     } })
     expect(Object.values(snapshot.checks!).filter(status => status === 'pass')).toHaveLength(20)
 
     expect(snapshot.executiveSummary).toBe('本次掃描的基準分數為 72 分，可供日後比較。')
+  })
+
+  it.each([
+    ['observed', { status: 'pass', message: 'topical_authority_pass', diagnostic: { collection: 'complete' } }, 'pass', 20],
+    ['inferred', { status: 'pass', message: 'topical_authority_pass', diagnostic: { collection: 'partial', reason: 'inferred-only' } }, 'unknown', 19],
+    ['unavailable', { status: 'pass', message: 'topical_authority_pass', diagnostic: { collection: 'complete', reason: 'provider-fallback' } }, 'unknown', 19],
+    ['legacy', { status: 'pass', message: 'topical_authority_pass' }, 'unknown', 19],
+    ['missing', undefined, 'unknown', 19],
+  ] as const)('applies the observed C19 rule to new reports without rewriting saved scores: %s', (_name, c19, expectedC19, expectedPasses) => {
+    const results = {
+      evidence: comparableEvidence,
+      c18_factual_density_data: { uniquenessStatus: 'observed', uniquenessScore: 90, qualityScore: 90 },
+      c19_topical_authority: c19,
+    }
+    const before = structuredClone(results)
+    const snapshot = buildClientReportSnapshot({ ...input, currentScan: { ...input.currentScan, results } })
+    expect(snapshot.checks?.c19_topical_authority).toBe(expectedC19)
+    expect(Object.values(snapshot.checks!).filter(status => status === 'pass')).toHaveLength(expectedPasses)
+    expect(snapshot.score).toEqual({ current: 72, grade: 'B', comparisonState: 'baseline' })
+    expect(results).toEqual(before)
   })
 
   it.each([

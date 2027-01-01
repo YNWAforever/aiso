@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { normalizeReviewOrigin, normalizeSuggestedPage } from '@/lib/site-audit-sample'
 import { readReviewQuestions } from '@/lib/prompts/review-questions'
+import zh from '@/messages/zh-HK.json'
+import en from '@/messages/en.json'
 
 const origin = 'https://catalog.example'
 const active = {
@@ -94,5 +96,22 @@ describe('the private prompt-bank read', () => {
     expect(await readReviewQuestions('brand', signal)).toEqual({ state: 'error' })
     answer({ prompts: [{ ...active, language: null, market: null }] })
     expect(await readReviewQuestions('brand', signal)).toMatchObject({ state: 'ready', questions: [{ language: null, market: null }] })
+  })
+})
+
+describe('zh-HK review terminology', () => {
+  it('uses 審閱摘要 for the review brief and the matching question title consistently', () => {
+    const review = zh.siteSample.review
+    expect(review.title).toBe('哪個頁面應該回答這個問題？')
+    expect(review.preview).toBe('預覽審閱摘要')
+    expect(review.provisional).toBe('審閱摘要草稿（待核實）')
+    expect(review.empty).toContain('今次審閱')
+    const wording = Object.values(review).join(' ')
+    expect(wording).not.toMatch(/檢視簡報|最適合回答/)
+    expect(zh.dashboard.page_review_no_origin).toContain('頁面審閱')
+    expect(zh.dashboard.page_review_redirected).toContain('重新掃描')
+    expect(zh.dashboard.page_review_redirected).toContain('{origin}')
+    expect(en.siteSample.review.title).toBe('Which page should answer this question?')
+    expect(en.dashboard.page_review_redirected).toContain('{origin}')
   })
 })

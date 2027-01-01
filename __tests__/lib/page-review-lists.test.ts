@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boundList, splitList, MAX_LIST_CHARS } from '@/lib/page-review-lists'
+import { boundList, splitList, updateBoundList, MAX_LIST_CHARS } from '@/lib/page-review-lists'
 import { planSiteSample } from '@/lib/site-audit-sample'
 import catalog from '../fixtures/site-audit-sample.json'
 
@@ -16,6 +16,19 @@ describe('bounded pasted page lists', () => {
     expect(boundList('x'.repeat(MAX_LIST_CHARS + 1))).toEqual({ text: '', clipped: true })
     const exact = 'x'.repeat(MAX_LIST_CHARS)
     expect(boundList(exact)).toEqual({ text: exact, clipped: false })
+  })
+
+  it('keeps the shortening notice while a non-empty retained list is still missing its clipped suffix', () => {
+    const pasted = '/products/one\n'.repeat(4000)
+    const shortened = boundList(pasted)
+    expect(shortened.clipped).toBe(true)
+    expect(shortened.text.length).toBeLessThan(MAX_LIST_CHARS)
+    const afterBackspace = updateBoundList(shortened, shortened.text.slice(0, -1))
+    expect(afterBackspace.text).toBe(shortened.text.slice(0, -1))
+    expect(afterBackspace.clipped).toBe(true)
+    expect(updateBoundList(afterBackspace, '')).toEqual({ text: '', clipped: false })
+    expect(updateBoundList({ text: '/products/one', clipped: false }, '/products/two').clipped).toBe(false)
+    expect(updateBoundList(shortened, pasted).clipped).toBe(true)
   })
 
   it('keeps the original representative plan including the order, page types and omissions', () => {

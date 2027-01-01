@@ -233,6 +233,27 @@ describe('published client report resolver', () => {
     }
   })
 
+  it('keeps checks in an already saved public report byte-for-value identical', async () => {
+    const savedChecks = {
+      c1_robots: 'pass' as const,
+      c17_citation_density: 'pass' as const,
+      c19_topical_authority: 'pass' as const,
+      c20_chunkability: 'pass' as const,
+    }
+    h.resolvePublicClientReport.mockResolvedValueOnce({
+      ...published,
+      version: { ...published.version, snapshot: { ...snapshot, checks: savedChecks } },
+    })
+    const resolved = await resolvePublishedClientReport({
+      slug,
+      version: String(shareVersion),
+      signature: signature(),
+    })
+    expect(resolved?.dto.report.checks).toEqual(savedChecks)
+    expect(resolved?.dto.report.checks).not.toBe(savedChecks)
+    expect(savedChecks.c19_topical_authority).toBe('pass')
+  })
+
   it.each([
     ['unknown slug', null],
     ['draft', { ...published, report: { ...published.report, status: 'draft' } }],

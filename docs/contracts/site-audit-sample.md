@@ -115,3 +115,27 @@ observed topical result. Inferred, unavailable and legacy passes do not add
 to either numerator. A complete-looking public evidence envelope cannot
 upgrade such a pass. Inferred details ask a reviewer to check the pages and
 links, not to rely on the estimate as an observed content finding.
+
+The same observed rule applies to new client-report snapshots and to the GEO
+pillar card's displayed pass count. A stored pillar snapshot is not rewritten:
+its score, coverage and counts stay in the record, and only the displayed pass
+count excludes a non-observed C19 pass that the stored aggregate included.
+Already saved report versions are read verbatim under their original rule.
+
+A scan that redirects to another origin keeps the strict-origin refusal and
+does not open the planner. When the validated final origin differs, the notice
+names it and asks the owner to run a new scan at that final address. Generic
+invalid or ambiguous scans keep the generic notice. The pasted-list planner
+and the single-page suggestion intentionally have different validation:
+`planSiteSample` remains unchanged, while the single-page field rejects
+additional encoded query, fragment, backslash and downloadable-document forms.
+Until a later approved planner version, lists remain more permissive and never
+fetch anything.
+
+The list-shortening notice survives edits to non-empty retained text, including
+Backspace, because the clipped suffix is still missing. Emptying that list
+clears the notice. Clear all returns keyboard focus to the first form control;
+retrying questions focuses the repeated retry control or denial alert on an
+unsuccessful retry, and the first applicable form control when questions load.
+The single suggested page is announced as a selected-page status rather than
+a non-functional radio control, so it adds no Tab stop.

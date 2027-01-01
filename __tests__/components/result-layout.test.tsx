@@ -7,6 +7,8 @@ import { buildPublicResultSummary } from '@/lib/result-access'
 import { buildScanEvidence } from '@/lib/scan-evidence'
 import { CORE_PTS, GEO_PTS } from '@/lib/scoring'
 import type { Scan } from '@/lib/types'
+import en from '@/messages/en.json'
+import zh from '@/messages/zh-HK.json'
 
 vi.mock('@/components/result/ClaimScanOnReturn', () => ({
   ClaimScanOnReturn: ({ continuation }: { continuation?: string }) => continuation === 'save'
@@ -38,6 +40,16 @@ function render(owned: boolean, locale = 'en', continuation?: ResultContinuation
 }
 
 describe('result page layout', () => {
+  it.each(['en', 'zh-HK'] as const)('identifies a historical C19 owner row by key when its stored message is not a current code (%s)', locale => {
+    const row = scan(true)
+    row.results['c19_topical_authority'] = { status: 'pass', message: 'legacy_authority_snapshot', details: 'legacy raw detail must stay hidden' }
+    const html = renderWithIntl(<ResultClient lang={locale} summary={buildPublicResultSummary(row)} fullScan={row} />, locale)
+    const messages = locale === 'en' ? en : zh
+    expect(html).toContain(messages.checkItem.legacy)
+    expect(html).not.toContain('legacy_authority_snapshot')
+    expect(html).not.toContain('legacy raw detail must stay hidden')
+  })
+
   it('shows score, potential, top fixes, gauges, heatmap and list in that order', () => {
     const html = render(false)
     const order = ['data-testid="score-reveal"', 'data-testid="potential-score-bar"', 'data-testid="result-top-issue"', 'pillars-title', 'data-testid="check-heatmap"', 'list-title']

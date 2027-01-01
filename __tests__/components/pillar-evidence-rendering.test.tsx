@@ -3,6 +3,7 @@ import { PillarScoreCards } from '@/components/PillarScoreCards'
 import { ScanEvidencePanel } from '@/components/result/ScanEvidencePanel'
 import type { OwnedResultEvidence } from '@/lib/result-evidence'
 import { renderWithIntl } from '../helpers/intl'
+import { PILLAR_SCORE_VERSION } from '@/lib/pillar-scores'
 
 const metrics = { earned: 0, maximum: 50, coverage: 0, checks: 11, covered: 0, passing: 0, warnings: 0, failing: 0 }
 const snapshot = (state: 'insufficient_evidence' | 'provisional' | 'scored', score: number | null, coverage: number) => ({
@@ -33,6 +34,54 @@ describe('pillar evidence rendering', () => {
     const html = renderWithIntl(<PillarScoreCards results={{ pillarScores: legacy }} />)
     expect(html).toContain('Historical stored score')
     expect(html).not.toContain('Recalculated')
+  })
+
+  it.each([
+    ['legacy', undefined],
+    ['inferred', { collection: 'partial', reason: 'inferred-only' }],
+  ] as const)('does not count a %s C19 pass on a stored GEO card while preserving its score and snapshot', (_name, diagnostic) => {
+    const stored = {
+      methodologyVersion: PILLAR_SCORE_VERSION,
+      seo: { earned: 0, maximum: 50, coverage: 0, checks: 11, covered: 0, passing: 0, warnings: 0, failing: 0, state: 'insufficient_evidence' as const, score: null },
+      aeo: { earned: 0, maximum: 50, coverage: 0, checks: 9, covered: 0, passing: 0, warnings: 0, failing: 0, state: 'insufficient_evidence' as const, score: null },
+      geo: { earned: 7, maximum: 30, coverage: 1, checks: 6, covered: 6, passing: 1, warnings: 0, failing: 5, state: 'scored' as const, score: 23 },
+    }
+    const results = {
+      pillarScores: stored,
+      c19_topical_authority: { status: 'pass', message: 'topical_authority_pass', ...(diagnostic ? { diagnostic } : {}) },
+      c20_chunkability: { status: 'fail', message: 'chunks_missing' },
+    }
+    const before = structuredClone(results)
+    for (const [locale, expected] of [['en', '0 pass ·'], ['zh-HK', '0 通過 ·']] as const) {
+      const html = renderWithIntl(<PillarScoreCards results={results} />, locale)
+      const geo = html.match(/<article[^>]*data-pillar="geo"[\s\S]*?<\/article>/)?.[0] ?? ''
+      expect(geo).toContain(expected)
+      expect(geo).toContain('>23<span')
+      expect(html).toContain(locale === 'en' ? 'Stored scan diagnostic' : '已儲存的掃描診斷')
+    }
+    expect(results).toEqual(before)
+    expect(stored.geo).toMatchObject({ passing: 1, score: 23 })
+  })
+
+  it('keeps a stored GEO pass from another check when evidence shows C19 was not covered', () => {
+    const stored = {
+      methodologyVersion: PILLAR_SCORE_VERSION,
+      seo: { earned: 0, maximum: 50, coverage: 0, checks: 11, covered: 0, passing: 0, warnings: 0, failing: 0, state: 'insufficient_evidence' as const, score: null },
+      aeo: { earned: 0, maximum: 50, coverage: 0, checks: 9, covered: 0, passing: 0, warnings: 0, failing: 0, state: 'insufficient_evidence' as const, score: null },
+      geo: { earned: 7, maximum: 30, coverage: 7 / 30, checks: 6, covered: 1, passing: 1, warnings: 0, failing: 0, state: 'insufficient_evidence' as const, score: null },
+    }
+    const results = {
+      pillarScores: stored,
+      evidence: { checks: {
+        c19_topical_authority: { collection: 'partial', applicability: 'applicable', assessment: 'pass' },
+        c20_chunkability: { collection: 'complete', applicability: 'applicable', assessment: 'pass' },
+      } },
+      c19_topical_authority: { status: 'pass', message: 'topical_authority_pass', diagnostic: { collection: 'partial', reason: 'inferred-only' } },
+      c20_chunkability: { status: 'pass', message: 'chunks_good' },
+    }
+    const html = renderWithIntl(<PillarScoreCards results={results} />)
+    const geo = html.match(/<article[^>]*data-pillar="geo"[\s\S]*?<\/article>/)?.[0] ?? ''
+    expect(geo).toContain('1 pass ·')
   })
 })
 
