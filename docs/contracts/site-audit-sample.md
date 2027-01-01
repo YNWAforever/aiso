@@ -107,3 +107,11 @@ C19's historical depth adjustment is retained inside the score formula but
 is not emitted as a finding. New check results omit the orphan field; saved
 results are immutable and the report views never show that field. A model
 estimate based on URLs is labelled as inferred rather than observed.
+
+The saved scan pass indicators use the full configured denominator: 20 overall,
+5 Core, 11 Extended, 4 GEO. Missing results stay in the denominator; these
+fractions are not failure rates or the weighted score. A C19 pass needs an
+observed topical result. Inferred, unavailable and legacy passes do not add
+to either numerator. A complete-looking public evidence envelope cannot
+upgrade such a pass. Inferred details ask a reviewer to check the pages and
+links, not to rely on the estimate as an observed content finding.

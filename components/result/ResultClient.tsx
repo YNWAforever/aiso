@@ -160,6 +160,7 @@ export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous,
     if (!result) return null
     return (
       <ExpandableCheckItem
+        checkKey={key}
         label={checkNames(key)}
         result={result}
         message={catalogue && Object.hasOwn(catalogue, result.message) ? catalogue[result.message]! : result.message}

@@ -2060,6 +2060,7 @@
     "sign_in": "Already have an account? Sign in →"
   },
   "dashboard": {
+    "scan_pass_basis": "Passes / all checks in each group. Missing checks and unverified topical estimates don’t count as passes.",
     "page_review_no_origin": "Page review unavailable: this scan does not identify one unambiguous site address.",
     "nav_start_work": "Start work",
     "nav_start_work_desc": "Conversation demo",
@@ -5879,7 +5880,9 @@
     "unavailable": "Unavailable — retry to obtain provider evidence",
     "legacy": "Legacy / unverifiable — run a new scan",
     "topicalUnavailable": "Unavailable — no usable topical evidence was collected. Review the sitemap or run a new scan.",
-    "topicalInferred": "Inferred estimate — {message}"
+    "topicalInferred": "Inferred estimate — {message}",
+    "topicalReview": "What to verify",
+    "topicalReviewBody": "URL paths alone cannot confirm topic coverage. Read the related pages and check how they link to each other before deciding whether to edit."
   },
   "scanEvidence": {
     "title": "Collection evidence",

@@ -4,6 +4,7 @@ import { hasFailedScanEvidence, projectScanStatus } from '@/lib/view-models/scan
 import { readScanEvidence, type ScanEvidence } from '@/lib/scan-evidence'
 import { resolveCheckPriorities } from '@/lib/view-models/check-priority'
 import { projectFactualDensityChecks } from '@/lib/factual-density-evidence'
+import { topicalAuthorityState } from '@/lib/topical-authority-evidence'
 import { AI_CRAWLER_ROLES } from '@/lib/robots-policy'
 
 const searchCrawlerTokens = AI_CRAWLER_ROLES.filter(crawler => crawler.role === 'search').map(crawler => crawler.token)
@@ -55,7 +56,10 @@ export function hasFailedScanPage(results: Record<string, unknown>): boolean {
 }
 
 function confirmedCheckInputs(results: Record<string, unknown>, envelope = readScanEvidence(results.evidence)) {
-  return projectFactualDensityChecks(envelope?.checks ?? Object.fromEntries(Object.keys(results).map(key => [key, {}])), results)
+  const checks = projectFactualDensityChecks(envelope?.checks ?? Object.fromEntries(Object.keys(results).map(key => [key, {}])), results)
+  const topical = envelope?.checks.c19_topical_authority
+  if (topical?.assessment !== 'pass' || topicalAuthorityState(results.c19_topical_authority) === 'observed') return checks
+  return { ...checks, c19_topical_authority: { ...topical, applicability: 'not-verifiable', assessment: 'not-verifiable' } }
 }
 
 /** Each check's evidence-backed verdict: what the public heatmap draws, and what a report freezes. */

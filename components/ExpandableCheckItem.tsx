@@ -20,6 +20,7 @@ const STATUS_DETAIL_BG = {
 } as const
 
 interface Props {
+  checkKey?:   string
   label:       string
   result:      CheckResult
   message:     string
@@ -27,15 +28,17 @@ interface Props {
   factualState?: FactualDensityState
 }
 
-export function ExpandableCheckItem({ label, result, message, explanation, factualState }: Props) {
+export function ExpandableCheckItem({ checkKey, label, result, message, explanation, factualState }: Props) {
   const t = useTranslations('checkItem')
   const [open, setOpen] = useState(false)
-  const topicalState = result.message.startsWith('topical_authority_') ? topicalAuthorityState(result) : null
+  const isTopical = checkKey ? checkKey === 'c19_topical_authority' : result.message?.startsWith('topical_authority_')
+  const topicalState = isTopical ? topicalAuthorityState(result) : null
+  const inferred = topicalState === 'inferred'
   const details = topicalState !== null ? undefined : result.details && (result.message.startsWith('factual_density_') || result.message.startsWith('citation_density_'))
     ? formatDensityDetails(result.details) : result.details
   const unavailable = topicalState === 'unavailable' || topicalState === 'legacy' || factualState === 'unavailable' || factualState === 'legacy' || result.message === 'factual_density_unavailable'
   const displayedMessage = topicalState === 'legacy' || factualState === 'legacy' ? t('legacy')
-    : topicalState === 'unavailable' ? t('topicalUnavailable') : topicalState === 'inferred' ? t('topicalInferred', { message })
+    : topicalState === 'unavailable' ? t('topicalUnavailable') : inferred ? t('topicalInferred', { message })
       : unavailable ? t('unavailable') : message
 
   if (unavailable) return (
@@ -49,15 +52,17 @@ export function ExpandableCheckItem({ label, result, message, explanation, factu
     <div className="border-b border-slate-100 last:border-0">
       {/* Row */}
       <button
+        type="button"
+        aria-expanded={explanation ? open : undefined}
         onClick={() => explanation && setOpen(o => !o)}
-        className={`w-full flex items-center justify-between py-2.5 text-left transition-colors ${explanation ? 'hover:bg-slate-50 cursor-pointer' : 'cursor-default'}`}
+        className={`w-full flex flex-wrap items-center justify-between gap-2 py-2.5 text-left transition-colors ${explanation ? 'hover:bg-neutral-2 cursor-pointer' : 'cursor-default'}`}
       >
         <div className="flex items-center gap-2 min-w-0">
-          <span className="shrink-0">{STATUS_ICON[result.status]}</span>
-          <span className="text-sm text-slate-700 truncate">{label}</span>
+          {!inferred && <span className="shrink-0">{STATUS_ICON[result.status]}</span>}
+          <span className="text-sm text-foreground wrap-anywhere">{label}</span>
         </div>
-        <div className="flex items-center gap-2 ml-2 shrink-0">
-          <span className={`text-xs ${STATUS_COLOR[result.status]}`}>{displayedMessage}</span>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className={`wrap-anywhere text-xs ${inferred ? 'text-muted-foreground' : STATUS_COLOR[result.status]}`}>{displayedMessage}</span>
           {explanation && (
             <svg
               className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
@@ -71,17 +76,17 @@ export function ExpandableCheckItem({ label, result, message, explanation, factu
 
       {/* Expanded detail */}
       {open && explanation && (
-        <div className={`mx-1 mb-3 rounded-lg border p-4 text-sm space-y-3 ${STATUS_DETAIL_BG[result.status]}`}>
+        <div className={`mx-1 mb-3 rounded-lg border p-4 text-sm space-y-3 ${inferred ? 'border-border bg-neutral-2 text-foreground' : `text-slate-700 ${STATUS_DETAIL_BG[result.status]}`}`}>
           {/* What this checks */}
           <div>
             <p className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">{t('question')}</p>
-            <p className="text-slate-700 leading-relaxed">{explanation.question}</p>
+            <p className="leading-relaxed">{explanation.question}</p>
           </div>
 
           {/* Why it matters */}
           <div>
             <p className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">{t('whyItMatters')}</p>
-            <p className="text-slate-700 leading-relaxed">{explanation.why}</p>
+            <p className="leading-relaxed">{explanation.why}</p>
           </div>
 
           {/* What we found */}
@@ -95,9 +100,9 @@ export function ExpandableCheckItem({ label, result, message, explanation, factu
           {/* How to fix */}
           <div>
             <p className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">
-              {result.status === 'pass' ? t('status') : t('howToFix')}
+              {inferred ? t('topicalReview') : result.status === 'pass' ? t('status') : t('howToFix')}
             </p>
-            <p className="text-slate-700 leading-relaxed">{explanation.fix[result.status]}</p>
+            <p className="leading-relaxed">{inferred ? t('topicalReviewBody') : explanation.fix[result.status]}</p>
           </div>
         </div>
       )}

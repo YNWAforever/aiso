@@ -3,6 +3,10 @@ import { renderWithIntl } from '../helpers/intl'
 import { describe, expect, it } from 'vitest'
 import { DeepGeoSection } from '@/components/result/DeepGeoSection'
 import { ExpandableCheckItem } from '@/components/ExpandableCheckItem'
+import { ScanSummary } from '@/components/dashboard/ScanSummary'
+import { buildPublicResultSummary } from '@/lib/result-access'
+import { buildScanEvidence } from '@/lib/scan-evidence'
+import type { Scan } from '@/lib/types'
 
 // Rendered with the real catalogue so assertions read the strings users see.
 const locale = { value: 'en' }
@@ -79,5 +83,61 @@ describe('missing topical evidence', () => {
       explanation={{ question: 'Coverage?', why: 'Context.', fix: { pass: 'Good', warn: 'Build pillar pages', fail: 'Build pillar pages' } }} />, lang)
     expect(item).toContain('<button')
     expect(item).toContain(lang === 'en' ? 'Inferred estimate — Partial topic coverage' : '推論估算 — 主題覆蓋率不足')
+  })
+})
+
+describe.each(['en', 'zh-HK'] as const)('C19 pass counts in %s', language => {
+  const origin = 'https://catalog.example'
+  const english = language === 'en'
+
+  it.each([
+    ['inferred', { collection: 'partial', reason: 'inferred-only' }, false],
+    ['inferred despite completion', { collection: 'complete', reason: 'inferred-only' }, false],
+    ['legacy', undefined, false],
+    ['unavailable', { collection: 'complete', reason: 'provider-fallback' }, false],
+    ['observed', { collection: 'complete' }, true],
+  ] as const)('keeps stored scores but counts a %s pass only when observed', (_state, diagnostic, observed) => {
+    const evidence = buildScanEvidence({
+      requestedUrl: origin, evaluatedUrl: origin, industry: null, region: null, sitemapSource: 'unknown',
+      observations: [{ check: 'page', collection: 'complete', httpStatus: 200, target: { origin } }],
+      checks: {
+        c1_robots: { assessment: 'pass', collection: 'complete' },
+        c19_topical_authority: { assessment: 'pass', collection: 'complete' },
+      },
+    })
+    const scan = {
+      id: 'scan', url: origin, score: 74, grade: 'B', domain: 'catalog.example', created_at: '2026-12-30T00:00:00Z',
+      results: {
+        c1_robots: { status: 'pass', message: 'robots_ai_allowed' },
+        c19_topical_authority: { status: 'pass', message: 'topical_authority_pass', diagnostic, details: '987 orphan pages' },
+        c19_topical_authority_data: { hasOrphanPages: 987, topicalCoverageScore: 81 },
+        evidence,
+      },
+    } as unknown as Scan
+    const retained = structuredClone(scan)
+    const html = renderWithIntl(<ScanSummary scan={scan} />, language)
+    expect(html).toContain(observed ? '2/20' : '1/20')
+    expect(html).toContain(observed ? '1/4' : '0/4')
+    expect(html).toContain('1/5')
+    expect(html).toContain(english ? 'all checks' : '所有檢查項目')
+    expect(html).toContain('>74<')
+    expect(html).toContain('>B<')
+    expect(html).not.toMatch(/987|orphan|孤立頁面/i)
+    if (_state.startsWith('inferred')) expect(html).toContain(english ? 'Inferred estimate' : '推論估算')
+    const summary = buildPublicResultSummary(scan)
+    expect(summary).toMatchObject({ score: 74, grade: 'B', counts: { pass: observed ? 2 : 1, total: 20 } })
+    expect(summary.checks.c19_topical_authority).toBe(observed ? 'pass' : 'unknown')
+    expect(scan).toEqual(retained)
+  })
+
+  it('identifies a historical check by key even when its stored message is not a current translation code', () => {
+    const scan = {
+      id: 'scan', score: 74, grade: 'B', domain: 'catalog.example', created_at: '2026-12-30T00:00:00Z',
+      results: { c19_topical_authority: { status: 'pass', message: 'authority_thin', details: '987 orphan pages' } },
+    } as unknown as Scan
+    const html = renderWithIntl(<ScanSummary scan={scan} />, language)
+    expect(html).toContain(english ? 'Legacy / unverifiable' : '歷史／未能核實')
+    expect(html).toContain('0/4')
+    expect(html).not.toMatch(/authority_thin|987|orphan/i)
   })
 })

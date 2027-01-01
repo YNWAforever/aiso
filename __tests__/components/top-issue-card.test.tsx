@@ -28,6 +28,7 @@ function currentPriorityScan(evidence: ReturnType<typeof buildScanEvidence>) {
     evidence,
     // A current synthetic observation, never inherited legacy provider provenance.
     c18_factual_density_data: { uniquenessStatus: 'observed', uniquenessScore: 100, qualityScore: 100, uniqueClaims: [] },
+    c19_topical_authority: { status: 'pass', message: 'topical_authority_pass', diagnostic: { collection: 'complete' } },
   } }
 }
 
