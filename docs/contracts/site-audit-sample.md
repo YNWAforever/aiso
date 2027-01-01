@@ -3,11 +3,38 @@
 This is the planning portion of the [Phase 1 site-intelligence roadmap](../product/geo-aeo-seo-roadmap.md).
 `planSiteSample` turns supplied discovery lists into a representative URL
 sample. It does not collect those lists or fetch the selected pages. The
-existing authenticated scan detail can show the preview after its scan ID,
-account and client lookup. Current saved scans do not retain discovery lists,
-so that screen shows unavailable; the positive sample uses supplied fixtures.
-No public or print layout renders the preview. There is no new route,
-feature flag, database change, or change to scoring.
+authenticated scan detail offers a private page review after its scan ID,
+account and client lookup. Current saved scans do not retain discovery lists.
+The manager supplies one URL or optionally pastes lists for this review only.
+The controls and brief are hidden from print and absent from reports and
+public results. There is no new route, database change or change to scoring.
+
+## Private review boundary
+
+Only a graded scan with matching saved, requested, evaluated and final origins
+opens the planner. The displayed domain is never an authority. The existing
+authenticated prompt-bank GET supplies active questions and their recorded
+language and market. A failed read can be retried independently; denial is not
+an empty bank. Temporary questions are local and are not added to the bank.
+
+One full same-origin URL is a suggestion by the user, not evidence from
+either list. The optional lists retain complete lines within 50,000 characters
+per source; clipping is disclosed. Blank lines do not consume entries. Pass
+up to one overflow entry through to the planner to signal truncation, without
+examining that entry. No page is selected from a list until the user chooses.
+
+The UI omits an origin-only seed from both the selected and eligible counts.
+The omitted count therefore stays unchanged; there is no replacement pick.
+When the homepage is explicitly supplied, its first reference matches the
+seed internally but is **not** a duplicate of a supplied URL. For the example,
+21 references = 13 distinct eligible + 5 rejected + 3 repeated references.
+The planner's internal count of 4 includes the seed match.
+
+Preview is explicit. Changes to the question, URL, list or selection discard
+the brief. Clearing, switching clients, a fresh authorized server render or
+reloading starts a new draft. No draft, selection or pasted link goes to an
+endpoint, browser storage, query string or analytics. A review target is
+neither an assessed page nor a declaration that the page answers the question.
 
 ## Inputs and output
 

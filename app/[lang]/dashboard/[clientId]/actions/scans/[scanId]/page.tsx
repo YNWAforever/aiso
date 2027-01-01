@@ -4,7 +4,6 @@ import { getTranslations } from 'next-intl/server'
 import { LoadError } from '@/components/dashboard/states/LoadError'
 import { ResultsStep } from '@/components/dashboard/ResultsStep'
 import { PageReviewPlanner } from '@/components/operating/PageReviewPlanner'
-import { SiteSamplePreview } from '@/components/operating/SiteSamplePreview'
 import { requireAuth } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { projectScanStatus } from '@/lib/view-models/scan-status'
@@ -68,7 +67,7 @@ export default async function ActionsScanResultPage({
           {sameSite ? (
             <PageReviewPlanner key={crypto.randomUUID()} origin={origin} clientId={clientId} />
           ) : (
-            <div className="print:hidden"><SiteSamplePreview /></div>
+            <p role="status" className="mt-5 text-sm text-muted-foreground print:hidden">{t('page_review_no_origin')}</p>
           )}
         </>
       ) : (

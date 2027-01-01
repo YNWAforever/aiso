@@ -2060,6 +2060,7 @@
     "sign_in": "Already have an account? Sign in →"
   },
   "dashboard": {
+    "page_review_no_origin": "Page review unavailable: this scan does not identify one unambiguous site address.",
     "nav_start_work": "Start work",
     "nav_start_work_desc": "Conversation demo",
     "choose_saved_scan": "Choose a saved scan",
@@ -7204,6 +7205,7 @@
       "url": "Page URL",
       "invalid": "Enter a full page URL on {origin} without sign-in details, a query string or a file download.",
       "suggested": "Suggested by you",
+      "lists": "Choose from URL lists instead",
       "notFetched": "Private preview only. No pages fetched, no changes saved.",
       "preview": "Preview brief",
       "clear": "Clear all",
@@ -7214,10 +7216,28 @@
       "proof": "Proof needed",
       "proofText": "Quote the exact wording and ask the owner for current, approved terms for this market before editing."
     },
+    "lists": {
+      "sitemap": "Sitemap URLs",
+      "links": "Homepage links",
+      "plan": "Preview pages",
+      "hint": "One link per line on {origin}. Use full sitemap URLs. Homepage links can also be paths. Paste public links only.",
+      "clipped": "List shortened. Only complete lines within the first {count} characters were kept.",
+      "correct": "Add a page URL on this site without a query string or file download, then preview again."
+    },
+    "type": {
+      "homepage": "Home",
+      "product": "Product",
+      "service": "Service",
+      "category": "Category",
+      "article": "Article",
+      "company": "Company",
+      "support": "Support",
+      "other": "Other"
+    },
     "title": "Site sample preview",
     "unavailable": "Unavailable — this scan has no usable site sampling inputs.",
     "summary": "{selected} selected for review from {eligible} eligible URLs; {omitted} omitted.",
-    "notFetched": "Planning only — selected URLs have not been fetched or audited; at most {pages} page types are chosen.",
+    "notFetched": "No pages fetched or audited. Page types are estimated from URL paths.",
     "sourcesLabel": "Supplied sources",
     "source": {
       "origin": "site origin",
@@ -7233,7 +7253,7 @@
       "truncated": "Truncated — first {count} entries only"
     },
     "bounds": "Limits: {inputs} entries per source, at most {pages} pages.",
-    "excluded": "Excluded: {invalid} malformed, {offOrigin} off-origin, {query} query-bearing, {asset} asset URLs.",
+    "excluded": "Excluded: {total} ({invalid} malformed, {offOrigin} off-origin, {query} query-bearing, {asset} asset URLs).",
     "duplicates": "Duplicate references merged: {count}."
   },
   "planNames": {

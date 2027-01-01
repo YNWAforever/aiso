@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 import en from '../../messages/en.json'
 import zh from '../../messages/zh-HK.json'
+import catalog from '../../__tests__/fixtures/site-audit-sample.json'
 
 let script: string
 test.beforeAll(async () => {
@@ -83,6 +84,40 @@ for (const lang of ['en', 'zh-HK'] as const) {
     await url.fill(target)
     await preview.click()
     await expect(brief.getByLabel(copy.check)).toHaveValue(copy.checkText)
+    await planner.locator('summary').click()
+    await expect(brief).toHaveCount(0)
+    const sample = (lang === 'en' ? en : zh).siteSample
+    const sitemap = planner.getByLabel(sample.lists.sitemap, { exact: true })
+    const links = planner.getByLabel(sample.lists.links, { exact: true })
+    const plan = planner.getByRole('button', { name: sample.lists.plan })
+    await sitemap.fill(catalog.sitemapUrls.join('\n'))
+    await links.fill(catalog.homepageLinks.join('\n'))
+    await plan.click()
+    const options = planner.getByRole('radio')
+    await expect(options).toHaveCount(8)
+    await expect(preview).toBeDisabled()
+    await options.nth(1).check()
+    await preview.click()
+    await expect(brief).toContainText('https://catalog.example/products/seasonal/aurora')
+    await expect(brief).toContainText(`${sample.source.sitemap} · ${sample.source.homepage_link}`)
+    await options.first().check()
+    await expect(brief).toHaveCount(0)
+    await preview.click()
+    await links.fill('/help\n'.repeat(200) + '/too-late')
+    await expect(brief).toHaveCount(0)
+    await expect(options).toHaveCount(0)
+    await sitemap.fill('')
+    await plan.click()
+    await expect(options).toHaveCount(1)
+    await expect(planner).toContainText(sample.inventory.truncated.replace('{count}', '200'))
+    await expect(planner.getByTestId('site-sample-preview')).not.toContainText('/too-late')
+    await links.fill('/bad.pdf\n//outside.example/')
+    await plan.click()
+    await expect(options).toHaveCount(0)
+    await expect(preview).toBeDisabled()
+    await planner.locator('summary').click()
+    await url.fill(target)
+    await preview.click()
     await choose.selectOption('temporary')
     await expect(brief).toHaveCount(0)
     await planner.getByRole('textbox', { name: copy.temporary }).fill('Private question')

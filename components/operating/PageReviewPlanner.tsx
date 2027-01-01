@@ -3,11 +3,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { SiteSamplePreview, type ReviewTarget } from '@/components/operating/SiteSamplePreview'
 import { readReviewQuestions, type ReviewQuestion, type ReviewQuestions } from '@/lib/prompts/review-questions'
 import { normalizeSuggestedPage } from '@/lib/site-audit-sample'
+import { boundList, MAX_LIST_CHARS, splitList } from '@/lib/page-review-lists'
 
 type Props = { clientId: string; origin: string }
-type Target = { url: string; source: string }
 
 const field = 'mt-1.5 block min-h-11 w-full min-w-0 rounded-lg border border-neutral-7 bg-background px-3 py-2 text-base font-normal text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:text-sm'
 const privateInput = { autoComplete: 'off', spellCheck: false, autoCorrect: 'off', autoCapitalize: 'none' } as const
@@ -61,11 +62,18 @@ function ReviewForm({ origin, questions, clear }: { origin: string; questions: R
   const [temporary, setTemporary] = useState('')
   const [input, setInput] = useState('')
   const [preview, setPreview] = useState(false)
+  const [usingLists, setUsingLists] = useState(false)
+  const [selection, setSelection] = useState<ReviewTarget | null>(null)
   const saved = questions.find(item => item.id === choice)
   const question = saved?.question ?? (choice === 'temporary' ? temporary.trim() : '')
   const context = (item: ReviewQuestion) => `${item.market || translate('unknownMarket')} · ${item.language || translate('unknownLanguage')}`
   const url = normalizeSuggestedPage(origin, input)
-  const target = url ? { url, source: translate('suggested') } : null
+  const target = usingLists ? selection : url ? { url, source: translate('suggested') } : null
+
+  function changeSelection(page: ReviewTarget | null) {
+    setSelection(page)
+    setPreview(false)
+  }
 
   return (
     <>
@@ -89,16 +97,20 @@ function ReviewForm({ origin, questions, clear }: { origin: string; questions: R
             onChange={event => { setTemporary(event.target.value); setPreview(false) }} />
         </label>
       )}
-      <label className="block font-semibold">
-        {translate('url')}
-        <textarea {...privateInput} className={`${field} resize-y wrap-anywhere`} dir="ltr" inputMode="url" rows={2}
-          placeholder={`${origin}/`} maxLength={2049} value={input} aria-invalid={!!input && !url}
-          aria-describedby="page-review-guidance" onChange={event => { setInput(event.target.value); setPreview(false) }} />
-      </label>
-      <p id="page-review-guidance" role="status" className="wrap-anywhere text-muted-foreground">
-        {input && !url ? translate('invalid', { origin }) : translate('notFetched')}
-      </p>
-      {target && (
+      {!usingLists && (
+        <>
+          <label className="block font-semibold">
+            {translate('url')}
+            <textarea {...privateInput} className={`${field} resize-y wrap-anywhere`} dir="ltr" inputMode="url" rows={2}
+              placeholder={`${origin}/`} maxLength={2049} value={input} aria-invalid={!!input && !url}
+              aria-describedby="page-review-guidance" onChange={event => { setInput(event.target.value); setPreview(false) }} />
+          </label>
+          <p id="page-review-guidance" role="status" className="wrap-anywhere text-muted-foreground">
+            {input && !url ? translate('invalid', { origin }) : translate('notFetched')}
+          </p>
+        </>
+      )}
+      {!usingLists && target && (
         <label className="flex min-h-11 items-start gap-3 rounded-lg border border-primary bg-primary/5 p-3">
           <input type="radio" className="mt-1 size-4 shrink-0 accent-primary" checked readOnly />
           <span className="min-w-0">
@@ -107,6 +119,15 @@ function ReviewForm({ origin, questions, clear }: { origin: string; questions: R
           </span>
         </label>
       )}
+      <details onToggle={event => {
+        setUsingLists(event.currentTarget.open)
+        changeSelection(null)
+      }}>
+        <summary className="min-h-11 cursor-pointer rounded-md py-3 font-medium text-primary-accessible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+          {translate('lists')}
+        </summary>
+        {usingLists && <PageLists origin={origin} selectedUrl={selection?.url} onSelect={changeSelection} />}
+      </details>
       <div className="flex flex-wrap gap-2">
         <Button type="button" disabled={!question || !target || preview} className="min-h-11" onClick={() => setPreview(true)}>
           {translate('preview')}
@@ -120,7 +141,46 @@ function ReviewForm({ origin, questions, clear }: { origin: string; questions: R
   )
 }
 
-function Brief({ question, context, target }: { question: string; context: string; target: Target }) {
+function PageLists({ origin, selectedUrl, onSelect }: {
+  origin: string
+  selectedUrl?: string
+  onSelect: (page: ReviewTarget | null) => void
+}) {
+  const translate = useTranslations('siteSample.lists')
+  const [lists, setLists] = useState({ sitemap: boundList(''), links: boundList('') })
+  const [sample, setSample] = useState<{ sitemapUrls?: string[]; homepageLinks?: string[] } | null>(null)
+
+  return (
+    <div className="space-y-3">
+      <p className="wrap-anywhere text-muted-foreground">{translate('hint', { origin })}</p>
+      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+        {(['sitemap', 'links'] as const).map(key => (
+          <div key={key} className="min-w-0">
+            <label className="block font-semibold">
+              {translate(key)}
+              <textarea {...privateInput} className={field} dir="ltr" rows={4} value={lists[key].text}
+                onChange={event => {
+                  setLists({ ...lists, [key]: boundList(event.target.value) })
+                  setSample(null)
+                  onSelect(null)
+                }} />
+            </label>
+            {lists[key].clipped && <p role="alert">{translate('clipped', { count: MAX_LIST_CHARS })}</p>}
+          </div>
+        ))}
+      </div>
+      <Button type="button" className="min-h-11" variant="outline" onClick={() => {
+        onSelect(null)
+        setSample({ sitemapUrls: splitList(lists.sitemap.text), homepageLinks: splitList(lists.links.text) })
+      }}>
+        {translate('plan')}
+      </Button>
+      {sample && <SiteSamplePreview origin={origin} {...sample} selectedUrl={selectedUrl} onSelect={onSelect} />}
+    </div>
+  )
+}
+
+function Brief({ question, context, target }: { question: string; context: string; target: ReviewTarget }) {
   const translate = useTranslations('siteSample.review')
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => { heading.current?.focus() }, [])

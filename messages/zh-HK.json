@@ -2062,6 +2062,7 @@
     "sign_in": "已有帳號？立即登入 →"
   },
   "dashboard": {
+    "page_review_no_origin": "未能提供頁面檢視：此掃描未能確認唯一的網站地址。",
     "nav_start_work": "開始工作",
     "nav_start_work_desc": "對話示範",
     "choose_saved_scan": "選擇已儲存的掃描",
@@ -7217,6 +7218,7 @@
       "url": "頁面網址",
       "invalid": "請輸入 {origin} 的完整頁面網址，不要包含登入資料、查詢字串或下載檔案。",
       "suggested": "由你建議",
+      "lists": "改從網址清單選擇頁面",
       "notFetched": "僅供私人預覽。未有抓取任何頁面，亦不會儲存更改。",
       "preview": "預覽檢視簡報",
       "clear": "全部清除",
@@ -7227,10 +7229,28 @@
       "proof": "所需佐證",
       "proofText": "摘錄頁面原文，並在修改前向負責人索取已核准、現行且適用於該市場的條款。"
     },
+    "lists": {
+      "sitemap": "網站地圖網址",
+      "links": "首頁連結",
+      "plan": "預覽頁面",
+      "hint": "每行輸入一個屬於 {origin} 的公開連結。網站地圖須用完整網址，首頁連結亦可使用相對路徑。",
+      "clipped": "清單已截短，只保留首 {count} 個字元內的完整行。",
+      "correct": "請加入頁面網址，確保網址屬於此網站、不含查詢字串及並非下載檔案，再次預覽。"
+    },
+    "type": {
+      "homepage": "首頁",
+      "product": "產品",
+      "service": "服務",
+      "category": "分類",
+      "article": "文章",
+      "company": "公司",
+      "support": "支援",
+      "other": "其他"
+    },
     "title": "網站樣本預覽",
     "unavailable": "未能提供 — 此掃描沒有可用的網站抽樣資料。",
     "summary": "從 {eligible} 個合資格網址中已選取作檢視 {selected} 個；未選取 {omitted} 個。",
-    "notFetched": "僅供規劃 — 已選取的網址未有被抓取或審核；最多選取 {pages} 種頁面類型。",
+    "notFetched": "未有抓取任何頁面或進行審核。頁面類型僅按網址路徑推斷。",
     "sourcesLabel": "提供來源",
     "source": {
       "origin": "網站來源",
@@ -7246,7 +7266,7 @@
       "truncated": "已截取 — 僅檢查首 {count} 項"
     },
     "bounds": "上限：每來源 {inputs} 項，最多 {pages} 頁。",
-    "excluded": "已排除：{invalid} 個格式錯誤、{offOrigin} 個非同源、{query} 個含查詢字串、{asset} 個非頁面檔案。",
+    "excluded": "已排除 {total} 個（{invalid} 個格式錯誤、{offOrigin} 個非同源、{query} 個含查詢字串、{asset} 個非頁面檔案）。",
     "duplicates": "已合併重複引用：{count} 個。"
   },
   "planNames": {
