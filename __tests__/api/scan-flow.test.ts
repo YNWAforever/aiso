@@ -4,8 +4,14 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { readFileSync } from 'node:fs'
+import { createElement } from 'react'
 import { NextRequest } from 'next/server'
 import { checkRobots } from '@/lib/checks/robots'
+import { ScanSummary } from '@/components/dashboard/ScanSummary'
+import { readScanEvidence } from '@/lib/scan-evidence'
+import { topicalAuthorityState } from '@/lib/topical-authority-evidence'
+import { C19_HOMEPAGE, C19_MODEL_CLUSTERS, C19_ORIGIN, C19_SITEMAP, C19_URLS, c19Page } from '../fixtures/c19-site'
+import { renderWithIntl } from '../helpers/intl'
 
 // Set required env vars before any module is loaded
 process.env.DATABASE_URL = 'postgresql://test:test@localhost:5432/test'
@@ -47,6 +53,7 @@ vi.mock('@/lib/checks/citationDensity', () => ({ checkCitationDensity: vi.fn().m
 vi.mock('@/lib/checks/factualDensity',  () => ({ checkFactualDensity:  vi.fn().mockResolvedValue({ status: 'warn', message: 'factual_low', details: { qualityScore: 40 } }) }))
 vi.mock('@/lib/checks/topicalAuthority',() => ({ checkTopicalAuthority:vi.fn().mockResolvedValue({ status: 'pass', message: 'authority_ok', details: { topicalCoverageScore: 70, totalClusters: 3 } }) }))
 vi.mock('@/lib/checks/chunkability',    () => ({ checkChunkability:    vi.fn().mockResolvedValue({ status: 'pass', message: 'chunks_ok', details: { optimalChunkRatio: 0.7, totalChunks: 12 } }) }))
+vi.mock('@/lib/openrouter', () => ({ callOpenRouter: vi.fn() }))
 
 // Tagged-template SQL mock for the Neon client — the scan insert returns the new row id
 vi.mock('@/lib/db', () => {
@@ -406,6 +413,73 @@ describe('POST /api/scan — full scan flow', () => {
     expect(res.status).toBe(200)
     const stored = JSON.parse(dbState.insertValues[3] as string)
     expect(stored.c19_topical_authority.diagnostic).toEqual({ collection: 'failed', reason: 'provider-fallback' })
+  })
+
+  it.each([
+    ['interlinked', 'observed', 'pass', 20, 100],
+    ['scattered', 'observed', 'fail', 19, 93],
+    ['blocked', 'inferred', 'pass', 19, 100],
+  ] as const)('scans the %s fixture site as %s with C19 %s and %i/20 passes', async (site, state, status, passes, score) => {
+    const { checkTopicalAuthority } = await import('@/lib/checks/topicalAuthority')
+    const real = await vi.importActual<typeof import('@/lib/checks/topicalAuthority')>('@/lib/checks/topicalAuthority')
+    vi.mocked(checkTopicalAuthority).mockImplementationOnce(real.checkTopicalAuthority)
+    const { callOpenRouter } = await import('@/lib/openrouter')
+    vi.mocked(callOpenRouter).mockReset().mockResolvedValue(C19_MODEL_CLUSTERS)
+
+    const pass = { status: 'pass' as const, message: 'fixture_pass' }
+    vi.mocked((await import('@/lib/checks/llmsTxt')).checkLlmsTxt).mockResolvedValueOnce(pass)
+    vi.mocked((await import('@/lib/checks/structuredData')).checkStructuredData).mockResolvedValueOnce(pass)
+    vi.mocked((await import('@/lib/checks/llmsFullTxt')).checkLlmsFullTxt).mockResolvedValueOnce(pass)
+    vi.mocked((await import('@/lib/checks/mcpCard')).checkMcpCard).mockResolvedValueOnce(pass)
+    vi.mocked((await import('@/lib/checks/faqDetection')).checkFaqDetection).mockReturnValueOnce(pass)
+    vi.mocked((await import('@/lib/checks/internalLinks')).checkInternalLinks).mockReturnValueOnce(pass)
+    vi.mocked((await import('@/lib/checks/factualDensity')).checkFactualDensity).mockResolvedValueOnce({
+      ...pass,
+      geoDetails: {
+        numberDensity: 4, namedEntityDensity: 5, dateReferences: 1, hasComparativeData: true, hasTimeSeriesData: false,
+        uniquenessStatus: 'observed', uniquenessScore: 90, uniqueClaims: [], qualityScore: 90,
+      },
+    })
+
+    const { createPublicUrlFetcher } = await import('@/lib/security/public-url')
+    const transport = vi.fn(async (url: URL) => {
+      if (url.pathname === '/') return new Response(C19_HOMEPAGE, { headers: { 'Content-Type': 'text/html' } })
+      if (url.pathname === '/sitemap.xml') return new Response(C19_SITEMAP, { headers: { 'Content-Type': 'application/xml' } })
+      return site === 'blocked' ? new Response(null, { status: 403 }) : c19Page(url, site === 'interlinked' ? 3 : 0)
+    })
+    fetchMock.mockImplementation(createPublicUrlFetcher({
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      requestImpl: transport,
+    }))
+    vi.stubEnv('N8N_SCAN_WEBHOOK_URL', '')
+    const { POST } = await import('@/app/api/scan/route')
+    const response = await POST(new NextRequest('http://localhost/api/scan', {
+      method: 'POST', body: JSON.stringify({ url: C19_ORIGIN }),
+    }))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ score })
+
+    const results = JSON.parse(dbState.insertValues[3] as string)
+    const evidence = readScanEvidence(results.evidence)
+    expect(topicalAuthorityState(results.c19_topical_authority)).toBe(state)
+    expect(results.c19_topical_authority.status).toBe(status)
+    expect(evidence?.checks.c19_topical_authority).toMatchObject({
+      collection: state === 'observed' ? 'complete' : 'partial', assessment: status, version: '2027-01-03.v1',
+    })
+    const observations = evidence?.observations.filter(row => row.check === 'c19_topical_authority') ?? []
+    expect(observations).toHaveLength(6)
+    expect(observations.every(row => row.target.origin === C19_ORIGIN && row.target.pathRedacted)).toBe(true)
+    expect(JSON.stringify(observations)).not.toContain('/orchids/handbook')
+    expect(transport.mock.calls.map(([url]) => url.href)).toEqual([C19_ORIGIN + '/', C19_ORIGIN + '/sitemap.xml', ...C19_URLS])
+    expect(callOpenRouter).toHaveBeenCalledTimes(state === 'inferred' ? 1 : 0)
+    vi.mocked(callOpenRouter).mockReset()
+    vi.unstubAllEnvs()
+
+    const html = renderWithIntl(createElement(ScanSummary, {
+      scan: { id: 'scan-abc', created_at: '2027-01-03T00:00:00.000Z', domain: 'example.com', grade: 'A+', score, results },
+    }))
+    expect(html).toContain(`${passes}/20`)
+    expect(html).toContain(passes === 20 ? '4/4' : '3/4')
   })
 
   it.each([{ industry: 'unknown' }, { industry: {} }, { region: 'unknown' }])('rejects an unsupported scan context before starting collection: %o', async context => {

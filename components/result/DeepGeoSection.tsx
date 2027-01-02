@@ -160,7 +160,7 @@ export function DeepGeoSection({ c17, c18, c19, c19Check, c20 }: Props) {
             <span className="ml-auto text-xs text-muted-foreground">{t('checkNo', { n: 19 })}</span>
           </div>
           <p className="text-xs text-muted-foreground mb-5 leading-relaxed">
-            {t('c19Desc')}
+            {t(c19State === 'observed' ? 'c19ObservedDesc' : 'c19Desc')}
           </p>
           {c19State !== 'observed' && (
             <p className="text-xs text-muted-foreground" role="status">

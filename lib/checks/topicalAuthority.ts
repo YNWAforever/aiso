@@ -2,6 +2,7 @@ import type { CheckResult, IndustryCode, TopicalAuthorityResult } from '@/lib/ty
 import { callOpenRouter, type JsonSchemaFormat } from '@/lib/openrouter'
 import { INDUSTRY_PACKS } from '@/lib/authority/packs'
 import { normalizeSitemapUrls } from '@/lib/security/sitemap-urls'
+import { observeTopicalAuthority, type TopicalObservationOptions } from '@/lib/topical-authority-observe'
 
 type DetectedCluster = TopicalAuthorityResult['detectedClusters'][number]
 
@@ -104,7 +105,8 @@ function parseClusters(raw: string): DetectedCluster[] {
 export async function checkTopicalAuthority(
   sitemapUrlsInput: readonly string[] | unknown,
   _clientId: string,
-  industry: IndustryCode
+  industry: IndustryCode,
+  options?: Partial<TopicalObservationOptions>,
 ): Promise<CheckResult & { geoDetails?: TopicalAuthorityResult }> {
   // Defends itself rather than trusting the caller: this used to take the
   // request body's `sitemapUrls` on an unvalidated cast, so a bare string
@@ -120,13 +122,14 @@ export async function checkTopicalAuthority(
     }
   }
 
-  const slugGroups: Record<string, string[]> = {}
+  const slugGroups: Record<string, string[]> = Object.create(null)
   for (const url of sitemapUrls) {
     try {
       const parts = new URL(url).pathname.split('/').filter(Boolean)
       if (parts.length >= 2) {
         const prefix = parts[0]
-        slugGroups[prefix] = [...(slugGroups[prefix] ?? []), url]
+        const group = slugGroups[prefix] ??= []
+        group.push(url)
       }
     } catch {}
   }
@@ -140,6 +143,26 @@ export async function checkTopicalAuthority(
       status: 'warn', message: 'topical_authority_unstructured',
       diagnostic: { collection: 'unsupported', reason: 'no-input' },
       geoDetails: { topicalCoverageScore: 0, detectedClusters: [], totalClusters: 0 },
+    }
+  }
+
+  // Sampling and fallback share the original C19 wall-time allowance.
+  const deadline = performance.now() + OPENROUTER_TIMEOUT_MS
+  if (options?.baseUrl && options.fetcher) {
+    const observation = await observeTopicalAuthority(sitemapUrls, {
+      ...options, baseUrl: options.baseUrl, fetcher: options.fetcher,
+    })
+    if (observation.complete) {
+      const detectedClusters = observation.observedClusters
+      const totalClusters = detectedClusters.length
+      const topicalCoverageScore = totalClusters === 0 ? 0 : Math.min(100, 30 + (totalClusters - 1) * 15)
+      const status = topicalCoverageScore >= 60 ? 'pass' : topicalCoverageScore >= 30 ? 'warn' : 'fail'
+      return {
+        status, message: `topical_authority_${status}`,
+        diagnostic: { collection: 'complete' },
+        details: `${totalClusters} link-supported clusters across ${observation.sampledPageCount} sampled pages`,
+        geoDetails: { topicalCoverageScore, detectedClusters, totalClusters },
+      }
     }
   }
 
@@ -170,15 +193,13 @@ URL groups: ${JSON.stringify(slugGroups).slice(0, 1500)}`
       responseFormat: CLUSTERS_FORMAT,
       // vercel.json allows the scan route 60s; an unbounded call here could
       // spend all of it, since callOpenRouter passes no timeout of its own.
-      signal: AbortSignal.timeout(OPENROUTER_TIMEOUT_MS),
+      signal: AbortSignal.timeout(Math.max(0, Math.floor(deadline - performance.now()))),
     })
     detectedClusters = parseClusters(res)
     try { providerFallback = !Array.isArray(JSON.parse(res.match(/\[[\s\S]*\]/)?.[0] ?? 'null')) } catch { providerFallback = true }
   } catch { providerFallback = true }
 
-  // Clusters come only from the model, so without it there is no measurement.
-  // Reported as unavailable and declared `failed`, which keeps it out of the
-  // GEO score — "0 clusters detected" here was our outage shown as their gap.
+  // With insufficient samples and a failed provider, C19 is unassessed.
   if (providerFallback) {
     return {
       status: 'warn', message: 'topical_authority_unavailable',

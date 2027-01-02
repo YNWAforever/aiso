@@ -5,7 +5,7 @@ import { SCANNER_VERSION } from '@/lib/types'
 export const EVIDENCE_SCHEMA_VERSION = 1
 export const HEADLINE_METHOD_VERSION = 'aiso-100.v1'
 export const URL_REDACTION_VERSION = 'origin-only.v1'
-import { CHECK_VERSIONS, CHECK_VERSIONS_2026_09_05, CHECK_VERSIONS_2026_10_03, CHECK_VERSIONS_2026_10_07, CHECK_VERSIONS_2026_10_09, type EvidenceCheckKey } from '@/lib/scan-evidence-versions'
+import { CHECK_VERSIONS, CHECK_VERSIONS_2026_09_05, CHECK_VERSIONS_2026_10_03, CHECK_VERSIONS_2026_10_07, CHECK_VERSIONS_2026_10_09, CHECK_VERSIONS_2026_10_10, type EvidenceCheckKey } from '@/lib/scan-evidence-versions'
 export { CHECK_VERSIONS, type EvidenceCheckKey } from '@/lib/scan-evidence-versions'
 
 /**
@@ -20,6 +20,7 @@ export const SCANNER_METHODS: Readonly<Record<string, Readonly<Record<EvidenceCh
   '2026-10-03.v1': CHECK_VERSIONS_2026_10_03,
   '2026-10-07.v1': CHECK_VERSIONS_2026_10_07,
   '2026-10-09.v1': CHECK_VERSIONS_2026_10_09,
+  '2026-10-10.v1': CHECK_VERSIONS_2026_10_10,
   [SCANNER_VERSION]: CHECK_VERSIONS,
 }
 export type CollectionState = 'complete' | 'partial' | 'blocked' | 'failed' | 'unsupported' | 'unknown'

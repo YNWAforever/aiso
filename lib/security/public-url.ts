@@ -97,7 +97,7 @@ async function defaultLookup(hostname: string) {
   return answers.map(answer => ({ address: answer.address, family: answer.family as 4 | 6 }))
 }
 
-function awaitWithAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+export function awaitWithAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted()
   return new Promise<T>((resolve, reject) => {
     const cleanup = () => signal.removeEventListener('abort', onAbort)
@@ -315,7 +315,7 @@ export function createPublicUrlFetcher(options: PublicUrlFetcherOptions = {}): P
           if (options.reportFinalUrl) Object.defineProperty(response, 'url', { value: currentUrl.href, configurable: true })
           return response
         }
-        if (redirects >= maxRedirects) {
+        if (redirects >= maxRedirects || init.redirect === 'error') {
           await response.body?.cancel()
           throw new PublicUrlError('Too many redirects', 'TOO_MANY_REDIRECTS')
         }

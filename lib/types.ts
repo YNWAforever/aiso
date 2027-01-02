@@ -461,7 +461,7 @@ export interface LocalTrustAction {
 // that could not measure are left out of the GEO denominator; c18 never invents
 // a uniqueness score; c17, c18 and c20 read visible text only. Every earlier
 // method stays readable via SCANNER_METHODS in lib/scan-evidence.ts.
-export const SCANNER_VERSION = '2026-10-10.v1'
+export const SCANNER_VERSION = '2027-01-03.v1'
 
 export interface ScanVersionInfo {
   scannerVersion: string

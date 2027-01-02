@@ -1,0 +1,410 @@
+{
+  "scan": {
+    "id": "old-c19",
+    "url": "https://example.com",
+    "domain": "example.com",
+    "created_at": "2026-12-22T08:00:00.000Z",
+    "score": 96.5,
+    "grade": "A+",
+    "industry": "technology",
+    "region": "global",
+    "results": {
+      "c1_robots": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c2_llms_txt": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c3_bot_access": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c4_structured_data": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c5_extractability": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c6_llms_full_txt": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c7_mcp_card": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c8_sitemap": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c9_meta_desc": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c10_headings": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c11_faq": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c12_canonical": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c13_render": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c14_internal_links": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c15_entity": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c16_freshness": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c17_citation_density": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c18_factual_density": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c19_topical_authority": {
+        "status": "pass",
+        "message": "topical_authority_pass",
+        "diagnostic": {
+          "collection": "partial",
+          "reason": "inferred-only"
+        }
+      },
+      "c20_chunkability": {
+        "status": "pass",
+        "message": "fixture_pass"
+      },
+      "c18_factual_density_data": {
+        "uniquenessStatus": "observed",
+        "uniquenessScore": 90,
+        "qualityScore": 90
+      },
+      "c19_topical_authority_data": {
+        "topicalCoverageScore": 80,
+        "detectedClusters": [],
+        "totalClusters": 4
+      },
+      "pillarScores": {
+        "methodologyVersion": "2026-09-05.v2",
+        "seo": {
+          "state": "scored",
+          "score": 100,
+          "earned": 50,
+          "maximum": 50,
+          "coverage": 1,
+          "checks": 11,
+          "covered": 11,
+          "passing": 11,
+          "warnings": 0,
+          "failing": 0
+        },
+        "aeo": {
+          "state": "scored",
+          "score": 100,
+          "earned": 50,
+          "maximum": 50,
+          "coverage": 1,
+          "checks": 9,
+          "covered": 9,
+          "passing": 9,
+          "warnings": 0,
+          "failing": 0
+        },
+        "geo": {
+          "state": "provisional",
+          "score": 100,
+          "earned": 23,
+          "maximum": 30,
+          "coverage": 0.7666666666666667,
+          "checks": 6,
+          "covered": 5,
+          "passing": 5,
+          "warnings": 0,
+          "failing": 0
+        }
+      },
+      "evidence": {
+        "collection": "partial",
+        "completedPages": 1,
+        "schemaVersion": 1,
+        "scannerVersion": "2026-10-10.v1",
+        "headlineMethod": "aiso-100.v1",
+        "pillarMethod": "2026-09-05.v2",
+        "requestedScope": "single-origin-page",
+        "completedScope": "single-origin-page",
+        "requested": {
+          "origin": "https://example.com",
+          "pathRedacted": false,
+          "queryRedacted": false,
+          "fragmentRedacted": false,
+          "originNormalized": false
+        },
+        "evaluated": {
+          "origin": "https://example.com",
+          "pathRedacted": false,
+          "queryRedacted": false,
+          "fragmentRedacted": false,
+          "originNormalized": false
+        },
+        "final": {
+          "origin": "https://example.com",
+          "pathRedacted": false,
+          "queryRedacted": false,
+          "fragmentRedacted": false,
+          "originNormalized": false
+        },
+        "collectedAt": "2026-12-22T08:00:00.000Z",
+        "checks": {
+          "c1_robots": {
+            "applicability": "applicable",
+            "version": "2026-10-03.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c2_llms_txt": {
+            "applicability": "applicable",
+            "version": "2026-08-31.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c3_bot_access": {
+            "applicability": "applicable",
+            "version": "2026-10-03.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c4_structured_data": {
+            "applicability": "applicable",
+            "version": "2026-08-31.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c5_extractability": {
+            "applicability": "applicable",
+            "version": "2026-08-31.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c6_llms_full_txt": {
+            "applicability": "applicable",
+            "version": "2026-10-03.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c7_mcp_card": {
+            "applicability": "applicable",
+            "version": "2026-08-31.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c8_sitemap": {
+            "applicability": "applicable",
+            "version": "2026-08-31.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c9_meta_desc": {
+            "applicability": "applicable",
+            "version": "2026-08-31.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c10_headings": {
+            "applicability": "applicable",
+            "version": "2026-08-31.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c11_faq": {
+            "applicability": "applicable",
+            "version": "2026-08-31.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c12_canonical": {
+            "applicability": "applicable",
+            "version": "2026-08-31.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c13_render": {
+            "applicability": "applicable",
+            "version": "2026-08-31.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c14_internal_links": {
+            "applicability": "applicable",
+            "version": "2026-08-31.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c15_entity": {
+            "applicability": "applicable",
+            "version": "2026-08-31.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c16_freshness": {
+            "applicability": "applicable",
+            "version": "2026-08-31.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c17_citation_density": {
+            "applicability": "applicable",
+            "version": "2026-10-10.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c18_factual_density": {
+            "applicability": "applicable",
+            "version": "2026-10-10.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          },
+          "c19_topical_authority": {
+            "applicability": "applicable",
+            "version": "2026-10-10.v1",
+            "collection": "partial",
+            "assessment": "pass",
+            "reason": "inferred-only"
+          },
+          "c20_chunkability": {
+            "applicability": "applicable",
+            "version": "2026-10-10.v1",
+            "collection": "complete",
+            "assessment": "pass"
+          }
+        },
+        "observations": [
+          {
+            "provenance": "validated-fetch",
+            "collection": "complete",
+            "target": {
+              "origin": "https://example.com",
+              "pathRedacted": false,
+              "queryRedacted": false,
+              "fragmentRedacted": false,
+              "originNormalized": false
+            },
+            "httpStatus": 200,
+            "check": "page",
+            "signals": {}
+          }
+        ],
+        "comparison": {
+          "scope": "single-origin-page",
+          "evaluatedOrigin": "https://example.com",
+          "finalOrigin": "https://example.com",
+          "industry": "technology",
+          "region": "global",
+          "sitemapSource": "fetched",
+          "urlPolicy": "origin-only.v1",
+          "scannerVersion": "2026-10-10.v1",
+          "checkVersions": {
+            "c1_robots": "2026-10-03.v1",
+            "c2_llms_txt": "2026-08-31.v1",
+            "c3_bot_access": "2026-10-03.v1",
+            "c4_structured_data": "2026-08-31.v1",
+            "c5_extractability": "2026-08-31.v1",
+            "c6_llms_full_txt": "2026-10-03.v1",
+            "c7_mcp_card": "2026-08-31.v1",
+            "c8_sitemap": "2026-08-31.v1",
+            "c9_meta_desc": "2026-08-31.v1",
+            "c10_headings": "2026-08-31.v1",
+            "c11_faq": "2026-08-31.v1",
+            "c12_canonical": "2026-08-31.v1",
+            "c13_render": "2026-08-31.v1",
+            "c14_internal_links": "2026-08-31.v1",
+            "c15_entity": "2026-08-31.v1",
+            "c16_freshness": "2026-08-31.v1",
+            "c17_citation_density": "2026-10-10.v1",
+            "c18_factual_density": "2026-10-10.v1",
+            "c19_topical_authority": "2026-10-10.v1",
+            "c20_chunkability": "2026-10-10.v1"
+          },
+          "headlineMethod": "aiso-100.v1",
+          "pillarMethod": "2026-09-05.v2"
+        },
+        "comparisonSignature": "d3de179978c788a8b369ac6f4f72703fd52eb4b01e3d1dab83d632b87619e1ee",
+        "limited": false,
+        "limitations": [
+          "origin-only-identity",
+          "no-page-or-provider-excerpts",
+          "sampled-single-page",
+          "scan-record-retention"
+        ]
+      }
+    }
+  },
+  "report": {
+    "snapshotSchemaVersion": 1,
+    "locale": "en",
+    "branding": {
+      "agencyName": "Example Agency",
+      "logoUrl": null,
+      "primaryColor": "#123456",
+      "contactLabel": null,
+      "contactUrl": null
+    },
+    "client": {
+      "name": "Example",
+      "domain": "example.com"
+    },
+    "evidence": {
+      "scanDate": "2026-12-22T08:00:00.000Z",
+      "evidenceTimestamp": "2026-12-22T08:00:00.000Z"
+    },
+    "score": {
+      "current": 96.5,
+      "grade": "A+",
+      "comparisonState": "baseline"
+    },
+    "changes": [],
+    "priorityFixes": [],
+    "executiveSummary": "This baseline report records a current score of 96.5 and 0 reportable evidence changes.",
+    "methodology": "Scores use checks captured in this scan. Collection coverage: partial; completed pages: 1.  No earlier scan was selected for comparison. Technical scores do not measure consumer AI visibility.",
+    "checks": {
+      "c1_robots": "pass",
+      "c2_llms_txt": "pass",
+      "c3_bot_access": "pass",
+      "c4_structured_data": "pass",
+      "c5_extractability": "pass",
+      "c6_llms_full_txt": "pass",
+      "c7_mcp_card": "pass",
+      "c8_sitemap": "pass",
+      "c9_meta_desc": "pass",
+      "c10_headings": "pass",
+      "c11_faq": "pass",
+      "c12_canonical": "pass",
+      "c13_render": "pass",
+      "c14_internal_links": "pass",
+      "c15_entity": "pass",
+      "c16_freshness": "pass",
+      "c17_citation_density": "pass",
+      "c18_factual_density": "pass",
+      "c19_topical_authority": "unknown",
+      "c20_chunkability": "pass"
+    }
+  }
+}

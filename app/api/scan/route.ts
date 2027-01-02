@@ -326,10 +326,15 @@ export async function POST(req: NextRequest) {
 
   const geoDetails: Record<string, unknown> = {}
 
+  // Resolve homepage links only when the fetch receipt confirms the input root.
+  const homepageTarget = capture.observations.find(observation => observation.check === 'page')?.target
+  const topicalHomepageHtml = homepageTarget?.origin === baseUrl && !homepageTarget.originNormalized ? html : ''
   const [c17, c18, c19, c20] = await Promise.allSettled([
     checkCitationDensity(html, baseUrl, geoContext),
     checkFactualDensity(html, geoContext),
-    checkTopicalAuthority(sitemapUrlsForGeo, clientId ?? '', geoContext.industry),
+    checkTopicalAuthority(sitemapUrlsForGeo, clientId ?? '', geoContext.industry, {
+      baseUrl, homepageHtml: topicalHomepageHtml, fetcher: capture.forCheck('c19_topical_authority'),
+    }),
     checkChunkability(html, geoContext),
   ])
 

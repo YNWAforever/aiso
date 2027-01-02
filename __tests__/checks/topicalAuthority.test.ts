@@ -3,6 +3,7 @@ import { checkTopicalAuthority } from '@/lib/checks/topicalAuthority'
 import { callOpenRouter } from '@/lib/openrouter'
 import { planSiteSample } from '@/lib/site-audit-sample'
 import { topicalAuthorityState } from '@/lib/topical-authority-evidence'
+import { C19_ORIGIN, C19_URLS, C19_HOMEPAGE, C19_MODEL_CLUSTERS, c19Page } from '../fixtures/c19-site'
 
 // Previously unmocked, so this file made a real OpenRouter call on every run —
 // slow, flaky, and billable.
@@ -222,5 +223,80 @@ describe('topicalAuthorityState', () => {
     ['legacy', null],
   ] as const)('separates %s evidence', (state, value) => {
     expect(topicalAuthorityState(value)).toBe(state)
+  })
+})
+
+describe('checkTopicalAuthority sampled pages', () => {
+  it.each([
+    [3, 'pass', 60],
+    [1, 'warn', 30],
+    [0, 'fail', 0],
+  ] as const)('reports %i observed clusters as %s', async (linkedTopics, status, score) => {
+    const result = await checkTopicalAuthority(C19_URLS, '', 'technology', {
+      baseUrl: C19_ORIGIN,
+      homepageHtml: C19_HOMEPAGE,
+      fetcher: async url => c19Page(url, linkedTopics),
+    })
+
+    expect(result).toMatchObject({
+      status, diagnostic: { collection: 'complete' },
+      details: `${linkedTopics} link-supported clusters across 6 sampled pages`,
+      geoDetails: { totalClusters: linkedTopics, topicalCoverageScore: score },
+    })
+    expect(topicalAuthorityState(result)).toBe('observed')
+    expect(openRouter).not.toHaveBeenCalled()
+  })
+
+  it.each(['403', 'timeout'] as const)('preserves the inferred-only fallback when every sampled page returns %s', async mode => {
+    openRouter.mockResolvedValue(C19_MODEL_CLUSTERS)
+    const result = await checkTopicalAuthority(C19_URLS, '', 'technology', {
+      baseUrl: C19_ORIGIN,
+      fetcher: async () => {
+        if (mode === 'timeout') throw new DOMException('Timed out', 'TimeoutError')
+        return new Response(null, { status: 403 })
+      },
+    })
+
+    expect(result).toMatchObject({ status: 'pass', diagnostic: { collection: 'partial', reason: 'inferred-only' } })
+    expect(topicalAuthorityState(result)).toBe('inferred')
+    expect(openRouter).toHaveBeenCalledOnce()
+  })
+
+  it('reports unavailable when both observation and URL inference fail', async () => {
+    openRouter.mockRejectedValue(new Error('provider unavailable'))
+    const result = await checkTopicalAuthority(C19_URLS, '', 'technology', {
+      baseUrl: C19_ORIGIN, fetcher: async () => new Response(null, { status: 403 }),
+    })
+
+    expect(result).toMatchObject({
+      message: 'topical_authority_unavailable', diagnostic: { collection: 'failed', reason: 'provider-fallback' },
+    })
+    expect(topicalAuthorityState(result)).toBe('unavailable')
+  })
+
+  it('falls back when only two linked pages return usable HTML', async () => {
+    const result = await checkTopicalAuthority(C19_URLS, '', 'technology', {
+      baseUrl: C19_ORIGIN,
+      fetcher: async url => url.pathname.startsWith('/orchids')
+        ? c19Page(url)
+        : new Response('{"error":"unavailable"}', { headers: { 'Content-Type': 'application/json' } }),
+    })
+    expect(result.diagnostic).toEqual({ collection: 'partial', reason: 'inferred-only' })
+    expect(topicalAuthorityState(result)).toBe('inferred')
+  })
+
+  it('ignores five model clusters when sampled pages have shared headings but no interlinks', async () => {
+    openRouter.mockResolvedValue(C19_MODEL_CLUSTERS)
+    const result = await checkTopicalAuthority(C19_URLS, '', 'technology', {
+      baseUrl: C19_ORIGIN,
+      homepageHtml: C19_HOMEPAGE,
+      fetcher: async url => new Response((await c19Page(url).text()).replace(/<a[^>]*>.*?<\/a>/g, ''), {
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    })
+
+    expect(result).toMatchObject({ status: 'fail', diagnostic: { collection: 'complete' }, geoDetails: { totalClusters: 0 } })
+    expect(topicalAuthorityState(result)).toBe('observed')
+    expect(openRouter).not.toHaveBeenCalled()
   })
 })
