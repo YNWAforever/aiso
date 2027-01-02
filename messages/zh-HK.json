@@ -1667,7 +1667,6 @@
     "geo_number_density": "數字密度",
     "geo_has_comparisons": "含對比數據",
     "geo_clusters": "主題群組",
-    "geo_orphan_pages": "孤立頁面",
     "geo_chunks": "內容塊",
     "geo_optimal": "最佳比例",
     "geo_faq_style": "FAQ 格式",
@@ -5794,8 +5793,31 @@
       "needs_evidence": "未能確認這項檢查。請重新掃描。"
     },
     "platforms_title": "消費者 AI 曝光",
-    "platforms_note": "本技術掃描尚未量度實際曝光。下方另列爬蟲存取結果。",
-    "crawler_label": "爬蟲技術存取",
+    "platforms_note": "此掃描不量度 AI 實際曝光，亦不能證實真正的爬蟲曾到訪。",
+    "robots_search_title": "首頁的搜尋爬蟲規則",
+    "robots_search_policy": {
+      "unknown": "此掃描未能確認所檢查的搜尋爬蟲在首頁適用的規則。",
+      "no_file": "找不到 robots.txt（404 或 410），預設不套用 robots.txt 規則。",
+      "not_restricted": "取得的 robots.txt 沒有禁止所檢查的搜尋爬蟲存取首頁。",
+      "restricted": "取得的 robots.txt 禁止至少一個所檢查的搜尋爬蟲存取首頁。"
+    },
+    "crawler_label": "爬蟲規則及掃描器測試",
+    "crawler_row": "{crawler} · {role} · 規則：{policy}；掃描器測試：{probe}",
+    "crawler_role": {
+      "search": "搜尋",
+      "training": "訓練",
+      "user_triggered": "使用者觸發"
+    },
+    "crawler_policy": {
+      "allowed": "允許",
+      "blocked": "封鎖",
+      "unknown": "未知"
+    },
+    "crawler_probe": {
+      "reachable": "可存取",
+      "unreachable": "不可存取",
+      "not_measured": "未量度"
+    },
     "save_title": "儲存這個結果",
     "collection_failed_title": "未能完成這次掃描",
     "collection_failed_body": "未有成功採集網站頁面，因此無法提供可靠分數或改善估算。請核對網址後重試。",
@@ -5841,10 +5863,13 @@
     "c19Title": "主題權威",
     "c19Unavailable": "未能取得資料 — 未採集到可用的主題證據。請檢視 sitemap 或重新掃描。",
     "c19Legacy": "歷史／未能核實 — 主題採集來源不明。請重新掃描。",
-    "c19Desc": "以本地啟發式規則評估已抽樣 sitemap 的主題群組。覆蓋程度不能證明搜尋排名或引用成效。",
+    "c19Desc": "根據網站地圖的網址模式評估主題覆蓋。本檢查不量度搜尋排名或引用成效。",
     "coverageScore": "主題覆蓋分數",
+    "coverageEstimate": "推論主題覆蓋估算",
+    "c19Inferred": "根據網站地圖的網址作出的模型推論估算，並非經驗證的頁面評估或連結圖。",
+    "clustersInferred": "{n} 個推論主題群組",
+    "inferredClusters": "推論群組",
     "clustersDetected": "偵測到 {n} 個主題群組",
-    "orphanPages": "⚠ {n} 個孤立頁面",
     "detectedClusters": "偵測到的群組",
     "c20Title": "AI 分塊能力",
     "c20Desc": "以本地啟發式規則評估內容結構及分塊大小。這些門檻並非平台要求，亦不保證可見度改善。",
@@ -5865,7 +5890,8 @@
     "howToFix": "如何修復",
     "unavailable": "未能取得資料 — 請重試以取得供應商證據",
     "legacy": "歷史／未能核實 — 請重新掃描",
-    "topicalUnavailable": "未能取得資料 — 未採集到可用的主題證據。請檢視 sitemap 或重新掃描。"
+    "topicalUnavailable": "未能取得資料 — 未採集到可用的主題證據。請檢視 sitemap 或重新掃描。",
+    "topicalInferred": "推論估算 — {message}"
   },
   "scanEvidence": {
     "title": "採集證據",
@@ -6764,7 +6790,7 @@
     "geo_links_external": "對外連結",
     "geo_date_refs": "日期參照",
     "geo_clusters": "主題群組",
-    "geo_orphan_pages": "孤立頁面",
+    "geo_clusters_inferred": "推論主題群組",
     "geo_chunks": "內容分塊",
     "geo_avg_words": "平均每塊字數",
     "geo_faq_style": "FAQ 式結構",
@@ -7174,6 +7200,29 @@
         }
       }
     }
+  },
+  "siteSample": {
+    "title": "網站樣本預覽",
+    "unavailable": "未能提供 — 此掃描沒有可用的網站抽樣資料。",
+    "summary": "從 {eligible} 個合資格網址中已選取作檢視 {selected} 個；未選取 {omitted} 個。",
+    "notFetched": "僅供規劃 — 已選取的網址未有被抓取或審核；最多選取 {pages} 種頁面類型。",
+    "sourcesLabel": "提供來源",
+    "source": {
+      "origin": "網站來源",
+      "sitemap": "sitemap",
+      "homepage_link": "首頁連結"
+    },
+    "inventory": {
+      "sitemap": "Sitemap",
+      "homepageLinks": "首頁連結",
+      "notSupplied": "未提供",
+      "invalid": "格式無效 — 已忽略",
+      "examined": "已檢查 {count} 項",
+      "truncated": "已截取 — 僅檢查首 {count} 項"
+    },
+    "bounds": "上限：每來源 {inputs} 項，最多 {pages} 頁。",
+    "excluded": "已排除：{invalid} 個格式錯誤、{offOrigin} 個非同源、{query} 個含查詢字串、{asset} 個非頁面檔案。",
+    "duplicates": "已合併重複引用：{count} 個。"
   },
   "planNames": {
     "free": "免費",

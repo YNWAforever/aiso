@@ -6,7 +6,7 @@ import { ExpandableCheckItem } from '@/components/ExpandableCheckItem'
 
 // Rendered with the real catalogue so assertions read the strings users see.
 const locale = { value: 'en' }
-const zeros = { topicalCoverageScore: 0, totalClusters: 0, hasOrphanPages: 0, detectedClusters: [] }
+const zeros = { topicalCoverageScore: 0, totalClusters: 0, detectedClusters: [] }
 
 describe('missing topical evidence', () => {
   it.each(['en', 'zh-HK'])('hides placeholder zeros and remedial controls in %s', lang => {
@@ -29,12 +29,55 @@ describe('missing topical evidence', () => {
     expect(html).toContain('Legacy')
     expect(html).not.toContain('0/100')
   })
-  it('retains a measured zero and real counts for a partial inferred assessment', () => {
-    locale.value = 'en'
+  it.each(['en', 'zh-HK'])('retains an inferred zero and cluster count while labelling the estimate in %s', lang => {
+    locale.value = lang
     const check = { status: 'fail', message: 'topical_authority_fail', diagnostic: { collection: 'partial', reason: 'inferred-only' } }
-    const html = renderWithIntl(createElement(DeepGeoSection, { c19: { ...zeros, totalClusters: 2 }, c19Check: check } as never), locale.value)
+    const html = renderWithIntl(createElement(DeepGeoSection, {
+      c19: { ...zeros, hasOrphanPages: 987, totalClusters: 2 }, c19Check: check,
+    } as never), locale.value)
     expect(html).toContain('0/100')
-    expect(html).toContain('2 topic clusters')
+    expect(html).toContain(lang === 'en' ? '2 inferred topic clusters' : '2 個推論主題群組')
+    expect(html).toContain(lang === 'en' ? 'Inferred topical coverage estimate' : '推論主題覆蓋估算')
+    expect(html).toContain(lang === 'en' ? 'not a verified page assessment' : '並非經驗證的頁面評估')
     expect(html).not.toContain('Unavailable')
+    expect(html).not.toMatch(/orphan|孤立頁面/i)
+    expect(html).not.toContain('987')
+  })
+
+  it('keeps a completed record as observed and hides historical orphan values', () => {
+    locale.value = 'en'
+    const check = { status: 'pass', message: 'topical_authority_pass', diagnostic: { collection: 'complete' } }
+    const html = renderWithIntl(createElement(DeepGeoSection, {
+      c19: { topicalCoverageScore: 93, totalClusters: 5, hasOrphanPages: 987 }, c19Check: check,
+    } as never), locale.value)
+    expect(html).toContain('Topical coverage score')
+    expect(html).toContain('5 topic clusters detected')
+    expect(html).not.toContain('Inferred topical coverage estimate')
+    expect(html).not.toMatch(/orphan/i)
+    expect(html).not.toContain('987')
+  })
+
+  it.each(['en', 'zh-HK'])('keeps an absent sitemap and an unavailable model separate in %s', lang => {
+    locale.value = lang
+    for (const check of [
+      undefined,
+      { status: 'warn', message: 'topical_authority_no_sitemap', diagnostic: { collection: 'unsupported', reason: 'no-input' } },
+      { status: 'warn', message: 'topical_authority_unavailable', diagnostic: { collection: 'failed', reason: 'provider-fallback' } },
+    ]) {
+      const html = renderWithIntl(createElement(DeepGeoSection, { c19: { ...zeros, hasOrphanPages: 6 }, c19Check: check } as never), locale.value)
+      expect(html).toContain(lang === 'en' ? (check ? 'Unavailable' : 'Legacy') : (check ? '未能取得' : '歷史'))
+      expect(html).not.toMatch(/orphan|孤立頁面/i)
+      expect(html).not.toContain('Inferred topical coverage estimate')
+    }
+  })
+
+  it.each(['en', 'zh-HK'])('marks the concise check row as inferred without hiding it in %s', lang => {
+    locale.value = lang
+    const check = { status: 'warn', message: 'topical_authority_warn', diagnostic: { collection: 'partial', reason: 'inferred-only' } }
+    const item = renderWithIntl(<ExpandableCheckItem label="Topical authority" result={check as never}
+      message={lang === 'en' ? 'Partial topic coverage' : '主題覆蓋率不足'}
+      explanation={{ question: 'Coverage?', why: 'Context.', fix: { pass: 'Good', warn: 'Build pillar pages', fail: 'Build pillar pages' } }} />, lang)
+    expect(item).toContain('<button')
+    expect(item).toContain(lang === 'en' ? 'Inferred estimate — Partial topic coverage' : '推論估算 — 主題覆蓋率不足')
   })
 })

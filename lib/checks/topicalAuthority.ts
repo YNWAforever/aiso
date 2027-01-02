@@ -116,7 +116,7 @@ export async function checkTopicalAuthority(
     return {
       status: 'warn', message: 'topical_authority_no_sitemap',
       diagnostic: { collection: 'unsupported', reason: 'no-input' },
-      geoDetails: { topicalCoverageScore: 0, detectedClusters: [], totalClusters: 0, hasOrphanPages: 0 },
+      geoDetails: { topicalCoverageScore: 0, detectedClusters: [], totalClusters: 0 },
     }
   }
 
@@ -139,7 +139,7 @@ export async function checkTopicalAuthority(
     return {
       status: 'warn', message: 'topical_authority_unstructured',
       diagnostic: { collection: 'unsupported', reason: 'no-input' },
-      geoDetails: { topicalCoverageScore: 0, detectedClusters: [], totalClusters: 0, hasOrphanPages: 0 },
+      geoDetails: { topicalCoverageScore: 0, detectedClusters: [], totalClusters: 0 },
     }
   }
 
@@ -183,18 +183,18 @@ URL groups: ${JSON.stringify(slugGroups).slice(0, 1500)}`
     return {
       status: 'warn', message: 'topical_authority_unavailable',
       diagnostic: { collection: 'failed', reason: 'provider-fallback' },
-      geoDetails: { topicalCoverageScore: 0, detectedClusters: [], totalClusters: 0, hasOrphanPages: 0 },
+      geoDetails: { topicalCoverageScore: 0, detectedClusters: [], totalClusters: 0 },
     }
   }
 
-  const orphanPages = sitemapUrls.filter(u => { try { return new URL(u).pathname.split('/').filter(Boolean).length === 1 } catch { return false } }).length
-  const topicalCoverageScore = Math.min(100, detectedClusters.length * 15 + Math.max(0, 20 - orphanPages * 2))
+  const singleSegmentPaths = sitemapUrls.filter(url => new URL(url).pathname.split('/').filter(Boolean).length === 1).length
+  const topicalCoverageScore = Math.min(100, detectedClusters.length * 15 + Math.max(0, 20 - singleSegmentPaths * 2))
   const status = topicalCoverageScore >= 60 ? 'pass' : topicalCoverageScore >= 30 ? 'warn' : 'fail'
 
   return {
     diagnostic: { collection: 'partial', reason: 'inferred-only' },
     status, message: `topical_authority_${status}`,
-    details: `${detectedClusters.length} clusters detected`,
-    geoDetails: { topicalCoverageScore, detectedClusters, totalClusters: detectedClusters.length, hasOrphanPages: orphanPages },
+    details: `${detectedClusters.length} clusters inferred from sitemap URLs`,
+    geoDetails: { topicalCoverageScore, detectedClusters, totalClusters: detectedClusters.length },
   }
 }

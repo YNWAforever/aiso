@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { checkTopicalAuthority } from '@/lib/checks/topicalAuthority'
 import { callOpenRouter } from '@/lib/openrouter'
+import { planSiteSample } from '@/lib/site-audit-sample'
+import { topicalAuthorityState } from '@/lib/topical-authority-evidence'
 
 // Previously unmocked, so this file made a real OpenRouter call on every run —
 // slow, flaky, and billable.
@@ -19,11 +21,53 @@ beforeEach(() => {
 })
 
 describe('checkTopicalAuthority', () => {
+  it('does not turn a linked single-segment URL into an orphan claim while preserving the current subscore', async () => {
+    const sample = planSiteSample({
+      origin: 'https://catalog.example',
+      sitemapUrls: [
+        'https://catalog.example/products/red',
+        'https://catalog.example/products/blue',
+        'https://catalog.example/contact',
+      ],
+      homepageLinks: ['/contact'],
+    })
+    expect(sample.state).toBe('planned')
+    if (sample.state !== 'planned') throw new Error('expected sample')
+    expect(sample.pages.find(page => page.url === 'https://catalog.example/contact')?.sources)
+      .toEqual(['sitemap', 'homepage_link'])
+    expect(sample.inventory).toMatchObject({ uniqueEligible: 4, omitted: 1 })
+
+    const baseline = await checkTopicalAuthority([
+      'https://catalog.example/products/red',
+      'https://catalog.example/products/blue',
+    ], 'client-123', 'technology')
+    const result = await checkTopicalAuthority([
+      'https://catalog.example/products/red',
+      'https://catalog.example/products/blue',
+      'https://catalog.example/contact',
+    ], 'client-123', 'technology')
+
+    expect(result.diagnostic).toEqual({ collection: 'partial', reason: 'inferred-only' })
+    expect(baseline.geoDetails?.topicalCoverageScore).toBe(20)
+    expect(baseline.status).toBe(result.status)
+    expect(result.geoDetails?.topicalCoverageScore).toBe(18)
+    expect(result.geoDetails).not.toHaveProperty('hasOrphanPages')
+    expect(topicalAuthorityState(result)).toBe('inferred')
+  })
+
+  it('records zero inferred clusters without an unsupported orphan count', async () => {
+    const result = await checkTopicalAuthority(URLS, 'client-123', 'technology')
+    expect(result.geoDetails).toMatchObject({ topicalCoverageScore: 18, totalClusters: 0 })
+    expect(result.geoDetails).not.toHaveProperty('hasOrphanPages')
+    expect(topicalAuthorityState(result)).toBe('inferred')
+  })
+
   it('returns warn for an empty sitemap', async () => {
     const r = await checkTopicalAuthority([], 'client-123', 'technology')
 
     expect(r.status).toBe('warn')
     expect(r.message).toBe('topical_authority_no_sitemap')
+    expect(topicalAuthorityState(r)).toBe('unavailable')
     expect(openRouter).not.toHaveBeenCalled()
   })
 
@@ -142,6 +186,8 @@ describe('checkTopicalAuthority — URLs that reveal no structure', () => {
     expect(openRouter).not.toHaveBeenCalled()
     expect(r.message).toBe('topical_authority_unstructured')
     expect(r.diagnostic).toEqual({ collection: 'unsupported', reason: 'no-input' })
+    expect(r.geoDetails).not.toHaveProperty('hasOrphanPages')
+    expect(topicalAuthorityState(r)).toBe('unavailable')
   })
 })
 
@@ -159,5 +205,22 @@ describe('checkTopicalAuthority — provider failure', () => {
     expect(r.message).toBe('topical_authority_unavailable')
     expect(r.diagnostic).toEqual({ collection: 'failed', reason: 'provider-fallback' })
     expect(r.details ?? '').not.toMatch(/clusters detected/)
+    expect(r.geoDetails).not.toHaveProperty('hasOrphanPages')
+    expect(topicalAuthorityState(r)).toBe('unavailable')
+  })
+})
+
+describe('topicalAuthorityState', () => {
+  it.each([
+    ['observed', { message: 'topical_authority_pass', diagnostic: { collection: 'complete' } }],
+    ['inferred', { message: 'topical_authority_fail', diagnostic: { collection: 'partial', reason: 'inferred-only' } }],
+    ['inferred', { message: 'topical_authority_warn', diagnostic: { collection: 'complete', reason: 'inferred-only' } }],
+    ['unavailable', { message: 'topical_authority_unavailable', diagnostic: { collection: 'failed', reason: 'provider-fallback' } }],
+    ['unavailable', { message: 'topical_authority_pass', diagnostic: { collection: 'complete', reason: 'provider-fallback' } }],
+    ['unavailable', { message: 'topical_authority_pass', diagnostic: { reason: 'inferred-only' } }],
+    ['legacy', { message: 'topical_authority_pass' }],
+    ['legacy', null],
+  ] as const)('separates %s evidence', (state, value) => {
+    expect(topicalAuthorityState(value)).toBe(state)
   })
 })

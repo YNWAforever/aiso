@@ -1,0 +1,82 @@
+# Offline representative site sample — `representative-url-path.v1`
+
+This is the planning portion of the [Phase 1 site-intelligence roadmap](../product/geo-aeo-seo-roadmap.md).
+`planSiteSample` turns supplied discovery lists into a representative URL
+sample. It does not collect those lists or fetch the selected pages. The
+existing authenticated scan detail can show the preview after its scan ID,
+account and client lookup. Current saved scans do not retain discovery lists,
+so that screen shows unavailable; the positive sample uses supplied fixtures.
+No public or print layout renders the preview. There is no new route,
+feature flag, database change, or change to scoring.
+
+## Inputs and output
+
+- `origin`: an HTTP(S) origin, with an optional trailing `/`, no credentials,
+  path, query or fragment. A valid origin seeds exactly one homepage candidate,
+  which does not establish that the page exists.
+- `sitemapUrls`: optional absolute sitemap URLs. `homepageLinks`: optional
+  absolute or relative hrefs discovered on the declared homepage. Relative
+  references resolve only against the origin root. Network-path references
+  (`//host/...`) are rejected.
+- `maxPages`: optional integer from 1 through 8 (default 8). An invalid
+  origin or budget returns an invalid result without reading the lists.
+- Up to the first 200 entries of **each** source are inspected. Omitted,
+  non-array, empty and truncated lists are distinguishable in the inventory.
+  Entries and serialized URLs are bounded to 2,048 characters. The planner
+  discards raw ASCII control characters and malformed escapes in candidate
+  paths rather than repairing them, and excludes credentialed, off-origin,
+  query-bearing and obvious asset URLs. Scheme and port must match the
+  origin. The result reports rejection counts and never echoes rejected entries.
+- The planner strips fragments, uses the serialized URL as identity and
+  merges repeated references into provenance (`origin`, `sitemap`,
+  `homepage_link`). It does not assume case, trailing slashes, encoded paths,
+  redirects, or different URLs resolve to the same document.
+- There is at most one sample per type, in this order: homepage, product,
+  service, category, article, company, support/policy, other. Paths are
+  classified by known first-section slugs, skipping `en`, `en-hk`, `zh-hk`
+  or `zh-hant` where present. Listing roots for products, services and
+  articles count as categories. Unrecognized paths stay `other`. These are
+  path heuristics, not detected templates or verified document types.
+- Within a type, candidates seen in both lists rank first, then shallower
+  paths, then the lexically first serialized URL. The retained input is
+  order-independent, but reordering an oversized list can change its first
+  200 entries. The result shows eligible counts per type and how many
+  unique candidates were omitted, not coverage percentages for the site.
+
+## Run the fabricated example
+
+From an offline scratch worktree, with the existing Node 24 executable:
+
+```powershell
+@'
+import { readFileSync } from 'node:fs'
+import { planSiteSample } from './lib/site-audit-sample.ts'
+
+const fixture = JSON.parse(readFileSync('__tests__/fixtures/site-audit-sample.json', 'utf8'))
+const plan = planSiteSample(fixture)
+if (plan.state !== 'planned') throw new Error(plan.reason)
+console.log(JSON.stringify(plan, null, 2))
+'@ | node --input-type=module -
+if ($LASTEXITCODE) { throw 'Offline sample planning failed' }
+```
+
+The catalogue fixture covers eight buckets with eight selected URLs from
+13 eligible unique candidates (five omitted). The bilingual preview displays
+the supplied sources, source limits and exclusions without linking to the
+selected pages. It is separate from the robots handoff.
+
+## Limits and handoff
+
+A sitemap-only candidate is not proof of an orphan: only the two supplied
+lists were examined. No sitemap download, link extraction, redirect resolution,
+canonical tag verification, robots permission, host safety check, or page
+analysis happens in this planner. Output URLs are proposals for review,
+not permission to fetch. A later collection slice would need reviewed
+fetch-time guards and budgets, real page identity and canonical evidence,
+and explicit approval before any live request. Release, persistent migrations
+and live integrations remain **HOLD**.
+
+C19's historical depth adjustment is retained inside the score formula but
+is not emitted as a finding. New check results omit the orphan field; saved
+results are immutable and the report views never show that field. A model
+estimate based on URLs is labelled as inferred rather than observed.

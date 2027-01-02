@@ -33,7 +33,7 @@ export const E2E_FIXTURE_SCAN: Scan = {
     c6_llms_full_txt: fail('llms_full_txt_missing'), c7_mcp_card: fail('mcp_card_missing'), c8_sitemap: pass('sitemap_found'), c9_meta_description: pass('meta_desc_good'), c10_headings: pass('headings_ok'), c11_faq: fail('faq_missing'), c12_canonical: pass('canonical_ok'), c13_server_text: pass('render_ok'), c14_internal_links: warn('links_few'), c15_entity_signals: pass('entities_ok'), c16_freshness: warn('freshness_stale'),
     c17_citation_density: { ...fail('citations_low'), geoDetails: { qualityScore: 30, authorityBreakdown: { tier1: 0, tier2: 1, tier3: 2, other: 2 }, citationsPerK: 0.8, details: [] } },
     c18_factual_density: { ...fail('factual_low'), geoDetails: { qualityScore: 25, numberDensityPct: 0.3, hasComparisons: false } },
-    c19_topical_authority: { ...warn('authority_thin'), geoDetails: { topicalCoverageScore: 40, totalClusters: 1, orphanPages: 3 } },
+    c19_topical_authority: { ...warn('authority_thin'), geoDetails: { topicalCoverageScore: 40, totalClusters: 1 } },
     c20_chunkability: { ...pass('chunks_ok'), geoDetails: { optimalChunkRatio: 0.6, totalChunks: 8, hasFaqStyle: false } },
   },
 }

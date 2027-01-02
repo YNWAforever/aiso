@@ -247,7 +247,6 @@ export interface TopicalAuthorityResult {
     completenessScore:   number
   }>
   totalClusters:  number
-  hasOrphanPages: number
 }
 
 export interface ChunkabilityResult {

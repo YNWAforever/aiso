@@ -151,7 +151,7 @@ export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous,
   // GEO rich data (owner only)
   type C17 = { qualityScore?: number; authorityBreakdown?: Record<string, number>; citationsPerThousandWords?: number; totalLinks?: number; externalLinks?: number }
   type C18 = FactualDensityView
-  type C19 = { topicalCoverageScore?: number; totalClusters?: number; hasOrphanPages?: number; detectedClusters?: { topic: string; completenessScore: number }[] }
+  type C19 = { topicalCoverageScore?: number; totalClusters?: number; detectedClusters?: { topic: string; completenessScore: number }[] }
   type C20 = { avgChunkLength?: number; optimalChunkRatio?: number; totalChunks?: number; hasFaqStyle?: boolean; chunkAnalysis?: { heading: string; extractabilityScore: number; isAnswerFirst?: boolean; isSelfContained?: boolean }[] }
 
   const explanations = getCheckExplanations(locale)
@@ -255,7 +255,7 @@ export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous,
           </>
         )}
 
-        <PlatformPanel summary={summary} locale={locale} />
+        <PlatformPanel summary={summary} />
 
         {fullScan ? (
           <Link
@@ -296,8 +296,9 @@ export function ResultClient({ lang, summary, fullScan, ownedEvidence, previous,
 }
 
 /** Consumer exposure is not measured by a technical scan; crawler access is listed as collected. */
-function PlatformPanel({ summary, locale }: { summary: PublicResultSummary; locale: string }) {
+function PlatformPanel({ summary }: { summary: PublicResultSummary }) {
   const t = useTranslations('resultPage')
+  const { searchRobotsPolicy, collectorAccess } = summary.teaser
   return (
     <section aria-label={t('platforms_title')} className="rounded-2xl border border-border bg-card p-5">
       <h2 className="mb-1 text-sm font-bold text-foreground">{t('platforms_title')}</h2>
@@ -316,12 +317,18 @@ function PlatformPanel({ summary, locale }: { summary: PublicResultSummary; loca
           </div>
         ))}
       </div>
-      {(summary.teaser.collectorAccess ?? []).length > 0 && <ul className="mt-4 space-y-2 text-xs text-muted-foreground" aria-label={t('crawler_label')}>
-        {summary.teaser.collectorAccess.map(collector => <li key={collector.crawler}>
-          {collector.crawler} · {locale === 'zh-HK'
-            ? ({ search: '搜尋', training: '訓練', user_triggered: '使用者觸發' }[collector.role]) : collector.role.replace('_', ' ')} · {locale === 'zh-HK'
-            ? `規則：${{ allowed: '允許', blocked: '封鎖', unknown: '未知' }[collector.policy]}；抓取：${{ reachable: '可存取', unreachable: '不可存取', not_measured: '未量度' }[collector.probe]}`
-            : `Policy: ${collector.policy}; fetch: ${collector.probe.replace('_', ' ')}`}
+      <h3 className="mt-4 text-xs font-semibold text-foreground">{t('robots_search_title')}</h3>
+      <p className="mt-1 text-xs text-muted-foreground" data-policy={searchRobotsPolicy}>
+        {t(`robots_search_policy.${searchRobotsPolicy}`)}
+      </p>
+      {(collectorAccess ?? []).length > 0 && <ul className="mt-4 space-y-2 text-xs text-muted-foreground" aria-label={t('crawler_label')}>
+        {collectorAccess.map(collector => <li key={collector.crawler}>
+          {t('crawler_row', {
+            crawler: collector.crawler,
+            role: t(`crawler_role.${collector.role}`),
+            policy: t(`crawler_policy.${collector.policy}`),
+            probe: t(`crawler_probe.${collector.probe}`),
+          })}
         </li>)}
       </ul>}
     </section>

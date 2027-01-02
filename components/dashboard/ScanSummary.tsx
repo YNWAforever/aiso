@@ -25,6 +25,7 @@ const GROUPS: Group[] = [
 
 export function ScanSummary({ scan }: Props) {
   const t = useTranslations('dashboard')
+  const checkNames = useTranslations('checks')
   const locale = useLocale()
   if (scan.score === null) return <p className="text-sm text-dash-muted">{t('scan_collection_unknown_body')}</p>
   // Resolved once, not per check. Reading CHECK_EXPLANATIONS directly showed
@@ -103,9 +104,11 @@ export function ScanSummary({ scan }: Props) {
               <div className="mt-1 space-y-0.5 pl-7 pr-2">
                 {checks.map(({ key, result }) => {
                   const explanation = explanations[key]
-                  const label = key.replace(/^c\d+_/, '').replace(/_/g, ' ')
+                  const isTopical = key === 'c19_topical_authority'
+                  const label = isTopical ? checkNames(key) : key.replace(/^c\d+_/, '').replace(/_/g, ' ')
+                  const message = isTopical && checkNames.has(result!.message) ? checkNames(result!.message) : result!.message
                   return (
-                    <ExpandableCheckItem key={key} label={label} result={result!} message={result!.message} explanation={explanation}
+                    <ExpandableCheckItem key={key} label={label} result={result!} message={message} explanation={explanation}
                       factualState={key === 'c18_factual_density' ? factualDensityState(r.c18_factual_density_data ?? r.c18, result?.diagnostic) : undefined} />
                   )
                 })}

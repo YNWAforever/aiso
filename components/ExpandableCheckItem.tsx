@@ -29,13 +29,14 @@ interface Props {
 
 export function ExpandableCheckItem({ label, result, message, explanation, factualState }: Props) {
   const t = useTranslations('checkItem')
-  const details = result.details && (result.message.startsWith('factual_density_') || result.message.startsWith('citation_density_'))
-    ? formatDensityDetails(result.details) : result.details
   const [open, setOpen] = useState(false)
   const topicalState = result.message.startsWith('topical_authority_') ? topicalAuthorityState(result) : null
-  const unavailable = (topicalState !== null && topicalState !== 'observed') || factualState === 'unavailable' || factualState === 'legacy' || result.message === 'factual_density_unavailable'
+  const details = topicalState !== null ? undefined : result.details && (result.message.startsWith('factual_density_') || result.message.startsWith('citation_density_'))
+    ? formatDensityDetails(result.details) : result.details
+  const unavailable = topicalState === 'unavailable' || topicalState === 'legacy' || factualState === 'unavailable' || factualState === 'legacy' || result.message === 'factual_density_unavailable'
   const displayedMessage = topicalState === 'legacy' || factualState === 'legacy' ? t('legacy')
-    : topicalState === 'unavailable' ? t('topicalUnavailable') : unavailable ? t('unavailable') : message
+    : topicalState === 'unavailable' ? t('topicalUnavailable') : topicalState === 'inferred' ? t('topicalInferred', { message })
+      : unavailable ? t('unavailable') : message
 
   if (unavailable) return (
     <div className="border-b border-slate-100 last:border-0 py-2.5">
@@ -56,7 +57,7 @@ export function ExpandableCheckItem({ label, result, message, explanation, factu
           <span className="text-sm text-slate-700 truncate">{label}</span>
         </div>
         <div className="flex items-center gap-2 ml-2 shrink-0">
-          <span className={`text-xs ${STATUS_COLOR[result.status]}`}>{message}</span>
+          <span className={`text-xs ${STATUS_COLOR[result.status]}`}>{displayedMessage}</span>
           {explanation && (
             <svg
               className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}

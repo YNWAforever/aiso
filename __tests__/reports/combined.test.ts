@@ -106,6 +106,10 @@ describe('combined report scan section', () => {
       c19: { topicalCoverageScore: 93, detectedClusters: [{ topic: 'Real Estate', completenessScore: 40 }] },
       c20: { totalChunks: 0, hasFaqStyle: false },
     })
+    expect(view.geo?.c19).not.toHaveProperty('hasOrphanPages')
+    expect(view.geo?.c19State).toBe('observed')
+    expect(view.geo).not.toHaveProperty('c19Check')
+    expect(JSON.stringify(view)).not.toMatch(/orphan/i)
     expect(view.trustSignals?.signals).toEqual([{ key: 'https', status: 'pass' }])
   })
 

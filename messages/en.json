@@ -1665,7 +1665,6 @@
     "geo_number_density": "Number density",
     "geo_has_comparisons": "Has comparative data",
     "geo_clusters": "topic clusters",
-    "geo_orphan_pages": "orphan pages",
     "geo_chunks": "Chunks",
     "geo_optimal": "Optimal size",
     "geo_faq_style": "FAQ style",
@@ -5781,8 +5780,31 @@
       "needs_evidence": "This check could not be confirmed. Scan again to check it."
     },
     "platforms_title": "Consumer AI exposure",
-    "platforms_note": "Not measured by this technical scan. Crawler access is reported separately below.",
-    "crawler_label": "Crawler technical access",
+    "platforms_note": "This scan does not measure AI exposure or verify visits by real crawlers.",
+    "robots_search_title": "Homepage rules for search crawlers",
+    "robots_search_policy": {
+      "unknown": "This scan could not establish the homepage rules for the checked search crawlers.",
+      "no_file": "robots.txt was not found (404 or 410). No robots.txt rules apply by default.",
+      "not_restricted": "The observed robots.txt does not block the checked search crawlers on the homepage.",
+      "restricted": "The observed robots.txt blocks at least one checked search crawler on the homepage."
+    },
+    "crawler_label": "Crawler rules and scanner tests",
+    "crawler_row": "{crawler} · {role} · Rule: {policy}; scanner test: {probe}",
+    "crawler_role": {
+      "search": "search",
+      "training": "training",
+      "user_triggered": "user-triggered"
+    },
+    "crawler_policy": {
+      "allowed": "allowed",
+      "blocked": "blocked",
+      "unknown": "unknown"
+    },
+    "crawler_probe": {
+      "reachable": "reachable",
+      "unreachable": "unreachable",
+      "not_measured": "not measured"
+    },
     "save_title": "Save this result",
     "collection_failed_title": "This scan could not be completed",
     "collection_failed_body": "The website page was not collected. A score or improvement estimate would be misleading. Check the address and try again.",
@@ -5828,10 +5850,13 @@
     "c19Title": "Topical Authority",
     "c19Unavailable": "Unavailable — no usable topical evidence was collected. Review the sitemap or run a new scan.",
     "c19Legacy": "Legacy / unverifiable — topical collection provenance is unknown. Run a new scan.",
-    "c19Desc": "A local heuristic for topic clusters in the sampled sitemap. Coverage does not establish search ranking or citation performance.",
+    "c19Desc": "Topic coverage from sitemap URL patterns. This check does not measure search rankings or citations.",
     "coverageScore": "Topical coverage score",
+    "coverageEstimate": "Inferred topical coverage estimate",
+    "c19Inferred": "Model-inferred estimate from sitemap URLs, not a verified page assessment or link map.",
+    "clustersInferred": "{n, plural, one {# inferred topic cluster} other {# inferred topic clusters}}",
+    "inferredClusters": "Inferred clusters",
     "clustersDetected": "{n, plural, one {# topic cluster} other {# topic clusters}} detected",
-    "orphanPages": "⚠ {n, plural, one {# orphan page} other {# orphan pages}}",
     "detectedClusters": "Detected clusters",
     "c20Title": "AI Chunkability",
     "c20Desc": "A local heuristic for content structure and chunk sizes. These thresholds are not platform requirements or guaranteed visibility gains.",
@@ -5852,7 +5877,8 @@
     "howToFix": "How to fix",
     "unavailable": "Unavailable — retry to obtain provider evidence",
     "legacy": "Legacy / unverifiable — run a new scan",
-    "topicalUnavailable": "Unavailable — no usable topical evidence was collected. Review the sitemap or run a new scan."
+    "topicalUnavailable": "Unavailable — no usable topical evidence was collected. Review the sitemap or run a new scan.",
+    "topicalInferred": "Inferred estimate — {message}"
   },
   "scanEvidence": {
     "title": "Collection evidence",
@@ -6751,7 +6777,7 @@
     "geo_links_external": "External links",
     "geo_date_refs": "Date references",
     "geo_clusters": "Topic clusters",
-    "geo_orphan_pages": "Orphan pages",
+    "geo_clusters_inferred": "Inferred topic clusters",
     "geo_chunks": "Content chunks",
     "geo_avg_words": "Average words per chunk",
     "geo_faq_style": "FAQ-style structure",
@@ -7161,6 +7187,29 @@
         }
       }
     }
+  },
+  "siteSample": {
+    "title": "Site sample preview",
+    "unavailable": "Unavailable — this scan has no usable site sampling inputs.",
+    "summary": "{selected} selected for review from {eligible} eligible URLs; {omitted} omitted.",
+    "notFetched": "Planning only — selected URLs have not been fetched or audited; at most {pages} page types are chosen.",
+    "sourcesLabel": "Supplied sources",
+    "source": {
+      "origin": "site origin",
+      "sitemap": "sitemap",
+      "homepage_link": "homepage link"
+    },
+    "inventory": {
+      "sitemap": "Sitemap",
+      "homepageLinks": "Homepage links",
+      "notSupplied": "Not supplied",
+      "invalid": "Invalid — ignored",
+      "examined": "{count} entries examined",
+      "truncated": "Truncated — first {count} entries only"
+    },
+    "bounds": "Limits: {inputs} entries per source, at most {pages} pages.",
+    "excluded": "Excluded: {invalid} malformed, {offOrigin} off-origin, {query} query-bearing, {asset} asset URLs.",
+    "duplicates": "Duplicate references merged: {count}."
   },
   "planNames": {
     "free": "Free",

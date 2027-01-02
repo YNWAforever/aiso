@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { LoadError } from '@/components/dashboard/states/LoadError'
 import { ResultsStep } from '@/components/dashboard/ResultsStep'
+import { SiteSamplePreview } from '@/components/operating/SiteSamplePreview'
 import { requireAuth } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { projectScanStatus } from '@/lib/view-models/scan-status'
@@ -69,6 +70,7 @@ export default async function ActionsScanResultPage({
           </Link>
         </div>
       )}
+      <SiteSamplePreview origin={typeof scan.url === 'string' ? scan.url : undefined} />
     </main>
   )
 }

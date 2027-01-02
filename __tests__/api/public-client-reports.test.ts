@@ -77,6 +77,8 @@ const snapshot = {
   executiveSummary: 'Measured visibility improved while one high-impact opportunity remains.',
   methodology: 'This report uses only checks captured in the selected scans.',
   internalNotes: 'SENTINEL_INTERNAL_NOTES',
+  geo: { c19: { hasOrphanPages: 987 } },
+  siteSample: { pages: [{ url: 'https://example.com/private-sample-sentinel' }] },
 }
 
 const published = {
@@ -218,6 +220,9 @@ describe('published client report resolver', () => {
       'SENTINEL_CHANGE',
       'SENTINEL_ASSIGNEE',
       'SENTINEL_INTERNAL_NOTES',
+      'hasOrphanPages',
+      'siteSample',
+      'private-sample-sentinel',
       published.report.account_id,
       published.report.client_id,
       published.report.latest_version_id,

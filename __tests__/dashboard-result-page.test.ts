@@ -4,6 +4,7 @@ import { createTranslator } from 'next-intl'
 import type { Scan } from '@/lib/types'
 import { buildScanEvidence } from '@/lib/scan-evidence'
 import { ResultsStep } from '@/components/dashboard/ResultsStep'
+import { SiteSamplePreview } from '@/components/operating/SiteSamplePreview'
 import { LoadError } from '@/components/dashboard/states/LoadError'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
@@ -81,6 +82,8 @@ describe('canonical scan result page brand scoping', () => {
     const elements = renderedElements(await renderPage({ clientId: 'client-1', scanId: 'scan-1' }))
     expect(h.notFound).not.toHaveBeenCalled()
     expect(elements.find(element => element.type === ResultsStep)?.props.scan).toMatchObject({ domain: 'brand-a.example' })
+    expect(elements.find(element => element.type === SiteSamplePreview)?.props)
+      .toEqual({ origin: 'https://example.com' })
     expect(elements.some(element => element.props.href === '/en/dashboard/client-1/actions')).toBe(true)
   })
 

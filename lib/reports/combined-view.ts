@@ -1,4 +1,5 @@
 import { buildPublicResultSummary } from '@/lib/result-access'
+import { topicalAuthorityState, type TopicalEvidenceState } from '@/lib/topical-authority-evidence'
 import {
   CHECK_SLOTS,
   bucketPoints,
@@ -53,7 +54,6 @@ export type CombinedCitationDensity = {
 export type CombinedTopicalAuthority = {
   topicalCoverageScore?: number
   totalClusters?: number
-  hasOrphanPages?: number
   detectedClusters?: { topic: string; completenessScore: number }[]
 }
 
@@ -68,7 +68,7 @@ export type CombinedGeo = {
   c17?: CombinedCitationDensity
   c18?: FactualDensityView
   c19?: CombinedTopicalAuthority
-  c19Check?: unknown
+  c19State?: TopicalEvidenceState
   c20?: CombinedChunkability
 }
 
@@ -171,7 +171,7 @@ export function buildCombinedScanView(scan: ScanSource, locale: ReportLocale): C
       : null
     return {
       finding: row && typeof row.message === 'string' ? row.message : null,
-      details: row && typeof row.details === 'string' ? row.details : null,
+      details: key !== 'c19_topical_authority' && row && typeof row.details === 'string' ? row.details : null,
     }
   }
 
@@ -290,7 +290,7 @@ function topicalAuthority(value: unknown): CombinedTopicalAuthority | undefined 
   const row = asRecord(value)
   if (!row) return undefined
   const result: CombinedTopicalAuthority = {}
-  for (const key of ['topicalCoverageScore', 'totalClusters', 'hasOrphanPages'] as const) {
+  for (const key of ['topicalCoverageScore', 'totalClusters'] as const) {
     const number = numberField(row, key)
     if (number !== undefined) result[key] = number
   }
@@ -323,9 +323,10 @@ function buildGeoDetails(results: Record<string, unknown>): CombinedGeo | null {
   const c17 = citationDensity(results.c17_citation_density_data ?? results.c17)
   const c18 = factualDensity(results.c18_factual_density_data ?? results.c18)
   const c19 = topicalAuthority(results.c19_topical_authority_data ?? results.c19)
+  const c19State = c19 || results.c19_topical_authority ? topicalAuthorityState(results.c19_topical_authority) : undefined
   const c20 = chunkability(results.c20_chunkability_data ?? results.c20)
-  if (!c17 && !c18 && !c19 && !c20) return null
-  return { c17, c18, c19, c19Check: results.c19_topical_authority, c20 }
+  if (!c17 && !c18 && !c19State && !c20) return null
+  return { c17, c18, c19, c19State, c20 }
 }
 
 function buildTrustSignals(value: unknown): CombinedTrustSignals | null {
