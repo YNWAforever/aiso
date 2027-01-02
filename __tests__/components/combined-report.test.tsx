@@ -3,9 +3,12 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { NextIntlClientProvider } from 'next-intl'
 import { CombinedReportDocument } from '@/components/reports/CombinedReport'
 import type { CombinedReportData } from '@/lib/reports/combined'
+import { buildCombinedScanView } from '@/lib/reports/combined-view'
+import { buildScanEvidence } from '@/lib/scan-evidence'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
 
+const historicalOrphan = { hasOrphanPages: 987 }
 const report: CombinedReportData = {
   client: { name: 'Sino Group', domain: 'sino.com' },
   branding: null,
@@ -34,8 +37,8 @@ const report: CombinedReportData = {
     geo: {
       c17: { qualityScore: 10, citationsPerThousandWords: 147.1, totalLinks: 5, externalLinks: 5, authorityBreakdown: { tier1: 0, tier2: 0, tier3: 0, other: 1 } },
       c18: { qualityScore: 21.5, numberDensity: 0, namedEntityDensity: 23.5, dateReferences: 0, uniquenessScore: 15, uniquenessStatus: 'observed', hasComparativeData: false, hasTimeSeriesData: false },
-      c19: { topicalCoverageScore: 93, totalClusters: 5, hasOrphanPages: 1 },
-      c19Check: { message: 'topical_authority_pass', diagnostic: { collection: 'complete' } },
+      c19: { topicalCoverageScore: 93, totalClusters: 5, ...historicalOrphan },
+      c19State: 'observed',
       c20: { totalChunks: 0, avgChunkLength: 0, optimalChunkRatio: 0, hasFaqStyle: false },
     },
     trustSignals: { version: '2026-10-10.v1', signals: [{ key: 'author', status: 'fail' }, { key: 'https', status: 'pass' }] },
@@ -88,6 +91,8 @@ describe('CombinedReportDocument', () => {
     expect(html).toContain('GEO detail')
     expect(html).toContain('Citation Density &amp; Authority')
     expect(html).toContain('Trust and E-E-A-T signals')
+    expect(html).not.toMatch(/orphan/i)
+    expect(html).not.toContain('987')
     expect(html).toContain('Pulse baseline')
     expect(html).toContain('ChatGPT')
     expect(html).toContain('Rival')
@@ -96,12 +101,76 @@ describe('CombinedReportDocument', () => {
     expect(html).not.toMatch(/AISO/i)
   })
 
+  it.each(['en', 'zh-HK'] as const)('labels inferred topical coverage and suppresses historical orphan values in %s', locale => {
+    if (report.scan.state !== 'recorded') throw new Error('expected scan fixture')
+    const html = render({
+      ...report,
+      scan: {
+        ...report.scan,
+        geo: {
+          ...report.scan.geo,
+          c19: { topicalCoverageScore: 18, totalClusters: 0, ...historicalOrphan },
+          c19State: 'inferred',
+        },
+      },
+    }, locale)
+    const labels = locale === 'en' ? en.geoDetail : zh.geoDetail
+    expect(html).toContain(labels.c19Inferred)
+    expect(html).toContain(labels.coverageEstimate)
+    expect(html).toContain(locale === 'en' ? 'Inferred topic clusters' : '推論主題群組')
+    expect(html).toContain('>0</dd>')
+    expect(html).not.toMatch(/orphan|孤立頁面/i)
+    expect(html).not.toContain('987')
+    expect(html).not.toContain(labels.c19Unavailable)
+  })
+
+  it.each(['en', 'zh-HK'] as const)('qualifies the print check row and drops historical topical detail in %s', locale => {
+    const results = {
+      evidence: buildScanEvidence({
+        requestedUrl: 'https://catalog.example', evaluatedUrl: 'https://catalog.example',
+        industry: null, region: null, sitemapSource: 'fetched',
+        checks: { c19_topical_authority: { assessment: 'fail', collection: 'partial' } },
+        observations: [{ check: 'page', collection: 'complete', httpStatus: 200, target: { origin: 'https://catalog.example' } }],
+      }),
+      c19_topical_authority: {
+        status: 'fail', message: 'topical_authority_fail', details: '0 clusters detected',
+        diagnostic: { collection: 'partial', reason: 'inferred-only' },
+      },
+      c19_topical_authority_data: { topicalCoverageScore: 18, totalClusters: 0, ...historicalOrphan },
+    }
+    const before = JSON.stringify(results)
+    const scan = buildCombinedScanView({
+      id: 'scan-1', domain: 'catalog.example', createdAt: report.generatedAt,
+      score: 48, grade: 'F', accountId: 'account-1', results,
+    }, locale)
+    if (scan.state !== 'recorded') throw new Error('expected scan fixture')
+    const messages = locale === 'en' ? en : zh
+    const html = render({ ...report, scan }, locale)
+    expect(html).toContain(messages.checkItem.topicalInferred.replace('{message}', messages.checks.topical_authority_fail))
+    expect(html).not.toMatch(/0 clusters detected|orphan|孤立頁面|987/i)
+    expect(JSON.stringify(scan)).not.toContain(results.c19_topical_authority.details)
+    expect(JSON.stringify(results)).toBe(before)
+  })
+
+  it.each(['en', 'zh-HK'] as const)('keeps a legacy topical record unverifiable and free of orphan claims in %s', locale => {
+    if (report.scan.state !== 'recorded') throw new Error('expected scan fixture')
+    const html = render({
+      ...report,
+      scan: { ...report.scan, geo: { ...report.scan.geo, c19State: undefined, c19: { topicalCoverageScore: 20, totalClusters: 1, ...historicalOrphan } } },
+    }, locale)
+    const labels = locale === 'en' ? en.geoDetail : zh.geoDetail
+    expect(html).toContain(labels.c19Legacy)
+    expect(html).not.toContain(labels.coverageScore)
+    expect(html).not.toMatch(/orphan|孤立頁面/i)
+    expect(html).not.toContain('987')
+  })
+
   it.each(['en', 'zh-HK'] as const)('renders measured ratios and distinguishes unavailable GEO evidence in %s', locale => {
     if (report.scan.state !== 'recorded') throw new Error('expected scan fixture')
     const geo = {
       c18: { qualityScore: 53, uniquenessScore: 50, numberDensity: 7 },
       c19: { topicalCoverageScore: 0, totalClusters: 0 },
-      c19Check: { message: 'topical_authority_no_sitemap' },
+      c19State: 'unavailable' as const,
       c20: { optimalChunkRatio: 1 },
     }
     const html = render({ ...report, scan: { ...report.scan, geo } }, locale)

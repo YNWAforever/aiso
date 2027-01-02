@@ -77,6 +77,8 @@ const snapshot = {
   executiveSummary: 'Measured visibility improved while one high-impact opportunity remains.',
   methodology: 'This report uses only checks captured in the selected scans.',
   internalNotes: 'SENTINEL_INTERNAL_NOTES',
+  geo: { c19: { hasOrphanPages: 987 } },
+  siteSample: { pages: [{ url: 'https://example.com/private-sample-sentinel' }] },
 }
 
 const published = {
@@ -218,6 +220,9 @@ describe('published client report resolver', () => {
       'SENTINEL_CHANGE',
       'SENTINEL_ASSIGNEE',
       'SENTINEL_INTERNAL_NOTES',
+      'hasOrphanPages',
+      'siteSample',
+      'private-sample-sentinel',
       published.report.account_id,
       published.report.client_id,
       published.report.latest_version_id,
@@ -226,6 +231,27 @@ describe('published client report resolver', () => {
     ]) {
       expect(serialized).not.toContain(sentinel)
     }
+  })
+
+  it('keeps checks in an already saved public report byte-for-value identical', async () => {
+    const savedChecks = {
+      c1_robots: 'pass' as const,
+      c17_citation_density: 'pass' as const,
+      c19_topical_authority: 'pass' as const,
+      c20_chunkability: 'pass' as const,
+    }
+    h.resolvePublicClientReport.mockResolvedValueOnce({
+      ...published,
+      version: { ...published.version, snapshot: { ...snapshot, checks: savedChecks } },
+    })
+    const resolved = await resolvePublishedClientReport({
+      slug,
+      version: String(shareVersion),
+      signature: signature(),
+    })
+    expect(resolved?.dto.report.checks).toEqual(savedChecks)
+    expect(resolved?.dto.report.checks).not.toBe(savedChecks)
+    expect(savedChecks.c19_topical_authority).toBe('pass')
   })
 
   it.each([

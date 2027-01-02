@@ -5,7 +5,6 @@ import { RevealHeatmap } from '@/components/visuals/reveal/RevealHeatmap'
 import { TrustSignalsSection } from '@/components/result/TrustSignalsSection'
 import { ReportDocument } from './ReportDocument'
 import { factualDensityState } from '@/lib/factual-density-evidence'
-import { topicalAuthorityState } from '@/lib/topical-authority-evidence'
 import { formatScanScore } from '@/lib/score-display'
 import type { ActionLink } from '@/lib/operating-loop/contracts'
 import type { CombinedReportData, CombinedScan, CombinedPulse } from '@/lib/reports/combined'
@@ -77,6 +76,7 @@ function ScanSection({ scan, clientName, locale }: { scan: CombinedScan; clientN
   const resultT = useTranslations('resultPage')
   const visuals = useTranslations('visuals')
   const checkNames = useTranslations('checks')
+  const checkItem = useTranslations('checkItem')
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' })
 
   const findingLabel = (key: string | null | undefined) => {
@@ -172,7 +172,9 @@ function ScanSection({ scan, clientName, locale }: { scan: CombinedScan; clientN
                   <ul className="mt-1 divide-y divide-border">
                     {checks.map(check => {
                       const Icon = STATUS_ICONS[check.status]
-                      const finding = findingLabel(check.finding)
+                      const topicalState = check.key === 'c19_topical_authority' ? scan.geo?.c19State ?? 'legacy' : null
+                      const finding = topicalState === 'legacy' || topicalState === 'unavailable' ? null : findingLabel(check.finding)
+                      const displayedFinding = topicalState === 'inferred' && finding ? checkItem('topicalInferred', { message: finding }) : finding
                       return (
                         <li key={check.key} className="py-2.5 text-sm leading-6 print:break-inside-avoid">
                           <div className="flex flex-wrap items-baseline gap-x-2">
@@ -183,9 +185,9 @@ function ScanSection({ scan, clientName, locale }: { scan: CombinedScan; clientN
                             <span className="font-medium">{checkNames(check.key)}</span>
                             <span className="text-xs text-muted-foreground">{t('check_weight', { weight: check.weight })}</span>
                           </div>
-                          {(finding || check.details) && (
+                          {(displayedFinding || check.details) && (
                             <p className="mt-0.5 text-muted-foreground">
-                              {finding ?? t('no_finding')}{check.details ? ` (${check.details})` : ''}
+                              {displayedFinding ?? t('no_finding')}{check.details ? ` (${check.details})` : ''}
                             </p>
                           )}
                           {check.action && <p className="mt-0.5 text-muted-foreground">{t('issue_next_step', { step: check.action })}</p>}
@@ -223,7 +225,7 @@ function GeoSection({ geo }: { geo: NonNullable<Extract<CombinedScan, { state: '
   const t = useTranslations('combinedReport')
   const geoLabels = useTranslations('geoDetail')
   const factualState = factualDensityState(geo.c18)
-  const topicalState = topicalAuthorityState(geo.c19Check)
+  const topicalState = geo.c19State ?? 'legacy'
   const percent = (value: number) => `${Math.round(value)}%`
 
   return (
@@ -272,19 +274,19 @@ function GeoSection({ geo }: { geo: NonNullable<Extract<CombinedScan, { state: '
           </article>
         )}
 
-        {geo.c19 && (
+        {(geo.c19 || geo.c19State) && (
           <article className="rounded-lg border border-border p-4 print:break-inside-avoid">
             <h4 className="text-sm font-semibold">{geoLabels('c19Title')}</h4>
-            {topicalState === 'observed' ? (
+            {geo.c19 && (topicalState === 'observed' || topicalState === 'inferred') ? (
               <>
+                {topicalState === 'inferred' && <p className="mt-2 text-xs text-muted-foreground" role="status">{geoLabels('c19Inferred')}</p>}
                 <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
-                  {typeof geo.c19.topicalCoverageScore === 'number' && <GeoFact label={geoLabels('coverageScore')} value={`${Math.round(geo.c19.topicalCoverageScore)}/100`} />}
-                  {typeof geo.c19.totalClusters === 'number' && <GeoFact label={t('geo_clusters')} value={geo.c19.totalClusters} />}
-                  {typeof geo.c19.hasOrphanPages === 'number' && geo.c19.hasOrphanPages > 0 && <GeoFact label={t('geo_orphan_pages')} value={geo.c19.hasOrphanPages} />}
+                  {typeof geo.c19.topicalCoverageScore === 'number' && <GeoFact label={geoLabels(topicalState === 'inferred' ? 'coverageEstimate' : 'coverageScore')} value={`${Math.round(geo.c19.topicalCoverageScore)}/100`} />}
+                  {typeof geo.c19.totalClusters === 'number' && <GeoFact label={t(topicalState === 'inferred' ? 'geo_clusters_inferred' : 'geo_clusters')} value={geo.c19.totalClusters} />}
                 </dl>
                 {geo.c19.detectedClusters?.length ? (
                   <div className="mt-3">
-                    <p className="text-xs text-muted-foreground">{geoLabels('detectedClusters')}</p>
+                    <p className="text-xs text-muted-foreground">{geoLabels(topicalState === 'inferred' ? 'inferredClusters' : 'detectedClusters')}</p>
                     <ul className="mt-1 space-y-1 text-sm">
                       {geo.c19.detectedClusters.slice(0, 5).map(cluster => (
                         <li key={cluster.topic} className="flex justify-between gap-3">

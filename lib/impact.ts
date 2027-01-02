@@ -6,6 +6,7 @@
 import { CORE_PTS, EXT_PTS, GEO_PTS, assignGrade, capScore } from '@/lib/scoring'
 import type { CheckResult, CollectorAccess } from '@/lib/types'
 import { rankActionableChecks, resolveCheckPriorities } from '@/lib/view-models/check-priority'
+import { AI_CRAWLER_ROLES } from '@/lib/robots-policy'
 
 /* ── Types ───────────────────────────────────────────────────── */
 export type PlatformKey = 'chatgpt' | 'perplexity' | 'claude' | 'gemini' | 'google_aio'
@@ -115,21 +116,31 @@ function derivePlatforms(results: Record<string, unknown>): PlatformVisibility[]
     status: 'not_measured', reason: 'Consumer exposure has not been measured by this technical scan' }))
 }
 
+function singleCollectorRow(rows: CollectorAccess[] | undefined, crawler: string, role: CollectorAccess['role']) {
+  const matches = Array.isArray(rows) ? rows.filter(row => row?.crawler === crawler) : []
+  return matches.length === 1 && matches[0].role === role ? matches[0] : undefined
+}
+
 function deriveCollectorAccess(results: Record<string, unknown>): CollectorAccess[] {
-  const merged = new Map<string, CollectorAccess>()
-  for (const key of ['c1_robots', 'c3_bot_access']) {
-    const entries = getCheck(results, key)?.collectorAccess
-    if (!Array.isArray(entries)) continue
-    for (const entry of entries) {
-      if (!entry || typeof entry.crawler !== 'string' || !['search','training','user_triggered'].includes(entry.role)
-        || !['allowed','blocked','unknown'].includes(entry.policy) || !['reachable','unreachable','not_measured'].includes(entry.probe)) continue
-      const previous = merged.get(entry.crawler)
-      merged.set(entry.crawler, { ...entry,
-        policy: entry.policy === 'unknown' && previous ? previous.policy : entry.policy,
-        probe: entry.probe === 'not_measured' && previous ? previous.probe : entry.probe })
-    }
-  }
-  return [...merged.values()]
+  const rules = getCheck(results, 'c1_robots')
+  const policies = rules?.message === 'robots_not_found' ? undefined : rules?.collectorAccess
+  const probes = getCheck(results, 'c3_bot_access')?.collectorAccess
+  return AI_CRAWLER_ROLES.flatMap(({ token: crawler, role: catalogueRole }) => {
+    if (catalogueRole === 'control' || catalogueRole === 'legacy') return []
+    const role = catalogueRole === 'user' ? 'user_triggered' : catalogueRole
+    const policyRow = singleCollectorRow(policies, crawler, role)
+    const probeRow = singleCollectorRow(probes, crawler, role)
+    if (!policyRow && !probeRow) return []
+
+    const policy = policyRow?.policy
+    const probe = probeRow?.probe
+    return [{
+      crawler,
+      role,
+      policy: policy === 'allowed' || policy === 'blocked' ? policy : 'unknown',
+      probe: probe === 'reachable' || probe === 'unreachable' ? probe : 'not_measured',
+    }]
+  })
 }
 
 /* ── AI-readable percent ─────────────────────────────────────── */

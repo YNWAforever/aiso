@@ -1665,7 +1665,6 @@
     "geo_number_density": "Number density",
     "geo_has_comparisons": "Has comparative data",
     "geo_clusters": "topic clusters",
-    "geo_orphan_pages": "orphan pages",
     "geo_chunks": "Chunks",
     "geo_optimal": "Optimal size",
     "geo_faq_style": "FAQ style",
@@ -2061,6 +2060,9 @@
     "sign_in": "Already have an account? Sign in →"
   },
   "dashboard": {
+    "scan_pass_basis": "Passes / all checks in each group. Missing checks and unverified topical estimates don’t count as passes.",
+    "page_review_no_origin": "Page review unavailable: this scan does not identify one unambiguous site address.",
+    "page_review_redirected": "This scan redirected to {origin}. Run a new scan at the final address to review its pages.",
     "nav_start_work": "Start work",
     "nav_start_work_desc": "Conversation demo",
     "choose_saved_scan": "Choose a saved scan",
@@ -5781,8 +5783,31 @@
       "needs_evidence": "This check could not be confirmed. Scan again to check it."
     },
     "platforms_title": "Consumer AI exposure",
-    "platforms_note": "Not measured by this technical scan. Crawler access is reported separately below.",
-    "crawler_label": "Crawler technical access",
+    "platforms_note": "This scan does not measure AI exposure or verify visits by real crawlers.",
+    "robots_search_title": "Homepage rules for search crawlers",
+    "robots_search_policy": {
+      "unknown": "This scan could not establish the homepage rules for the checked search crawlers.",
+      "no_file": "robots.txt was not found (404 or 410). No robots.txt rules apply by default.",
+      "not_restricted": "The observed robots.txt does not block the checked search crawlers on the homepage.",
+      "restricted": "The observed robots.txt blocks at least one checked search crawler on the homepage."
+    },
+    "crawler_label": "Crawler rules and scanner tests",
+    "crawler_row": "{crawler} · {role} · Rule: {policy}; scanner test: {probe}",
+    "crawler_role": {
+      "search": "search",
+      "training": "training",
+      "user_triggered": "user-triggered"
+    },
+    "crawler_policy": {
+      "allowed": "allowed",
+      "blocked": "blocked",
+      "unknown": "unknown"
+    },
+    "crawler_probe": {
+      "reachable": "reachable",
+      "unreachable": "unreachable",
+      "not_measured": "not measured"
+    },
     "save_title": "Save this result",
     "collection_failed_title": "This scan could not be completed",
     "collection_failed_body": "The website page was not collected. A score or improvement estimate would be misleading. Check the address and try again.",
@@ -5828,10 +5853,13 @@
     "c19Title": "Topical Authority",
     "c19Unavailable": "Unavailable — no usable topical evidence was collected. Review the sitemap or run a new scan.",
     "c19Legacy": "Legacy / unverifiable — topical collection provenance is unknown. Run a new scan.",
-    "c19Desc": "A local heuristic for topic clusters in the sampled sitemap. Coverage does not establish search ranking or citation performance.",
+    "c19Desc": "Topic coverage from sitemap URL patterns. This check does not measure search rankings or citations.",
     "coverageScore": "Topical coverage score",
+    "coverageEstimate": "Inferred topical coverage estimate",
+    "c19Inferred": "Model-inferred estimate from sitemap URLs, not a verified page assessment or link map.",
+    "clustersInferred": "{n, plural, one {# inferred topic cluster} other {# inferred topic clusters}}",
+    "inferredClusters": "Inferred clusters",
     "clustersDetected": "{n, plural, one {# topic cluster} other {# topic clusters}} detected",
-    "orphanPages": "⚠ {n, plural, one {# orphan page} other {# orphan pages}}",
     "detectedClusters": "Detected clusters",
     "c20Title": "AI Chunkability",
     "c20Desc": "A local heuristic for content structure and chunk sizes. These thresholds are not platform requirements or guaranteed visibility gains.",
@@ -5852,7 +5880,10 @@
     "howToFix": "How to fix",
     "unavailable": "Unavailable — retry to obtain provider evidence",
     "legacy": "Legacy / unverifiable — run a new scan",
-    "topicalUnavailable": "Unavailable — no usable topical evidence was collected. Review the sitemap or run a new scan."
+    "topicalUnavailable": "Unavailable — no usable topical evidence was collected. Review the sitemap or run a new scan.",
+    "topicalInferred": "Inferred estimate — {message}",
+    "topicalReview": "What to verify",
+    "topicalReviewBody": "URL paths alone cannot confirm topic coverage. Read the related pages and check how they link to each other before deciding whether to edit."
   },
   "scanEvidence": {
     "title": "Collection evidence",
@@ -6751,7 +6782,7 @@
     "geo_links_external": "External links",
     "geo_date_refs": "Date references",
     "geo_clusters": "Topic clusters",
-    "geo_orphan_pages": "Orphan pages",
+    "geo_clusters_inferred": "Inferred topic clusters",
     "geo_chunks": "Content chunks",
     "geo_avg_words": "Average words per chunk",
     "geo_faq_style": "FAQ-style structure",
@@ -7161,6 +7192,74 @@
         }
       }
     }
+  },
+  "siteSample": {
+    "review": {
+      "title": "Which page should answer this question?",
+      "loading": "Loading active questions…",
+      "denied": "You don’t have access to this client’s questions. Check your account and reopen the scan.",
+      "readError": "Couldn’t load the questions. Your saved scan is still available.",
+      "retry": "Retry questions",
+      "question": "Customer question",
+      "choose": "Choose an active question",
+      "empty": "No active questions. Use a temporary question for this review.",
+      "temporary": "Temporary question",
+      "unknownMarket": "Market unspecified",
+      "unknownLanguage": "Language unspecified",
+      "url": "Page URL",
+      "invalid": "Enter a full page URL on {origin} without sign-in details, a query string or a file download.",
+      "suggested": "Suggested by you",
+      "selectedPage": "Selected page",
+      "lists": "Choose from URL lists instead",
+      "notFetched": "Private preview only. No pages fetched, no changes saved.",
+      "preview": "Preview brief",
+      "clear": "Clear all",
+      "provisional": "Provisional review brief",
+      "evidence": "Unverified. The saved site scan doesn’t establish an answer or a problem on this page.",
+      "check": "What to check",
+      "checkText": "Find the passage that answers the question. Note any conditions, exceptions or details that are unclear.",
+      "proof": "Proof needed",
+      "proofText": "Quote the exact wording and ask the owner for current, approved terms for this market before editing."
+    },
+    "lists": {
+      "sitemap": "Sitemap URLs",
+      "links": "Homepage links",
+      "plan": "Preview pages",
+      "hint": "One link per line on {origin}. Use full sitemap URLs. Homepage links can also be paths. Paste public links only.",
+      "clipped": "List shortened. Only complete lines within the first {count} characters were kept.",
+      "correct": "Add a page URL on this site without a query string or file download, then preview again."
+    },
+    "type": {
+      "homepage": "Home",
+      "product": "Product",
+      "service": "Service",
+      "category": "Category",
+      "article": "Article",
+      "company": "Company",
+      "support": "Support",
+      "other": "Other"
+    },
+    "title": "Site sample preview",
+    "unavailable": "Unavailable — this scan has no usable site sampling inputs.",
+    "summary": "{selected} selected for review from {eligible} eligible URLs; {omitted} omitted.",
+    "notFetched": "No pages fetched or audited. Page types are estimated from URL paths.",
+    "sourcesLabel": "Supplied sources",
+    "source": {
+      "origin": "site origin",
+      "sitemap": "sitemap",
+      "homepage_link": "homepage link"
+    },
+    "inventory": {
+      "sitemap": "Sitemap",
+      "homepageLinks": "Homepage links",
+      "notSupplied": "Not supplied",
+      "invalid": "Invalid — ignored",
+      "examined": "{count} entries examined",
+      "truncated": "Truncated — first {count} entries only"
+    },
+    "bounds": "Limits: {inputs} entries per source, at most {pages} pages.",
+    "excluded": "Excluded: {total} ({invalid} malformed, {offOrigin} off-origin, {query} query-bearing, {asset} asset URLs).",
+    "duplicates": "Duplicate references merged: {count}."
   },
   "planNames": {
     "free": "Free",

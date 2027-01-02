@@ -3,9 +3,12 @@ import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { LoadError } from '@/components/dashboard/states/LoadError'
 import { ResultsStep } from '@/components/dashboard/ResultsStep'
+import { PageReviewPlanner } from '@/components/operating/PageReviewPlanner'
 import { requireAuth } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { projectScanStatus } from '@/lib/view-models/scan-status'
+import { readScanEvidence } from '@/lib/scan-evidence'
+import { normalizeReviewOrigin } from '@/lib/site-audit-sample'
 import { redactSecrets } from '@/lib/security/redact-secrets'
 import { guidedActionsHref, guidedScanHref } from '@/lib/operating-loop/links'
 import type { Scan } from '@/lib/types'
@@ -44,6 +47,12 @@ export default async function ActionsScanResultPage({
   }
   if (!scan) notFound()
   const display = projectScanStatus({ score: scan.score, grade: scan.grade ?? null, evidence: scan.results?.evidence })
+  const origin = normalizeReviewOrigin(scan.url)
+  const evidence = readScanEvidence(scan.results?.evidence)
+  const sameSite = origin && evidence?.requested.origin === origin
+    && evidence.evaluated.origin === origin && evidence.final?.origin === origin
+  const redirectedOrigin = !sameSite && origin && evidence?.requested.origin === origin
+    && evidence.evaluated.origin === origin ? normalizeReviewOrigin(evidence.final?.origin) : null
 
   return (
     <main className="mx-auto w-full min-w-0 max-w-3xl px-4 pb-10 sm:px-6">
@@ -55,7 +64,18 @@ export default async function ActionsScanResultPage({
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{t('step_results_body')}</p>
       </header>
       {display.score != null ? (
-        <ResultsStep scan={scan} lang={lang} clientId={clientId} />
+        <>
+          <ResultsStep scan={scan} lang={lang} clientId={clientId} />
+          {sameSite ? (
+            <PageReviewPlanner key={crypto.randomUUID()} origin={origin} clientId={clientId} />
+          ) : (
+            <p role="status" className="mt-5 text-sm text-muted-foreground print:hidden">
+              {redirectedOrigin && redirectedOrigin !== origin
+                ? t('page_review_redirected', { origin: redirectedOrigin })
+                : t('page_review_no_origin')}
+            </p>
+          )}
+        </>
       ) : (
         <div className="space-y-4 rounded-xl border border-dash-border bg-dash-surface p-8">
           <p className="break-all text-sm text-dash-muted">{scan.domain}</p>

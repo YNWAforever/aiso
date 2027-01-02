@@ -1,0 +1,28 @@
+{
+  "origin": "https://Catalog.Example:443/",
+  "sitemapUrls": [
+    "https://catalog.example/",
+    "https://catalog.example/products/amber",
+    "https://catalog.example/products/seasonal/aurora#details",
+    "https://catalog.example/zh-HK/services/install",
+    "https://catalog.example/collections/seasonal",
+    "https://catalog.example/resources/seasonal-guide",
+    "https://catalog.example/contact",
+    "https://catalog.example/privacy-policy",
+    "https://catalog.example/special-offer",
+    "https://catalog.example/downloads/brochure.PDF",
+    "https://other.example/products/unrelated",
+    "https://catalog.example/products/filter?preview=fabricated-query"
+  ],
+  "homepageLinks": [
+    "/products/seasonal/aurora#price",
+    "zh-HK/services/install",
+    "/products",
+    "/about",
+    "/about/team",
+    "/help",
+    "/#top",
+    "mailto:contact@catalog.example",
+    "//other.example/not-local"
+  ]
+}

@@ -6,6 +6,7 @@ import { PillarScoreCards } from '@/components/PillarScoreCards'
 import { getCheckExplanations } from '@/lib/checkExplanations'
 import type { Scan, CheckResult } from '@/lib/types'
 import { factualDensityState } from '@/lib/factual-density-evidence'
+import { topicalAuthorityState } from '@/lib/topical-authority-evidence'
 
 type Props = {
   scan: Pick<Scan, 'id' | 'score' | 'grade' | 'domain' | 'created_at' | 'results'>
@@ -25,6 +26,7 @@ const GROUPS: Group[] = [
 
 export function ScanSummary({ scan }: Props) {
   const t = useTranslations('dashboard')
+  const checkNames = useTranslations('checks')
   const locale = useLocale()
   if (scan.score === null) return <p className="text-sm text-dash-muted">{t('scan_collection_unknown_body')}</p>
   // Resolved once, not per check. Reading CHECK_EXPLANATIONS directly showed
@@ -32,6 +34,7 @@ export function ScanSummary({ scan }: Props) {
   const explanations = getCheckExplanations(locale)
   const r = scan.results as Record<string, unknown>
   const isPassing = (key: string) => (r[key] as CheckResult)?.status === 'pass'
+    && (key !== 'c19_topical_authority' || topicalAuthorityState(r[key]) === 'observed')
     && (key !== 'c18_factual_density' || factualDensityState(r.c18_factual_density_data ?? r.c18, (r[key] as CheckResult)?.diagnostic) === 'observed')
   const date = formatDisplayDate(scan.created_at, locale)
 
@@ -53,8 +56,8 @@ export function ScanSummary({ scan }: Props) {
           <p className="text-[10px] text-dash-muted font-mono mt-0.5">{date}</p>
         </div>
         <div className="flex items-center gap-4">
-          <div className="hidden sm:flex items-center gap-2">
-            <div className="w-16 h-1 rounded-full bg-dash-border overflow-hidden">
+          <div className="flex items-center gap-2">
+            <div className="hidden sm:block w-16 h-1 rounded-full bg-dash-border overflow-hidden">
               <div className="h-full rounded-full transition-all duration-700"
                 style={{ width: healthPct + '%', background: scoreColor }} />
             </div>
@@ -76,12 +79,13 @@ export function ScanSummary({ scan }: Props) {
       </div>
 
       <div className="p-4 space-y-1">
+        <p className="mb-2 text-xs text-muted-foreground">{t('scan_pass_basis')}</p>
         {GROUPS.map((group) => {
           const checks = group.keys.map(key => ({ key, result: r[key] as CheckResult | undefined })).filter(c => c.result)
           if (!checks.length) return null
 
           const passed = checks.filter(c => isPassing(c.key)).length
-          const pct = Math.round((passed / checks.length) * 100)
+          const pct = Math.round((passed / group.keys.length) * 100)
 
           return (
             <details key={group.title} className="group">
@@ -89,7 +93,7 @@ export function ScanSummary({ scan }: Props) {
                 <div className="flex items-center gap-2.5">
                   <span className="w-2 h-2 rounded-full" style={{ background: 'var(' + group.accentVar + ')' }} />
                   <span className="text-[11px] font-medium text-dash-muted font-mono">{group.title}</span>
-                  <span className="text-[10px] text-dash-muted font-mono">{passed}/{checks.length}</span>
+                  <span className="text-[10px] text-dash-muted font-mono">{passed}/{group.keys.length}</span>
                 </div>
                 <div className="flex items-center gap-2.5">
                   <div className="w-12 h-1 rounded-full bg-dash-border overflow-hidden">
@@ -103,9 +107,11 @@ export function ScanSummary({ scan }: Props) {
               <div className="mt-1 space-y-0.5 pl-7 pr-2">
                 {checks.map(({ key, result }) => {
                   const explanation = explanations[key]
-                  const label = key.replace(/^c\d+_/, '').replace(/_/g, ' ')
+                  const isTopical = key === 'c19_topical_authority'
+                  const label = isTopical ? checkNames(key) : key.replace(/^c\d+_/, '').replace(/_/g, ' ')
+                  const message = isTopical && checkNames.has(result!.message) ? checkNames(result!.message) : result!.message
                   return (
-                    <ExpandableCheckItem key={key} label={label} result={result!} message={result!.message} explanation={explanation}
+                    <ExpandableCheckItem key={key} checkKey={key} label={label} result={result!} message={message} explanation={explanation}
                       factualState={key === 'c18_factual_density' ? factualDensityState(r.c18_factual_density_data ?? r.c18, result?.diagnostic) : undefined} />
                   )
                 })}

@@ -4,6 +4,7 @@ import { createTranslator } from 'next-intl'
 import type { Scan } from '@/lib/types'
 import { buildScanEvidence } from '@/lib/scan-evidence'
 import { ResultsStep } from '@/components/dashboard/ResultsStep'
+import { SiteSamplePreview } from '@/components/operating/SiteSamplePreview'
 import { LoadError } from '@/components/dashboard/states/LoadError'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
@@ -81,7 +82,61 @@ describe('canonical scan result page brand scoping', () => {
     const elements = renderedElements(await renderPage({ clientId: 'client-1', scanId: 'scan-1' }))
     expect(h.notFound).not.toHaveBeenCalled()
     expect(elements.find(element => element.type === ResultsStep)?.props.scan).toMatchObject({ domain: 'brand-a.example' })
+    expect(elements.some(element => element.type === SiteSamplePreview)).toBe(false)
+    const planner = elements.find(element => element.props.origin === 'https://example.com')
+    expect(planner?.props).toEqual({ origin: 'https://example.com', clientId: 'client-1' })
+    expect(planner?.key).toBeTruthy()
     expect(elements.some(element => element.props.href === '/en/dashboard/client-1/actions')).toBe(true)
+  })
+
+  it('remounts private inputs on a new authorized render, even at the same brand and URL', async () => {
+    h.sql.mockResolvedValue([scan()])
+    const key = async () => renderedElements(await renderPage()).find(element => element.props.origin)?.key
+    const first = await key()
+    expect(first).toBeTruthy()
+    expect(await key()).not.toBe(first)
+    h.auth.mockResolvedValueOnce({ id: 'another-member', account_id: 'account-1' })
+    expect(await key()).not.toBe(first)
+  })
+
+  it.each(['https://other.example', 'https://example.com/secret', 'https://@example.com', '', undefined])(
+    'never derives a page target from the display domain or a conflicting saved origin: %s', async url => {
+      h.sql.mockResolvedValue([scan({ url, domain: 'example.com' })])
+      const elements = renderedElements(await renderPage())
+      expect(elements.some(element => element.type === ResultsStep)).toBe(true)
+      expect(elements.some(element => element.props.origin)).toBe(false)
+    },
+  )
+
+  it.each(['en', 'zh-HK'] as const)('does not switch sites after a cross-origin redirect and suggests scanning the final origin (%s)', async lang => {
+    const saved = scan()
+    saved.results.evidence = buildScanEvidence({
+      requestedUrl: saved.url, evaluatedUrl: saved.url, industry: null, region: null, sitemapSource: null,
+      checks: {}, observations: [{ check: 'page', collection: 'complete', httpStatus: 200, target: { origin: 'https://redirect.example' } }],
+    })
+    h.sql.mockResolvedValue([saved])
+    const elements = renderedElements(await renderPage({ lang }))
+    expect(elements.some(element => element.type === ResultsStep)).toBe(true)
+    expect(elements.some(element => element.props.origin)).toBe(false)
+    const messages = lang === 'en' ? en : zh
+    const notice = messages.dashboard.page_review_redirected.replace('{origin}', 'https://redirect.example')
+    expect(elements.some(element => element.props.children === notice)).toBe(true)
+    expect(notice).toContain(lang === 'en' ? 'Run a new scan' : '重新掃描')
+    expect(notice).toContain('https://redirect.example')
+  })
+
+  it.each(['en', 'zh-HK'] as const)('keeps the generic unavailable message when no final address can be suggested (%s)', async lang => {
+    h.sql.mockResolvedValue([scan({ url: 'https://example.com/path', domain: 'example.com' })])
+    const elements = renderedElements(await renderPage({ lang }))
+    const messages = lang === 'en' ? en : zh
+    expect(elements.some(element => element.props.origin)).toBe(false)
+    expect(elements.some(element => element.props.children === messages.dashboard.page_review_no_origin)).toBe(true)
+  })
+
+  it('does not start a scan or question lookup if authentication fails', async () => {
+    h.auth.mockRejectedValueOnce(new Error('Login required'))
+    await expect(renderPage()).rejects.toThrow('Login required')
+    expect(h.sql).not.toHaveBeenCalled()
   })
 
   it('renders a localized load error state rather than not-found when the database fails', async () => {

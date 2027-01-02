@@ -156,7 +156,7 @@ describe('the parity check cannot pass vacuously', () => {
       'delivery', 'deliveryVerification', 'designSystem', 'enterpriseOS', 'entities', 'errorPage', 'geoDetail', 'home', 'landing', 'maintenance', 'members', 'mentionReview', 'methodologyPage', 'month', 'monthQueue', 'monthlyClose', 'monthlyReport', 'monthlyReview', 'nav',
       'notFound', 'notificationBell', 'observations', 'onboardingSetup', 'onboardingWizard', 'operatingLoop', 'opportunities', 'outcomeIntegrations', 'outcomes', 'pillarCards', 'planNames', 'portfolio', 'pricing',
       'publicPages', 'pulse', 'pulseView', 'reportBranding', 'reportPage', 'reports', 'result', 'resultPage', 'runProgress',
-      'sampleReport', 'scanEvidence', 'scanPage', 'searchConsole', 'seo', 'settings', 'shareOfVoice', 'siteEditHandoff', 'sources', 'staffAccess', 'studioImprovements', 'today', 'trustSignals', 'ui', 'unavailable',
+      'sampleReport', 'scanEvidence', 'scanPage', 'searchConsole', 'seo', 'settings', 'shareOfVoice', 'siteEditHandoff', 'siteSample', 'sources', 'staffAccess', 'studioImprovements', 'today', 'trustSignals', 'ui', 'unavailable',
       'upsell', 'visuals', 'weeklyFocus', 'workspaceHome',
     ])
   })

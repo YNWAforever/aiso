@@ -176,7 +176,7 @@ export const CHECK_EXPLANATIONS: Record<string, CheckExplanation> = {
     question: 'Does the site cover the main questions around the offer?',
     why: 'Covering a topic across a pillar page and linked supporting articles gives a reader more than one place to land, and makes the relationship between those pages explicit. A single isolated page states less about its own context.',
     fix: {
-      pass: 'Strong topical cluster structure detected — no action needed.',
+      pass: 'The recorded topical coverage met this check’s threshold. Confirm that the relevant pages answer the question and link to each other.',
       warn: 'Partial topic coverage found. Identify your main topics and create a pillar page for each, with supporting articles linked to it.',
       fail: 'No clear topical clusters detected. Build content silos: one in-depth pillar page per key topic, surrounded by shorter cluster articles that link back to it.',
     },
@@ -359,7 +359,7 @@ export const CHECK_EXPLANATIONS_ZH_HK: Record<string, CheckExplanation> = {
     question: '網站有否回答產品的主要問題？',
     why: '以支柱頁加上互相連結的支援文章覆蓋同一主題，能為讀者提供多個入口，也讓頁面之間的關係更明確。單一孤立的頁面能交代的脈絡較少。',
     fix: {
-      pass: '偵測到穩健的主題群組結構 — 無需任何操作。',
+      pass: '已記錄的主題覆蓋達到此檢查的門檻。請確認相關頁面有回答問題，並且互相連結。',
       warn: '主題覆蓋不完整。請確定你的核心主題，為每個主題建立一個支柱頁，並配以互相連結的支援文章。',
       fail: '未偵測到清晰的主題群組。請建立內容專區：每個關鍵主題一個深入的支柱頁，周圍配以連結回支柱頁的較短群組文章。',
     },

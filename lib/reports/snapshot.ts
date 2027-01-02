@@ -89,6 +89,7 @@ function buildFixes(
   return [...uniqueRecommendations, ...fallbackFixes].slice(0, 5)
 }
 
+/** New snapshots use the observed C19 rule; persisted versions are read verbatim and never rebuilt here. */
 function reportChecks(results: unknown): Record<string, ReportCheckStatus> {
   const assessments = publicCheckAssessments(results as Record<string, unknown>)
   return Object.fromEntries(CHECK_SLOTS.map(slot => [slot.key, assessments[slot.key] ?? 'unknown']))

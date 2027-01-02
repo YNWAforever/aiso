@@ -40,7 +40,7 @@ function TierBadge({ tier, count, otherLabel }: TierBadgeProps) {
 
 type C17Data = { qualityScore?: number; authorityBreakdown?: Record<string, number>; citationsPerThousandWords?: number; totalLinks?: number; externalLinks?: number }
 type C18Data = FactualDensityView
-type C19Data = { topicalCoverageScore?: number; totalClusters?: number; hasOrphanPages?: number; detectedClusters?: { topic: string; completenessScore: number }[] }
+type C19Data = { topicalCoverageScore?: number; totalClusters?: number; detectedClusters?: { topic: string; completenessScore: number }[] }
 type C20Data = { avgChunkLength?: number; optimalChunkRatio?: number; totalChunks?: number; hasFaqStyle?: boolean; chunkAnalysis?: { heading: string; extractabilityScore: number; isAnswerFirst?: boolean; isSelfContained?: boolean }[] }
 
 interface Props {
@@ -162,26 +162,25 @@ export function DeepGeoSection({ c17, c18, c19, c19Check, c20 }: Props) {
           <p className="text-xs text-muted-foreground mb-5 leading-relaxed">
             {t('c19Desc')}
           </p>
-          {c19State !== 'observed' && <p className="text-xs text-muted-foreground" role="status">{c19State === 'legacy' ? t('c19Legacy') : t('c19Unavailable')}</p>}
-          {c19State === 'observed' && <>
+          {c19State !== 'observed' && (
+            <p className="text-xs text-muted-foreground" role="status">
+              {c19State === 'inferred' ? t('c19Inferred') : c19State === 'legacy' ? t('c19Legacy') : t('c19Unavailable')}
+            </p>
+          )}
+          {(c19State === 'observed' || c19State === 'inferred') && <>
           <div className="space-y-3 mb-5">
             {c19.topicalCoverageScore !== undefined && (
-              <MetricBar label={t('coverageScore')} value={c19.topicalCoverageScore} color="auto" />
+              <MetricBar label={t(c19State === 'inferred' ? 'coverageEstimate' : 'coverageScore')} value={c19.topicalCoverageScore} color="auto" />
             )}
           </div>
           <div className="flex flex-wrap gap-2 mb-4">
             <span className={`text-xs px-2.5 py-1 rounded-full font-semibold border ${(c19.totalClusters ?? 0) > 0 ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60' : 'bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-300 border-red-200 dark:border-red-800/60'}`}>
-              {t('clustersDetected', { n: c19.totalClusters ?? 0 })}
+              {t(c19State === 'inferred' ? 'clustersInferred' : 'clustersDetected', { n: c19.totalClusters ?? 0 })}
             </span>
-            {(c19.hasOrphanPages ?? 0) > 0 && (
-              <span className="text-xs px-2.5 py-1 rounded-full font-semibold border bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/60">
-                {t('orphanPages', { n: c19.hasOrphanPages ?? 0 })}
-              </span>
-            )}
           </div>
           {(c19.detectedClusters?.length ?? 0) > 0 && (
             <div className="space-y-2">
-              <p className="text-xs font-semibold text-muted-foreground mb-2">{t('detectedClusters')}</p>
+              <p className="text-xs font-semibold text-muted-foreground mb-2">{t(c19State === 'inferred' ? 'inferredClusters' : 'detectedClusters')}</p>
               {c19.detectedClusters!.slice(0, 5).map((cl, i) => (
                 <div key={i} className="flex items-center gap-3">
                   <span className="text-xs text-muted-foreground flex-1 truncate capitalize">{cl.topic}</span>
