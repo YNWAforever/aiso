@@ -12,6 +12,8 @@ type Props = { clientId: string; origin: string }
 
 const field = 'mt-1.5 block min-h-11 w-full min-w-0 rounded-lg border border-neutral-7 bg-background px-3 py-2 text-base font-normal text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:text-sm'
 const privateInput = { autoComplete: 'off', spellCheck: false, autoCorrect: 'off', autoCapitalize: 'none' } as const
+const listKeys = ['sitemap', 'links'] as const
+type ListKey = typeof listKeys[number]
 
 export function PageReviewPlanner({ clientId, origin }: Props) {
   const translate = useTranslations('siteSample.review')
@@ -169,25 +171,55 @@ function PageLists({ origin, selectedUrl, onSelect }: {
   const translate = useTranslations('siteSample.lists')
   const [lists, setLists] = useState({ sitemap: boundList(''), links: boundList('') })
   const [sample, setSample] = useState<{ sitemapUrls?: string[]; homepageLinks?: string[] } | null>(null)
-  const replacedAll = useRef(false)
+  const inputs = useRef<Record<ListKey, HTMLTextAreaElement | null>>({ sitemap: null, links: null })
+  const pending = useRef<{ key: ListKey; inputType: string; replacedAll: boolean } | null>(null)
+  const knownClipped = useRef<Record<ListKey, Set<string>>>({ sitemap: new Set(), links: new Set() })
+  useEffect(() => {
+    for (const key of listKeys) {
+      if (lists[key].clipped) knownClipped.current[key].add(lists[key].text)
+    }
+  }, [lists])
+  useEffect(() => {
+    const cleanups = listKeys.flatMap(key => {
+      const element = inputs.current[key]
+      if (!element) return []
+      const textarea = element
+      function beforeInput(event: Event) {
+        const input = event as InputEvent
+        pending.current = {
+          key,
+          inputType: input.inputType,
+          replacedAll: textarea.value.length > 0 && textarea.selectionStart === 0 && textarea.selectionEnd === textarea.value.length
+            && input.inputType !== 'historyUndo' && input.inputType !== 'historyRedo',
+        }
+      }
+      element.addEventListener('beforeinput', beforeInput)
+      return [() => element.removeEventListener('beforeinput', beforeInput)]
+    })
+    return () => cleanups.forEach(cleanup => cleanup())
+  }, [])
 
   return (
     <div className="space-y-3">
       <p className="wrap-anywhere text-muted-foreground">{translate('hint', { origin })}</p>
       <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-        {(['sitemap', 'links'] as const).map(key => (
+        {listKeys.map(key => (
           <div key={key} className="min-w-0">
             <label className="block font-semibold">
               {translate(key)}
-              <textarea {...privateInput} className={field} dir="ltr" rows={4} value={lists[key].text}
-                onBeforeInput={event => {
-                  const element = event.currentTarget
-                  replacedAll.current = element.value.length > 0 && element.selectionStart === 0 && element.selectionEnd === element.value.length
-                }}
+              <textarea {...privateInput} ref={element => { inputs.current[key] = element }} className={field} dir="ltr" rows={4} value={lists[key].text}
+                onKeyDown={() => { pending.current = null }}
                 onChange={event => {
-                  const replaceEntireList = replacedAll.current
-                  replacedAll.current = false
-                  setLists(current => ({ ...current, [key]: updateBoundList(current[key], event.target.value, replaceEntireList) }))
+                  const edit = pending.current?.key === key ? pending.current : null
+                  pending.current = null
+                  setLists(current => {
+                    const next = boundList(event.target.value)
+                    const restored = edit?.inputType === 'historyUndo' || edit?.inputType === 'historyRedo'
+                    const updated = restored && !next.clipped && next.text.length > 0
+                      ? { text: next.text, clipped: knownClipped.current[key].has(next.text) }
+                      : updateBoundList(current[key], event.target.value, edit?.replacedAll === true)
+                    return { ...current, [key]: updated }
+                  })
                   setSample(null)
                   onSelect(null)
                 }} />
