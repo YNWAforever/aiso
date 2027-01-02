@@ -9,9 +9,10 @@ export function boundList(value: string) {
   return { text: prefix.slice(0, end + 1), clipped: true }
 }
 
-export function updateBoundList(previous: { text: string; clipped: boolean }, value: string) {
+export function updateBoundList(previous: { text: string; clipped: boolean }, value: string, replacedAll = false) {
   const next = boundList(value)
-  return { text: next.text, clipped: next.clipped || (previous.clipped && next.text.length > 0) }
+  if (next.clipped || !previous.clipped || next.text.length === 0 || previous.text.length === 0 || replacedAll) return next
+  return { text: next.text, clipped: true }
 }
 
 export function splitList(text: string): string[] | undefined {

@@ -83,6 +83,31 @@ describe('pillar evidence rendering', () => {
     const geo = html.match(/<article[^>]*data-pillar="geo"[\s\S]*?<\/article>/)?.[0] ?? ''
     expect(geo).toContain('1 pass ·')
   })
+
+  it('keeps a verified observed C19 pass on the stored GEO card', () => {
+    const stored = {
+      methodologyVersion: PILLAR_SCORE_VERSION,
+      seo: { earned: 0, maximum: 50, coverage: 0, checks: 11, covered: 0, passing: 0, warnings: 0, failing: 0, state: 'insufficient_evidence' as const, score: null },
+      aeo: { earned: 0, maximum: 50, coverage: 0, checks: 9, covered: 0, passing: 0, warnings: 0, failing: 0, state: 'insufficient_evidence' as const, score: null },
+      geo: { earned: 7, maximum: 30, coverage: 1, checks: 6, covered: 6, passing: 1, warnings: 0, failing: 5, state: 'scored' as const, score: 23 },
+    }
+    const results = {
+      pillarScores: stored,
+      evidence: { checks: {
+        c19_topical_authority: { collection: 'complete', applicability: 'applicable', assessment: 'pass' },
+      } },
+      c19_topical_authority: { status: 'pass', message: 'topical_authority_pass', diagnostic: { collection: 'complete' } },
+      c20_chunkability: { status: 'fail', message: 'chunks_missing' },
+    }
+    const before = structuredClone(results)
+    for (const [locale, expected] of [['en', '1 pass ·'], ['zh-HK', '1 通過 ·']] as const) {
+      const html = renderWithIntl(<PillarScoreCards results={results} />, locale)
+      const geo = html.match(/<article[^>]*data-pillar="geo"[\s\S]*?<\/article>/)?.[0] ?? ''
+      expect(geo).toContain(expected)
+      expect(geo).toContain('>23<span')
+    }
+    expect(results).toEqual(before)
+  })
 })
 
 describe('owned evidence panel', () => {

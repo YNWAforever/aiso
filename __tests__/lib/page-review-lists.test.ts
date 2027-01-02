@@ -31,6 +31,20 @@ describe('bounded pasted page lists', () => {
     expect(updateBoundList(shortened, pasted).clipped).toBe(true)
   })
 
+  it('clears the notice only for an empty box or an explicit complete replacement', () => {
+    const shortened = boundList('/products/one\n'.repeat(4000))
+    expect(updateBoundList(shortened, '/products/final\n/help\n', true)).toEqual({
+      text: '/products/final\n/help\n', clipped: false,
+    })
+    const partialSource = { text: '/a\n/b\n/c\n/d\n', clipped: true }
+    expect(updateBoundList(partialSource, '/a\n/changed\n/c\n/d\n')).toEqual({ text: '/a\n/changed\n/c\n/d\n', clipped: true })
+    expect(updateBoundList(partialSource, '/new\n/list\n')).toEqual({ text: '/new\n/list\n', clipped: true })
+    expect(updateBoundList(partialSource, '/new\n/list\n', true)).toEqual({ text: '/new\n/list\n', clipped: false })
+    const sharedTail = shortened.text.slice(0, -'/products/one\n'.length)
+    expect(updateBoundList(shortened, sharedTail, true)).toEqual({ text: sharedTail, clipped: false })
+    expect(updateBoundList({ text: '', clipped: true }, '/one\n')).toEqual({ text: '/one\n', clipped: false })
+  })
+
   it('keeps the original representative plan including the order, page types and omissions', () => {
     const plan = planSiteSample({
       origin: catalog.origin, sitemapUrls: splitList(catalog.sitemapUrls.join('\r\n')), homepageLinks: splitList(catalog.homepageLinks.join('\n')),

@@ -15,10 +15,10 @@ const privateInput = { autoComplete: 'off', spellCheck: false, autoCorrect: 'off
 
 export function PageReviewPlanner({ clientId, origin }: Props) {
   const translate = useTranslations('siteSample.review')
-  const [attempt, setAttempt] = useState(0)
+  const [load, setLoad] = useState({ attempt: 0, resumeFocus: false })
   useEffect(() => {
     function restore(event: PageTransitionEvent) {
-      if (event.persisted) setAttempt(previous => previous + 1)
+      if (event.persisted) setLoad(previous => ({ attempt: previous.attempt + 1, resumeFocus: false }))
     }
     window.addEventListener('pageshow', restore)
     return () => window.removeEventListener('pageshow', restore)
@@ -27,8 +27,8 @@ export function PageReviewPlanner({ clientId, origin }: Props) {
   return (
     <section aria-labelledby="page-review-title" data-testid="page-review" className="mt-6 min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 text-sm text-foreground print:hidden sm:p-6">
       <h2 className="text-lg font-semibold tracking-tight" id="page-review-title">{translate('title')}</h2>
-      <QuestionBank key={`${clientId}:${origin}:${attempt}`} clientId={clientId} origin={origin}
-        retry={() => setAttempt(previous => previous + 1)} resumeFocus={attempt > 0} />
+      <QuestionBank key={`${clientId}:${origin}:${load.attempt}`} clientId={clientId} origin={origin}
+        retry={() => setLoad(previous => ({ attempt: previous.attempt + 1, resumeFocus: true }))} resumeFocus={load.resumeFocus} />
     </section>
   )
 }
@@ -169,6 +169,7 @@ function PageLists({ origin, selectedUrl, onSelect }: {
   const translate = useTranslations('siteSample.lists')
   const [lists, setLists] = useState({ sitemap: boundList(''), links: boundList('') })
   const [sample, setSample] = useState<{ sitemapUrls?: string[]; homepageLinks?: string[] } | null>(null)
+  const replacedAll = useRef(false)
 
   return (
     <div className="space-y-3">
@@ -179,8 +180,14 @@ function PageLists({ origin, selectedUrl, onSelect }: {
             <label className="block font-semibold">
               {translate(key)}
               <textarea {...privateInput} className={field} dir="ltr" rows={4} value={lists[key].text}
+                onBeforeInput={event => {
+                  const element = event.currentTarget
+                  replacedAll.current = element.value.length > 0 && element.selectionStart === 0 && element.selectionEnd === element.value.length
+                }}
                 onChange={event => {
-                  setLists(current => ({ ...current, [key]: updateBoundList(current[key], event.target.value) }))
+                  const replaceEntireList = replacedAll.current
+                  replacedAll.current = false
+                  setLists(current => ({ ...current, [key]: updateBoundList(current[key], event.target.value, replaceEntireList) }))
                   setSample(null)
                   onSelect(null)
                 }} />
