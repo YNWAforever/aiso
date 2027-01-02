@@ -4,6 +4,7 @@ import { createPublicUrlFetcher, PublicUrlError } from '@/lib/security/public-ur
 import { createScanEvidenceCapture } from '@/lib/scan-evidence-capture'
 import { checkFactualDensity } from '@/lib/checks/factualDensity'
 import { checkTopicalAuthority } from '@/lib/checks/topicalAuthority'
+import { C19_ORIGIN, C19_URLS, c19Page } from '../fixtures/c19-site'
 vi.mock('@/lib/openrouter', () => ({ callOpenRouter: vi.fn().mockRejectedValue(new Error('secret-provider-error')) }))
 const lookup = async () => [{ address: '8.8.8.8', family: 4 as const }]
 it('captures validated final origin without Response.url and isolates concurrent scans', async () => {
@@ -93,4 +94,35 @@ it('keeps a successful MCP endpoint verifiable without an HTML fallback', async 
   const value = await checkMcpCard('https://example.com', '', capture.forCheck('c7_mcp_card'))
   const records = capture.checks([{status:'fulfilled',value}], ['c7_mcp_card'])
   expect(records.c7_mcp_card).toMatchObject({collection:'complete',assessment:'pass'})
+})
+
+it('retains complete C19 evidence despite a missing page, a timed-out page and the observation cap', async () => {
+  const key = 'c19_topical_authority'
+  const missing = `${C19_ORIGIN}/orchids/missing`
+  const stalled = `${C19_ORIGIN}/beekeeping/stalled`
+  const capture = createScanEvidenceCapture(createPublicUrlFetcher({
+    lookup,
+    requestImpl: async url => {
+      if (url.href === stalled) throw new DOMException('private-timeout', 'TimeoutError')
+      return c19Page(url)
+    },
+  }))
+  // Leave exactly enough space for the sample. Further receipts set limited.
+  await Promise.all(Array.from({ length: 32 }, () => capture.forCheck('c1_robots')(C19_ORIGIN)))
+  const result = await checkTopicalAuthority([...C19_URLS, missing, stalled], '', 'technology', {
+    baseUrl: C19_ORIGIN, fetcher: capture.forCheck(key),
+  })
+  await capture.forCheck('c8_sitemap')(C19_ORIGIN)
+
+  expect(result).toMatchObject({ status: 'pass', diagnostic: { collection: 'complete' } })
+  expect(capture.checks([{ status: 'fulfilled', value: result }], [key])[key])
+    .toMatchObject({ collection: 'complete', assessment: 'pass' })
+  expect(capture.observations).toHaveLength(40)
+  expect(capture.limited).toBe(true)
+  expect(capture.observations.filter(observation => observation.check === key && observation.collection === 'failed'))
+    .toEqual(expect.arrayContaining([
+      expect.objectContaining({ httpStatus: 404, target: expect.objectContaining({ origin: C19_ORIGIN, pathRedacted: true }) }),
+      expect.objectContaining({ target: expect.objectContaining({ origin: null }) }),
+    ]))
+  expect(JSON.stringify(capture.observations)).not.toMatch(/private-timeout|\/orchids\/missing|\/beekeeping\/stalled/)
 })

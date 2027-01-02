@@ -103,10 +103,19 @@ fetch-time guards and budgets, real page identity and canonical evidence,
 and explicit approval before any live request. Release, persistent migrations
 and live integrations remain **HOLD**.
 
-C19's historical depth adjustment is retained inside the score formula but
-is not emitted as a finding. New check results omit the orphan field; saved
-results are immutable and the report views never show that field. A model
-estimate based on URLs is labelled as inferred rather than observed.
+The scan's C19 check samples up to eight unique same-origin HTTP(S) pages from
+the sitemap and homepage links, with at most three per first path segment.
+The SSRF-pinned fetches refuse redirects and have a four-second per-page timeout
+and a twelve-second shared deadline. With at least three usable HTML pages,
+C19 reports observed results. A cluster requires at least two sampled pages
+that share a meaningful title or H1 term and are connected by sampled internal
+links. Visible page text helps identify the topic and supplies word counts.
+Three or more supported clusters pass, one or two warn, and zero fail.
+
+When sampling cannot complete, C19 can report an inferred estimate from URL
+patterns. That formula retains the historical depth adjustment. Scan and
+report records keep their stored scores and evidence. Report views omit the
+historical orphan field.
 
 The saved scan pass indicators use the full configured denominator: 20 overall,
 5 Core, 11 Extended, 4 GEO. Missing results stay in the denominator; these

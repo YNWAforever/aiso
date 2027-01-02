@@ -46,6 +46,24 @@ describe('calculateScore', () => {
 })
 
 describe('calculateGeoScore', () => {
+  it('gives observed C19 failure zero points, excludes unavailability, and preserves inferred pass scoring', () => {
+    const passing = { status: 'pass' as const, message: 'fixture_pass' }
+    const otherChecks = {
+      c17_citation_density: passing,
+      c18_factual_density: passing,
+      c20_chunkability: passing,
+    }
+    expect(calculateGeoScore({ ...otherChecks, c19_topical_authority: {
+      status: 'fail', message: 'topical_authority_fail', diagnostic: { collection: 'complete' },
+    } })).toBe(18)
+    expect(calculateGeoScore({ ...otherChecks, c19_topical_authority: {
+      status: 'warn', message: 'topical_authority_unavailable', diagnostic: { collection: 'failed', reason: 'provider-fallback' },
+    } })).toBe(25)
+    expect(calculateGeoScore({ ...otherChecks, c19_topical_authority: {
+      status: 'pass', message: 'topical_authority_pass', diagnostic: { collection: 'partial', reason: 'inferred-only' },
+    } })).toBe(25)
+  })
+
   it('scores GEO checks with correct weights (7+6+7+5=25 max)', () => {
     const results = {
       c17_citation_density:  { status: 'pass' as const, message: '' },

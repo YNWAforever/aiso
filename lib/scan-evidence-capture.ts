@@ -9,7 +9,7 @@ export function createScanEvidenceCapture(fetcher: PublicUrlFetch) {
   let limited = false
   function forCheck(check: EvidenceCheckKey | 'page' | 'sitemap'): PublicUrlFetch {
     return (input, init) => evidenceFetchContext.run(observation => {
-      if (['page', 'c4_structured_data', 'c5_extractability'].includes(check) && observation.httpStatus !== undefined && observation.httpStatus >= 400) observation = { ...observation, collection: 'failed' }
+      if (['page', 'c4_structured_data', 'c5_extractability', 'c19_topical_authority'].includes(check) && observation.httpStatus !== undefined && observation.httpStatus >= 400) observation = { ...observation, collection: 'failed' }
       const states = collections.get(check) ?? []
       states.push(observation.collection)
       collections.set(check, states)
@@ -34,7 +34,10 @@ export function createScanEvidenceCapture(fetcher: PublicUrlFetch) {
       let collection = ['c1_robots','c2_llms_txt','c3_bot_access','c4_structured_data','c5_extractability','c6_llms_full_txt','c7_mcp_card','c8_sitemap'].includes(key) ? stateFor(key) : key === 'c19_topical_authority' ? stateFor('sitemap') : stateFor('page')
       if (check.diagnostic) {
         const declared = check.diagnostic.collection
-        collection = ['blocked', 'failed'].includes(collection) ? collection : collection === 'complete' || collection === 'unknown' ? declared : declared === 'complete' ? collection : declared
+        // C19 assesses the parsed sample as a whole. Individual fetch receipts
+        // can include failures even after the check reaches its threshold.
+        if (key === 'c19_topical_authority' && declared === 'complete') collection = declared
+        else collection = ['blocked', 'failed'].includes(collection) ? collection : collection === 'complete' || collection === 'unknown' ? declared : declared === 'complete' ? collection : declared
       }
       const fallbackUnavailable = key === 'c7_mcp_card' && check.message !== 'mcp_card_found' && stateFor('page') !== 'complete'
       if (fallbackUnavailable && collection === 'complete') collection = 'partial'

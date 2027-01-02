@@ -5854,6 +5854,7 @@
     "c19Unavailable": "Unavailable — no usable topical evidence was collected. Review the sitemap or run a new scan.",
     "c19Legacy": "Legacy / unverifiable — topical collection provenance is unknown. Run a new scan.",
     "c19Desc": "Topic coverage from sitemap URL patterns. This check does not measure search rankings or citations.",
+    "c19ObservedDesc": "Topic clusters verified using sampled page headings, text and internal links.",
     "coverageScore": "Topical coverage score",
     "coverageEstimate": "Inferred topical coverage estimate",
     "c19Inferred": "Model-inferred estimate from sitemap URLs, not a verified page assessment or link map.",

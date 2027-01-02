@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { buildPublicResultSummary, canViewFullResult } from '@/lib/result-access'
 import { buildScanEvidence } from '@/lib/scan-evidence'
+import * as checkPriority from '@/lib/view-models/check-priority'
 
 const scan = {
   id: 'scan-1',
@@ -59,5 +60,37 @@ describe('result access', () => {
     expect(new Set(Object.values(summary.checks))).toEqual(new Set(['fail', 'unknown']))
     const serialized = JSON.stringify(summary.checks)
     for (const leak of ['llms_txt_missing', 'robots_ai_allowed', 'private']) expect(serialized).not.toContain(leak)
+  })
+
+  it('keeps an observed C19 pass and marks an inferred pass not-verifiable in confirmed check inputs', () => {
+    const evidence = buildScanEvidence({
+      requestedUrl: 'https://example.com', evaluatedUrl: 'https://example.com',
+      industry: 'technology', region: 'HK', sitemapSource: 'fetched',
+      observations: scan.results.evidence.observations,
+      checks: { c19_topical_authority: { assessment: 'pass', collection: 'complete' } },
+    })
+    const topical = { status: 'pass', message: 'topical_authority_pass' } as const
+    const confirmed = vi.spyOn(checkPriority, 'resolveCheckPriorities')
+    try {
+      const observed = buildPublicResultSummary({ ...scan, results: {
+        ...scan.results, evidence, c19_topical_authority: { ...topical, diagnostic: { collection: 'complete' } },
+      } })
+      expect(confirmed.mock.calls[0][0].c19_topical_authority).toMatchObject({
+        applicability: 'applicable', assessment: 'pass',
+      })
+      expect(observed.checks.c19_topical_authority).toBe('pass')
+
+      confirmed.mockClear()
+      const inferred = buildPublicResultSummary({ ...scan, results: {
+        ...scan.results, evidence,
+        c19_topical_authority: { ...topical, diagnostic: { collection: 'partial', reason: 'inferred-only' } },
+      } })
+      expect(confirmed.mock.calls[0][0].c19_topical_authority).toMatchObject({
+        applicability: 'not-verifiable', assessment: 'not-verifiable',
+      })
+      expect(inferred.checks.c19_topical_authority).toBe('unknown')
+    } finally {
+      confirmed.mockRestore()
+    }
   })
 })

@@ -2,12 +2,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { isValidElement, type ReactElement } from 'react'
 import { createTranslator } from 'next-intl'
 import type { Scan } from '@/lib/types'
-import { buildScanEvidence } from '@/lib/scan-evidence'
+import { buildScanEvidence, compareScanEvidence, readScanEvidence } from '@/lib/scan-evidence'
 import { ResultsStep } from '@/components/dashboard/ResultsStep'
+import { PageReviewPlanner } from '@/components/operating/PageReviewPlanner'
 import { SiteSamplePreview } from '@/components/operating/SiteSamplePreview'
 import { LoadError } from '@/components/dashboard/states/LoadError'
+import { resolvePillarScores } from '@/lib/pillar-scores'
+import { topicalAuthorityState } from '@/lib/topical-authority-evidence'
 import en from '@/messages/en.json'
 import zh from '@/messages/zh-HK.json'
+import historical from './fixtures/scan-c19-20261010.json'
+import { renderWithIntl } from './helpers/intl'
 
 const h = vi.hoisted(() => ({
   auth: vi.fn(),
@@ -87,6 +92,55 @@ describe('canonical scan result page brand scoping', () => {
     expect(planner?.props).toEqual({ origin: 'https://example.com', clientId: 'client-1' })
     expect(planner?.key).toBeTruthy()
     expect(elements.some(element => element.props.href === '/en/dashboard/client-1/actions')).toBe(true)
+  })
+
+  it.each(['observed', 'inferred'] as const)('renders %s C19 alongside PageReviewPlanner for the signed-in owner', async state => {
+    const saved = scan()
+    const observed = state === 'observed'
+    saved.results.c19_topical_authority = {
+      status: 'pass', message: 'topical_authority_pass',
+      diagnostic: observed ? { collection: 'complete' } : { collection: 'partial', reason: 'inferred-only' },
+    }
+    h.sql.mockResolvedValue([saved])
+
+    const page = await renderPage()
+    expect(h.auth).toHaveBeenCalledWith('en')
+    expect(renderedElements(page).find(element => element.type === PageReviewPlanner)?.props)
+      .toEqual({ origin: 'https://example.com', clientId: 'client-1' })
+    const html = renderWithIntl(page)
+    expect(html).toContain('data-testid="page-review"')
+    expect(html).toContain(observed ? '2/20' : '1/20')
+    expect(html).toContain(observed ? '1/4' : '0/4')
+    expect(html).toContain(observed ? 'Strong topical clusters' : 'Inferred estimate')
+  })
+
+  it.each(['inferred', 'legacy'] as const)('renders an outgoing 2026-10-10.v1 scan as %s with its original score and pillar snapshot', async state => {
+    const stored = structuredClone(historical.scan)
+    if (state === 'legacy') Reflect.deleteProperty(stored.results.c19_topical_authority, 'diagnostic')
+    const before = JSON.stringify(stored)
+    const evidence = readScanEvidence(stored.results.evidence)
+    expect(evidence?.scannerVersion).toBe('2026-10-10.v1')
+    expect(JSON.stringify(evidence)).toBe(JSON.stringify(historical.scan.results.evidence))
+    const current = buildScanEvidence({
+      requestedUrl: stored.url, evaluatedUrl: stored.url, industry: stored.industry, region: stored.region,
+      sitemapSource: 'fetched', checks: stored.results.evidence.checks, observations: stored.results.evidence.observations,
+    })
+    expect(current.scannerVersion).toBe('2027-01-03.v1')
+    expect({
+      ...current.comparison, scannerVersion: evidence?.scannerVersion, checkVersions: evidence?.comparison.checkVersions,
+    }).toEqual(evidence?.comparison)
+    expect(compareScanEvidence(evidence, current))
+      .toEqual({ comparable: false, reason: 'different-methods-or-scope' })
+    expect(resolvePillarScores(stored.results)).toBe(stored.results.pillarScores)
+    expect(topicalAuthorityState(stored.results.c19_topical_authority)).toBe(state)
+
+    h.sql.mockResolvedValue([stored])
+    const html = renderWithIntl(await renderPage())
+    expect(html).toContain('>96.5<')
+    expect(html).toContain('19/20')
+    expect(html).toContain('3/4')
+    expect(html).toContain(state === 'inferred' ? 'Inferred estimate' : 'Legacy / unverifiable')
+    expect(JSON.stringify(stored)).toBe(before)
   })
 
   it('remounts private inputs on a new authorized render, even at the same brand and URL', async () => {

@@ -1,5 +1,7 @@
 import { buildScanEvidence, CHECK_VERSIONS, describeEvidenceUrl } from '@/lib/scan-evidence'
 import { describe, expect, it } from 'vitest'
+import { parseClientReportSnapshot } from '@/lib/reports/client-dto'
+import historical from '../fixtures/scan-c19-20261010.json'
 import {
   buildClientReportSnapshot,
   replaceExecutiveSummary,
@@ -35,6 +37,14 @@ const input: ClientReportSnapshotInput = {
 }
 
 describe('client report snapshot', () => {
+  it('reads the historical inferred C19 report snapshot verbatim', () => {
+    const before = JSON.stringify(historical.report)
+    const snapshot = parseClientReportSnapshot(historical.report)
+    expect(JSON.stringify(snapshot)).toBe(before)
+    expect(snapshot?.score.current).toBe(96.5)
+    expect(snapshot?.checks?.c19_topical_authority).toBe('unknown')
+  })
+
   it('describes a complete root-page baseline without inventing an identity limitation', () => {
     const snapshot = buildClientReportSnapshot({ ...input, currentScan: { ...input.currentScan, results: { evidence: comparableEvidence } } })
     expect(snapshot.methodology).toContain('complete')

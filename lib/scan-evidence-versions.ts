@@ -29,7 +29,9 @@ export const CHECK_VERSIONS_2026_10_09 = { ...CHECK_VERSIONS_2026_09_05,
  * unavailable instead of scoring it; c19 does not ask the model to cluster
  * URLs that form no groups.
  */
-export const CHECK_VERSIONS = { ...CHECK_VERSIONS_2026_10_03,
+export const CHECK_VERSIONS_2026_10_10 = { ...CHECK_VERSIONS_2026_10_03,
   c17_citation_density: '2026-10-10.v1', c18_factual_density: '2026-10-10.v1',
   c19_topical_authority: '2026-10-10.v1', c20_chunkability: '2026-10-10.v1' } as const
+/** 2027-01-03.v1: C19 can verify clusters from sampled content and internal links. */
+export const CHECK_VERSIONS = { ...CHECK_VERSIONS_2026_10_10, c19_topical_authority: '2027-01-03.v1' } as const
 export type EvidenceCheckKey = keyof typeof CHECK_VERSIONS

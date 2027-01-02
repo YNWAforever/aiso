@@ -23,6 +23,20 @@ function evidenceWithStatus(status: 'pass' | 'warn' | 'fail') {
 }
 
 describe('calculatePillarScores', () => {
+  it('covers and counts an observed C19 pass but excludes an inferred pass from GEO', () => {
+    const results = { c19_topical_authority: {
+      status: 'pass', message: 'topical_authority_pass', diagnostic: { collection: 'complete' },
+    } }
+    const observation = { assessment: 'pass', applicability: 'applicable', collection: 'complete' }
+    const scores = calculatePillarScores(results, { c19_topical_authority: observation })
+    expect(scores.geo).toMatchObject({ earned: 7, covered: 1, passing: 1 })
+    const inferred = { c19_topical_authority: {
+      ...results.c19_topical_authority, diagnostic: { collection: 'partial', reason: 'inferred-only' },
+    } }
+    expect(calculatePillarScores(inferred, { c19_topical_authority: { ...observation, collection: 'partial' } }).geo)
+      .toMatchObject({ earned: 0, covered: 0, passing: 0 })
+  })
+
   it('normalises each independent pillar to 100 when every mapped check passes', () => {
     const scores = calculatePillarScores(resultsWithStatus('pass'), evidenceWithStatus('pass'))
 
